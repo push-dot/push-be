@@ -77,11 +77,48 @@ _ENGLISH = frozenset(
     }
 )
 _ENOUGH_WORDS = 4
+# A wish for the reply language: "reply in Korean", "English please.", "영어로 답해 줘".
+# The language of a document or a translation is not one.
+_ASKED = re.compile(
+    r"\b(?:reply|answer|respond|write back|speak|talk|explain(?: (?:to me|this|it))?)"
+    r" in (korean|english)\b"
+    r"|\b(?:in )?(korean|english),? please(?=\s*(?:[.!?\n]|$))"
+    r"|(한국어|한글|영어)로(?!\s*(?:된|쓴|적힌))(?:(?!한국어|한글|영어|말고|번역)[^.!?\n]){0,10}?"
+    r"(?:답(?!장)|대답|말해|말씀|설명(?!서)|알려|얘기|이야기|응답)",
+    re.I,
+)
+_NEGATED_BEFORE = re.compile(r"(?:\bnot|n['’]t|\bdont|\bnever|\bstop)(?: +[A-Za-z]+){0,3} *$", re.I)  # noqa: RUF001
+_NEGATED_AFTER = re.compile(r"[가-힣]{0,3}?지(?:는)? *(?:마|말|않)")
+# "Write my resume in English, please" names the document's language, not the reply's.
+_DOCUMENT_SENTENCE = re.compile(
+    r"(?:\b(?:resume|cv|cover letter|portfolio|document|into|translate)\b|résumé)[^.!?\n]*$", re.I
+)
+# A pasted posting ("write documents in English") is longer than a request: a wish stands at the
+# start or the end of a long text, not inside the posting.
+_REQUEST_CHARS = 300
+
+
+def _asked_lang(said: str) -> str | None:
+    """The language the text asks to be answered in; the last wish counts."""
+    found = None
+    for wish in _ASKED.finditer(said):
+        if wish.start() >= _REQUEST_CHARS and wish.end() <= len(said) - _REQUEST_CHARS:
+            continue
+        before = said[: wish.start()]
+        if _NEGATED_BEFORE.search(before) or _NEGATED_AFTER.match(said, wish.end()):
+            continue
+        if wish[2] and _DOCUMENT_SENTENCE.search(before):
+            continue
+        named = (wish[1] or wish[2] or wish[3]).lower()
+        found = "en" if named in ("english", "영어") else "ko"
+    return found
 
 
 def message_lang(text: str) -> str | None:
     """ "ko" or "en", or None when the text does not say (a link, a name, numbers, one word)."""
     said = _SKIP.sub(" ", text or "")
+    if asked := _asked_lang(said):
+        return asked
     hangul = len(_HANGUL.findall(said))
     words = [word.lower() for word in _WORD.findall(said)]
     english = any(word in _ENGLISH for word in words)
@@ -151,8 +188,6 @@ _NAMED = (
     ),
     re.compile(r"(영어|영문|한국어|한글|국문)(?:으로|로)\s*(?:써|쓰|작성|만들|바꿔|번역|고쳐)"),
 )
-# A pasted posting ("write documents in English") is longer than a request.
-_REQUEST_CHARS = 300
 
 
 def named_document_language(text: str) -> str | None:

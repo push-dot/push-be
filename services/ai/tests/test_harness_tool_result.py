@@ -29,14 +29,14 @@ def _call(name, call_id, **args):
     return {"name": name, "args": args, "id": call_id, "type": "tool_call"}
 
 
-def _graph(tools, replies, store):
+def _graph(tools, replies, store, core=None):
     model = ScriptedChat(replies)
     graph = build_harness_graph(
         HarnessSpec(id="personal", prompt="help", tools=tools),
         MemorySaver(),
         model=model,
         db=store,
-        core=object(),
+        core=core or object(),
     )
     return graph, model
 

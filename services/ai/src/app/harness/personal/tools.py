@@ -35,7 +35,7 @@ from app.harness.approval import (
 )
 from app.harness.approvals import insert_chat_approval
 from app.harness.binding import bound_services, current_ai_gate
-from app.harness.card_rows import kst_times
+from app.harness.card_rows import due_text, kst_times
 from app.harness.core_client import CoreError, idempotency_key
 from app.harness.document_edits import apply_edit
 from app.harness.evidence_loop.ledger import add_evidence, empty_notes
@@ -190,7 +190,10 @@ def now_note(now: datetime) -> str:
     return (f"지금은 {local.year}년 {local.month}월 {local.day}일 {_WEEKDAYS[local.weekday()]}요일 "
             f"{local:%H:%M}, 한국 시간(Asia/Seoul)이에요. "
             f"오늘·이번 주·내일 같은 말은 이 날짜로 계산해요. "
-            f"이번 주는 {_week_start(local):%Y-%m-%d}(월)부터예요.")
+            f"이번 주는 {_week_start(local):%Y-%m-%d}(월)부터예요. "
+            "답에 날짜를 쓸 때는 \"내일까지\", \"12월 26일까지\"처럼 말하듯 쓰고, "
+            "사용자가 말하지 않은 시각과 KST 같은 표기는 쓰지 않아요. "
+            "도구 결과에 due_text가 있으면 그 말을 써요.")
 
 
 def calendar_window(start: str | None, end: str | None, now: datetime) -> tuple[str, str]:
@@ -420,7 +423,10 @@ class UpsertTaskArgs(_Camel):
     task_id: OptionalId = None
     title: str | None = Field(default=None, max_length=500)
     status: TaskStatus | None = None
-    due_at: datetime | None = None
+    due_at: datetime | None = Field(
+        default=None,
+        description="하루만 정하고 시각이 없으면 그 날 23:59(한국 시간)로 넣어요. "
+                    "답에는 날짜만 말해요.")
     expected_revision: int | None = Field(default=None, ge=1)
     application_id: OptionalId = None
     calendar_event_id: OptionalId = None
@@ -778,8 +784,9 @@ async def _get_agenda(ctx: ToolContext, _args: EmptyArgs) -> dict[str, Any]:
         "GET", "/api/v1/me/agenda", user_id=ctx.user_id, company_id=ctx.company_id, json=None)
     return {"counts": found.get("counts") or {}, **{
         str(section.get("section")): [
-            {"title": item.get("title"), "kind": item.get("source"),
-             **({"due_at": due} if (due := (item.get("task") or {}).get("dueAt")) else {})}
+            _with_due_text({
+                "title": item.get("title"), "kind": item.get("source"),
+                **({"due_at": due} if (due := (item.get("task") or {}).get("dueAt")) else {})})
             for item in section.get("items") or []]
         for section in found.get("sections") or []}}
 
@@ -1560,20 +1567,29 @@ async def _list_worker_notes(ctx: ToolContext, args: RecentOutcomesArgs) -> dict
         ctx.db, ctx.user_id, bot_id=_memory_scope(ctx), limit=args.limit)}
 
 
+def _with_due_text(task: Any) -> Any:
+    """For the model only: tasks.py's own result also goes to the app."""
+    if not isinstance(task, dict) or not task.get("due_at"):
+        return task
+    said = due_text(task["due_at"], datetime.now(UTC))
+    return task if said is None else {**task, "due_text": said}
+
+
 async def _list_tasks(ctx: ToolContext, args: ListTasksArgs) -> dict[str, Any]:
     if not await terms_apply(ctx.db, ctx.user_id):
         return {"error": "FEATURE_DISABLED"}
     from app.harness.personal.tasks import list_tasks
-    return {"items": await list_tasks(
+    items = await list_tasks(
         ctx.db, ctx.user_id, _memory_scope(ctx),
-        status=args.status, include_done=args.include_done, limit=args.limit)}
+        status=args.status, include_done=args.include_done, limit=args.limit)
+    return {"items": [_with_due_text(item) for item in items]}
 
 
 async def _upsert_task(ctx: ToolContext, args: UpsertTaskArgs) -> dict[str, Any]:
     if not await terms_apply(ctx.db, ctx.user_id):
         return {"error": "FEATURE_DISABLED"}
     from app.harness.personal.tasks import upsert_task
-    return await upsert_task(
+    result = await upsert_task(
         ctx.db, ctx.user_id, _memory_scope(ctx),
         task_id=args.task_id,
         title=args.title,
@@ -1585,6 +1601,8 @@ async def _upsert_task(ctx: ToolContext, args: UpsertTaskArgs) -> dict[str, Any]
         calendar_event_id=args.calendar_event_id,
         source_job_id=ctx.job_id,
     )
+    return {key: _with_due_text(value) if key in ("task", "current") else value
+            for key, value in result.items()}
 
 
 async def _suggest(ctx: ToolContext, args: SuggestArgs) -> dict[str, Any]:
