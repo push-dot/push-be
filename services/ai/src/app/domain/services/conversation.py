@@ -81,7 +81,7 @@ def _live_event(chunk: dict, job_id):
     return kind, payload
 
 
-async def store_failed_reply(svc, job) -> None:
+async def store_failed_reply(svc, job, text: str | None = None) -> None:
     """Leave the fallback reply of a failed turn that streamed nothing, once per job."""
     try:
         conversations = getattr(svc, "conversations", None)
@@ -91,10 +91,11 @@ async def store_failed_reply(svc, job) -> None:
         exists = getattr(conversations, "message_exists", None)
         if exists is not None and await exists(message_id):
             return
-        payload = job.get("payload") or {}
-        text = FAILED_REPLY
-        if resolve_lang(str(payload.get("text") or ""), payload.get("lang")) == "en":
-            text = english_text(text)
+        if text is None:
+            payload = job.get("payload") or {}
+            text = FAILED_REPLY
+            if resolve_lang(str(payload.get("text") or ""), payload.get("lang")) == "en":
+                text = english_text(text)
         await conversations.create_message(ent.Message(
             id=message_id, user_id=job["user_id"], conversation_id=job["conversation_id"],
             role="ASSISTANT", text=text, attachments=[], operation_id=None,

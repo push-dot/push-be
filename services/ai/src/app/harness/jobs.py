@@ -7,9 +7,10 @@ from contextlib import aclosing
 from time import monotonic
 from typing import Final, NoReturn
 
-from app.domain.errors import FAILED_REPLY, NOT_CONFIGURED, DomainError
+from app.domain.errors import FAILED_REPLY, NOT_CHARGED, NOT_CONFIGURED, UNAVAILABLE_REPLY, DomainError
 from app.domain.ui_text import english_text
 from app.framework.provider_failure import (
+    CREDIT,
     ProviderHttpError,
     provider_error_should_not_retry,
     provider_failure,
@@ -76,17 +77,14 @@ async def run_queue_turn(svc, ctx, cancelled) -> dict:
             async with writing:
                 await ctx.emit("token", {"text": text})
 
-    async def fallback() -> bool:
-        """Flush the turn's own tokens; if it said nothing, stream the fallback reply instead."""
+    async def fallback(text: str) -> str | None:
+        """Flush the turn's own tokens; if it said nothing, stream the fallback reply instead and return it."""
         await flush()
         if streamed:
-            return False
-        text = FAILED_REPLY
-        if resolve_lang(str(payload.get("text") or ""), payload.get("lang")) == "en":
-            text = english_text(text)
+            return None
         async with writing:
             await ctx.emit("token", {"text": text})
-        return True
+        return text
 
     async def end_failed(err: DomainError) -> NoReturn:
         error = {"code": err.code, "message": err.message, "details": err.details}
@@ -100,10 +98,20 @@ async def run_queue_turn(svc, ctx, cancelled) -> dict:
             if retry:
                 raise BackgroundRetry(err.code) from None
             raise JobFailed(error) from None
-        fresh = await fallback()
+        english = resolve_lang(str(payload.get("text") or ""), payload.get("lang")) == "en"
+        said = FAILED_REPLY
+        refused = (err.details or {}).get("cause") == CREDIT
+        if refused:
+            # The provider's own words never reach the user.
+            said = UNAVAILABLE_REPLY if getattr(err, "charged", True) else UNAVAILABLE_REPLY + NOT_CHARGED
+        if english:
+            said = english_text(said)
+        if refused:
+            error["message"] = said
+        fresh = await fallback(said)
         await emit("error", {"error": error})
         if fresh:
-            await store_failed_reply(svc, job)
+            await store_failed_reply(svc, job, fresh)
         raise JobFailed(error) from None
 
     async def emit(kind: str, body: dict) -> None:

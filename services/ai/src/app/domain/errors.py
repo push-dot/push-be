@@ -27,6 +27,9 @@ INTERNAL = "INTERNAL"
 
 # The reply a failed turn leaves when it streamed nothing of its own.
 FAILED_REPLY = "답을 만들지 못했어요. 잠시 뒤에 한 번 더 보내 주세요."
+# The provider's account has no money left. It is not the user's balance, so it is not called that.
+UNAVAILABLE_REPLY = "지금은 답을 만들 수 없어요. 잠시 뒤 다시 해 주세요."
+NOT_CHARGED = " 크레딧은 차감되지 않았어요."
 EMPTY_REPLY = "EMPTY_REPLY"
 
 
