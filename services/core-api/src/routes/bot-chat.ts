@@ -94,7 +94,7 @@ const threadOf = async (ctx: Ctx, botId: string): Promise<string | null> => {
 
 // The unique index on bot_id (migration 0053) makes two first sends meet on one row.
 // The title is the bot's name, so the AI service never renames the thread from a placeholder.
-const ensureThread = async (ctx: Ctx, botId: string): Promise<string> => {
+export const ensureThread = async (ctx: Ctx, botId: string): Promise<string> => {
   await query(ctx.deps.query,
     `INSERT INTO conversations (id, user_id, revision, title, pinned, archived, created_at, updated_at, bot_id, posting_id)
      SELECT $1, b.user_id, 1, b.display_name, false, false, $2, $2, b.id, b.posting_id FROM bots b WHERE b.id = $3 AND b.user_id = $4
