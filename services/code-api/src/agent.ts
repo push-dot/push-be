@@ -284,6 +284,13 @@ export function diffEvents(patch: string, scrub: (text: string) => string): Arra
 const AGENT_CONFIG = "/home/agent/.config/opencode";
 
 /**
+ * OpenCode installs its plugin package into the config folder in the background of every run. On half a CPU that work holds the whole
+ * process for minutes, and the run stands still. Nothing in this container uses the package. OpenCode 1.19.6 skips the install when
+ * node_modules exists and the lock file's root names the package.
+ */
+const NO_INSTALL = JSON.stringify({ packages: { "": { dependencies: { "@opencode-ai/plugin": "1.19.6" } } } });
+
+/**
  * Enabled plugin bundles as files under the agent's config folder, one subfolder per plugin, so
  * OpenCode finds `skills/**\/SKILL.md` and `agents/**\/*.md` the way it finds its own. Push App ships
  * tools, not files: they are bot actions that need approval cards, and the coding agent does not get them.
@@ -301,12 +308,14 @@ export function pluginFiles(plugins: Array<ResolvedPlugin>): Array<{ path: strin
 }
 
 /** Replaces the config folder with the given files. Reads them as JSON from stdin. */
-const INSTALL_PLUGINS = `const fs = require("fs"), path = require("path");
+export const INSTALL_PLUGINS = `const fs = require("fs"), path = require("path");
 const root = ${JSON.stringify(AGENT_CONFIG)};
 let text = "";
 process.stdin.setEncoding("utf8").on("data", (chunk) => { text += chunk; }).on("end", () => {
   fs.rmSync(root, { recursive: true, force: true });
   fs.mkdirSync(root, { recursive: true });
+  fs.mkdirSync(path.join(root, "node_modules"));
+  fs.writeFileSync(path.join(root, "package-lock.json"), ${JSON.stringify(NO_INSTALL)});
   for (const file of JSON.parse(text)) {
     const target = path.resolve(root, file.path);
     if (!target.startsWith(root + "/")) continue;

@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
-import { ACTION_RULES, TOKEN_ENV, ownKeyConfig, CHECKPOINT, CHECKPOINT_FILE, ContainerRunner, RESTORE, OPENROUTER_MODEL, PROXIED_KEY, PUSH_ACTION, REPLY_RULES, actionDraftOf, branchOf, diffEvents, opencodeConfig, parseAgentLine, pluginFiles, redactor } from "../src/agent.ts";
+import { ACTION_RULES, TOKEN_ENV, ownKeyConfig, CHECKPOINT, CHECKPOINT_FILE, ContainerRunner, INSTALL_PLUGINS, RESTORE, OPENROUTER_MODEL, PROXIED_KEY, PUSH_ACTION, REPLY_RULES, actionDraftOf, branchOf, diffEvents, opencodeConfig, parseAgentLine, pluginFiles, redactor } from "../src/agent.ts";
 import type { Action, ActionDraft } from "../src/actions.ts";
 import { coreRuns } from "../src/core-runs.ts";
 import type { CoreRuns, PublishedAs, PullRequestDraft, RunUsage } from "../src/core-runs.ts";
@@ -1831,4 +1831,25 @@ test("deleting the key ends a run at once with CODE_KEY_DELETED, not as cancelle
   const sandbox = new FakeSandbox([text("Done."), step(1, 1)]);
   const credits = new ContainerRunner({ sandbox, core: () => new FakeCore() });
   assert.equal(await credits.run(input({ savePublish: keep([]) }), async () => { credits.endOwnRun("CODE_KEY_DELETED"); }, new AbortController().signal), "completed");
+});
+
+test("the config folder keeps OpenCode from installing its plugin package during a run", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "push-config-"));
+  try {
+    const script = INSTALL_PLUGINS.replace('"/home/agent/.config/opencode"', JSON.stringify(dir));
+    const install = (files: Array<{ path: string; body: string }>): void => {
+      execFileSync(process.execPath, ["-e", script], { input: JSON.stringify(files) });
+    };
+    install([{ path: "skills/p1/a/SKILL.md", body: "one" }]);
+    install([{ path: "skills/p2/b/SKILL.md", body: "two" }]);
+    // OpenCode 1.19.6 (core/src/npm.ts) skips the install when node_modules exists and the lock file's root names the package.
+    assert.equal(existsSync(path.join(dir, "node_modules")), true);
+    const lock: unknown = JSON.parse(readFileSync(path.join(dir, "package-lock.json"), "utf8"));
+    assert.deepEqual(lock, { packages: { "": { dependencies: { "@opencode-ai/plugin": "1.19.6" } } } });
+    // The second run's files replace the first run's.
+    assert.equal(readFileSync(path.join(dir, "skills/p2/b/SKILL.md"), "utf8"), "two");
+    assert.equal(existsSync(path.join(dir, "skills/p1")), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
