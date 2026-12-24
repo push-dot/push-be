@@ -66,6 +66,10 @@ const carried = (raw: DbValue): JsonObject => {
   return Object.fromEntries(entries);
 };
 
+/** What a resume job would carry from the thread's last send, for the checks a send gets before it is queued. */
+export const carriedSend = async (ctx: Ctx, conversationId: string, userId: string): Promise<JsonObject> =>
+  carried((await one(ctx.deps.query, CONVERSATION, [conversationId, userId]))?.last ?? null);
+
 export const enqueueResumeJob = async (ctx: Ctx, job: ResumeJob): Promise<string> => {
   const conversation = await one(ctx.deps.query, CONVERSATION, [job.conversationId, job.userId]);
   if (!conversation) {throw new HttpError(404, "NOT_FOUND", "resource not found");}

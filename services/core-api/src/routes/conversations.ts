@@ -1,6 +1,6 @@
 import { requireAgentConsent } from "../agent-consent.ts";
 import { maskResidentNumbers } from "../../../../packages/contracts/src/resident-number.ts";
-import { QUEUED_STATUS, enqueueResumeJob } from "../ai-jobs.ts";
+import { QUEUED_STATUS, carriedSend, enqueueResumeJob } from "../ai-jobs.ts";
 import { aheadText, resolveLang, waitingText } from "../reply-lang.ts";
 import { VAULT_KINDS, scrubChatText } from "../vault/guards.ts";
 import { scheduleChatJob } from "../conversations/schedule-chat-job.ts";
@@ -630,6 +630,13 @@ export const resolveApproval = async (ctx: Ctx, idRaw: string, approvalRaw: stri
   const kind = String(row.kind ?? "");
   // A vault card is answered through /api/v1/vault: its answer carries or checks what the generic route cannot.
   if (VAULT_KINDS.includes(kind)) {throw new HttpError(400, "VALIDATION_ERROR", "answer this card through the vault", { field: "optionId" });}
+  // "네" on an offered check starts an answer, so it gets a typed message's checks while the card is still open.
+  const startsCheck = kind === "CHECK_OFFER" && optionId === "yes";
+  if (startsCheck) {
+    await requireAgentConsent(ctx);
+    const { ai } = await carriedSend(ctx, conversationId, ctx.user.id);
+    await allowChat(ctx, isJsonObject(ai) ? ai : null);
+  }
   const status = kind === "TOOL_ACTION" && optionId === "reject" ? "REJECTED" : "APPROVED";
   const updated = await one(ctx.deps.query,
     "UPDATE approvals SET status = $1, option_id = $2, decided_at = now(), decided_by = $4, updated_at = now(), revision = revision + 1 WHERE id = $3 AND status = 'PENDING' RETURNING id",
@@ -678,7 +685,7 @@ export const resolveApproval = async (ctx: Ctx, idRaw: string, approvalRaw: stri
     }
     return data(200, result, ctx.rid);
   }
-  const resumes = RESUMABLE.has(kind) || (row.job_id !== null && row.job_id !== undefined);
+  const resumes = startsCheck || RESUMABLE.has(kind) || (row.job_id !== null && row.job_id !== undefined);
   if (!resumes) {return data(200, result, ctx.rid);}
   const resume: JsonObject = { approvalId, optionId };
   if (picked.optionIds) {resume.optionIds = picked.optionIds;}

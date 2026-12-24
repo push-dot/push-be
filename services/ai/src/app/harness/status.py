@@ -230,6 +230,8 @@ class Run:
     # Who this job runs for. In a company conversation a teammate's answer resumes another
     # member's turn, and the writes it unblocks go out in the answerer's name.
     user_id: str = ""
+    # The offer_check card this job made: its waiting status is said again when the turn ends.
+    offer: str = ""
 
     def status(self, phase: str, text: str) -> dict[str, str] | None:
         """The phase's event, or None when it repeats the last one: a tool loop thinks once."""
@@ -283,21 +285,26 @@ def waiting_text(card_for: CardFor, label: str | None = None) -> str:
 def waiting(card_id: object, card_for: CardFor, label: str | None = None) -> None:
     """Sent once per card, just before its `approval` or `choice`. `since` is its asking time.
     A write's card says what it waits on by its label (personal/tools.py CARD_LABEL)."""
+    event = waiting_event(card_id, card_for, label)
+    if event is not None:
+        emit(event)
+
+
+def waiting_event(card_id: object, card_for: CardFor, label: str | None = None) -> dict[str, str] | None:
+    """waiting()'s status, for a caller outside a graph node."""
     run = current_run.get()
     if run is None or not run.announce:
-        return
+        return None
     text = waiting_text(card_for, label)
     run.last = ("waiting", text)
-    emit(
-        {
-            "type": "status",
-            "text": text,
-            "phase": "waiting",
-            "since": wire_time(datetime.now(UTC)),
-            "for": card_for,
-            "cardId": str(card_id),
-        }
-    )
+    return {
+        "type": "status",
+        "text": text,
+        "phase": "waiting",
+        "since": wire_time(datetime.now(UTC)),
+        "for": card_for,
+        "cardId": str(card_id),
+    }
 
 
 def notice(text: str) -> None:
