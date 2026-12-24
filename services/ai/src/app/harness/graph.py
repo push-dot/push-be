@@ -89,6 +89,7 @@ from app.harness.tools import (
     call_retrying,
     emit,
     to_structured_tool,
+    write_done,
 )
 from app.harness.turn import _CAP, _dictated, drop_flow_notes, enter_flow, turn_model
 from app.infrastructure.store_chat_jobs import user_message_id
@@ -289,9 +290,28 @@ def _origin(state: Mapping[str, Any]) -> Origin:
         return Origin.USER_TURN
 
 
+_CARD_NOTES = {
+    True: "사용자가 카드에서 승인했고 이미 끝난 일이에요. 카드에서 확인해 달라고 말하지 않아요.",
+    False: "사용자가 승인했지만 실행되지 않았어요. 됐다고 말하지 말고 이유를 짧게 말해요.",
+    None: "실행됐는지 확인되지 않았어요. 됐다고 말하지 말고 다시 하지도 말고, "
+          "확인되지 않았다고 말해요.",
+}
+
+
+def _after_card(result: dict[str, Any], done: bool | None) -> dict[str, Any]:
+    """What the model reads after an approved card. A tool's own note stays in front."""
+    said, note = result.get("note"), _CARD_NOTES[done]
+    if not said:
+        return {**result, "note": note}
+    return result if note in said else {**result, "note": f"{said} {note}"}
+
+
 def _blocked_write(state: HarnessState, tool_name: str, summary: str, tier: str,
-                   call_id: str, used: int, result: dict[str, Any]) -> Command[Any]:
+                   call_id: str, used: int, result: dict[str, Any],
+                   approved: bool = False) -> Command[Any]:
     emit(_tool_event(tool_name, "err", summary, tier, result))
+    if approved:
+        result = _after_card(result, False)
     return _tool_command(
         state,
         [ToolMessage(content=json.dumps(result, ensure_ascii=False), tool_call_id=call_id)],
@@ -1710,15 +1730,18 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
                     "error": "AUDIT_UNAVAILABLE",
                     "message": "기록을 남기지 못해서 실행하지 않았어요.",
                 }
-                return _blocked_write(state, tool.name, summary, tier, call_id, used, blocked)
+                return _blocked_write(
+                    state, tool.name, summary, tier, call_id, used, blocked, approved)
         result, ok, retried = await call_retrying(tool, args, ctx)
         if isinstance(result, Command):
             entered = {"entered": result.goto}
             emit(_tool_event(tool.name, "ok", summary, tier, entered, started_at=started))
+            if ctx.approved and tool_tier in (Tier.SAFE_WRITE, Tier.RISKY_WRITE):
+                entered = _after_card(entered, True)
             update = dict(result.update or {})
             update["messages"] = [
                 *(update.get("messages") or []),
-                ToolMessage(content=json.dumps(entered), tool_call_id=call_id),
+                ToolMessage(content=json.dumps(entered, ensure_ascii=False), tool_call_id=call_id),
             ]
             update["tool_calls_used"] = used + 1
             update["tool_seen"] = seen
@@ -1729,6 +1752,8 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
         if ok:
             await note_tool(
                 tool.name, args, result, user_id=str(state.get("user_id") or ""), db=db)
+        if ctx.approved and tool_tier in (Tier.SAFE_WRITE, Tier.RISKY_WRITE):
+            result = _after_card(result, write_done(tool.name, result))
         content = as_data(json.dumps(result, ensure_ascii=False), tool.name)
         if read_key is not None:
             seen[read_key] = int(seen.get(read_key, 0)) + 1

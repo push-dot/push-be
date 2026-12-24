@@ -124,12 +124,44 @@ def call_key(name: str, args: Any) -> str:
     return f"{name}:{hashlib.sha256(raw.encode()).hexdigest()}"
 
 
+_SITE_ACTIONS = frozenset({
+    "site_open", "site_click", "site_type", "site_select", "site_upload", "site_submit",
+    "site_fill_secret", "fill_form", "submit_form",
+})
+_SITE_REFUSALS = frozenset({
+    "refused", "no_session", "bad_element", "busy", "not_allowed", "click_failed", "changed",
+    "file_not_found", "file_not_allowed",
+})
+
+
+def write_done(name: str, result: Any) -> bool | None:
+    """Whether a write tool's result says it did it. None: the result cannot tell."""
+    if not isinstance(result, dict):
+        return True
+    if result.get("error"):
+        return bool(result["error"] == "ALREADY_OPENED")
+    if any(result.get(key) is False for key in ("forgotten", "saved", "submitted", "filled")):
+        return False
+    if result.get("skipped") is True:
+        return False
+    if name not in _SITE_ACTIONS:
+        return True
+    status = result.get("status")
+    if status in _SITE_REFUSALS or (name == "site_click" and status == "needs_approval"):
+        return False
+    # The same result comes back whether the page stopped the action or followed it.
+    if status in ("blocked", "left_site") and result.get("submitted") is not True:
+        return None
+    return True
+
+
 async def run_tool(tool: ToolSpec, ctx: ToolContext, args: BaseModel) -> tuple[dict, bool]:
     """Every failure becomes a result, so no tool call is left without a ToolMessage."""
-    if tool.tier in (Tier.SAFE_WRITE, Tier.RISKY_WRITE):
+    write = tool.tier in (Tier.SAFE_WRITE, Tier.RISKY_WRITE)
+    if write:
         stored = ctx.stored_results.get(call_key(tool.name, args))
         if stored is not None:
-            return stored, True
+            return stored, write_done(tool.name, stored) is True
     try:
         result = to_jsonable(await tool.run(ctx, args))
         if tool.audit is not None:
@@ -139,7 +171,8 @@ async def run_tool(tool: ToolSpec, ctx: ToolContext, args: BaseModel) -> tuple[d
                 logging.getLogger(__name__).warning(
                     "tool %s audit failed", tool.name, exc_info=True
                 )
-        return mask_resident_numbers_in(result), True
+        result = mask_resident_numbers_in(result)
+        return result, not write or write_done(tool.name, result) is True
     except GraphBubbleUp:
         raise
     except (CoreError, DomainError) as err:

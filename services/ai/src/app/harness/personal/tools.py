@@ -1285,6 +1285,7 @@ async def _edit_document(ctx: ToolContext, args: EditDocumentArgs) -> dict:
         }) or {}
         if answer.get("option_id") != "apply":
             return {"skipped": True}
+        ctx.approved = True
     diff = _diff(args)
     target = (
         {"postingId": str(args.posting_id)} if args.posting_id
