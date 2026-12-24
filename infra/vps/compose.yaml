@@ -94,6 +94,7 @@ x-ai-env: &ai-env
   BOT_TASKS_ENABLED: "true"
   OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
   AI_BASE_URL: ${AI_BASE_URL:-https://openrouter.ai/api/v1}
+  NOTION_ENABLED: "true"
   # User file bytes in R2 (app/infrastructure/files.py). Unset: rows with object_key cannot be read and
   # new AI files keep their bytes in Postgres. Staging only for now; production has no R2 key.
   R2_ENDPOINT: ${R2_ENDPOINT:-}

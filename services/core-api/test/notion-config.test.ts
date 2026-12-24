@@ -6,14 +6,14 @@ import { test } from "node:test";
 const root = resolve(import.meta.dirname, "../../..");
 const read = (path: string): string => readFileSync(resolve(root, path), "utf8");
 
-test("Notion is enabled for staging only", () => {
+test("Notion is enabled for staging and production", () => {
   const wrangler = read("services/core-api/wrangler.jsonc");
   assert.match(wrangler.slice(wrangler.indexOf('"staging"')), /"NOTION_ENABLED": "true"/);
   const production = wrangler.slice(0, wrangler.indexOf('"env"'));
-  assert.doesNotMatch(production, /NOTION_ENABLED/);
+  assert.match(production, /"NOTION_ENABLED": "true"/);
   const stagingCompose = read("infra/vps/compose.staging.yaml");
   assert.match(stagingCompose, /NOTION_ENABLED: "true"/);
-  assert.doesNotMatch(read("infra/vps/compose.yaml"), /NOTION_ENABLED/);
+  assert.match(read("infra/vps/compose.yaml"), /NOTION_ENABLED: "true"/);
 });
 
 test("the core secrets step passes the Notion OAuth client without requiring it", () => {
