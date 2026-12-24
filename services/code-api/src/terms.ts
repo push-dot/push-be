@@ -40,3 +40,12 @@ export const terms14Apply = (termsVersion: string | null, env: TermsEnv, now: Da
   if (!publication) {return (env.APP_ENV || "production") === "development";}
   return now.getTime() >= startOf(publication.effectiveOn);
 };
+
+type TermsQuery = (text: string, params: Array<unknown>) => Promise<Array<{ terms_version?: unknown }>>;
+
+/** The stored agreement terms14Apply takes. */
+export const agreedTerms = async (query: TermsQuery, userId: string): Promise<string | null> => {
+  const rows = await query("SELECT terms_version FROM user_consents WHERE user_id = $1 AND age14_at IS NOT NULL", [userId]);
+  const version = rows[0]?.terms_version;
+  return typeof version === "string" ? version : null;
+};

@@ -31,7 +31,7 @@ function app(withBucket = true, pdf: JsonObject | null = READABLE_PDF) {
   const store = new MemoryStore();
   const runner = new MockRunner();
   const runtime = new SessionRuntime(store, runner, () => NOW, { secret: "", origin: "", fetchImpl: fetch, nowMs: () => NOW.getTime() }, undefined, bucket);
-  const deps: CodeDeps = { store, transferOf: async () => ({ agreed: true, needs: null }), keyStateOf: async () => null, host: localHost(runtime), now: () => NOW, nowMs: () => NOW.getTime(), nonces: new MemoryNonceStore(), bucket,
+  const deps: CodeDeps = { store, termsOf: async () => "1.4", transferOf: async () => ({ agreed: true, needs: null }), keyStateOf: async () => null, host: localHost(runtime), now: () => NOW, nowMs: () => NOW.getTime(), nonces: new MemoryNonceStore(), bucket,
     tools: { secret: "test", origin: "", fetchImpl: fetch, nowMs: () => NOW.getTime(), binding: { fetch: async () => (pdf ? Response.json({ data: pdf }) : new Response("", { status: 502 })) } } };
   return { store, runner, bucket, call: (request: Request) => handle(request, { CODE_HMAC_SECRET: SECRET, CODE_ENABLED: "true" }, deps) };
 }

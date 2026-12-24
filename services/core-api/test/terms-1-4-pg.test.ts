@@ -3,10 +3,15 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 
+import { handle as codeApi } from "../../code-api/src/handler.ts";
+import { postgresStore } from "../../code-api/src/postgres.ts";
+import { agreedTerms } from "../../code-api/src/terms.ts";
+import { SECRET as CODE_SECRET, signedRequest } from "../../code-api/test/sign.ts";
 import { dispatch } from "../src/handler.ts";
 import type { CoreEnv } from "../src/handler.ts";
 import { HttpError, uuid5Url } from "../src/http.ts";
 import { userForActAs } from "../src/internal-auth.ts";
+import { asJsonObject } from "../src/json.ts";
 import type { Query, Row } from "../src/db.ts";
 import { runEventTriggers } from "../src/routes/event-wakeups.ts";
 import { runTaskReminders } from "../src/routes/notification-jobs.ts";
@@ -98,6 +103,29 @@ for (const account of ACCOUNTS) {
     assert.deepEqual([keys.data?.available, keys.data?.reason], account.on ? [true, null] : [false, "TERMS_UPDATE_REQUIRED"]);
   });
 }
+
+const codeQuery = async (text: string, params: Array<unknown> = []) => (await db!.pg.query(text, params)).rows.map(asJsonObject);
+
+test("code-api opens a session only for a user the terms apply to", SKIP, async () => {
+  for (const account of ACCOUNTS) {
+    const user = await person(account.terms);
+    const at = new Date();
+    // The signature is checked against the real clock, so the publish day is what moves.
+    const env = {
+      APP_ENV: "production", CODE_ENABLED: "true", CODE_HMAC_SECRET: CODE_SECRET,
+      TERMS_1_4_PUBLISHED_ON: account.now === AFTER ? "2026-01-01" : "2099-01-01",
+    };
+    const res = await codeApi(
+      await signedRequest("POST", "/api/v1/code/sessions", JSON.stringify({ title: "t" }), { userId: user.id, key: crypto.randomUUID(), at }),
+      env, {
+        store: postgresStore({ query: codeQuery, transaction: () => Promise.resolve([]) }),
+        host: { fetch: async () => new Response("{}") },
+        now: () => at, nowMs: () => at.getTime(), termsOf: (id) => agreedTerms(codeQuery, id),
+        transferOf: async () => ({ agreed: true, needs: null }), keyStateOf: async () => null,
+      });
+    assert.equal(res.status, account.on ? 201 : 403, account.name);
+  }
+});
 
 test("a disconnect works for a user the terms do not apply to", SKIP, async () => {
   const user = await person("1.3");

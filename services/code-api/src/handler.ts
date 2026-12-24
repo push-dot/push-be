@@ -21,6 +21,7 @@ import { keyCompanyOf, keySourceOf, modelFor } from "./models.ts";
 import type { KeyCompany, KeySource } from "./models.ts";
 import { presentPublish } from "./publish.ts";
 import { CODE_OFF_MESSAGE, CODE_PLAN_MESSAGE, codeOff, codePlan } from "./plan.ts";
+import { terms14Apply } from "./terms.ts";
 import { callPushAppTool } from "./push-app.ts";
 import { disablePlugin, enablePlugin, installPlugin, listPlugins, parseConfig, uninstallPlugin } from "./plugins.ts";
 import type { SessionHost, ToolEnv } from "./session.ts";
@@ -36,6 +37,8 @@ export interface CodeDeps {
   planOf?: (userId: string) => Promise<string | null>;
   /** The user's agreement to the AI transfer notice now. Every Code model runs at an outside provider. */
   transferOf: (userId: string) => Promise<TransferState>;
+  /** The terms version the user agreed to with the age confirmation, null when there is none (terms.ts). */
+  termsOf: (userId: string) => Promise<string | null>;
   /** Whether the user saved an API key of this company, and if it still works. */
   keyStateOf: (userId: string, company: KeyCompany) => Promise<KeyState>;
   /** Shared replay store. Required for mutating requests that are not idempotent creates. */
@@ -109,6 +112,9 @@ const TO_MODEL = /^(\/api\/v1|\/internal)\/code\/sessions(\/[^/]+\/messages\/str
 /** Core ends the running turn of a session with an error of its own: the user deleted the API key it runs on. */
 const END_RUN = /^\/internal\/code\/sessions\/([^/]+)\/end$/;
 
+/** Stopping a run stays open to a user terms 1.4 do not apply to. */
+const STOPS = /^\/api\/v1\/code\/sessions\/[^/]+\/stream\/cancel$/;
+
 /** Session creates with an Idempotency-Key retry the same session. Everything else is single use. */
 function tracksNonce(method: string, path: string, idempotencyKey: string): boolean {
   if (method === "GET" || method === "HEAD") {return false;}
@@ -177,7 +183,10 @@ export async function handle(request: Request, env: CodeEnv, deps: CodeDeps): Pr
     const secret = (env.CODE_HMAC_SECRET || "").trim();
     let verified = await verifyCodeRequest(request, secret, deps.nowMs());
     if (verified instanceof Response) {return verified;}
-    if (request.method !== "GET" && codeOff(env)) {return errorResponse(403, "CODE_UNAVAILABLE", CODE_OFF_MESSAGE, rid);}
+    const changes = request.method !== "GET";
+    const notTheirs = changes && !STOPS.test(path) && !END_RUN.test(path)
+      && !terms14Apply(await deps.termsOf(verified.userId), env, deps.now());
+    if ((changes && codeOff(env)) || notTheirs) {return errorResponse(403, "CODE_UNAVAILABLE", CODE_OFF_MESSAGE, rid);}
     if (tracksNonce(request.method, path, verified.idempotencyKey)) {
       if (!parseUuid(verified.nonce)) {
         return errorResponse(401, "UNAUTHENTICATED", "unauthenticated", rid);
