@@ -3,13 +3,11 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 
-import { handle as codeApi } from "../../code-api/src/handler.ts";
-import { postgresStore } from "../../code-api/src/postgres.ts";
 import { agreedTerms } from "../../code-api/src/terms.ts";
 import { SECRET as CODE_SECRET, signedRequest } from "../../code-api/test/sign.ts";
 import { dispatch } from "../src/handler.ts";
 import type { CoreEnv } from "../src/handler.ts";
-import { HttpError, uuid5Url } from "../src/http.ts";
+import { HttpError, sha256Hex, uuid5Url } from "../src/http.ts";
 import { userForActAs } from "../src/internal-auth.ts";
 import { asJsonObject } from "../src/json.ts";
 import type { Query, Row } from "../src/db.ts";
@@ -30,7 +28,9 @@ const ENV: CoreEnv = {
   APP_ENV: "production", TERMS_1_4_PUBLISHED_ON: "2027-03-01", INTERNAL_API_SECRET: SECRET,
   NOTION_ENABLED: "true", NOTION_CLIENT_ID: "notion-client", NOTION_CLIENT_SECRET: "notion-secret",
   TOKEN_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString("base64"),
-  GITHUB_READ_ENABLED: "true", BOT_CHECKS_ENABLED: "true", CODE_ENABLED: "true", OWN_CODE_KEYS_ENABLED: "true",
+  GITHUB_READ_ENABLED: "true", GOOGLE_DRIVE_ENABLED: "true", GOOGLE_CALENDAR_ENABLED: "true",
+  GOOGLE_CLIENT_ID: "google-client", GOOGLE_CLIENT_SECRET: "notion-secret",
+  GITHUB_APP_ID: "1", GITHUB_APP_SLUG: "push-app", GITHUB_APP_CLIENT_ID: "github-client", GITHUB_APP_CLIENT_SECRET: "notion-secret", BOT_CHECKS_ENABLED: "true", CODE_ENABLED: "true", OWN_CODE_KEYS_ENABLED: "true",
 };
 
 type Account = { name: string; terms: string; now: Date; on: boolean };
@@ -93,6 +93,27 @@ for (const account of ACCOUNTS) {
     await off("GET", "/integrations/notion/pages", "FEATURE_DISABLED");
     await off("GET", "/integrations/github/contents?repo=acme/repo&path=a.md", "FEATURE_DISABLED");
     await off("POST", `/bots/${botId}/routines`, "FEATURE_DISABLED", {});
+    const drive = await ask(user, account.now, "GET", "/integrations/drive");
+    assert.equal(drive.data?.enabled, account.on);
+    await off("POST", "/integrations/drive/import", "FEATURE_DISABLED", { fileId: "file123" });
+    const calendar = await ask(user, account.now, "GET", "/integrations/google");
+    assert.equal(calendar.data?.enabled, account.on);
+    await off("POST", "/integrations/google/events", "FEATURE_DISABLED", {});
+    await off("POST", "/integrations/google/calendar/watch", "FEATURE_DISABLED", {});
+    for (const path of [`/bots/${botId}/services`, `/bots/${botId}/event-triggers`]) {
+      const listed = JSON.stringify((await ask(user, account.now, "GET", path)).data);
+      assert.equal(/"service":"GOOGLE_CALENDAR"[^}]*"featureEnabled":true/.test(listed), account.on, path);
+      assert.equal(/"service":"GOOGLE_DRIVE"[^}]*"featureEnabled":true/.test(listed), account.on, path);
+    }
+    // A connected account keeps its row visible, so it can be disconnected.
+    await db!.pg.query("INSERT INTO github_installations (user_id, installation_id, account_login, created_at) VALUES ($1, $2, 'ada', now())",
+      [user.id, Math.floor(Math.random() * 1_000_000_000)]);
+    const github = await ask(user, account.now, "GET", "/integrations/github");
+    assert.deepEqual([github.data?.enabled, github.data?.connected], [account.on, true]);
+    for (const path of ["/integrations/github/install", "/integrations/github/authorize"]) {
+      const res = await ask(user, account.now, "POST", path, {});
+      assert.equal(res.code === "NOT_CONFIGURED", !account.on, `${path} answered ${res.status} ${res.code}`);
+    }
     const approvalId = crypto.randomUUID();
     await db!.pg.query(
       `INSERT INTO approvals (id, user_id, kind, target_id, payload_hash, status, conversation_id, title, options, tool_args)
@@ -106,7 +127,25 @@ for (const account of ACCOUNTS) {
 
 const codeQuery = async (text: string, params: Array<unknown> = []) => (await db!.pg.query(text, params)).rows.map(asJsonObject);
 
+// code-api is loaded at run time: an import would hand all of its SQL to core's SQL coverage check (CI test-db).
+type CodeApiDeps = {
+  store: object;
+  host: { fetch: () => Promise<Response> };
+  now: () => Date;
+  nowMs: () => number;
+  termsOf: (id: string) => Promise<string | null>;
+  transferOf: () => Promise<{ agreed: boolean; needs: null }>;
+  keyStateOf: () => Promise<null>;
+};
+type CodeApi = {
+  handle: (request: Request, env: CoreEnv, deps: CodeApiDeps) => Promise<Response>;
+  MemoryStore: new () => object;
+};
+const codeApiFile = (name: string): string => new URL(`../../code-api/src/${name}.ts`, import.meta.url).href;
+
 test("code-api opens a session only for a user the terms apply to", SKIP, async () => {
+  const { handle: codeApi }: Pick<CodeApi, "handle"> = await import(codeApiFile("handler"));
+  const { MemoryStore }: Pick<CodeApi, "MemoryStore"> = await import(codeApiFile("store"));
   for (const account of ACCOUNTS) {
     const user = await person(account.terms);
     const at = new Date();
@@ -118,9 +157,9 @@ test("code-api opens a session only for a user the terms apply to", SKIP, async 
     const res = await codeApi(
       await signedRequest("POST", "/api/v1/code/sessions", JSON.stringify({ title: "t" }), { userId: user.id, key: crypto.randomUUID(), at }),
       env, {
-        store: postgresStore({ query: codeQuery, transaction: () => Promise.resolve([]) }),
+        store: new MemoryStore(),
         host: { fetch: async () => new Response("{}") },
-        now: () => at, nowMs: () => at.getTime(), termsOf: (id) => agreedTerms(codeQuery, id),
+        now: () => at, nowMs: () => at.getTime(), termsOf: (id: string) => agreedTerms(codeQuery, id),
         transferOf: async () => ({ agreed: true, needs: null }), keyStateOf: async () => null,
       });
     assert.equal(res.status, account.on ? 201 : 403, account.name);
@@ -130,6 +169,21 @@ test("code-api opens a session only for a user the terms apply to", SKIP, async 
 test("a disconnect works for a user the terms do not apply to", SKIP, async () => {
   const user = await person("1.3");
   assert.equal((await ask(user, BEFORE, "DELETE", "/integrations/notion")).status, 204);
+});
+
+test("a calendar change of an account the terms do not apply to is received and not recorded", SKIP, async () => {
+  for (const [terms, recorded] of [["1.3", 0], ["1.4", 1]] as const) {
+    const user = await person(terms);
+    const channel = crypto.randomUUID();
+    await db!.pg.query(
+      "INSERT INTO google_calendar_channels (channel_id, user_id, resource_id, token_hash, created_at) VALUES ($1, $2, 'r', $3, now())",
+      [channel, user.id, await sha256Hex("channel-token")]);
+    const res = await db!.call(user, "POST", "/integrations/google/calendar/webhook", undefined, { now: () => BEFORE },
+      { env: ENV, headers: { authorization: "", "x-goog-channel-id": channel, "x-goog-channel-token": "channel-token", "x-goog-resource-state": "exists" } });
+    assert.equal(res.status, 200, terms);
+    const changes = await db!.pg.query("SELECT count(*) AS n FROM calendar_changes WHERE user_id = $1", [user.id]);
+    assert.equal(Number(changes.rows[0]?.n), recorded, terms);
+  }
 });
 
 test("an act-as call of a user with 1.3 is refused, of a user with 1.4 is not", SKIP, async () => {
@@ -151,7 +205,13 @@ test("the jobs leave out the rows of an account the terms do not apply to", SKIP
       await db!.pg.query(
         "INSERT INTO bot_routines (user_id, bot_id, kind, interval_minutes, created_at) VALUES ($1, $2, 'look_around', 720, '2026-01-01')",
         [user.id, botId]);
-      await db!.pg.query("INSERT INTO bot_event_triggers (bot_id, service, event_type) VALUES ($1, 'INTERNAL', 'DEADLINE_NEAR')", [botId]);
+      await db!.pg.query(
+        "INSERT INTO bot_event_triggers (bot_id, service, event_type) VALUES ($1, 'INTERNAL', 'DEADLINE_NEAR'), ($1, 'GOOGLE_CALENDAR', 'CHANGE')",
+        [botId]);
+      await db!.pg.query(
+        `INSERT INTO google_integrations (user_id, access_ciphertext, access_nonce, scopes)
+         VALUES ($1, 'x', 'x', '["https://www.googleapis.com/auth/calendar.events"]'::jsonb)`,
+        [user.id]);
       const followup = await db!.pg.query(
         `INSERT INTO bot_wakeups (user_id, bot_id, dedupe_key, slot_key, scheduled_for, status, model_called, source, payload)
          VALUES ($1, $2, $3, $3, '2000-01-01', 'QUEUED', false, 'proposed', '{}'::jsonb) RETURNING id`,
@@ -180,7 +240,7 @@ test("the jobs leave out the rows of an account the terms do not apply to", SKIP
       assert.equal(await count("SELECT count(*) AS n FROM notifications WHERE user_id = $1"), on ? 1 : 0, label);
       assert.equal(await count("SELECT count(*) AS n FROM bot_wakeups WHERE user_id = $1 AND source = 'routine'"), on ? 1 : 0, label);
       assert.equal(await count(
-        "SELECT count(*) AS n FROM bot_event_triggers t JOIN bots b ON b.id = t.bot_id WHERE b.user_id = $1 AND t.last_checked_at IS NOT NULL"), on ? 1 : 0, label);
+        "SELECT count(*) AS n FROM bot_event_triggers t JOIN bots b ON b.id = t.bot_id WHERE b.user_id = $1 AND t.last_checked_at IS NOT NULL"), on ? 2 : 0, label);
       const state = await db!.pg.query("SELECT status FROM bot_wakeups WHERE id = $1", [followup]);
       assert.equal(state.rows[0]?.status !== "QUEUED", on, label);
     }

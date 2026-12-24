@@ -1,3 +1,5 @@
+import { agreedTerms } from "../../code-api/src/terms.ts";
+import { query } from "./db.ts";
 import { HttpError } from "./http.ts";
 import { terms14Apply } from "./terms-versions.ts";
 import type { CoreEnv, Ctx, UserRow } from "./types.ts";
@@ -16,6 +18,10 @@ export const siteWritesOff = (env: Pick<CoreEnv, "BOT_SITE_ACTIONS_ENABLED">): b
 
 /** Whether terms 1.4 apply to the signed-in user. What they describe is on only when its switch is on and this is true. */
 export const termsApply = (ctx: Asking): boolean => terms14Apply(ctx.user.termsVersion ?? null, ctx.env, ctx.now);
+
+/** The same for a request without a signed-in user, about the user it belongs to. */
+export const termsApplyTo = async (ctx: Pick<Ctx, "env" | "now" | "deps">, userId: string): Promise<boolean> =>
+  terms14Apply(await agreedTerms(async (text, params) => (await query(ctx.deps.query, text, params)).rows, userId), ctx.env, ctx.now);
 
 /** The same for a job over all users, as SQL on the column that holds the user. A waiting row of another user stays as it is. */
 export const termsSql = (env: CoreEnv, now: Date, userId: string): string => {

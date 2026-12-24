@@ -29,7 +29,8 @@ export const recorder = (answer: (sql: string, params: Array<unknown>) => Array<
     }
     if (sql.startsWith("INSERT INTO idempotency_keys")) {return { rows: [{ id: "idem" }], rowCount: 1 };}
     // Signed in with current terms, and agreed to every connection, unless the test answers these reads itself.
-    const rows = answer(sql, params) ?? (sql.includes("FROM connection_consents") ? [CONNECTION_CONSENT] : []);
+    const rows = answer(sql, params) ?? (sql.includes("FROM connection_consents") ? [CONNECTION_CONSENT]
+      : sql.startsWith("SELECT terms_version FROM user_consents") ? [{ terms_version: NEWEST_TERMS_VERSION }] : []);
     return { rows, rowCount: rows.length };
   };
   return { calls, query };

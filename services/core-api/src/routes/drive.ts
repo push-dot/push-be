@@ -13,6 +13,7 @@ import { revokeGoogle } from "../oauth-revocations.ts";
 import { ts } from "../page.ts";
 import { formatJsonTimestamp } from "../time.ts";
 import { cipher, open, seal } from "../token-seal.ts";
+import { termsApply } from "../switches.ts";
 import type { Ctx } from "../types.ts";
 import { consentStatus, requireConnectionConsent, withdrawConnectionConsent } from "./connection-consents.ts";
 import {
@@ -44,7 +45,9 @@ const notFound = (): HttpError => new HttpError(404, "NOT_FOUND", "resource not 
 const integrationRequired = (): HttpError => new HttpError(409, "INTEGRATION_REQUIRED", "google drive is not connected");
 const needsReauthError = (): HttpError => new HttpError(409, "NEEDS_REAUTH", "google drive authorization expired");
 
-const enabled = (ctx: Ctx): boolean => ctx.env.GOOGLE_DRIVE_ENABLED === "true";
+const switchedOn = (ctx: Ctx): boolean => ctx.env.GOOGLE_DRIVE_ENABLED === "true";
+// Removing a file and disconnecting ask neither.
+const enabled = (ctx: Ctx): boolean => switchedOn(ctx) && termsApply(ctx);
 const configured = (ctx: Ctx): boolean =>
   Boolean(ctx.env.GOOGLE_CLIENT_ID && ctx.env.GOOGLE_CLIENT_SECRET && ctx.env.TOKEN_ENCRYPTION_KEY);
 const addMs = (ctx: Ctx, ms: number): string => formatJsonTimestamp(new Date(ctx.now.getTime() + ms));
@@ -103,7 +106,8 @@ const pickedIds = (raw: string): Array<string> => [
 ];
 
 export const driveCallback = async (ctx: Ctx): Promise<Response> => {
-  if (!enabled(ctx)) {throw featureOff();}
+  // Public, so there is no user to ask about: driveConnect, which made the state, asked.
+  if (!switchedOn(ctx)) {throw featureOff();}
   if (!configured(ctx)) {throw notConfigured();}
   const key = await cipher(ctx);
   const state = ctx.url.searchParams.get("state") || "";

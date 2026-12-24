@@ -2,6 +2,7 @@ import { recordAuditEvent } from "../audit.ts";
 import { strictBody } from "../body.ts";
 import { one, query } from "../db.ts";
 import { HttpError, data, fieldError, uuid5Url } from "../http.ts";
+import { termsApply } from "../switches.ts";
 import type { Ctx } from "../types.ts";
 
 export {
@@ -35,8 +36,8 @@ export const listBotServices = async (ctx: Ctx, rawBotId: string): Promise<Respo
   return data(200, {
     services: BOT_SERVICES.map((service) => ({
       service,
-      featureEnabled: serviceFeature(ctx.env, service),
-      connected: serviceConnected(ctx.env, service, state),
+      featureEnabled: serviceFeature(ctx.env, service, termsApply(ctx)),
+      connected: serviceConnected(ctx.env, service, state, termsApply(ctx)),
       enabled: toggles.get(service) ?? true,
     })),
   }, ctx.rid);

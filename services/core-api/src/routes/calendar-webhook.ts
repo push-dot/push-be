@@ -4,6 +4,7 @@ import { recordAuditEvent } from "../audit.ts";
 import { one, query } from "../db.ts";
 import { HttpError, data, randomToken, sha256Hex } from "../http.ts";
 import { asJsonObject } from "../json.ts";
+import { termsApply, termsApplyTo } from "../switches.ts";
 import type { Ctx } from "../types.ts";
 import { googleAccessToken } from "./integrations.ts";
 
@@ -24,7 +25,7 @@ const hashMatches = async (presented: string, expectedHash: string): Promise<boo
  * ALWAYS_ASK and core requires its approved card on the act-as path.
  */
 export const registerCalendarWatch = async (ctx: Ctx): Promise<Response> => {
-  if (ctx.env.GOOGLE_CALENDAR_ENABLED !== "true") {throw featureOff();}
+  if (ctx.env.GOOGLE_CALENDAR_ENABLED !== "true" || !termsApply(ctx)) {throw featureOff();}
   const address = (ctx.env.GOOGLE_CALENDAR_WEBHOOK_URL || "").trim();
   if (!address) {throw new HttpError(503, "NOT_CONFIGURED", "calendar webhook URL is not configured");}
   const token = randomToken();
@@ -84,6 +85,8 @@ export const receiveCalendarWebhook = async (ctx: Ctx): Promise<Response> => {
     throw new HttpError(401, "UNAUTHENTICATED", "unauthenticated");
   }
   const userId = String(channel.user_id);
+  // Answered as received, so Google does not send it again; nothing is recorded or marked stale.
+  if (!await termsApplyTo(ctx, userId)) {return data(200, { received: true }, ctx.rid);}
   const state = ctx.request.headers.get("x-goog-resource-state") || "";
   const rawNumber = ctx.request.headers.get("x-goog-message-number") || "";
   const messageNumber = /^\d+$/.test(rawNumber) ? Number(rawNumber) : null;

@@ -181,7 +181,9 @@ export const githubStatus = async (ctx: Ctx): Promise<Response> => {
   const row = await load(ctx);
   // A user token reaches nothing without the installation, so it only counts while installed.
   const user = row ? await userAuthorization(ctx, ctx.user.id) : { authorized: false, login: null };
-  return data(200, { ...statusOf(ctx, row), userAuthorized: user.authorized, userLogin: user.login }, ctx.rid);
+  const status = statusOf(ctx, row);
+  // enabled false hides the entry; the connection itself still shows, so it can be disconnected.
+  return data(200, { ...status, enabled: status.enabled && termsApply(ctx), userAuthorized: user.authorized, userLogin: user.login }, ctx.rid);
 };
 
 interface IssuedState {
@@ -198,7 +200,7 @@ const newState = async (ctx: Ctx): Promise<IssuedState> => {
 
 export const githubInstall = async (ctx: Ctx): Promise<Response> => {
   const slug = ctx.env.GITHUB_APP_SLUG;
-  if (!ctx.env.GITHUB_APP_ID || !slug) {throw notConfigured("github app is not configured");}
+  if (!ctx.env.GITHUB_APP_ID || !slug || !termsApply(ctx)) {throw notConfigured("github app is not configured");}
   const { state, expiresAt } = await newState(ctx);
   const installUrl = `https://github.com/apps/${encodeURIComponent(slug)}/installations/new?state=${encodeURIComponent(state)}`;
   return data(200, { installUrl, state, expiresAt }, ctx.rid);
@@ -207,7 +209,7 @@ export const githubInstall = async (ctx: Ctx): Promise<Response> => {
 /** User authorization of the GitHub App, for an installed user whose user token is missing or lapsed. */
 export const githubAuthorize = async (ctx: Ctx): Promise<Response> => {
   const clientId = ctx.env.GITHUB_APP_CLIENT_ID;
-  if (!clientId || !ctx.env.GITHUB_APP_CLIENT_SECRET || !ctx.env.TOKEN_ENCRYPTION_KEY) {
+  if (!clientId || !ctx.env.GITHUB_APP_CLIENT_SECRET || !ctx.env.TOKEN_ENCRYPTION_KEY || !termsApply(ctx)) {
     throw notConfigured("github user authorization is not configured");
   }
   if (!await load(ctx)) {throw notConnected();}

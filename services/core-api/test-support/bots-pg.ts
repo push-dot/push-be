@@ -34,10 +34,9 @@ export const botsPg = async (url: string) => {
     if (sql.includes("access_tokens")) {
       const agreed = await pg.query("SELECT terms_version FROM user_consents WHERE user_id = $1 AND age14_at IS NOT NULL", [user.id]);
       const row: Row = {
-          id: user.id, display_name: "bot test", locale: "ko", plan: user.plan, subscription_status: "NONE",
-          stripe_customer_id: null, period_ends_at: null, created_at: NOW, token_expires_at: "2099-01-01T00:00:00Z", login_at: new Date().toISOString(),
-          is_employer: user.companyId !== undefined, company_id: user.companyId ?? null, company_role: user.companyId ? "ADMIN" : null,
-          
+        id: user.id, display_name: "bot test", locale: "ko", plan: user.plan, subscription_status: "NONE",
+        stripe_customer_id: null, period_ends_at: null, created_at: NOW, token_expires_at: "2099-01-01T00:00:00Z", login_at: new Date().toISOString(),
+        is_employer: user.companyId !== undefined, company_id: user.companyId ?? null, company_role: user.companyId ? "ADMIN" : null,
       };
       // As before for an account without a consent row (employer()): no column, so no gate.
       if (agreed.rows[0]) {row.consented_terms_version = agreed.rows[0].terms_version;}

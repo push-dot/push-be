@@ -247,14 +247,15 @@ const activeTriggers = async (ctx: Ctx): Promise<Array<Row>> => {
       if (String(row.bot_kind) === "push") {active.push(row);}
       continue;
     }
-    if (!serviceFeature(ctx.env, service)) {continue;}
+    // The SELECT above already left out the users terms 1.4 do not apply to.
+    if (!serviceFeature(ctx.env, service, true)) {continue;}
     const userId = String(row.user_id);
     let state = states.get(userId);
     if (!state) {
       state = await serviceState(ctx, userId);
       states.set(userId, state);
     }
-    if (!serviceConnected(ctx.env, service, state)) {continue;}
+    if (!serviceConnected(ctx.env, service, state, true)) {continue;}
     const toggleKey = `${String(row.bot_id)}:${service}`;
     if (!toggles.has(toggleKey)) {
       const toggle = await one(ctx.deps.query,

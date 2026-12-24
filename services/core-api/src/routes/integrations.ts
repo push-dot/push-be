@@ -13,6 +13,7 @@ import { HttpError, data, fieldError, noContent, parseUuid, randomToken, withTra
 import { listPage, pageOf, ts } from "../page.ts";
 import { formatJsonTimestamp, pyJson } from "../time.ts";
 import { cipher, open, seal } from "../token-seal.ts";
+import { termsApply } from "../switches.ts";
 import type { Ctx } from "../types.ts";
 import { consentStatus, requireConnectionConsent, withdrawConnectionConsent } from "./connection-consents.ts";
 
@@ -66,7 +67,7 @@ const appRedirect = (base: string, params: Record<string, string>, rid: string):
 
 const configured = (ctx: Ctx): boolean => Boolean(ctx.env.GOOGLE_CLIENT_ID && ctx.env.GOOGLE_CLIENT_SECRET);
 // Off unless the environment turns it on: production waits for the privacy policy that covers it.
-const connectable = (ctx: Ctx): boolean => configured(ctx) && ctx.env.GOOGLE_CALENDAR_ENABLED === "true";
+const connectable = (ctx: Ctx): boolean => configured(ctx) && ctx.env.GOOGLE_CALENDAR_ENABLED === "true" && termsApply(ctx);
 const gmailBeta = (ctx: Ctx): boolean => ctx.env.GOOGLE_GMAIL_BETA_ENABLED === "true";
 const http = (ctx: Ctx): typeof fetch => withTrace(ctx.traceId ?? ctx.rid, ctx.deps.fetch ?? fetch);
 const addMs = (ctx: Ctx, ms: number): string => formatJsonTimestamp(new Date(ctx.now.getTime() + ms));
@@ -715,7 +716,7 @@ export const purgeOldGoogleEvents = async (q: Query): Promise<number> => {
 const GOOGLE_EVENTS = "https://www.googleapis.com/calendar/v3/calendars/primary/events";
 
 export const googleCreateEvent = async (ctx: Ctx): Promise<Response> => {
-  if (ctx.env.GOOGLE_CALENDAR_ENABLED !== "true") {
+  if (ctx.env.GOOGLE_CALENDAR_ENABLED !== "true" || !termsApply(ctx)) {
     throw new HttpError(403, "FEATURE_DISABLED", "google calendar is not enabled");
   }
   routerCheck(ctx);

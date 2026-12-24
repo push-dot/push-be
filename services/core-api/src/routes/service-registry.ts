@@ -11,10 +11,11 @@ const SCOPE_CALENDAR = "https://www.googleapis.com/auth/calendar.events";
 export const isService = (value: string): value is BotService =>
   (BOT_SERVICES as ReadonlyArray<string>).includes(value);
 
-export const serviceFeature = (env: Ctx["env"], service: BotService): boolean => ({
+/** `applies`: terms 1.4 apply to the user asked about (switches.ts); Calendar and Drive are off without it. */
+export const serviceFeature = (env: Ctx["env"], service: BotService, applies: boolean): boolean => ({
   GMAIL: env.GOOGLE_GMAIL_BETA_ENABLED === "true",
-  GOOGLE_CALENDAR: env.GOOGLE_CALENDAR_ENABLED === "true",
-  GOOGLE_DRIVE: env.GOOGLE_DRIVE_ENABLED === "true",
+  GOOGLE_CALENDAR: applies && env.GOOGLE_CALENDAR_ENABLED === "true",
+  GOOGLE_DRIVE: applies && env.GOOGLE_DRIVE_ENABLED === "true",
   EMAIL: env.EMAIL_INBOUND_ENABLED === "true",
 })[service];
 
@@ -36,9 +37,10 @@ export const serviceConnected = (
   env: Ctx["env"],
   service: BotService,
   state: ServiceState,
+  applies: boolean,
 ): boolean => ({
-  GMAIL: serviceFeature(env, "GMAIL") && state.scopes.includes(SCOPE_GMAIL),
-  GOOGLE_CALENDAR: serviceFeature(env, "GOOGLE_CALENDAR") && state.scopes.includes(SCOPE_CALENDAR),
-  GOOGLE_DRIVE: serviceFeature(env, "GOOGLE_DRIVE") && state.driveConnected,
-  EMAIL: serviceFeature(env, "EMAIL") && state.hasAlias,
+  GMAIL: serviceFeature(env, "GMAIL", applies) && state.scopes.includes(SCOPE_GMAIL),
+  GOOGLE_CALENDAR: serviceFeature(env, "GOOGLE_CALENDAR", applies) && state.scopes.includes(SCOPE_CALENDAR),
+  GOOGLE_DRIVE: serviceFeature(env, "GOOGLE_DRIVE", applies) && state.driveConnected,
+  EMAIL: serviceFeature(env, "EMAIL", applies) && state.hasAlias,
 })[service];
