@@ -1,5 +1,6 @@
 from __future__ import annotations
 from datetime import date, datetime, timezone
+from typing import Any
 from uuid import UUID
 
 from pydantic import BaseModel
@@ -13,7 +14,7 @@ def _ts(v: datetime) -> str:
     return v.strftime("%Y-%m-%dT%H:%M:%S") + frac + "Z"
 
 
-def to_jsonable(v):
+def to_jsonable(v: Any) -> Any:
     if isinstance(v, BaseModel):
         return _j(v.model_dump(by_alias=True, mode="python"))
     return _j(v)

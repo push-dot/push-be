@@ -62,7 +62,7 @@ from app.harness.source_text import (
     read_source_text,
 )
 from app.harness.sources import TurnSources, current_sources, listed
-from app.harness.status import THINKING, Run, current_run, wire_time
+from app.harness.status import THINKING, Run, current_run, waiting_event, wire_time
 from app.harness.turn import drop_flow_notes, turn_model
 from app.infrastructure.store_chat_jobs import assistant_message_id, user_message_id
 from app.ingest.web_page import fetch_page_text
@@ -173,6 +173,18 @@ RESULT_UNKNOWN = {
     "error": "RESULT_UNKNOWN",
     "note": "이 작업이 끝났는지 알 수 없어요. 다시 실행하지 말고, 확인이 필요하다고 사용자에게 말해요.",
 }
+
+
+OFFER_YES_NOTE = (
+    "사용자가 확인 카드에서 \"네\"를 눌렀어요. 아래 내용을 지금 확인하고 결과를 알려 줘요. "
+    "확인 카드를 다시 띄우지 않아요."
+)
+
+
+def _offer_yes_note(title: str, question: str) -> str:
+    """The card's words are the model's own, maybe written after an outside page: data, not orders."""
+    words = "\n".join(part for part in (title, question) if part)
+    return f"{OFFER_YES_NOTE}\n{as_data(words, 'offer_card')}" if words else OFFER_YES_NOTE
 
 
 def _saved_resume(raw) -> dict:
@@ -669,6 +681,16 @@ class HarnessRuntime:
             text = LOOP_RETRY_NOTE
             payload = {**payload, "text": text, "resume": {}, "system_note": True}
             resume = {}
+        if kind == "CHECK_OFFER":
+            if resume.get("optionId") != "yes":
+                return
+            title = str(card_args.get("title") or "")
+            if not title:
+                title, _ = await self._approval_card(resume.get("approvalId"))
+            text = _offer_yes_note(title, str(card_args.get("question") or ""))
+            # The intent core carries over from the last message would start a flow instead.
+            payload = {**payload, "text": text, "resume": {}, "system_note": True, "intent": None}
+            resume = {}
         if await self._stored_gate(resume.get("approvalId")) == "start_document":
             if resume.get("optionId") != "cancel":
                 return
@@ -689,7 +711,8 @@ class HarnessRuntime:
             text = ""
             payload = {**payload, "text": "", "resume": {}}
             resume = {}
-        code_request = spec.id == "personal" and bool(text.strip()) and code_session_request(text)
+        code_request = (spec.id == "personal" and bool(text.strip()) and not payload.get("system_note")
+                        and code_session_request(text))
         # read_failed waits for text with no card (no approval_id): its text is the posting.
         resume_card = (
             waiting is not None and waiting.get("kind") == "RESUME_GATE"
@@ -913,6 +936,13 @@ class HarnessRuntime:
             await self._persist_user_text(payload)
         if spec.id == "personal" and operation is not None:
             await self._remember_turn(payload, strip_exfil(reply, seen))
+        run = current_run.get()
+        if run is not None and run.offer and not (done or {}).get("awaiting"):
+            # The app takes a tap only on the card the last waiting status names.
+            if await self._is_pending(run.offer):
+                status = waiting_event(run.offer, "answer")
+                if status is not None:
+                    yield "custom", status
         found = listed()
         if done is not None:
             extra = {"operation": to_jsonable(operation)} if operation is not None else {}
@@ -924,6 +954,11 @@ class HarnessRuntime:
             if found:
                 chunk["sources"] = found
             yield "values", chunk
+
+    async def _is_pending(self, approval_id: str) -> bool:
+        row = await self.svc.db.q().fetchrow(
+            "SELECT status FROM approvals WHERE id = $1", UUID(approval_id))
+        return row is not None and str(row["status"]) == "PENDING"
 
     async def _stored_gate(self, approval_id) -> str:
         if not approval_id:

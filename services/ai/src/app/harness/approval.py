@@ -12,7 +12,7 @@ from urllib.parse import quote, unquote, urlsplit, urlunsplit
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 from app.clock import utcnow
-from app.harness.card_rows import MissingItem, card_rows
+from app.harness.card_rows import MissingItem, card_read, card_rows, memory_hash
 from app.ingest.web_page import find_urls
 
 # Set only while a tool display hook runs, so the hook can scope rows to this conversation.
@@ -362,6 +362,8 @@ async def create_tool_approval(
     else:
         summary = tool.summarize(args)
     token = approval_conversation_id.set(str(conversation_id) if conversation_id else None)
+    read: dict[str, str] = {}
+    read_token = card_read.set(read)
     try:
         hook = getattr(tool, "display", None)
         rows = None
@@ -383,6 +385,7 @@ async def create_tool_approval(
             )
             screenshot = None
     finally:
+        card_read.reset(read_token)
         approval_conversation_id.reset(token)
     card = card_of(tool.name)
     title, options = summary, card.options
@@ -418,6 +421,10 @@ async def create_tool_approval(
     if existing is not None:
         return event, False
     stored = json.dumps(event["options"], ensure_ascii=False)
+    # Stored only: the event for the app keeps the arguments as they are.
+    kept = payload
+    if tool.name == "forget_memory" and "memory_id" in read:
+        kept = {**payload, "memory_hash": memory_hash(approval_id, read["memory_id"])}
     await db.q().execute(
         "INSERT INTO approvals (id, user_id, kind, target_id, payload_hash, status, "
         "conversation_id, title, options, tool_name, tool_args, tool_call_id, job_id, "
@@ -435,7 +442,7 @@ async def create_tool_approval(
         # The dict itself: both drivers encode it as a jsonb object. A json.dumps string would be
         # stored as a jsonb string under asyncpg's codec, and core's `tool_args @>` check
         # never matches it.
-        payload,
+        kept,
         tool_call_id,
         job_id,
         utcnow(),

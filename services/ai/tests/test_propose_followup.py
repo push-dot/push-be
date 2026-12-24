@@ -59,6 +59,7 @@ async def test_propose_followup_posts_the_approved_time_and_note():
     assert request.headers["x-push-approval"] == approval_id_for("job-1", "call-1")
     assert request.headers["idempotency-key"] == idempotency_key("job-1", "call-1")
     assert result["status"] == "QUEUED"
+    assert result["what_happens"] == "그 시각이 되면 Bot이 먼저 확인하고 이 대화에 글을 남겨요."
 
 
 async def test_propose_followup_defaults_to_the_push_bot():

@@ -17,12 +17,16 @@ _CARD = re.compile(r"(?<![\d-])\d(?:[ -]?\d){12,18}(?![\d-])")
 # or 10-16 bare digits. A UUID's digit groups are not an account number.
 _ACCOUNT = re.compile(r"(?<![\d-])(?:\d{2,6}(?:-\d{2,6}){1,3}-\d{4,8}|\d{10,16})(?![\d-])")
 _PHONE = re.compile(r"^0\d{1,2}-")
+# A value that is one id and nothing else: its digit groups can read as an account number.
+_UUID = re.compile(
+    r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.IGNORECASE)
 
 
 def _strings(value: Any, out: list[str] | None = None, depth: int = 0) -> list[str]:
     found = [] if out is None else out
     if isinstance(value, str):
-        found.append(value)
+        if not _UUID.fullmatch(value):
+            found.append(value)
     elif depth < 6 and isinstance(value, Mapping):
         for item in value.values():
             _strings(item, found, depth + 1)
