@@ -135,7 +135,10 @@ _REPEAT_NOTE = (
     "같은 읽기 도구를 세 번 불렀어요. 이번에는 실행하지 않았어요. "
     "도구를 더 부르지 말고 지금 가진 자료로 답해요."
 )
-_PLACEHOLDER = re.compile(r"\[[^\]\n]{1,40}\]|(?<![\w])(?:OOO|TODO)(?![\w])")
+# A Markdown link "[..](..)" and a check box "[ ]" / "[x]" are not placeholders.
+# ASCII boundaries: a Korean suffix such as "OOO님" must not hide the word.
+_PLACEHOLDER = re.compile(
+    r"\[(?![ x]\])[^\]\n]{1,40}\](?!\()|(?<![A-Za-z0-9_])(?:OOO|TODO)(?![A-Za-z0-9_])")
 # Under ALWAYS_ASK the app asks with a card that shows the change, so a reply that asks "넣을까요?" in plain
 # text makes the user answer twice. Such a reply gets one more, silent try to call the tool instead.
 _TEXT_CONFIRM = re.compile(
@@ -438,10 +441,34 @@ def _seen_text(state: dict) -> str:
         if isinstance(message, HumanMessage))
 
 
-def _placeholders(args: Any) -> list[str]:
-    """H-11: a write argument still holding a template placeholder never runs."""
-    text = json.dumps(args.model_dump(mode="json"), ensure_ascii=False)
-    return list(dict.fromkeys(_PLACEHOLDER.findall(text)))
+def _given_text(state: Mapping[str, Any]) -> str:
+    """What the user typed and the tools returned. An earlier PLACEHOLDER_ARGS refusal lists the
+    placeholders itself, so it is left out, or the second try would pass."""
+    parts: list[str] = []
+    for message in state.get("messages") or []:
+        if isinstance(message, ToolMessage):
+            try:
+                result = json.loads(message_text(message))
+            except ValueError:
+                result = None
+            if isinstance(result, dict) and result.get("error") == "PLACEHOLDER_ARGS":
+                continue
+        elif not isinstance(message, HumanMessage):
+            continue
+        parts.append(message_text(message))
+    return "\n".join(parts)
+
+
+def _placeholders(args: Any, given: str) -> list[str]:
+    """H-11: a write argument still holding a template placeholder never runs. A bracket or word
+    that the model was given word for word is not its own placeholder."""
+    found = (
+        match
+        for text in _arg_strings(args.model_dump(mode="json"), skip_ids=False)
+        for match in _PLACEHOLDER.findall(text)
+        if match not in given
+    )
+    return list(dict.fromkeys(found))
 
 
 _DATA_RESULT = re.compile(r"\A<data\b[^>]*>\n(.*)\n</data>\Z", re.DOTALL)
@@ -628,8 +655,8 @@ def _grounding_text(state: dict[str, Any]) -> str:
     return "\n".join(part for part in parts if part)
 
 
-def _arg_strings(value: Any, key: str = "") -> list[str]:
-    if isinstance(key, str) and (
+def _arg_strings(value: Any, key: str = "", *, skip_ids: bool = True) -> list[str]:
+    if skip_ids and isinstance(key, str) and (
         key == "id" or key.endswith("_id") or key.endswith("_ids") or key.endswith("Ids")
     ):
         return []
@@ -638,12 +665,12 @@ def _arg_strings(value: Any, key: str = "") -> list[str]:
     if isinstance(value, dict):
         found: list[str] = []
         for child_key, child in value.items():
-            found.extend(_arg_strings(child, str(child_key)))
+            found.extend(_arg_strings(child, str(child_key), skip_ids=skip_ids))
         return found
     if isinstance(value, (list, tuple)):
         found = []
         for child in value:
-            found.extend(_arg_strings(child, key))
+            found.extend(_arg_strings(child, key, skip_ids=skip_ids))
         return found
     return []
 
@@ -1572,7 +1599,7 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
         tier = (Tier.READ if meta["tier"] is Tier.EXTERNAL_READ else meta["tier"]).value
         tool_tier = (meta or {}).get("tier")
         if tool_tier not in (Tier.READ, Tier.EXTERNAL_READ):
-            placeholders = _placeholders(args)
+            placeholders = _placeholders(args, _given_text(state))
             if placeholders:
                 blocked = {"error": "PLACEHOLDER_ARGS", "placeholders": placeholders}
                 emit(_tool_event(tool.name, "err", summary, tier, blocked))
