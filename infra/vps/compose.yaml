@@ -83,6 +83,7 @@ x-ai-env: &ai-env
   CHAT_EXECUTOR: local
   BLOB_STORE: db
   CHECKPOINTER: postgres
+  GOOGLE_DRIVE_ENABLED: "true"
   PLAYWRIGHT_NO_SANDBOX: "1"
   AI_SHARED_SECRET: ${AI_SHARED_SECRET:?AI_SHARED_SECRET is required}
   # "true": only a version 2.0 memory agreement counts. Core gets the same GitHub variable (ci.yml).
