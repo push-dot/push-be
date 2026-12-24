@@ -240,6 +240,14 @@ async def run_migrations(pool, dir_: str, *, out_of_order: bool = False) -> None
                     f"{', '.join(late)} "
                     f"(applied migrations already reach {last_applied})")
         script = getattr(lock_conn, "simple", None)
+        # asyncpg reports notices to a listener; pgproto prints them in simple().
+        listen = getattr(lock_conn, "add_log_listener", None)
+
+        def notice(_conn, message):
+            print(message.message, flush=True)
+
+        if listen:
+            listen(notice)
         for name in pending:
             sql = (Path(dir_) / name).read_text()
             if script is not None:
@@ -248,6 +256,8 @@ async def run_migrations(pool, dir_: str, *, out_of_order: bool = False) -> None
                 await lock_conn.execute(sql)
             await lock_conn.execute(
                 "INSERT INTO schema_migrations (name) VALUES ($1)", name)
+        if listen:
+            lock_conn.remove_log_listener(notice)
 
 
 def migrations_dir() -> Path:

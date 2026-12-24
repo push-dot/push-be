@@ -9,11 +9,13 @@ async def lock_source(db, key: str) -> None:
     await db.q().execute("SELECT pg_advisory_xact_lock(hashtext($1))", key)
 
 
-# A source archived while it was being embedded keeps no nodes: FOR SHARE waits for an
-# uncommitted archive, and the archive trigger cannot run before this insert commits.
+# A source archived or deleted while it was being embedded keeps no nodes: FOR SHARE waits for an
+# uncommitted archive or delete, and the trigger of either cannot run before this insert commits.
 _LIVE_DOCUMENT = "SELECT 1 FROM documents WHERE id = $1 AND status <> 'ARCHIVED' FOR SHARE"
 _LIVE_EVIDENCE = "SELECT 1 FROM career_evidence WHERE id = $1 AND NOT archived FOR SHARE"
 _LIVE_JOB = "SELECT 1 FROM jobs WHERE id = $1 AND NOT archived FOR SHARE"
+_LIVE_SOURCE = "SELECT 1 FROM sources WHERE id = $1 FOR SHARE"
+_LIVE = {"document": _LIVE_DOCUMENT, "evidence": _LIVE_EVIDENCE, "job": _LIVE_JOB, "source": _LIVE_SOURCE}
 
 
 class RagNodeStore:
@@ -25,15 +27,8 @@ class RagNodeStore:
             nonlocal rows
             q = self.db.q()
             await lock_source(self.db, f"{source_type}:{source_id}")
-            if source_type in ("document", "evidence", "job"):
-                if source_type == "document":
-                    archived = await q.fetchval(_LIVE_DOCUMENT, source_id) is None
-                elif source_type == "evidence":
-                    archived = await q.fetchval(_LIVE_EVIDENCE, source_id) is None
-                else:
-                    archived = await q.fetchval(_LIVE_JOB, source_id) is None
-                if archived:
-                    rows = []
+            if source_type in _LIVE and await q.fetchval(_LIVE[source_type], source_id) is None:
+                rows = []
             user_id = rows[0]["user_id"] if rows else None
             company_id = rows[0]["company_id"] if rows else None
             if rows and (user_id is not None or company_id is not None):

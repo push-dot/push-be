@@ -563,6 +563,9 @@ class PgConnection:
     async def simple(self, sql: str) -> str:
         replies = await self._roundtrip(b"Q" + _frame(_cstr(sql)))
         _raise_first_error(replies)
+        for kind, payload in replies:
+            if kind == b"N":
+                print(_parse_error_fields(payload).get("M", ""), flush=True)
         return _command_tag(replies)
 
     async def execute(self, sql: str, *args) -> str:

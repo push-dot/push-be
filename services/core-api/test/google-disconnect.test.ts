@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { mock, test } from "node:test";
 
 import { bytesToBase64, encryptAes, masterKey } from "../src/crypto.ts";
 import { handle } from "../src/handler.ts";
-import { retryRevocations } from "../src/oauth-revocations.ts";
+import { retryRevocations, revokeGoogle } from "../src/oauth-revocations.ts";
 import { fakeGoogle } from "../test-support/fake-google.ts";
 import { USER, recorder } from "../test-support/recorder.ts";
 
@@ -234,4 +234,20 @@ test("googleComplete leaves queued revocations waiting for the last disconnect",
   const res = await googleComplete(ctx);
   assert.equal(res.status, 200);
   assert.equal(calls.some((c) => c.sql === "DELETE FROM oauth_revocations WHERE user_id = $1 AND provider = 'google'"), false);
+});
+
+test("each ended Google revoke writes one line without the token", async () => {
+  const info = mock.method(console, "info", () => {});
+  try {
+    for (const google of [
+      fakeGoogle(undefined, { revokeStatus: 200 }),
+      fakeGoogle(undefined, { revokeStatus: 400, revokeBody: { error: "invalid_token" } }),
+    ]) {
+      assert.equal(await revokeGoogle(google.fetch, "secret-token"), true);
+    }
+  } finally {
+    info.mock.restore();
+  }
+  assert.deepEqual(info.mock.calls.map((call) => call.arguments), ["revoked", "already_gone"].map((answer) =>
+    [JSON.stringify({ event: "revoke_ended", provider: "google", answer })]));
 });
