@@ -8,6 +8,7 @@ from typing import Any
 from uuid import uuid4
 
 from app.harness.approvals import insert_chat_approval
+from app.harness.status import current_run
 from app.harness.tools import emit
 
 _MAX_KEY = 200
@@ -108,7 +109,10 @@ async def offer_check(ctx: Any, *, title: str, question: str = "") -> dict:
         ctx.conversation_id,
         event,
         None,
-        tool_args={"gate": "offer_check"},
+        tool_args={"gate": "offer_check", "title": event["title"], "question": event["question"]},
     )
     emit(event)
+    run = current_run.get()
+    if run is not None:
+        run.offer = card_id
     return {"offered": True, "id": card_id}

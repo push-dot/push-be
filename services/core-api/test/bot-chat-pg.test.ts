@@ -32,7 +32,7 @@ after(async () => { await db?.close(); });
 
 type Answer = { status: number; data: JsonObject; error?: { code: string; details: JsonObject | null } };
 
-const envFor = (user: Person): CoreEnv => ({ APP_ENV: "development", DEV_AUTH_TOKEN: "dev", DEV_USER_ID: user.id, QUEUE_BACKEND: "redis" });
+const envFor = (user: Person): CoreEnv => ({ APP_ENV: "development", DEV_AUTH_TOKEN: "dev", DEV_USER_ID: user.id, QUEUE_BACKEND: "redis", MANAGED_AI: "1" });
 
 const call = async (user: Person, method: string, path: string, body?: unknown, run: Query = db!.pg.query, key: string = crypto.randomUUID(), extra: Record<string, string> = {}): Promise<Answer> => {
   const res = await handle(new Request("https://core.example/api/v1" + path, {
@@ -696,3 +696,80 @@ test("below the floor, and on a paid plan below its hold, the turn is refused", 
     assert.match(JSON.stringify(refused.error), /"reason":"BALANCE"/);
   }
 });
+
+/** A Push Bot thread whose last send carried the app's AI choice, with an offered check waiting on it. */
+const offeredCheck = async (user: Person): Promise<{ thread: string; card: string }> => {
+  const sent = await call(user, "POST", "/bots/push/messages/stream", { text: "면접이 언제였지", ai: { provider: "OPENAI", model: "managed", effort: "LOW" } });
+  assert.equal(sent.status, 202);
+  const [conversation] = await rows("SELECT id FROM conversations WHERE user_id = $1::uuid", [user.id]);
+  const card = crypto.randomUUID();
+  await db!.pg.query(
+    `INSERT INTO approvals (id, user_id, kind, target_id, payload_hash, status, conversation_id, title, options, tool_args)
+     VALUES ($1::uuid, $2::uuid, 'CHECK_OFFER', $1::uuid, 'h', 'PENDING', $3::uuid, '면접 일정', $4::jsonb, '{"gate": "offer_check"}')`,
+    [card, user.id, conversation.id, JSON.stringify([{ id: "yes", label: "네, 확인해 주세요" }, { id: "later", label: "나중에요" }])]);
+  return { thread: String(conversation.id), card };
+};
+
+const cardStatus = async (card: string) => (await rows("SELECT status FROM approvals WHERE id = $1::uuid", [card]))[0].status;
+const resumeJobs = (user: Person) => rows("SELECT payload->'resume' AS resume, idempotency_key FROM ai_jobs WHERE user_id = $1::uuid AND payload ? 'resume'", [user.id]);
+
+for (const [route, path] of [
+  ["conversations", (thread: string, card: string) => `/conversations/${thread}/approvals/${card}`],
+  ["bots", (_thread: string, card: string) => `/bots/push/approvals/${card}`],
+] as const) {
+  test(`yes on an offered check starts one job, and a second tap starts none (${route})`, async (t) => {
+    if (!db) {return t.skip(SKIP);}
+    const user = await db.person("PRO");
+    const { thread, card } = await offeredCheck(user);
+    const key = crypto.randomUUID();
+    const tap = (used: string) => call(user, "POST", path(thread, card), { optionId: "yes" }, undefined, used);
+
+    const first = await tap(key);
+    assert.deepEqual([first.status, first.data.status], [202, "APPROVED"]);
+    const sameKey = await tap(key);
+    const otherKey = await tap(crypto.randomUUID());
+
+    assert.equal(sameKey.status, 202, "the stored answer");
+    assert.deepEqual([otherKey.status, otherKey.error?.code], [409, "APPROVAL_ALREADY_RESOLVED"]);
+    assert.deepEqual(await resumeJobs(user), [{ resume: { approvalId: card, optionId: "yes" }, idempotency_key: `approval:${card}` }]);
+  });
+
+  test(`later on an offered check starts no job (${route})`, async (t) => {
+    if (!db) {return t.skip(SKIP);}
+    const user = await db.person("PRO");
+    const { thread, card } = await offeredCheck(user);
+
+    const answer = await call(user, "POST", path(thread, card), { optionId: "later" });
+
+    assert.deepEqual([answer.status, await cardStatus(card), await resumeJobs(user)], [200, "APPROVED", []]);
+  });
+}
+
+test("two taps of yes at once start one job", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const user = await db.person("PRO");
+  const { card } = await offeredCheck(user);
+
+  const answers = await Promise.all([1, 2].map(() => call(user, "POST", `/bots/push/approvals/${card}`, { optionId: "yes" })));
+
+  assert.deepEqual(new Set(answers.map((answer) => answer.status)), new Set([202, 409]));
+  assert.equal((await resumeJobs(user)).length, 1);
+});
+
+for (const [name, spoil, status, code] of [
+  ["without consent", "UPDATE user_consents SET ai_transfer_at = NULL, ai_transfer_version = NULL WHERE user_id = $1::uuid", 403, "CONSENT_REQUIRED"],
+  ["without credits", "UPDATE credit_reservations SET amount_micro = 1000000000000 WHERE user_id = $1::uuid", 402, "INSUFFICIENT_CREDITS"],
+  ["over the monthly limit", "INSERT INTO ai_usage (id, user_id, provider, model, managed, input_tokens, output_tokens, cost_micro_credits, status) VALUES (gen_random_uuid(), $1::uuid, 'OPENROUTER', 'm', true, 1, 1, 1000000000000, 'SETTLED')", 403, "FEATURE_DISABLED"],
+] as const) {
+  test(`yes ${name} keeps the card and starts no job`, async (t) => {
+    if (!db) {return t.skip(SKIP);}
+    const user = await db.person("PRO");
+    const { thread, card } = await offeredCheck(user);
+    await db.pg.query(spoil, [user.id]);
+
+    // The conversations route: the bot route asks for consent before it reaches the card.
+    const answer = await call(user, "POST", `/conversations/${thread}/approvals/${card}`, { optionId: "yes" });
+
+    assert.deepEqual([answer.status, answer.error?.code, await cardStatus(card), await resumeJobs(user)], [status, code, "PENDING", []]);
+  });
+}

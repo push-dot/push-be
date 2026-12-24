@@ -6,8 +6,11 @@ with its own display hook keeps it; every other tool gets its rows here, so no c
 
 from __future__ import annotations
 
+import hashlib
 import logging
+import re
 from collections.abc import Awaitable, Callable
+from contextvars import ContextVar
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -17,6 +20,13 @@ from app.harness.reply_lang import turn_lang
 
 KST = ZoneInfo("Asia/Seoul")
 VALUE_LIMIT = 2_000
+# When a dict is set here, the record names a card was built from are kept in it, whole.
+card_read: ContextVar[dict[str, str] | None] = ContextVar("card_read", default=None)
+
+
+def memory_hash(approval_id: str, text: str) -> str:
+    """What a card keeps of the memory it shows, so that a changed memory is not deleted."""
+    return hashlib.sha256(f"{approval_id}\n{text}".encode()).hexdigest()
 UNKNOWN = "이름을 확인하지 못했어요"
 
 # Never shown: they guard the write and say nothing to a person.
@@ -234,6 +244,28 @@ def _instant(value: Any) -> datetime | None:
     return at.astimezone(KST) if at.utcoffset() == timedelta(0) else at
 
 
+# A string that is one UTC instant and nothing else.
+_UTC_INSTANT = re.compile(
+    r"([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(\.[0-9]+)?(?:Z|\+00:00)")
+
+
+def kst_times(value: Any) -> Any:
+    """What the model reads of a tool result: each UTC instant as the same moment in Korea time.
+    The fraction stays: some tools compare a time the model gives back."""
+    if isinstance(value, dict):
+        return {key: kst_times(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [kst_times(item) for item in value]
+    found = _UTC_INSTANT.fullmatch(value) if isinstance(value, str) else None
+    if found is None:
+        return value
+    try:
+        at = datetime.fromisoformat(found[1] + "+00:00").astimezone(KST)
+    except (ValueError, OverflowError):
+        return value
+    return f"{at:%Y-%m-%dT%H:%M:%S}{found[2] or ''}{at:%:z}"
+
+
 def _day(at: datetime) -> str:
     if turn_lang.get() == "en":
         return f"{at:%a, %b} {at.day}, {at.year}"
@@ -301,6 +333,8 @@ async def _named(db, user_id, field: str, value: Any) -> list[dict]:
         return [{"label": label, "value": UNKNOWN}]
     if row is None:
         raise MissingItem(field)
+    if (read := card_read.get()) is not None:
+        read[field] = str(row["name"] or "")
     if not name:
         return [{"label": label, "value": UNKNOWN}]
     rows = [_said(label, name)]

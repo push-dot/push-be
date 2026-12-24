@@ -8,6 +8,7 @@ import unicodedata
 from uuid import UUID, uuid4
 
 from app.framework.log_event import MEMORY_SAVED, log_event
+from app.harness.card_rows import memory_hash
 from app.harness.memory import SUMMARY_MAX, estimate_tokens
 from app.harness.personal.memory_consent import is_on, switch_on
 
@@ -128,6 +129,14 @@ _FORGET = (
     "DELETE FROM user_memories WHERE id = $1 AND user_id = $2 "
     "AND (bot_id IS NULL{bot}) RETURNING id, bot_id, text"
 )
+_LOCK = (
+    "SELECT text, updated_at FROM user_memories WHERE id = $1 AND user_id = $2 "
+    "AND (bot_id IS NULL{bot}) FOR UPDATE"
+)
+_CARD = (
+    "SELECT created_at, tool_args->>'memory_hash' AS memory_hash FROM approvals WHERE id = $1"
+)
+_DROP_HASH = "UPDATE approvals SET tool_args = tool_args - 'memory_hash' WHERE id = $1"
 _FORGET_TOMBSTONE = (
     "INSERT INTO user_memory_tombstones (user_id, bot_id, norm_key) VALUES ($1, $2, $3)"
 )
@@ -360,7 +369,7 @@ def _row(row) -> dict:
         "bot_id": None if row["bot_id"] is None else str(row["bot_id"]),
         "kind": str(row["kind"]),
         "pinned": bool(row["pinned"]),
-        "updated_at": str(row["updated_at"]),
+        "updated_at": row["updated_at"].isoformat(),
     }
 
 
@@ -415,10 +424,13 @@ async def recall(
     return [_row(row) for row in await db.q().fetch(sql, *params) or []]
 
 
-async def forget(db, user_id, memory_id, *, bot_id=None, user_request: bool = True) -> dict:
+async def forget(
+    db, user_id, memory_id, *, bot_id=None, user_request: bool = True, card_id: str | None = None,
+) -> dict:
     """Delete one memory by id inside the current Bot scope and leave its keyed hash.
 
     ``user_request`` False leaves a protected memory (rule, preference, decision) in place.
+    ``card_id`` is the approved card: a memory that is not the one it showed stays.
     """
     uid = _uid(user_id)
     mid = _uid(memory_id)
@@ -432,8 +444,20 @@ async def forget(db, user_id, memory_id, *, bot_id=None, user_request: bool = Tr
         kind = await db.q().fetchval(_FORGET_KIND.format(bot=bot_clause), *params)
         if not user_request and kind in PROTECTED_KINDS:
             return "protected"
+        if card_id is not None:
+            card = await db.q().fetchrow(_CARD, UUID(card_id))
+            if card is None:
+                return None
+            memory = await db.q().fetchrow(_LOCK.format(bot=bot_clause), *params)
+            if memory is None:
+                return None
+            if (memory["updated_at"] > card["created_at"]
+                    or card["memory_hash"] != memory_hash(card_id, str(memory["text"]))):
+                return "changed"
         row = await db.q().fetchrow(_FORGET.format(bot=bot_clause), *params)
         if row is not None:
+            if card_id is not None:
+                await db.q().execute(_DROP_HASH, UUID(card_id))
             kept = tombstone_hash(uid, str(row["text"]))
             if kept is not None:
                 await db.q().execute(_FORGET_TOMBSTONE, uid, row["bot_id"], kept)
@@ -442,6 +466,9 @@ async def forget(db, user_id, memory_id, *, bot_id=None, user_request: bool = Tr
     row = await db.do(work)
     if row == "protected":
         return {"forgotten": False, "reason": "USER_ONLY", "hint": PROTECTED_HINT}
+    if row == "changed":
+        return {"forgotten": False, "reason": "CHANGED",
+                "hint": "카드를 연 뒤에 기억이 바뀌어서 지우지 않았어요."}
     if row is None:
         return {"forgotten": False}
     return {"forgotten": True, "memory_id": str(row["id"])}

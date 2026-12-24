@@ -45,7 +45,7 @@ from app.harness.approval import (
     user_supplied,
 )
 from app.harness.approvals import insert_chat_approval
-from app.harness.card_rows import MissingItem
+from app.harness.card_rows import MissingItem, kst_times
 from app.harness.memory import (
     drop_unanswered_calls,
     memory_update,
@@ -53,6 +53,7 @@ from app.harness.memory import (
     message_text,
     recovery_messages,
     shorten_tool_results,
+    split_card_line,
 )
 from app.harness.message_order import provider_order
 from app.harness.personal.prompt import fixed_system_message
@@ -89,9 +90,11 @@ from app.harness.tools import (
     call_retrying,
     emit,
     to_structured_tool,
+    write_done,
 )
 from app.harness.turn import _CAP, _dictated, drop_flow_notes, enter_flow, turn_model
 from app.infrastructure.store_chat_jobs import user_message_id
+from app.jsonutil import to_jsonable
 
 _CAP_NOTE = "도구 호출 한도"
 # The last answer of a capped turn hands the rest back to the user instead of stopping mid-task.
@@ -288,12 +291,34 @@ def _origin(state: Mapping[str, Any]) -> Origin:
         return Origin.USER_TURN
 
 
+def _result_text(result: Any) -> str:
+    """A tool result as the text of its ToolMessage."""
+    return json.dumps(kst_times(result), ensure_ascii=False)
+
+
+_CARD_NOTES = {
+    True: "사용자가 카드에서 승인했고 이미 끝난 일이에요. 카드에서 확인해 달라고 말하지 않아요.",
+    False: "사용자가 승인했지만 실행되지 않았어요. 됐다고 말하지 말고 이유를 짧게 말해요.",
+    None: "실행됐는지 확인되지 않았어요. 됐다고 말하지 말고 다시 하지도 말고, "
+          "확인되지 않았다고 말해요.",
+}
+
+
+def _after_card(result: dict[str, Any], name: str, done: bool | None) -> str:
+    """What the model reads after an approved card: the result as data, then our own line."""
+    block = as_data(_result_text(result), name)
+    return f"{block}\n[시스템] {_CARD_NOTES[done]}"
+
+
 def _blocked_write(state: HarnessState, tool_name: str, summary: str, tier: str,
-                   call_id: str, used: int, result: dict[str, Any]) -> Command[Any]:
+                   call_id: str, used: int, result: dict[str, Any],
+                   approved: bool = False) -> Command[Any]:
     emit(_tool_event(tool_name, "err", summary, tier, result))
+    content = (_after_card(result, tool_name, False) if approved
+               else json.dumps(result, ensure_ascii=False))
     return _tool_command(
         state,
-        [ToolMessage(content=json.dumps(result, ensure_ascii=False), tool_call_id=call_id)],
+        [ToolMessage(content=content, tool_call_id=call_id)],
         {call_id},
         tool_calls_used=used + 1,
     )
@@ -424,7 +449,8 @@ _DATA_RESULT = re.compile(r"\A<data\b[^>]*>\n(.*)\n</data>\Z", re.DOTALL)
 
 def _tool_result_json(text: str) -> Any:
     """Tool results are stored as as_data blocks; read the JSON inside."""
-    match = _DATA_RESULT.match(text.strip())
+    text = split_card_line(text.strip())[0]
+    match = _DATA_RESULT.match(text)
     return json.loads(match.group(1) if match else text)
 
 
@@ -1449,7 +1475,7 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
                 await note_tool(
                     tool.name, args, result, user_id=str(state.get("user_id") or ""), db=db)
             return ToolMessage(
-                content=as_data(json.dumps(result, ensure_ascii=False), tool.name),
+                content=as_data(_result_text(result), tool.name),
                 tool_call_id=call_id)
 
         results = await asyncio.gather(*(one(item, line) for item, line in zip(batch, lines, strict=True)))
@@ -1626,6 +1652,7 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
             mode, meta["tier"], quick, tool.name, **page, exposure=exposure, dictated=dictated,
             origin=origin)
         ungrounded = _ungrounded_write(state, tool, args)
+        approved = False
         if ungrounded:
             asks = True
         if asks:
@@ -1690,9 +1717,11 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
             }) or {}
             if answer.get("option_id") not in APPROVING:
                 return _declined(state, tool.name, summary, tier, call_id, used)
+            approved = True
             if answer.get("option_id") == APPROVE_ALWAYS:
                 await remember_site(db, state.get("conversation_id"), args.url)
         ctx = _context(state, call_id, mode, exposure, page.get("supplied"))
+        ctx.approved = approved
         working(tool_status(tool.name))
         started = _utc_now()
         emit(_tool_event(tool.name, "run", summary, tier, started_at=started))
@@ -1706,15 +1735,19 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
                     "error": "AUDIT_UNAVAILABLE",
                     "message": "기록을 남기지 못해서 실행하지 않았어요.",
                 }
-                return _blocked_write(state, tool.name, summary, tier, call_id, used, blocked)
+                return _blocked_write(
+                    state, tool.name, summary, tier, call_id, used, blocked, approved)
         result, ok, retried = await call_retrying(tool, args, ctx)
         if isinstance(result, Command):
             entered = {"entered": result.goto}
             emit(_tool_event(tool.name, "ok", summary, tier, entered, started_at=started))
+            said = json.dumps(entered)
+            if ctx.approved and tool_tier in (Tier.SAFE_WRITE, Tier.RISKY_WRITE):
+                said = _after_card(entered, tool.name, True)
             update = dict(result.update or {})
             update["messages"] = [
                 *(update.get("messages") or []),
-                ToolMessage(content=json.dumps(entered), tool_call_id=call_id),
+                ToolMessage(content=said, tool_call_id=call_id),
             ]
             update["tool_calls_used"] = used + 1
             update["tool_seen"] = seen
@@ -1725,7 +1758,10 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
         if ok:
             await note_tool(
                 tool.name, args, result, user_id=str(state.get("user_id") or ""), db=db)
-        content = as_data(json.dumps(result, ensure_ascii=False), tool.name)
+        if ctx.approved and tool_tier in (Tier.SAFE_WRITE, Tier.RISKY_WRITE):
+            content = _after_card(result, tool.name, write_done(tool.name, result))
+        else:
+            content = as_data(_result_text(result), tool.name)
         if read_key is not None:
             seen[read_key] = int(seen.get(read_key, 0)) + 1
             if ok:
@@ -1771,8 +1807,8 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
             working(tool_status(tool.name))
             started = _utc_now()
             emit(_tool_event(tool.name, "run", summary, tool.tier.value, started_at=started))
-            result = await tool.run(
-                _context(state, f"open-code:{job_of(state)}", AccessMode.AUTO, Exposure.NONE), args)
+            ctx = _context(state, f"open-code:{job_of(state)}", AccessMode.AUTO, Exposure.NONE)
+            result = to_jsonable(await tool.run(ctx, args))
             ok = "error" not in result
             emit(_tool_event(tool.name, "ok" if ok else "err", summary, tool.tier.value, result,
                              started_at=started))
