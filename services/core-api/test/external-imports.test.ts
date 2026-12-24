@@ -452,3 +452,21 @@ test("GitHub file reads use an installation token and return the file text", asy
   assert.equal(body.data.path, "README.md");
   assert.equal(body.data.text, "hello");
 });
+test("GitHub reading switched on without the GitHub App settings answers cleanly", async () => {
+  const { query } = recorder(() => null);
+  const env: CoreEnv = { APP_ENV: "production", GITHUB_READ_ENABLED: "true" };
+  const ask = async (method: string, path: string) => {
+    const res = await handle(
+      new Request(`https://core.example/api/v1/integrations/github${path}`, { method, headers: { authorization: "Bearer t", "idempotency-key": "00000000-0000-4000-8000-0000000000f3" } }),
+      env,
+      { query, now: () => NOW },
+    );
+    return { status: res.status, body: parseJson<{ data?: { enabled: boolean }; error?: { code: string } }>(await res.text()) };
+  };
+  const status = await ask("GET", "");
+  assert.deepEqual([status.status, status.body.data?.enabled], [200, false]);
+  const contents = await ask("GET", "/contents?repo=acme/repo&path=README.md");
+  assert.deepEqual([contents.status, contents.body.error?.code], [409, "GITHUB_NOT_CONNECTED"]);
+  const install = await ask("POST", "/install");
+  assert.deepEqual([install.status, install.body.error?.code], [503, "NOT_CONFIGURED"]);
+});
