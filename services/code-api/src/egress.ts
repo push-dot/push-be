@@ -47,6 +47,10 @@ export async function forwardToOpenRouter(
   const headers = new Headers(request.headers);
   headers.delete("authorization");
   headers.set("authorization", `Bearer ${key}`);
+  // A report that fails must not break the run. The answer is handed on; core still charges a run that counted tokens.
+  const recordAnswer = async (): Promise<void> => {
+    await report?.(true).catch(() => { console.error("code model answer not recorded"); });
+  };
   // Any content type: OpenRouter reads the body as JSON either way, so a missing header must not skip the pin.
   if (request.method === "POST" && PINNED_PATHS.has(url.pathname)) {
     let body: JsonObject = {};
@@ -63,14 +67,17 @@ export async function forwardToOpenRouter(
     headers.delete("content-length");
     headers.set("content-type", "application/json");
     const answer = await fetchImpl(new Request(request, { method: "POST", body: JSON.stringify(body), headers }));
-    // Not caught: an answer that could not be put on record never reaches the container.
-    if (answer.ok) {await report?.(true);}
+    // Told before the container gets the answer, so a later 402 finds it on record.
+    if (answer.ok) {await recordAnswer();}
     if (answer.status !== 402) {return answer;}
     await report?.(false).catch(() => undefined);
     return json(402, { error: { message: NO_FUNDS_MARK, code: 402 } });
   }
   // The upstream Response is returned as is, so an SSE stream is not buffered.
-  return fetchImpl(new Request(request, { headers }));
+  const passed = await fetchImpl(new Request(request, { headers }));
+  // A POST on any other path can be answered by a model too, so it counts.
+  if (request.method === "POST" && passed.ok) {await recordAnswer();}
+  return passed;
 }
 
 /**
