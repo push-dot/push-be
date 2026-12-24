@@ -30,7 +30,7 @@ const ENV: CoreEnv = {
   TOKEN_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString("base64"),
   GITHUB_READ_ENABLED: "true", GOOGLE_DRIVE_ENABLED: "true", GOOGLE_CALENDAR_ENABLED: "true",
   GOOGLE_CLIENT_ID: "google-client", GOOGLE_CLIENT_SECRET: "notion-secret",
-  GITHUB_APP_ID: "1", GITHUB_APP_SLUG: "push-app", GITHUB_APP_CLIENT_ID: "github-client", GITHUB_APP_CLIENT_SECRET: "notion-secret", BOT_CHECKS_ENABLED: "true", CODE_ENABLED: "true", OWN_CODE_KEYS_ENABLED: "true",
+  GITHUB_APP_ID: "1", GITHUB_APP_SLUG: "push-app", GITHUB_APP_CLIENT_ID: "github-client", GITHUB_APP_CLIENT_SECRET: "notion-secret", BOT_CHECKS_ENABLED: "true", CODE_ENABLED: "true", OPENROUTER_PROVISIONING_KEY: "made-up", OWN_CODE_KEYS_ENABLED: "true",
 };
 
 type Account = { name: string; terms: string; now: Date; on: boolean };

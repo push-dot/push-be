@@ -20,8 +20,11 @@ export const siteWritesOff = (env: Pick<CoreEnv, "BOT_SITE_ACTIONS_ENABLED">): b
 /** Whether terms 1.4 apply to the signed-in user. What they describe is on only when its switch is on and this is true. */
 export const termsApply = (ctx: Asking): boolean => terms14Apply(ctx.user.termsVersion ?? null, ctx.env, ctx.now);
 
+// Without it no run on Push credits can start.
+const hasRunKeys = (env: CoreEnv): boolean => env.APP_ENV === "development" || Boolean(env.OPENROUTER_PROVISIONING_KEY?.trim());
+
 /** Whether this user can open a Code session; if not, opening one is refused with CODE_UNAVAILABLE. */
-export const codeEnabled = (ctx: Asking): boolean => !codeOff(ctx.env) && termsApply(ctx);
+export const codeEnabled = (ctx: Asking): boolean => !codeOff(ctx.env) && hasRunKeys(ctx.env) && termsApply(ctx);
 
 /** The same for a request without a signed-in user, about the user it belongs to. */
 export const termsApplyTo = async (ctx: Pick<Ctx, "env" | "now" | "deps">, userId: string): Promise<boolean> =>

@@ -197,21 +197,26 @@ const enabled = async (user: Person, env: Partial<CoreEnv>) => {
 
 test("codeEnabled is false exactly when opening a Code session is refused with CODE_UNAVAILABLE, on any plan", { skip: URL_ ? false : SKIP }, async () => {
   const off: Partial<CoreEnv> = { APP_ENV: "production" };
-  const on: Partial<CoreEnv> = { APP_ENV: "production", CODE_ENABLED: "true" };
+  const noKey: Partial<CoreEnv> = { APP_ENV: "production", CODE_ENABLED: "true" };
+  const on: Partial<CoreEnv> = { ...noKey, OPENROUTER_PROVISIONING_KEY: "made-up" };
   /** The code of the answer to the approval card that opens a Code session. */
-  const open = async (user: Person): Promise<string | undefined> => {
+  const open = async (user: Person, env = on): Promise<string | undefined> => {
     const [conversationId, approvalId] = [crypto.randomUUID(), crypto.randomUUID()];
     await db!.pg.query("INSERT INTO conversations (id, user_id, title) VALUES ($1, $2, 'Code')", [conversationId, user.id]);
     await db!.pg.query(
       `INSERT INTO approvals (id, user_id, kind, target_id, payload_hash, status, conversation_id, title, options, tool_args)
        VALUES ($1, $2, 'TOOL_ACTION', $1, 'h', 'PENDING', $3, 'Code', '[{"id":"start_code","label":"Code"}]'::jsonb, '{}'::jsonb)`,
       [approvalId, user.id, conversationId]);
-    return (await db!.call(user, "POST", `/conversations/${conversationId}/approvals/${approvalId}`, { optionId: "start_code" }, {}, { env: on })).error?.code;
+    return (await db!.call(user, "POST", `/conversations/${conversationId}/approvals/${approvalId}`, { optionId: "start_code" }, {}, { env })).error?.code;
   };
   const [agreed, old] = [await withTerms("PRO", "1.4"), await withTerms("PRO", "1.3")];
   assert.deepEqual(await enabled(agreed, off), [200, false]);
   assert.deepEqual(await enabled(agreed, on), [200, true]);
   assert.notEqual(await open(agreed), "CODE_UNAVAILABLE");
+  for (const env of [noKey, { ...noKey, OPENROUTER_PROVISIONING_KEY: "  " }]) {
+    assert.deepEqual(await enabled(agreed, env), [200, false]);
+    assert.equal(await open(agreed, env), "CODE_UNAVAILABLE");
+  }
   assert.deepEqual(await enabled(old, on), [200, false]);
   assert.equal(await open(old), "CODE_UNAVAILABLE");
   assert.deepEqual(await enabled(await withTerms("FREE", "1.4"), on), [200, true]);
