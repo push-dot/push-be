@@ -16,6 +16,8 @@ export const LIMIT_MS = {
   // Apple and Google Play.
   store: 10_000,
   notion: 10_000,
+  // Apple and the other sign-in providers.
+  signIn: 10_000,
   modelKey: 10_000,
   // A file's content: a run's usage file or a Drive file.
   download: 30_000,
