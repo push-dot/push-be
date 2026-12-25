@@ -134,17 +134,9 @@ test("an approved write repeats a stable key and sends approval and company", as
   assert.equal(first.headers.get("x-push-internal-sig"), signed.signature);
 });
 
-test("apply forwards the attachment ids as the body core binds", () => {
-  const document = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
-  const source = "ffffffff-ffff-4fff-8fff-ffffffffffff";
-  const call = buildCoreCall(
-    "apply_to_posting",
-    { posting_id: POSTING, documentIds: [document], sourceIds: [source] },
-    "idem",
+test("applying is not a tool: a person applies on the web", () => {
+  assert.throws(
+    () => buildCoreCall("apply_to_posting", { posting_id: POSTING }, "idem"),
+    (error: { status?: number }) => error.status === 404,
   );
-  assert.equal(call.path, `/api/v1/postings/${POSTING}/apply`);
-  assert.deepEqual(JSON.parse(new TextDecoder().decode(call.body)), {
-    documentIds: [document],
-    sourceIds: [source],
-  });
 });

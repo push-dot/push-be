@@ -32,6 +32,7 @@ from app.harness.graph import (
 from app.harness.evidence_loop import stats
 from app.harness.model import GateModel, StubModel, settle_turn
 from app.harness.binding import bound_core, bound_services
+from app.harness.personal.prompt import made_for_note
 from app.harness.personal.code_session import (
     OPEN_CODE_GATE, code_build_card_request, code_session_request)
 from app.harness.personal.resume.graph import (
@@ -790,6 +791,10 @@ class HarnessRuntime:
                 await self._close_card(
                     waiting.get("approval_id") if waiting is not None else None,
                     payload["conversation_id"])
+                # The closed flow takes its posting with it; "바로 지원해 줘" may be what closed it.
+                flow = _saved_resume((snapshot.values or {}).get("resume"))
+                if spec.id == "personal" and (made_for := made_for_note(flow)):
+                    state["messages"] = [*state["messages"], SystemMessage(content=made_for)]
                 conversation = {**conversation, "resume_state": _CLOSED}
                 snapshot = _without_flow(snapshot)
                 state["resume"] = dict(_CLOSED)
