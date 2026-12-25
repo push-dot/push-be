@@ -432,7 +432,7 @@ class _Profile(_Files):
 
 
 async def test_the_default_profile_resume_is_the_resume_source():
-    from app.harness.personal.resume.graph import resume_source_for, resume_text_for
+    from app.harness.personal.resume.phase_model import resume_source_for, resume_text_for
 
     source_id = "c0ffee00-0000-4000-8000-000000000009"
     text = "프로필에 등록된 이력서: 결제 플랫폼 백엔드 개발"
@@ -443,7 +443,7 @@ async def test_the_default_profile_resume_is_the_resume_source():
 
 
 async def test_an_attached_source_is_the_resume_source():
-    from app.harness.personal.resume.graph import resume_source_for
+    from app.harness.personal.resume.phase_model import resume_source_for
 
     source_id = "c0ffee00-0000-4000-8000-000000000009"
     text = "첨부한 이력서: 주문 API를 만들어 결제 실패율을 낮췄습니다."

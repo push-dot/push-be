@@ -23,7 +23,7 @@ import type { Ctx } from "../types.ts";
 import { DOCUMENT_MAX_BYTES, assertCompanyStorageRoom, declaredTooLarge, isPdf } from "../upload-rules.ts";
 import { langOf } from "./agenda.ts";
 import { rejectArchived } from "./documents.ts";
-import { readObject, sentByApply } from "./recruiting-shared.ts";
+import { readForm, readObject, sentByApply } from "./recruiting-shared.ts";
 import { errorForLog } from "../error-log.ts";
 
 const AI_PROVIDERS = new Set(["OPENAI", "OPENROUTER", "CLAUDE", "GEMINI", "GROK"]);
@@ -529,7 +529,7 @@ export const postAttachment = async (ctx: Ctx, idRaw: string): Promise<Response>
   if (declaredTooLarge(ctx.request, DOCUMENT_MAX_BYTES)) {
     throw new HttpError(413, "PAYLOAD_TOO_LARGE", "file must be at most 20 MiB", { field: "file" });
   }
-  const form = await ctx.request.formData();
+  const form = await readForm(ctx.request);
   const file = form.get("file");
   if (!(file instanceof File)) {
     throw new HttpError(400, "VALIDATION_ERROR", "file is required", { field: "file" });

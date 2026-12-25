@@ -13,6 +13,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 import httpx
@@ -248,7 +249,7 @@ async def test_request_log_carries_request_id_and_datadog_trace_ids(
         monkeypatch.setenv("DD_TRACES_SAMPLE_RATE", "1")
         init_observability("svc")
 
-        async def app(scope, receive, send):  # type: ignore[no-untyped-def]
+        async def app(scope: Any, receive: Any, send: Any) -> None:
             await send({"type": "http.response.start", "status": 200, "headers": []})
             await send({"type": "http.response.body", "body": b"ok"})
 
@@ -261,10 +262,10 @@ async def test_request_log_carries_request_id_and_datadog_trace_ids(
             "state": {},
         }
 
-        async def receive():  # type: ignore[no-untyped-def]
+        async def receive() -> Any:
             return {"type": "http.request", "body": b"", "more_body": False}
 
-        async def send(_message):  # type: ignore[no-untyped-def]
+        async def send(_message: Any) -> None:
             return None
 
         caplog.set_level(logging.INFO, logger="app.api.errors")

@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
+
+import pytest
+
 from app.harness.personal.resume.progress import (
     analyze_steps,
     company_line,
@@ -11,6 +15,9 @@ from app.harness.personal.resume.progress import (
     todo_event,
     verify_text,
 )
+from app.harness.personal.tools import bound_services
+from tests.test_harness_resume import _Approvals, _base, _config, _graph, _PhaseModel
+from tests.test_resume_boost import _pull
 
 _PARTS = {
     "techStack": 7.5,
@@ -226,14 +233,6 @@ def test_done_summary_without_a_fit_says_what_was_fixed():
     assert done_summary("profile", None, None, [])["summary"] == "다 됐어요! 프로필을 고쳤어요."
 
 
-from types import SimpleNamespace  # noqa: E402
-
-import pytest  # noqa: E402
-
-from app.harness.personal.tools import bound_services  # noqa: E402
-from tests.test_harness_resume import _Approvals, _base, _config, _graph, _PhaseModel  # noqa: E402
-from tests.test_resume_boost import _pull  # noqa: E402
-
 _ANALYSIS = {
     "message": "자료를 읽었어요.",
     "improvements": ["승인 API 성과를 숫자로 보여 주기"],
@@ -370,7 +369,10 @@ async def test_a_failed_fit_marks_the_line_and_still_finishes_the_list(monkeypat
 
 
 def test_analyze_prompt_asks_for_three_improvements():
-    from app.harness.personal.resume.graph import _IMPROVEMENTS_NOTE, phase_instructions
+    from app.harness.personal.resume.phase_instructions import (
+        _IMPROVEMENTS_NOTE,
+        phase_instructions,
+    )
 
     assert _IMPROVEMENTS_NOTE in phase_instructions("analyze", {})
     assert _IMPROVEMENTS_NOTE not in phase_instructions("craft", {})
@@ -609,8 +611,8 @@ def test_intake_panel_rows_from_inputs():
     sections = intake_panel(inputs, {"github": {"username": "seojun-kim"}})
     materials = next(section for section in sections if section["id"] == "materials")
     assert [row["sub"] for row in materials["options"]] == [
-        "보관함 › 서류",  # noqa: RUF001
-        "홈 › 북마크 공고",  # noqa: RUF001
+        "보관함 › 서류",  # noqa: RUF001 - the menu path as the app writes it
+        "홈 › 북마크 공고",  # noqa: RUF001 - the menu path as the app writes it
         "이력서에서 찾았어요",
     ]
     assert materials["options"][0]["label"] == "김서준_백엔드_이력서_2026.pdf"
@@ -680,7 +682,7 @@ def test_quality_diff_pairs_before_after():
 
 
 def test_present_message_has_fixed_parts_and_drops_empty_ones():
-    from app.harness.personal.resume.graph import present_message
+    from app.harness.personal.resume.closing import present_message
 
     view = {"drafts": {"markdown": "# 이력서", "verify_left": [
         {"level": "P1", "rule": "x", "detail": "기타"},
@@ -701,7 +703,7 @@ def test_present_message_has_fixed_parts_and_drops_empty_ones():
 
 
 def test_present_message_names_no_save_when_saving_failed():
-    from app.harness.personal.resume.graph import present_message
+    from app.harness.personal.resume.closing import present_message
 
     text = present_message({"drafts": {"markdown": "# 이력서"}}, {}, extras=True)
     assert "만든 것\n• 이력서\n" in text
@@ -710,7 +712,7 @@ def test_present_message_names_no_save_when_saving_failed():
 
 
 def test_present_message_lists_failed_and_late_github_and_attachment_reads():
-    from app.harness.personal.resume.graph import present_message
+    from app.harness.personal.resume.closing import present_message
 
     view = {"drafts": {"markdown": "# 이력서"}, "analysis": {
         "stage_late": ["github:acme-labs/shop-web"],
@@ -724,7 +726,7 @@ def test_present_message_lists_failed_and_late_github_and_attachment_reads():
 
 
 def test_a_budget_stopped_boost_promises_no_follow_up():
-    from app.harness.personal.resume.graph import present_message
+    from app.harness.personal.resume.closing import present_message
 
     view = {"drafts": {"markdown": "# 이력서"}, "boost_stopped": "budget",
             "output_targets": ["resume"]}

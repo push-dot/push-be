@@ -6,6 +6,7 @@ import type { CoreEnv, Deps } from '../src/handler.ts';
 import { resetLimits } from "../src/ratelimit.ts";
 import { readJson, parseJson } from "../test-support/recorder.ts";
 import { MemoryBucket } from "../test-support/memory-bucket.ts";
+import { BAD_FORMS } from "../test-support/bad-forms.ts";
 
 const USER = "12345678-1234-5678-1234-567812345678";
 const COMPANY = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
@@ -171,6 +172,23 @@ test("verified employer create stores company_id and posting_id", async () => {
   assert.equal(res.status, 201);
   assert.equal(params.includes(COMPANY), true);
   assert.equal(params.includes(POSTING), true);
+});
+
+test("a pdf upload whose body is no readable form is a 400", async () => {
+  for (const [name, type, body] of BAD_FORMS) {
+    resetLimits();
+    const res = await handle(post("/api/v1/conversations/" + CONV + "/attachments", body, { "content-type": type }), env(), deps(async (sql) => {
+      if (sql.includes("access_tokens")) {return { rows: [authRow], rowCount: 1 };}
+      if (sql.includes("rate_limits")) {return { rows: [{ hits: 1 }], rowCount: 1 };}
+      if (sql.includes("idempotency_keys") && sql.includes("INSERT")) {return { rows: [{ id: "idem-form" }], rowCount: 1 };}
+      if (sql.includes("FROM conversations") || sql.includes("company_members")) {
+        return { rows: [{ id: CONV, company_id: COMPANY, plan: "ULTRA", verified_at: NOW.toISOString() }], rowCount: 1 };
+      }
+      return { rows: [], rowCount: 0 };
+    }));
+    assert.equal(res.status, 400, name);
+    assert.match(await res.text(), /VALIDATION_ERROR/, name);
+  }
 });
 
 test("BASIC pdf upload is 403 PLAN_REQUIRED", async () => {

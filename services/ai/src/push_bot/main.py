@@ -4,6 +4,6 @@ from app.observability import init_observability
 
 init_observability("push-bot", fastapi=True)
 
-from app.main import create_app  # noqa: E402
+from app.main import create_app  # noqa: E402 - observability starts before app imports
 
 app = create_app(audience="personal")

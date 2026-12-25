@@ -45,6 +45,15 @@ export async function readObject(request: Request): Promise<JsonObject> {
   return parseObject(raw);
 }
 
+/** A body that is no readable form is the sender's fault, as a bad JSON body is. */
+export async function readForm(request: Request): Promise<FormData> {
+  try {
+    return await request.formData();
+  } catch {
+    throw new HttpError(400, "VALIDATION_ERROR", "invalid request body");
+  }
+}
+
 export function rejectFields(body: JsonObject, fields: Array<string>): void {
   for (const field of fields) {
     if (field in body) {throw fieldError(field, "server-managed field");}

@@ -288,7 +288,7 @@ async def test_stage_one_runs_once_feeds_the_ledger_and_fills_missing_jobs(monke
 
 
 def test_explore_prompt_sets_no_repository_quota_and_skips_a_second_company_search():
-    from app.harness.personal.resume.graph import _IMPROVEMENTS_NOTE
+    from app.harness.personal.resume.phase_instructions import _IMPROVEMENTS_NOTE
 
     assert "저장소 2~3개" not in explore.EXPLORE_NOTE
     assert "공고와 맞는 저장소만, 예산 안에서" in explore.EXPLORE_NOTE
