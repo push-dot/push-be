@@ -73,6 +73,10 @@ def test_listed_modules_have_no_dead_runtime_flag():
         ROOT / "src" / "app" / "api" / "middleware.py",
         ROOT / "src" / "app" / "ingest" / "web_page.py",
         ROOT / "src" / "app" / "pgproto.py",
+        ROOT / "src" / "app" / "pg_values.py",
+        ROOT / "src" / "app" / "pg_signin.py",
+        ROOT / "src" / "app" / "pg_stream.py",
+        ROOT / "src" / "app" / "pg_connection.py",
         ROOT / "src" / "app" / "jobs.py",
         ROOT / "src" / "app" / "infrastructure" / "resume_workspace.py",
     ]

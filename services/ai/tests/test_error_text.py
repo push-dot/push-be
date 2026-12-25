@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 
 from app.api.errors import error_text
-from app.pgproto import PgError
+from app.pg_values import PgError
 
 
 def test_asyncpg_error_keeps_only_sqlstate_and_names():

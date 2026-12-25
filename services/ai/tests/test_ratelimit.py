@@ -1,6 +1,11 @@
-from app.pgproto import PgError
+from app.pg_values import PgError
 from app.ratelimit import (
-    REDIS_BREAKER_S, SlidingWindow, allow, allow_redis, reset_for_tests, sweep,
+    REDIS_BREAKER_S,
+    SlidingWindow,
+    allow,
+    allow_redis,
+    reset_for_tests,
+    sweep,
 )
 
 
