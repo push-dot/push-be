@@ -11,6 +11,7 @@ export const LIMIT_MS = {
   classify: 30_000,
   github: 10_000,
   mail: 10_000,
+  modelKey: 10_000,
   // A run's usage file.
   download: 30_000,
 };
