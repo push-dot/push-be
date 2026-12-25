@@ -83,6 +83,8 @@ src = ["src", "."]
 
 [tool.ruff.lint]
 select = ["E", "W", "F", "I", "UP", "B", "ASYNC", "SIM", "RUF"]
+# Long lines are no fault, and the code is not formatted by a tool.
+ignore = ["E501"]
 
 # Ruff sees a pydantic field as a plain class attribute unless BaseModel is in the same file.
 [tool.ruff.lint.per-file-ignores]

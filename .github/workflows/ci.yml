@@ -213,10 +213,6 @@ jobs:
         working-directory: services/ai
         continue-on-error: true
         run: uv run --no-sync ruff check --statistics .
-      - name: ruff format
-        working-directory: services/ai
-        continue-on-error: true
-        run: uv run --no-sync ruff format --check .
       - name: mypy
         working-directory: services/ai
         continue-on-error: true
