@@ -444,6 +444,27 @@ export const routes: Array<Route> = [
     params: [...pageParams, query("sort", { type: "string", enum: ["latest", "views", "comments"], default: "latest" })],
     responses: { 200: okPage(ref("Post")) },
   }),
+  patch("core", "/api/v1/posts/{id}", {
+    tag,
+    summary: "Edit my post",
+    description: "Only the fields sent change; imageKeys replaces the list, and a picture taken out is deleted unless a report names it. editedAt is set only when something really changed. No view is counted and nobody is notified. 400 VALIDATION_ERROR when no field is sent or one is out of the limits of creating, 422 for an unknown category, 403 FORBIDDEN for anyone but the author, 404 when the post does not exist or a block hides it.",
+    params: [id],
+    body: body(obj({
+      category: POST_CATEGORY,
+      title: text(1, 100),
+      body: text(1, 5000),
+      imageKeys: nullable({ type: "array", maxItems: 4, items: IMAGE_KEY }),
+    }, [])),
+    responses: { 200: ok(ref("Post")) },
+  }),
+  patch("core", "/api/v1/posts/{id}/comments/{commentId}", {
+    tag,
+    summary: "Edit my comment",
+    description: "The notices of this comment take the new text and keep their time and read state; nobody is notified again. 400 VALIDATION_ERROR for a body that is not 1 to 1000 characters, 403 FORBIDDEN for anyone but the author, 404 when the comment does not exist, is deleted or a block hides it or its post.",
+    params: [id, pathParam("commentId")],
+    body: body(obj({ body: text(1, 1000) })),
+    responses: { 200: ok(ref("Comment")) },
+  }),
   del("core", "/api/v1/posts/{id}", {
     tag,
     summary: "Delete my post",
@@ -642,6 +663,7 @@ export const schemas = {
     viewCount: int,
     saved: bool,
     createdAt: dateTime,
+    editedAt: nullable(dateTime),
   }),
-  Comment: obj({ id: uuid, author, body: str, parentId: nullable(uuid), createdAt: dateTime, deleted: bool }),
+  Comment: obj({ id: uuid, author, body: str, parentId: nullable(uuid), createdAt: dateTime, editedAt: nullable(dateTime), deleted: bool }),
 } satisfies Record<string, Schema>;

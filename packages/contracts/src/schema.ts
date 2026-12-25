@@ -5503,7 +5503,11 @@ export interface paths {
         delete: operations["deletePostsById"];
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Edit my post
+         * @description Only the fields sent change; imageKeys replaces the list, and a picture taken out is deleted unless a report names it. editedAt is set only when something really changed. No view is counted and nobody is notified. 400 VALIDATION_ERROR when no field is sent or one is out of the limits of creating, 422 for an unknown category, 403 FORBIDDEN for anyone but the author, 404 when the post does not exist or a block hides it.
+         */
+        patch: operations["patchPostsById"];
         trace?: never;
     };
     "/api/v1/posts/{id}/comments": {
@@ -5544,7 +5548,11 @@ export interface paths {
         delete: operations["deletePostsByIdCommentsByCommentId"];
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Edit my comment
+         * @description The notices of this comment take the new text and keep their time and read state; nobody is notified again. 400 VALIDATION_ERROR for a body that is not 1 to 1000 characters, 403 FORBIDDEN for anyone but the author, 404 when the comment does not exist, is deleted or a block hides it or its post.
+         */
+        patch: operations["patchPostsByIdCommentsByCommentId"];
         trace?: never;
     };
     "/api/v1/posts/{id}/save": {
@@ -7970,6 +7978,7 @@ export interface components {
             /** Format: date-time */
             createdAt: string;
             deleted: boolean;
+            editedAt: string | null;
             /** Format: uuid */
             id: string;
             parentId: string | null;
@@ -9050,6 +9059,7 @@ export interface components {
             commentCount: number;
             /** Format: date-time */
             createdAt: string;
+            editedAt: string | null;
             /** Format: uuid */
             id: string;
             imageUrls: string[];
@@ -21026,6 +21036,41 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    patchPostsById: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    body?: string;
+                    /** @enum {string} */
+                    category?: "work" | "dev" | "daily" | "career" | "talk" | "coffeechat" | "marketing";
+                    imageKeys?: string[] | null;
+                    title?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Post"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     getPostsByIdComments: {
         parameters: {
             query?: {
@@ -21110,6 +21155,38 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    patchPostsByIdCommentsByCommentId: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                commentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    body: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Comment"];
+                    };
+                };
             };
             default: components["responses"]["Error"];
         };
