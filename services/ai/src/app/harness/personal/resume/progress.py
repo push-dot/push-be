@@ -664,7 +664,7 @@ def _material_rows(inputs: dict, analysis: dict) -> list[dict]:
         row = {
             "id": "m_posting",
             "label": title or company,
-            "sub": "홈 › 북마크 공고" if inputs.get("postingId") else "붙여넣은 링크",  # noqa: RUF001
+            "sub": "홈 › 북마크 공고" if inputs.get("postingId") else "붙여넣은 링크",  # noqa: RUF001  the sign the screen shows
             "action": "change",
         }
         if company:

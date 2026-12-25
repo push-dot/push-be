@@ -1,6 +1,6 @@
 import { recordAuditEvent } from "./audit.ts";
 import { query } from "./db.ts";
-import { asJsonObject } from "./json.ts";
+import { asJsonObject, isJsonObject } from "./json.ts";
 import type { Ctx } from "./types.ts";
 import { outside } from "./outside.ts";
 import { errorForLog } from "./error-log.ts";
@@ -115,7 +115,11 @@ export const classifyWithAi = async (
     console.error(`mail classification failed: ${messages.length} left unclassified, status ${res.status}`);
     return out;
   }
-  const body = asJsonObject(await res.json().catch(() => ({})));
+  const body: unknown = await res.json().catch(() => null);
+  if (!isJsonObject(body)) {
+    console.error(`mail classification failed: ${messages.length} left unclassified, no JSON`);
+    return out;
+  }
   const payload = asJsonObject(body.data);
   const raw = payload.categories ?? payload.results;
   const wanted = new Set(messages.map((m) => m.id));

@@ -40,6 +40,9 @@ from app.harness.evidence_loop.ask import (
     ask_options,
     ask_title,
 )
+from app.harness.evidence_loop.budget import (
+    budget_for,
+)
 from app.harness.evidence_loop.ledger import (
     assume,
 )
@@ -76,7 +79,6 @@ from app.harness.personal.resume.drafts import (
     drafts_from_chosen,
 )
 from app.harness.personal.resume.explore import (
-    budget_for,
     prefetch,
     run_explore,
 )

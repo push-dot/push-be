@@ -39,7 +39,7 @@ async def about_flow(llm: object, title: str, labels: list[str], text: str) -> b
     )
     try:
         reply = await asyncio.wait_for(
-            _invoke(llm, [HumanMessage(content=prompt)]),  # type: ignore[no-untyped-call]
+            _invoke(llm, [HumanMessage(content=prompt)]),
             _FLOW_TIMEOUT_S,
         )
     except Exception as err:
