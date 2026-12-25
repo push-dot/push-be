@@ -131,6 +131,9 @@ test("conversation memory is forgotten by the clear route, by opting out and wit
   assert.equal((await db.call(user, "DELETE", "/me/conversation-memories")).status, 204);
   assert.equal(await turnsOf(user.id), 0);
   assert.equal(await turnsOf(stranger.id), 1, "clearing is one user's rows only");
+  const marks = await db.pg.query(
+    "SELECT conversation_memory_cleared_at IS NOT NULL AS marked FROM user_consents WHERE user_id = $1", [user.id]);
+  assert.deepEqual(marks.rows, [{ marked: true }], "a later save of an earlier turn sees the clear");
 
   await pastTurn(user.id, "사용자: 다시\nBot: 네");
   const off = await db.call(user, "PUT", "/me/consents", { conversationMemory: false });
