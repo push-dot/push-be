@@ -25,8 +25,7 @@ from app.harness.evidence_loop import ask as evidence_ask
 from app.harness.evidence_loop import final as evidence_final
 from app.harness.personal import code_session, interview_prep
 from app.harness.personal import tools as personal_tools
-from app.harness.personal.resume import closing, gates, posting_input, progress
-from app.harness.personal.resume import graph as resume_graph
+from app.harness.personal.resume import analysis_nodes, closing, gates, posting_input, progress
 from app.harness.personal.resume import tools as resume_tools
 from app.harness.tools import _description
 from app.korean_style import REPLY_STYLE, chat_issues, paragraph_issues, plan_issues
@@ -161,7 +160,7 @@ def fixed_strings() -> dict[str, str]:
             gates._GATES,
             closing._PHASE_DONE,
             gates._TEMPLATE_MAKE,
-            resume_graph._READ_FAILED_ASK,
+            analysis_nodes._READ_FAILED_ASK,
             posting_input._PASTED_POSTING,
             closing._SAVED_LINE,
             gates._FILE_GATE,
@@ -170,7 +169,7 @@ def fixed_strings() -> dict[str, str]:
             closing._PROFILE_SUB,
             closing._TARGET_LABELS,
             closing._LATE_LABELS,
-            resume_graph._feedback_text({}),
+            analysis_nodes._feedback_text({}),
         ],
     )
     _add(bag, "chat_graph", [chat_graph._CAP_NOTE, chat_graph._FLOW_DONE])

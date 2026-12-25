@@ -6,7 +6,8 @@ from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.types import Command
 
-from app.harness.personal.resume.graph import _READ_FAILED_ASK, build_resume_graph
+from app.harness.personal.resume.analysis_nodes import _READ_FAILED_ASK
+from app.harness.personal.resume.graph import build_resume_graph
 from app.harness.personal.resume.phase_model import resume_source_for
 from app.harness.personal.resume.posting_input import _PASTED_POSTING, merge_inputs
 from app.harness.runtime import HarnessRuntime

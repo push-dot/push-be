@@ -414,7 +414,7 @@ async def test_readable_page_skips_read_failed_gate_despite_read_error(monkeypat
     events = await _events(graph, _base(
         phase="analyze", inputs={"pages": {"https://www.jobboard.com/positions/1": _BOARD_PAGE}},
     ), config)
-    from app.harness.personal.resume.graph import _READ_FAILED_ASK
+    from app.harness.personal.resume.analysis_nodes import _READ_FAILED_ASK
     assert not any(event.get("gate") == "read_failed" for event in events)
     assert not any(event.get("token") == _READ_FAILED_ASK for event in events)
     jobs = (await graph.aget_state(config)).values["analysis"]["jobs"]
