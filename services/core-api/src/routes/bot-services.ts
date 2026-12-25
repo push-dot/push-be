@@ -12,7 +12,6 @@ export {
   serviceFeature,
   serviceState,
 } from "./service-registry.ts";
-export type { BotService, ServiceState } from "./service-registry.ts";
 
 import { BOT_SERVICES, isService, serviceConnected, serviceFeature, serviceState } from "./service-registry.ts";
 import { dispatchEventTriggers, ensureEventTriggers } from "./event-triggers.ts";

@@ -43,13 +43,3 @@ export const checkEvalEnvironment = (env: NodeJS.ProcessEnv = process.env): void
     throw new UnsafeEvalEnvironment(`EVAL_ACCOUNT_EMAIL=${email} is not a test account`);
   }
 };
-
-export const requireSafeEvalEnvironment = (env: NodeJS.ProcessEnv = process.env): void => {
-  try {
-    checkEvalEnvironment(env);
-  } catch (error) {
-    if (!(error instanceof UnsafeEvalEnvironment)) {throw error;}
-    process.stderr.write(`eval safety: ${error.message}\n`);
-    process.exit(2);
-  }
-};

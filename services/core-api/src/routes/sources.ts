@@ -179,8 +179,6 @@ export const documentLibraryItem = (row: Row): LibraryItem => ({
   company: row.company === null || row.company === undefined ? null : String(row.company), postingTitle: row.posting_title === null || row.posting_title === undefined ? null : String(row.posting_title),
 });
 
-export type DocumentsLibraryRow = LibraryItem;
-
 export const libraryItemsNewerFirst = (a: LibraryItem, b: LibraryItem): number => {
   const byTime = rank(b.createdAt).localeCompare(rank(a.createdAt));
   return byTime || b.id.localeCompare(a.id);

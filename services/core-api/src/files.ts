@@ -30,8 +30,6 @@ export interface FilesBucket {
   list(options: { limit?: number; cursor?: string; startAfter?: string }): Promise<ObjectList>;
 }
 
-export const sourceKey = (userId: string, sourceId: string): string => `sources/${userId}/${sourceId}`;
-
 /** An employer's PDF attached to a conversation. */
 export const attachmentObjectKey = (conversationId: string, id: string): string => `attachments/${conversationId}/${id}`;
 
