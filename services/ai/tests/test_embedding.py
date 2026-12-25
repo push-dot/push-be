@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 import json
 
@@ -127,3 +128,47 @@ async def test_rerank_defaults_to_similarity_and_tei_is_opt_in(monkeypatch):
         assert isinstance(get_reranker(client), SimilarityReranker)
         monkeypatch.setenv("RERANK_PROVIDER", "tei")
         assert isinstance(get_reranker(client), TeiReranker)
+
+
+async def _embed_all(texts_per_call: list[list[str]]):
+    """Runs the calls at once. Returns the vectors, the request sizes and the most requests open."""
+    sizes, open_now, most = [], 0, 0
+
+    async def handler(request):
+        nonlocal open_now, most
+        inputs = json.loads(request.content)["inputs"]
+        sizes.append(len(inputs))
+        open_now += 1
+        most = max(most, open_now)
+        await asyncio.sleep(0.01)
+        open_now -= 1
+        return httpx.Response(200, json=[[float(len(t)), 0.0] for t in inputs])
+
+    async with client_for(handler) as client:
+        embedder = TeiEmbedder("http://embed", client)
+        out = await asyncio.gather(*(embedder.embed(texts) for texts in texts_per_call))
+    return out, sizes, most
+
+
+@pytest.mark.asyncio
+async def test_with_one_place_calls_reach_the_server_one_after_another(monkeypatch):
+    monkeypatch.setenv("EMBED_AT_ONCE", "1")
+    _, sizes, most = await _embed_all([["a"]] * 5)
+    assert (len(sizes), most) == (5, 1)
+
+
+@pytest.mark.asyncio
+async def test_a_small_batch_setting_splits_the_texts_and_keeps_their_order(monkeypatch):
+    monkeypatch.setenv("EMBED_BATCH", "4")
+    out, sizes, _ = await _embed_all([["x" * i for i in range(10)]])
+    assert sizes == [4, 4, 2]
+    assert [v[0] for v in out[0]] == [float(i) for i in range(10)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("value", ["", "0", "-1", "99", "1.5", "two"])
+async def test_a_wrong_setting_gives_the_default(monkeypatch, value):
+    monkeypatch.setenv("EMBED_AT_ONCE", value)
+    monkeypatch.setenv("EMBED_BATCH", value)
+    _, sizes, most = await _embed_all([["a"] * 40] + [["a"]] * 5)
+    assert (max(sizes), most) == (32, 3)

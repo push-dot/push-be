@@ -132,7 +132,7 @@ async def test_other_errors_and_the_last_try_reach_the_caller(monkeypatch, code,
 
 
 async def test_a_waiting_retry_holds_no_place(monkeypatch):
-    monkeypatch.setattr(tei, "_AT_ONCE", 1)
+    monkeypatch.setenv("EMBED_AT_ONCE", "1")
     monkeypatch.setattr(tei, "_gate", None)
     monkeypatch.setattr(tei, "_RETRY_AFTER_S", (0.2,))
     served: list[str] = []

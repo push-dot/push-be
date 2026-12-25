@@ -245,6 +245,7 @@ KVM 2는 8,192 MB다. 관리 패널이 없어서 이 compose의 한도 합계 5,
 | `QUEUE_BACKEND` | `redis` | `postgres`로 바꾸면 `push-bot`과 `push-agent`의 API 프로세스가 다시 `chat_jobs`를 직접 처리한다. `push-bot`은 회사가 없는 대화의 작업만, `push-agent`는 회사 대화의 작업만 가져간다. core에도 같은 값을 넣는다 |
 | `EMBEDDING_PROVIDER` | `tei` | `tei`만 쓴다. 다른 값이면 서비스가 시작하지 않는다 |
 | `RERANK_PROVIDER` | `similarity` | `tei`는 `rerank` 프로필을 띄웠을 때만 쓴다 |
+| `EMBED_AT_ONCE`·`EMBED_BATCH` | `3`·`32` | 한 프로세스가 `embed`에 동시에 보내는 요청 수(1~8)와 요청 하나의 글 수(1~32). staging은 `1`·`4` |
 
 기존 업로드를 `rag_nodes`에 다시 색인하려면 `q:ingest`에 `{"reindex": true}`를 넣는다. 그다음 `run_eval.py`로 검색 품질을 본다.
 
