@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 from types import SimpleNamespace
+from typing import cast
 from uuid import UUID
 
 from app.clock import utcnow
@@ -90,7 +91,7 @@ class OperationService:
             await request_ingest(self.evidence.core, user_id, {"evidenceId": str(created)})
         if out is not None and out.type == ent.OP_BROWSER_HANDOVER:
             await self._end_handover(user_id)
-        return out
+        return cast("ent.Operation", out)
 
     async def cancel(self, user_id: UUID, id_: UUID) -> tuple[ent.Operation, bool]:
         out = None
@@ -113,4 +114,4 @@ class OperationService:
             changed = True
 
         await self.db.run(work)
-        return out, changed
+        return cast("ent.Operation", out), changed

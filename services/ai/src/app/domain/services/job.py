@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 from datetime import datetime
+from typing import cast
 from uuid import UUID, uuid4
 
 from app.clock import utcnow
@@ -235,7 +236,7 @@ class JobService:
             await self.ops.create(op)
 
         await self.db.run(work)
-        return op
+        return cast("ent.Operation", op)
 
     async def _save_reference_sample(self, user_id: UUID, analysis: ent.GapAnalysis,
                                      pool: list[ent.CareerEvidence]) -> None:

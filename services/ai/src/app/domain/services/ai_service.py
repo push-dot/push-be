@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from typing import cast
 from uuid import UUID, uuid4
 
 from app.clock import utcnow
@@ -65,4 +66,4 @@ class AIService:
                                [c.usage_id] if c.usage_id else [])
 
         await self.db.run(work)
-        return op
+        return cast("ent.Operation", op)

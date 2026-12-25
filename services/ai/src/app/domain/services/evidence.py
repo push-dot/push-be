@@ -8,6 +8,7 @@ from app.clock import utcnow
 from app.db import DB, NotFoundError
 from app.domain import entities as ent
 from app.domain.errors import integration_required, internal, unreadable_source, validation_field
+from app.domain.pagination import Page
 from app.domain.resident_number import mask_resident_numbers
 from app.domain.validators import code_point_len, hash_bytes, validate_https_url
 from app.infrastructure.store_evidence import EvidenceStore, SourceStore
@@ -62,7 +63,7 @@ class EvidenceService:
         self.ops = OperationStore(db)
         self.core = None
 
-    async def list(self, user_id: UUID, kind: str | None, query: str, page) -> ent.Page:
+    async def list(self, user_id: UUID, kind: str | None, query: str, page) -> Page:
         try:
             return await self.evidence.list(user_id, kind, query, page)
         except Exception as err:

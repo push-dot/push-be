@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from typing import cast
 from uuid import UUID, uuid4
 
 from app.clock import utcnow
@@ -70,14 +71,14 @@ class ResumeWorkflowService:
                 "evidenceIds", "이력서나 근거를 먼저 등록해 주세요.")
         analyze_op = await self.jobs.analyze(
             user_id, j.id, app.id, j.revision, eids, ai)
-        analysis = analyze_op.result.value
+        analysis = cast("ent.OperationResult", analyze_op.result).value
         title = f"{app.company} {app.title}"[:MAX_DOCUMENT_TITLE - 4] + " 이력서"
         d = await self.documents.create(
             user_id, app.id, title, "RESUME", "CLASSIC", "ko")
         gen_op = await self.documents.generate(
             user_id, d.id, d.revision, eids, analysis["id"], ai, None)
-        doc = gen_op.result.value["document"]
-        version = gen_op.result.value["version"]
+        doc = cast("ent.OperationResult", gen_op.result).value["document"]
+        version = cast("ent.OperationResult", gen_op.result).value["version"]
         version_id = UUID(str(version["id"]))
         fa = await self._approve(
             user_id, ent.APPROVAL_DOCUMENT_FINALIZE, app.id, version_id)

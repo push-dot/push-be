@@ -119,7 +119,7 @@ class Operation(Model):
     created_at: datetime
     updated_at: datetime
 
-    @computed_field
+    @computed_field  # type: ignore[prop-decorator]  # mypy cannot read a decorator over property
     @property
     def outcome(self) -> str | None:
         return {
@@ -129,7 +129,7 @@ class Operation(Model):
             OP_FAILED: "failed",
         }.get(self.status)
 
-    @computed_field
+    @computed_field  # type: ignore[prop-decorator]  # mypy cannot read a decorator over property
     @property
     def ended_at(self) -> datetime | None:
         return self.updated_at if self.outcome is not None else None

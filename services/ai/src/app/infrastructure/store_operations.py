@@ -103,7 +103,7 @@ class ApprovalStore(Store):
             a.id, a.user_id, a.status, a.expires_at, a.decided_at, a.consumed_at,
             a.updated_at, expected)
 
-    async def find_active(self, user_id: UUID, kind: str, application_id: UUID,
+    async def find_active(self, user_id: UUID, kind: str, application_id: UUID | None,
                           target_id: UUID, now: datetime) -> Approval:
         return to_model(Approval, await self.one(
             f"SELECT {_APPR_COLS} FROM approvals WHERE user_id = $1 AND kind = $2 AND "

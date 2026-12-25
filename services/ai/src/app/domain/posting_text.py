@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from typing import cast
 
 _TERM_CAP = 15
 _TERM_CHARS = 200
@@ -56,5 +57,5 @@ def posting_terms(text: str) -> dict[str, list[str]]:
         if kind == "stop":
             continue
         end = marks[index + 1].start() if index + 1 < len(marks) else len(text)
-        lists[kind].extend(_terms(text[mark.end():end]))
+        lists[cast("str", kind)].extend(_terms(text[mark.end():end]))
     return {kind: list(dict.fromkeys(items))[:_TERM_CAP] for kind, items in lists.items()}

@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import copy
 import json
+from builtins import list as List
 from dataclasses import dataclass
+from typing import cast
 from uuid import UUID, uuid4
 
 from app.clock import utcnow
@@ -144,7 +146,7 @@ class DocumentService:
             out = d
 
         await self.db.run(work)
-        return out
+        return cast("ent.Document", out)
 
     async def _get_mutable(self, user_id: UUID, id_: UUID) -> ent.Document:
         try:
@@ -157,8 +159,8 @@ class DocumentService:
             raise invalid_transition("document is archived")
         return d
 
-    async def _verify_blocks(self, user_id: UUID, application_id: UUID,
-                             blocks: list[ent.Block]) -> dict:
+    async def _verify_blocks(self, user_id: UUID, application_id: UUID | None,
+                             blocks: List[ent.Block]) -> dict:
         loaded: dict = {}
         for b in blocks:
             if not b.evidence_refs:
@@ -188,7 +190,7 @@ class DocumentService:
         return loaded
 
     async def create_version(self, user_id: UUID, doc_id: UUID, expected: int,
-                             content: dict, blocks: list[ent.Block],
+                             content: dict, blocks: List[ent.Block],
                              change_note: str) -> tuple[ent.Document, ent.DocumentVersion]:
         out_doc = out_ver = None
 
@@ -223,7 +225,7 @@ class DocumentService:
 
         await self.db.run(work)
         await request_ingest(self.core, user_id, {"documentId": str(doc_id)})
-        return out_doc, out_ver
+        return cast("ent.Document", out_doc), cast("ent.DocumentVersion", out_ver)
 
     async def get_version(self, user_id: UUID, doc_id: UUID,
                           version_id: UUID) -> ent.DocumentVersion:
@@ -236,7 +238,7 @@ class DocumentService:
             raise internal() from err
 
     async def generate(self, user_id: UUID, doc_id: UUID, expected: int,
-                       evidence_ids: list[UUID], analysis_id: UUID | None,
+                       evidence_ids: List[UUID], analysis_id: UUID | None,
                        ai: ent.AiOptions | None,
                        language: str | None) -> ent.Operation:
         await self.ai.check(user_id, ai)
@@ -300,7 +302,7 @@ class DocumentService:
 
         await self.db.run(work)
         await request_ingest(self.core, user_id, {"documentId": str(doc_id)})
-        return op
+        return cast("ent.Operation", op)
 
     async def create_revision(self, user_id: UUID, doc_id: UUID, expected: int,
                               version_id: UUID, selection: ent.Selection,
@@ -347,7 +349,7 @@ class DocumentService:
             await self.ops.create(op)
 
         await self.db.run(work)
-        return op
+        return cast("ent.Operation", op)
 
     def _version_hash(self, v: ent.DocumentVersion) -> str:
         return hash_json({"kind": ent.APPROVAL_DOCUMENT_FINALIZE, "versionId": v.id,
@@ -398,7 +400,7 @@ class DocumentService:
             out = d
 
         await self.db.run(work)
-        return out
+        return cast("ent.Document", out)
 
     async def create_export(self, user_id: UUID, doc_id: UUID, version_id: UUID,
                             format_: str, renderer_version: str) -> ent.DocumentExport:
@@ -434,4 +436,4 @@ class DocumentService:
             out = e
 
         await self.db.run(work)
-        return out
+        return cast("ent.DocumentExport", out)

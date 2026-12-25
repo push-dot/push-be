@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import cast
 from uuid import UUID, uuid4
 
 from app.clock import utcnow
@@ -121,7 +122,7 @@ class ProjectService:
             await self.ops.create(op)
 
         await self.db.run(work)
-        return op
+        return cast("ent.Operation", op)
 
     async def verify_evidence(self, user_id: UUID, project_id: UUID,
                               evidence_id: UUID, expected: int) -> ent.Operation:
@@ -179,4 +180,4 @@ class ProjectService:
             await self.ops.create(op)
 
         await self.db.run(work)
-        return op
+        return cast("ent.Operation", op)

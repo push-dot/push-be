@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any, cast
 
 from app.domain.ui_text import Verbatim, english_text
 
@@ -197,7 +198,7 @@ def _section_question(section: dict, recommended) -> dict | None:
     kind = section.get("kind")
     if kind not in ("chips", "toggle", "thumbnails", "rows"):
         return None
-    question = {
+    question: dict[str, Any] = {
         "id": str(section.get("id") or kind),
         "choices": _choices(
             _list(section.get("options")), recommended if kind == "thumbnails" else None
@@ -228,15 +229,15 @@ def _choice(p: dict, resolution):
             if s.get("kind") != "rows"
         }
         picker.update(questions=questions, answer="submit")
-        button = {"label": str((submit or {}).get("label") or MULTI_PICK_SUBMIT)}
+        button: dict[str, Any] = {"label": str((submit or {}).get("label") or MULTI_PICK_SUBMIT)}
         if isinstance((submit or {}).get("optionLabels"), dict):
-            button["labels"] = {str(k): str(v) for k, v in submit["optionLabels"].items()}
+            button["labels"] = {str(k): str(v) for k, v in cast("dict", submit)["optionLabels"].items()}
         picker["submit"] = button
     else:
         multiple = bool(p.get("multiple"))
         needs_button = multiple or bool(submit and submit.get("label"))
         listed = [o for o in options if not (needs_button and o is cancel)]
-        question = {
+        question: dict[str, Any] = {
             "id": "q",
             "title": str(p.get("title") or CHOICE_QUESTION),
             "choices": _choices(listed, p.get("recommended")),
@@ -283,7 +284,7 @@ def _plan(p: dict, _resolution):
 
 def _paper(p: dict, _resolution):
     label = str(p.get("label") or "")
-    document = {
+    document: dict[str, Any] = {
         "id": "root",
         "component": "PushDocument",
         "status": "writing",
@@ -375,7 +376,7 @@ def _result(p: dict, _resolution):
     external = p.get("source") == "external"
     failed = _save_failed(p)
     heading = p.get("heading")
-    document = {
+    document: dict[str, Any] = {
         "id": "document",
         "component": "PushDocument",
         "status": "failed" if failed else "done",
