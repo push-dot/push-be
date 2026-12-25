@@ -9,6 +9,7 @@ from uuid import uuid4
 import pytest
 
 import app.harness.personal.tools as tools
+from app.harness import binding
 from app.harness.policy import Exposure
 from app.harness.tools import ToolContext
 from tests.evidence_loop_fakes import RoleModel
@@ -161,11 +162,11 @@ async def test_documents_are_read_with_pages(web, monkeypatch):
             return SimpleNamespace(blocks=[SimpleNamespace(text="경력 요약\n물류 시스템 개발")])
 
     _light(monkeypatch, {"자료 하나만": {"findings": [{"quote": "물류 시스템 개발", "claim": "물류 개발"}]}})
-    token = tools.bound_services.set(SimpleNamespace(document_svc=Docs()))
+    token = binding.bound_services.set(SimpleNamespace(document_svc=Docs()))
     try:
         out = await _run(_DB(), {"question": "q", "document_ids": [str(doc)]})
     finally:
-        tools.bound_services.reset(token)
+        binding.bound_services.reset(token)
     assert out["findings"][0]["source"] == f"document:{doc}"
 
 

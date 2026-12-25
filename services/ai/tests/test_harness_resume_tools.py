@@ -384,7 +384,7 @@ class _Researcher:
 async def test_research_company_searches_with_the_posting_and_bills_the_job():
     from types import SimpleNamespace
 
-    from app.harness.personal.tools import bound_services
+    from app.harness.binding import bound_services
 
     gate = _Researcher("예시랩은 예시 클래스를 운영해요. https://examplelab.com")
     token = bound_services.set(SimpleNamespace(ai=gate))
@@ -490,7 +490,7 @@ def test_open_page_bare_url_must_be_a_host_a_source_printed():
 async def test_research_company_sources_become_openable():
     from types import SimpleNamespace
 
-    from app.harness.personal.tools import bound_services
+    from app.harness.binding import bound_services
 
     token = bound_services.set(SimpleNamespace(ai=_Researcher("출처 https://examplelab.com/about")))
     try:
@@ -504,7 +504,7 @@ async def test_research_company_sources_become_openable():
 async def test_research_company_only_for_a_company_the_posting_or_user_named():
     from types import SimpleNamespace
 
-    from app.harness.personal.tools import bound_services
+    from app.harness.binding import bound_services
 
     gate = _Researcher("요약 https://examplelab.com/about")
     token = bound_services.set(SimpleNamespace(ai=gate))

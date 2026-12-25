@@ -5,8 +5,8 @@ from uuid import UUID, uuid4
 
 import pytest
 
+from app.harness.binding import bound_services
 from app.harness.personal.resume.tools import save_artifact
-from app.harness.personal.tools import bound_services
 from app.harness.tools import ToolContext
 from tests.r2_fake import STORE
 

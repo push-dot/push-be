@@ -284,7 +284,7 @@ def _company_named(ctx: ToolContext, company: str) -> bool:
 
 
 async def _research_company(ctx: ToolContext, args: CompanyArgs) -> dict:
-    from app.harness.personal.tools import bound_services
+    from app.harness.binding import bound_services
 
     company = args.company.strip()
     if not company:
@@ -414,7 +414,7 @@ async def _put_pdf(ctx: ToolContext, name: str, content: bytes) -> None:
 
 
 async def _document_id(ctx: ToolContext, name: str, template: str | None = None) -> str:
-    from app.harness.personal.tools import bound_services
+    from app.harness.binding import bound_services
     from app.infrastructure.resume_workspace import _sync_documents_db
 
     svc = bound_services.get()

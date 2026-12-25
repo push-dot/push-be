@@ -6,7 +6,8 @@ import pytest
 from langchain_core.tools import StructuredTool
 
 from app.framework import rag as framework_rag
-from app.harness.personal.tools import CareerQuery, PERSONAL_TOOLS, bound_services
+from app.harness.binding import bound_services
+from app.harness.personal.tools import PERSONAL_TOOLS, CareerQuery
 from app.harness.policy import Tier
 from app.harness.tools import ToolContext, call_structured, to_structured_tool
 from app.rag.retriever import Retriever

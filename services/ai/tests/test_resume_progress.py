@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from app.harness.binding import bound_services
 from app.harness.personal.resume.progress import (
     analyze_steps,
     company_line,
@@ -15,7 +16,6 @@ from app.harness.personal.resume.progress import (
     todo_event,
     verify_text,
 )
-from app.harness.personal.tools import bound_services
 from tests.test_harness_resume import _Approvals, _base, _config, _graph, _PhaseModel
 from tests.test_resume_boost import _pull
 

@@ -3,7 +3,8 @@ from __future__ import annotations
 import json
 from uuid import uuid4
 
-from app.harness.personal.tools import PERSONAL_TOOLS, bound_services
+from app.harness.binding import bound_services
+from app.harness.personal.tools import PERSONAL_TOOLS
 from app.harness.runtime import HarnessRuntime
 from app.harness.tools import ToolContext
 from tests.harness_fakes import USER, Rows, run, service

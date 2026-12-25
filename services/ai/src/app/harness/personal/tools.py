@@ -4,7 +4,6 @@ import asyncio
 import hashlib
 import json
 import logging
-import os
 import re
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
@@ -35,8 +34,8 @@ from app.harness.approval import (
     user_supplied,
 )
 from app.harness.approvals import insert_chat_approval
-from app.harness.binding import bound_services, current_ai_gate
-from app.harness.card_rows import due_text, kst_times
+from app.harness.binding import current_ai_gate
+from app.harness.card_rows import kst_times
 from app.harness.core_client import CoreError, idempotency_key
 from app.harness.document_edits import apply_edit
 from app.harness.evidence_loop.ledger import add_evidence, empty_notes
@@ -50,6 +49,14 @@ from app.harness.personal.prompt import apply_on_web_only, tasks_off
 from app.harness.personal.resume.material import posting_link
 from app.harness.personal.site_tools import SITE_TOOLS
 from app.harness.personal.terms import terms_apply
+from app.harness.personal.tool_core import (
+    CARD_LABEL,
+    _audit_read,
+    _cell,
+    _flag_on,
+    _svc,
+    _with_due_text,
+)
 from app.harness.personal.vault import VAULT_TOOLS
 from app.harness.policy import ALWAYS_ASK_TOOLS, Decision, Exposure, Origin, Tier, decide
 from app.harness.reply_lang import turn_lang
@@ -541,32 +548,6 @@ def _core(name, tier, model, summary, method, path_of, *, write=False, drop=(), 
         summary if callable(summary) else lambda _args: summary,
         display=display, card_args=card_args,
     )
-
-
-def _flag_on(name: str) -> bool:
-    return os.environ.get(name) == "true"
-
-
-async def _audit_read(ctx: ToolContext, event_code: str, step: str, target_id: str | None,
-                     args: dict[str, Any]) -> None:
-    """Read tools leave an audit row when the run has a database; values never leave args."""
-    if ctx.db is None:
-        return
-    from app.audit import AuditActor, record_audit_event
-
-    try:
-        await record_audit_event(
-            ctx.db,
-            event_code=event_code,
-            trigger="bot_turn",
-            step=step,
-            actor=AuditActor("bot_turn", user_id=ctx.user_id),
-            target_id=target_id,
-            args=args,
-        )
-    except Exception as exc:
-        logging.getLogger(__name__).warning("read audit not written: %s", type(exc).__name__)
-        return
 
 
 def _gmail_message_line(message: dict[str, Any]) -> str:
@@ -1104,22 +1085,11 @@ async def _stage_rows(args, db) -> list[dict]:
     return rows
 
 
-def _svc():
-    return bound_services.get()
-
-
 _LIBRARY_SQL = (
     "SELECT id, file_name, mime_type, size, page_count, origin, created_at "
     "FROM sources WHERE user_id = $1 AND origin IN ('UPLOAD', 'AI') "
     "ORDER BY created_at DESC, id DESC LIMIT 50"
 )
-
-
-def _cell(row, key):
-    try:
-        return row[key]
-    except (KeyError, IndexError, TypeError):
-        return None
 
 
 def _library_item(row) -> dict:
@@ -1666,14 +1636,6 @@ async def _list_worker_notes(ctx: ToolContext, args: RecentOutcomesArgs) -> dict
         ctx.db, ctx.user_id, bot_id=_memory_scope(ctx), limit=args.limit)}
 
 
-def _with_due_text(task: Any) -> Any:
-    """For the model only: tasks.py's own result also goes to the app."""
-    if not isinstance(task, dict) or not task.get("due_at"):
-        return task
-    said = due_text(task["due_at"], datetime.now(UTC))
-    return task if said is None else {**task, "due_text": said}
-
-
 async def _list_tasks(ctx: ToolContext, args: ListTasksArgs) -> dict[str, Any]:
     if not await terms_apply(ctx.db, ctx.user_id):
         return {"error": "FEATURE_DISABLED"}
@@ -2054,47 +2016,6 @@ def _spec(
 ) -> ToolSpec:
     return ToolSpec(name, tier, model, run, lambda _args: summary, approval_kind)
 
-
-# What a write's card is called on the status line while it waits, "{label} · 확인을 기다리는 중".
-# 지원하기 and 이력서 수정 are drawn on boards ChatPh6Apply and ChatApprove.
-CARD_LABEL = {
-    "open_code_session": "Code에 보내기",
-    "site_open": "사이트 열기",
-    "site_click": "사이트에서 누르기",
-    "site_type": "사이트에 입력",
-    "site_select": "사이트에서 선택",
-    "site_upload": "사이트에 파일 올리기",
-    "site_submit": "사이트에서 제출",
-    "site_fill_secret": "저장한 정보 넣기",
-    "site_close": "사이트 닫기",
-    "fill_form": "사이트 양식 채우기",
-    "submit_form": "사이트에서 제출",
-    "bookmark_posting": "공고 저장",
-    "unbookmark_posting": "공고 저장 취소",
-    "create_calendar_event": "일정 추가",
-    "create_google_event": "Google 캘린더에 일정 추가",
-    "update_calendar_event": "일정 수정",
-    "edit_document": "이력서 수정",
-    "start_document": "서류 작성",
-    "prepare_interview": "면접 준비",
-    "remember": "기억하기",
-    "forget_memory": "기억 지우기",
-    "write_memory_topic": "주제 메모 저장",
-    "upsert_task": "할 일 저장",
-    "apply_to_posting": "지원하기",
-    "update_application_stage": "지원 단계 변경",
-    "accept_offer": "제안 수락",
-    "decline_offer": "제안 거절",
-    "send_offer_message": "제안 답장",
-    "send_offer": "커피챗 제안",
-    "create_post": "글 올리기",
-    "create_comment": "댓글 남기기",
-    "follow_user": "팔로우하기",
-    "update_my_profile": "프로필 수정",
-    "delete_calendar_event": "일정 삭제",
-    "watch_calendar": "캘린더 변경 알림",
-    "propose_followup": "확인 예약",
-}
 
 PERSONAL_TOOLS = [
     _spec("search_postings", Tier.READ, SearchPostings, _search_postings, "공고를 찾아요"),

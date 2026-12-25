@@ -209,6 +209,7 @@ async def test_judge_attaches_the_usage_callback():
 
 async def test_personal_fit_passes_the_gate_into_the_cache(monkeypatch):
     import app.harness.personal.tools as tools
+    from app.harness import binding
 
     gate = SimpleNamespace(_reserve=object())
     seen = {}
@@ -219,12 +220,12 @@ async def test_personal_fit_passes_the_gate_into_the_cache(monkeypatch):
         return {"fitScore": 7.4, "parts": {}, "topGap": "", "plan": "PRO"}
 
     monkeypatch.setattr(tools, "load_fit", fake_load, raising=False)
-    token = tools.bound_services.set(SimpleNamespace(ai=gate))
+    token = binding.bound_services.set(SimpleNamespace(ai=gate))
     try:
         await tools._get_fit_score(_ctx(_PlanDb("PRO")), tools.FitArgs(
             posting_id=uuid4(), document_id=uuid4()))
     finally:
-        tools.bound_services.reset(token)
+        binding.bound_services.reset(token)
     assert seen["gate"] is gate
     assert seen["job_id"] == "job-1"
 

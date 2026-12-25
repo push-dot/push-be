@@ -13,7 +13,8 @@ from app.harness.approval import CARDS
 from app.harness.core_client import CoreClient
 from app.harness.graph import bot_prompt
 from app.harness.personal.resume.graph import build_resume_graph
-from app.harness.personal.tools import APPLY_LINK, CARD_LABEL, PERSONAL_TOOLS
+from app.harness.personal.tool_core import CARD_LABEL
+from app.harness.personal.tools import APPLY_LINK, PERSONAL_TOOLS
 from app.harness.policy import Tier
 from app.harness.registry import REGISTRY
 from app.harness.runtime import HarnessRuntime

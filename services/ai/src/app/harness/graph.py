@@ -1216,7 +1216,7 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
         if tool.tier in (Tier.SAFE_WRITE, Tier.RISKY_WRITE))
     labels: dict[str, str] = {}
     if spec.id == "personal":
-        from app.harness.personal.tools import CARD_LABEL as labels
+        from app.harness.personal.tool_core import CARD_LABEL as labels
 
     async def agent(state: dict) -> dict:
         # personal.tools imports this module, so the import stays lazy.
@@ -1292,9 +1292,8 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
 
             if made_for := made_for_note(_resume_dict(state)):
                 extras.append(SystemMessage(content=made_for))
-        from app.harness.personal.connections import unconnected_note
-
         from app.harness.personal.code_session import code_off
+        from app.harness.personal.connections import unconnected_note
         from app.harness.personal.terms import withheld_note, withheld_tools
 
         # A service the terms withhold is named once, by withheld_note, not also as unconnected.

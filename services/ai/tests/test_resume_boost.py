@@ -7,9 +7,9 @@ from uuid import NAMESPACE_URL, UUID, uuid5
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.types import Command
 
+from app.harness.binding import bound_services
 from app.harness.core_client import CoreClient
 from app.harness.graph import astream_harness, build_harness_graph
-from app.harness.personal.tools import bound_services
 from app.harness.registry import REGISTRY
 from app.harness.tools import HarnessSpec
 from tests.fakes import ScriptedChat

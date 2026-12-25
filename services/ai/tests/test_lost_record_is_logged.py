@@ -6,7 +6,7 @@ import httpx
 from app import ratelimit
 from app.browser import gateway
 from app.harness import graph
-from app.harness.personal import tools
+from app.harness.personal import tool_core
 from app.workers.handlers import notify
 
 
@@ -23,7 +23,7 @@ def _said(caplog, *lines):
 async def test_a_lost_audit_record_is_logged(monkeypatch, caplog):
     monkeypatch.setattr("app.audit.record_audit_event", _fail)
     await graph._audit_refusal(object(), {"user_id": "u"}, "tool", {}, "REASON")
-    await tools._audit_read(SimpleNamespace(db=object(), user_id="u"), "code", "step", None, {})
+    await tool_core._audit_read(SimpleNamespace(db=object(), user_id="u"), "code", "step", None, {})
     page = SimpleNamespace(url="https://example.com/a")
     session = SimpleNamespace(page=page, domain="example.com")
     db = SimpleNamespace(q=lambda: SimpleNamespace(execute=_fail))

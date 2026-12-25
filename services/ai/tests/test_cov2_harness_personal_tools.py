@@ -11,9 +11,10 @@ from langgraph.types import Command
 import app.harness.personal.tools as tools
 from app.domain import entities as ent
 from app.domain.pagination import PageRequest
+from app.harness import binding
 from app.harness.core_client import CoreClient
 from app.harness.tools import ToolContext
-from tests.cov_fakes import NOW, entity
+from tests.cov_fakes import entity
 
 USER = "99999999-9999-4999-8999-999999999999"
 CONV = "77777777-7777-4777-8777-777777777777"
@@ -32,11 +33,11 @@ def _ctx(db=None, mode="AUTO", core=None):
 
 async def _run(name, args, ctx=None, svc=None):
     tool = _tool(name)
-    token = tools.bound_services.set(svc)
+    token = binding.bound_services.set(svc)
     try:
         return await tool.run(ctx or _ctx(), tool.args_model.model_validate(args))
     finally:
-        tools.bound_services.reset(token)
+        binding.bound_services.reset(token)
 
 
 @pytest.mark.parametrize(("name", "args", "empty"), [
@@ -373,11 +374,11 @@ def _signs(hunks):
 async def test_edit_approval_carries_the_whole_document_with_the_changed_lines_marked():
     args = tools.EditDocumentArgs.model_validate(
         {"document_id": str(uuid4()), "before": "결제 API 개발", "after": "결제 승인 API 재설계\nKafka 파이프라인"})
-    token = tools.bound_services.set(_page_ctx("# 김서준", "모아페이", "결제 API 개발", "장애 대응"))
+    token = binding.bound_services.set(_page_ctx("# 김서준", "모아페이", "결제 API 개발", "장애 대응"))
     try:
         hunks = await tools._page_hunks(_ctx(), args, tools._diff(args)["hunks"])
     finally:
-        tools.bound_services.reset(token)
+        binding.bound_services.reset(token)
     assert _signs(hunks) == [
         ("", "# 김서준"), ("", "모아페이"), ("-", "결제 API 개발"),
         ("+", "결제 승인 API 재설계"), ("+", "Kafka 파이프라인"), ("", "장애 대응")]
@@ -387,11 +388,11 @@ async def test_edit_approval_carries_the_whole_document_with_the_changed_lines_m
 async def test_edit_approval_marks_the_whole_line_when_only_a_part_of_it_changes():
     args = tools.EditDocumentArgs.model_validate(
         {"document_id": str(uuid4()), "before": "개발", "after": "재설계"})
-    token = tools.bound_services.set(_page_ctx("모아페이", "결제 API 개발 담당"))
+    token = binding.bound_services.set(_page_ctx("모아페이", "결제 API 개발 담당"))
     try:
         hunks = await tools._page_hunks(_ctx(), args, tools._diff(args)["hunks"])
     finally:
-        tools.bound_services.reset(token)
+        binding.bound_services.reset(token)
     assert _signs(hunks) == [("", "모아페이"), ("-", "결제 API 개발 담당"), ("+", "결제 API 재설계 담당")]
 
 
@@ -399,11 +400,11 @@ async def test_edit_approval_marks_the_whole_line_when_only_a_part_of_it_changes
 async def test_edit_approval_keeps_the_changed_block_when_the_document_has_no_such_text(before):
     args = tools.EditDocumentArgs.model_validate({"document_id": str(uuid4()), "before": before, "after": "새 문장"})
     changed = tools._diff(args)["hunks"]
-    token = tools.bound_services.set(_page_ctx("모아페이"))
+    token = binding.bound_services.set(_page_ctx("모아페이"))
     try:
         assert await tools._page_hunks(_ctx(), args, changed) == changed
     finally:
-        tools.bound_services.reset(token)
+        binding.bound_services.reset(token)
 
 
 async def test_edit_approval_keeps_the_changed_block_when_the_document_cannot_be_read():
@@ -415,11 +416,11 @@ async def test_edit_approval_keeps_the_changed_block_when_the_document_cannot_be
 
     args = tools.EditDocumentArgs.model_validate({"document_id": str(uuid4()), "before": "a", "after": "b"})
     changed = tools._diff(args)["hunks"]
-    token = tools.bound_services.set(SimpleNamespace(document_svc=Docs()))
+    token = binding.bound_services.set(SimpleNamespace(document_svc=Docs()))
     try:
         assert await tools._page_hunks(_ctx(), args, changed) == changed
     finally:
-        tools.bound_services.reset(token)
+        binding.bound_services.reset(token)
 
 
 async def test_resume_offer_links_the_whole_draft(emitted):

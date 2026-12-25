@@ -1,6 +1,7 @@
 """Interview answers the fact check could not compare are not handed to the chat as if checked."""
 from types import SimpleNamespace
 
+from app.harness import binding
 from app.harness.personal import tools
 from app.harness.reply_lang import turn_lang
 from tests.evidence_loop_fakes import RoleModel
@@ -22,7 +23,7 @@ async def _ask(lang: str, check) -> dict:
     script = _script(eid, [draft, draft])
     if check is not None:
         script["면접 답변을 검사"] = check
-    services = tools.bound_services.set(SimpleNamespace(interviews=s))
+    services = binding.bound_services.set(SimpleNamespace(interviews=s))
     model = tools.turn_model.set(RoleModel(script))
     language = turn_lang.set(lang)
     try:
@@ -32,7 +33,7 @@ async def _ask(lang: str, check) -> dict:
     finally:
         turn_lang.reset(language)
         tools.turn_model.reset(model)
-        tools.bound_services.reset(services)
+        binding.bound_services.reset(services)
 
 
 async def test_the_model_is_told_that_the_answers_were_not_compared():
