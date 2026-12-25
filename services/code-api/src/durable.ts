@@ -17,8 +17,10 @@ import { NO_SANDBOX } from "./runner.ts";
 import type { AgentRunner } from "./runner.ts";
 import { containerSandbox, idleMsOf, instanceOf } from "./sandbox.ts";
 import type { ContainerLike, EgressBinding, EgressFactory, OwnKeyFactory, OwnRun } from "./sandbox.ts";
-import { SessionRuntime, capsOf } from "./session.ts";
-import type { SessionHost, ToolEnv } from "./session.ts";
+import { SessionRuntime } from "./session.ts";
+import type { SessionHost } from "./session.ts";
+import { capsOf } from "./session-values.ts";
+import type { ToolEnv } from "./session-values.ts";
 import type { CodeEnv, SessionNamespace } from "./types.ts";
 
 interface DoState {

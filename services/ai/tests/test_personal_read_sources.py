@@ -8,7 +8,8 @@ from uuid import uuid4
 
 import pytest
 
-import app.harness.personal.tools as tools
+from app.harness import binding
+from app.harness.personal import reading_tools, tool_args
 from app.harness.policy import Exposure
 from app.harness.tools import ToolContext
 from tests.evidence_loop_fakes import RoleModel
@@ -57,20 +58,21 @@ def web(monkeypatch):
     async def fetch_page(url, allow_hop=None):
         return SimpleNamespace(url=url, text=TEXT[url])
 
-    monkeypatch.setattr(tools, "user_supplied", user_supplied)
-    monkeypatch.setattr(tools, "site_granted", site_granted)
-    monkeypatch.setattr(tools, "fetch_page", fetch_page)
+    monkeypatch.setattr(reading_tools, "user_supplied", user_supplied)
+    monkeypatch.setattr(reading_tools, "site_granted", site_granted)
+    monkeypatch.setattr(reading_tools, "fetch_page", fetch_page)
     return SimpleNamespace(supplied=supplied, granted=granted)
 
 
 def _light(monkeypatch, script):
     model = RoleModel(script, "light")
-    monkeypatch.setattr(tools, "light_model", lambda _chat: model)
+    monkeypatch.setattr(reading_tools, "light_model", lambda _chat: model)
     return model
 
 
 async def _run(db, args, exposure=Exposure.NONE):
-    return await tools._read_sources(_ctx(db, exposure), tools.SourcesArgs.model_validate(args))
+    return await reading_tools._read_sources(
+        _ctx(db, exposure), tool_args.SourcesArgs.model_validate(args))
 
 
 async def test_a_url_the_user_did_not_give_goes_back_to_read_page(web, monkeypatch):
@@ -161,11 +163,11 @@ async def test_documents_are_read_with_pages(web, monkeypatch):
             return SimpleNamespace(blocks=[SimpleNamespace(text="경력 요약\n물류 시스템 개발")])
 
     _light(monkeypatch, {"자료 하나만": {"findings": [{"quote": "물류 시스템 개발", "claim": "물류 개발"}]}})
-    token = tools.bound_services.set(SimpleNamespace(document_svc=Docs()))
+    token = binding.bound_services.set(SimpleNamespace(document_svc=Docs()))
     try:
         out = await _run(_DB(), {"question": "q", "document_ids": [str(doc)]})
     finally:
-        tools.bound_services.reset(token)
+        binding.bound_services.reset(token)
     assert out["findings"][0]["source"] == f"document:{doc}"
 
 
@@ -182,7 +184,7 @@ async def test_a_late_source_is_listed_and_not_waited_for(web, monkeypatch):
         return {"findings": [{"quote": "본사는 판교에 있다.", "claim": "판교"}]}
 
     _light(monkeypatch, {"자료 하나만": reply})
-    monkeypatch.setattr(tools, "_READ_SECONDS", 0.05)
+    monkeypatch.setattr(reading_tools, "_READ_SECONDS", 0.05)
     out = await _run(_DB(), {"question": "q", "urls": [PAGE_A, PAGE_B]})
     assert out["late"] == [PAGE_B]
     assert [f["source"] for f in out["findings"]] == [PAGE_A]
@@ -191,7 +193,7 @@ async def test_a_late_source_is_listed_and_not_waited_for(web, monkeypatch):
 def test_read_sources_takes_at_most_four_of_each():
     from pydantic import ValidationError
 
-    tools.SourcesArgs.model_validate(
+    tool_args.SourcesArgs.model_validate(
         {"question": "q", "urls": [PAGE_A] * 4, "document_ids": [str(uuid4())] * 4})
     with pytest.raises(ValidationError):
-        tools.SourcesArgs.model_validate({"question": "q", "urls": [PAGE_A] * 5})
+        tool_args.SourcesArgs.model_validate({"question": "q", "urls": [PAGE_A] * 5})

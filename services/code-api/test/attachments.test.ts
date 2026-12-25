@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
-import { PLACE_ATTACHMENTS, promptWithAttachments } from "../src/agent.ts";
+import { PLACE_ATTACHMENTS, promptWithAttachments } from "../src/agent-files.ts";
 import { ATTACHMENT_MAX_BYTES, classify, storeUpload, sweepAttachments, workspaceName } from "../src/attachments.ts";
 import { attachmentKey } from "../src/blobs.ts";
 import { handle } from "../src/handler.ts";

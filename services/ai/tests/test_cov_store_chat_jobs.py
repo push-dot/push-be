@@ -102,21 +102,6 @@ async def test_reads_are_scoped():
     assert conn.last[2] == (JOB, 3)
 
 
-async def test_delete_events_after_unclaimed_and_claimed(claimed):
-    db, conn = fake_db({"ok": 1}, None)
-    s = ChatJobStore(db)
-    await s.delete_events_after(JOB, 5)
-    assert conn.last[2] == (JOB, 5, "tok")
-    with pytest.raises(LostClaim):
-        await s.delete_events_after(JOB, 5)
-
-
-async def test_delete_events_after_without_claim():
-    db, conn = fake_db()
-    await ChatJobStore(db).delete_events_after(JOB, 5)
-    assert conn.last == ("execute", "DELETE FROM chat_events WHERE job_id=$1 AND id>$2", (JOB, 5))
-
-
 async def test_claim_with_token_and_get():
     db, conn = fake_db({"id": JOB}, None, {"id": JOB}, None)
     s = ChatJobStore(db)

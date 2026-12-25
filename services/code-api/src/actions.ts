@@ -7,7 +7,7 @@
 import { HttpError, isJsonObject } from "./http.ts";
 import type { Json, JsonObject } from "./http.ts";
 import { sendCore } from "./push-app.ts";
-import type { ToolEnv } from "./session.ts";
+import type { ToolEnv } from "./session-values.ts";
 
 export type ActionType = "merge" | "issue" | "comment";
 export type ActionStatus = "PENDING" | "DONE" | "DISCARDED" | "FAILED";

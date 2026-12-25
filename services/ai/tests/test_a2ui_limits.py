@@ -14,7 +14,7 @@ from app.domain.a2ui import V1, VERSIONS, surfaces, to_a2ui
 from app.domain.chat_turns import turn_events
 from app.domain.services.conversation import _live_event
 from app.harness.approval import CARDS, tool_action_event
-from app.harness.personal import tools
+from app.harness.personal import document_tools
 from app.harness.personal.resume import gates, progress
 from tests.test_a2ui import VALIDATORS
 
@@ -137,7 +137,7 @@ def test_an_approval_replaced_by_text_keeps_its_buttons_and_says_what_is_hidden(
 ])
 def test_a_document_edit_says_how_many_lines_are_hidden(lang, words):
     hunks = [{"sign": sign, "text": KO * 5_000_000} for sign in "-+-+"]
-    card = tools._document_event("job", "call", "doc", hunks)
+    card = document_tools._document_event("job", "call", "doc", hunks)
     surface = _drawn("approval", {**card, "lang": lang})
     assert words in _said(surface)
     assert len(_buttons(surface)) == 2
@@ -163,7 +163,8 @@ def test_no_approval_becomes_text_only_because_its_buttons_are_fixed():
 
 
 def test_the_stored_change_is_not_touched():
-    card = tools._document_event("job", "call", "doc", [{"sign": "+", "text": KO * 5_000_000}])
+    card = document_tools._document_event(
+        "job", "call", "doc", [{"sign": "+", "text": KO * 5_000_000}])
     before = json.dumps(card)
     surfaces("approval", {**card, "sid": "s"})
     assert json.dumps(card) == before
@@ -219,7 +220,7 @@ def _largest_real() -> list[tuple[str, dict]]:
     parts = dict.fromkeys(("techStack", "experienceLink", "careerLevel", "keyword", "domain"), 4.0)
     view = {"fitScore": 5.0, "parts": parts, "plan": "ULTRA", "topGap": KO * 200}
     return [
-        ("approval", tools._document_event("job", "call", "doc", line)),
+        ("approval", document_tools._document_event("job", "call", "doc", line)),
         ("approval", _approval(_rows(30, KO * 2_000))),
         ("choice", gates._choice(projects, "projects", auto=False)),
         ("plan", progress.strategy_plan({"sections": sections})),

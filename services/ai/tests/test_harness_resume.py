@@ -249,7 +249,7 @@ async def test_compact_choice_document_template_matches_the_pdf():
 
     from app.db import NotFoundError
     from app.domain.services.document import DocumentService
-    from app.harness.personal.tools import bound_services
+    from app.harness.binding import bound_services
     from tests.stubs import FakeDB
 
     class _Store:

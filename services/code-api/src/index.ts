@@ -13,7 +13,8 @@ import { CodeNonce, nonceStoreFrom } from "./nonce.ts";
 import { postgresStore, rowsOf } from "./postgres.ts";
 import type { Sql } from "./postgres.ts";
 import { NO_SANDBOX } from "./runner.ts";
-import { SessionRuntime, capsOf, localHost } from "./session.ts";
+import { SessionRuntime, localHost } from "./session.ts";
+import { capsOf } from "./session-values.ts";
 import { transferState } from "./transfer.ts";
 import type { CodeEnv } from "./types.ts";
 

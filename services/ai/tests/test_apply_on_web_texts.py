@@ -9,7 +9,8 @@ from langgraph.checkpoint.memory import MemorySaver
 from app.domain.ui_text import english_text
 from app.harness.graph import build_harness_graph
 from app.harness.personal import prompt
-from app.harness.personal.tools import ReadGuideArgs, _read_guide
+from app.harness.personal.reading_tools import _read_guide
+from app.harness.personal.tool_args import ReadGuideArgs
 from app.harness.tools import ToolContext
 from tests.fakes import ScriptedChat
 from tests.test_harness_graph import _config, _events, _input, _spec
@@ -78,14 +79,14 @@ async def test_the_job_guide_opens_no_apply_tool_while_web_only(monkeypatch, swi
 async def test_the_documents_guide_says_nothing_of_applying_while_web_only(monkeypatch, switch):
     from pathlib import Path
 
-    from app.harness.personal import tools
+    from app.harness.personal import reading_tools, tools
 
     monkeypatch.setenv("APPLY_ON_WEB_ONLY", switch)
     ctx = ToolContext.__new__(ToolContext)
     object.__setattr__(ctx, "read_guides", set())
     guide = await _read_guide(ctx, ReadGuideArgs(name="documents"))
     written = (Path(tools.__file__).parents[1] / "guides" / "documents.md").read_text("utf-8")
-    written = tools.GUIDE_TOOLS_LINE.sub("", written, count=1)
+    written = reading_tools.GUIDE_TOOLS_LINE.sub("", written, count=1)
     sentence = " 그 공고에 지원할 때는 공고용 사본을 document_ids로 넣어요."
     assert sentence in written
     assert guide["text"] == (written.replace(sentence, "") if switch == "true" else written)

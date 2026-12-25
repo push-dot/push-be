@@ -42,9 +42,6 @@ class GoogleIntegration(BaseModel):
     created_at: datetime
     updated_at: datetime
 
-    def has_scope(self, scope: str) -> bool:
-        return scope in self.scopes
-
 
 class GoogleMessage(Model):
     id: UUID

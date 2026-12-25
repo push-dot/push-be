@@ -4,8 +4,9 @@ from uuid import UUID
 
 import pytest
 
-import app.harness.personal.tools as personal
 from app.domain.errors import DomainError
+from app.harness import binding
+from app.harness.personal import document_tools, reading_tools, tool_args
 from app.harness.personal.resume import tools as resume_tools
 from app.harness.tools import ToolContext
 from tests.r2_fake import object_key
@@ -51,39 +52,39 @@ def _ctx(db, inputs=None) -> ToolContext:
 
 
 async def test_get_document_reads_a_source_when_it_is_not_a_document():
-    token = personal.bound_services.set(None)
+    token = binding.bound_services.set(None)
     try:
-        out = await personal._get_document(
-            _ctx(_Db(_row(TEXT))), personal.DocumentId(document_id=UUID(SOURCE))
+        out = await document_tools._get_document(
+            _ctx(_Db(_row(TEXT))), tool_args.DocumentId(document_id=UUID(SOURCE))
         )
     finally:
-        personal.bound_services.reset(token)
+        binding.bound_services.reset(token)
     assert out == {"id": SOURCE, "title": "resume.txt", "text": TEXT}
 
 
 async def test_get_document_tells_the_model_an_unreadable_source():
-    token = personal.bound_services.set(None)
+    token = binding.bound_services.set(None)
     try:
         with pytest.raises(DomainError) as caught:
-            await personal._get_document(
-                _ctx(_Db(_row("짧음"))), personal.DocumentId(document_id=UUID(SOURCE))
+            await document_tools._get_document(
+                _ctx(_Db(_row("짧음"))), tool_args.DocumentId(document_id=UUID(SOURCE))
             )
     finally:
-        personal.bound_services.reset(token)
+        binding.bound_services.reset(token)
     assert caught.value.code == "UNREADABLE_SOURCE"
 
 
 async def test_read_sources_opens_a_source_id():
-    out = await personal._read_sources(
-        _ctx(_Db(_row(TEXT))), personal.SourcesArgs(question="q", document_ids=[UUID(SOURCE)])
+    out = await reading_tools._read_sources(
+        _ctx(_Db(_row(TEXT))), tool_args.SourcesArgs(question="q", document_ids=[UUID(SOURCE)])
     )
     assert out["unread"] == []
     assert out["sources"] == [{"source": f"source:{SOURCE}", "text": TEXT}]
 
 
 async def test_read_sources_reports_an_unreadable_source():
-    out = await personal._read_sources(
-        _ctx(_Db(_row("짧음"))), personal.SourcesArgs(question="q", document_ids=[UUID(SOURCE)])
+    out = await reading_tools._read_sources(
+        _ctx(_Db(_row("짧음"))), tool_args.SourcesArgs(question="q", document_ids=[UUID(SOURCE)])
     )
     assert out["sources"] == []
     assert out["unread"] == [{"documentId": SOURCE, "error": "UNREADABLE_SOURCE"}]

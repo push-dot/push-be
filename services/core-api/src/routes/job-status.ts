@@ -9,7 +9,7 @@ import { enqueueJob, kickDispatcher, withDispatcher } from "../jobs/enqueue.ts";
 import type { Json, JsonObject } from "../json.ts";
 import { ts } from "../page.ts";
 import type { Ctx } from "../types.ts";
-import { rejectArchived } from "./documents.ts";
+import { rejectArchived } from "./document-rows.ts";
 import { isJsonObject, parseObject } from "./recruiting-shared.ts";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

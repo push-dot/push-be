@@ -832,7 +832,7 @@ def _billing_call(case, monkeypatch):
     from types import SimpleNamespace
     from uuid import uuid4
 
-    from app.harness.personal import tools as personal
+    from app.harness.personal import career_tools, tool_args
     from push_agent.harness import tools as employer
 
     seen = {}
@@ -853,14 +853,14 @@ def _billing_call(case, monkeypatch):
         return seen, employer._fit(ctx, employer.FitArgs(posting_id=uuid4()))
     ctx = ToolContext(user, None, "c", "old", "call", None, None)
     if case == "personal_fit":
-        monkeypatch.setattr(personal, "judge_fit", spy)
-        return seen, personal._get_fit_score(ctx, personal.FitArgs())
+        monkeypatch.setattr(career_tools, "judge_fit", spy)
+        return seen, career_tools._get_fit_score(ctx, tool_args.FitArgs())
     if case == "find_postings":
         monkeypatch.setattr("app.domain.services.posting_match.run_quick_match", spy)
-        return seen, personal._find_matching_postings(ctx, personal.MatchArgs())
+        return seen, career_tools._find_matching_postings(ctx, tool_args.MatchArgs())
     monkeypatch.setattr("app.framework.rag.search_career_context", spy)
-    monkeypatch.setattr(personal, "_svc", lambda: SimpleNamespace(ai=object()))
-    return seen, personal._search_career(ctx, personal.CareerQuery(query="k8s"))
+    monkeypatch.setattr(career_tools, "_svc", lambda: SimpleNamespace(ai=object()))
+    return seen, career_tools._search_career(ctx, tool_args.CareerQuery(query="k8s"))
 
 
 @pytest.mark.parametrize("case", ["employer_fit", "personal_fit", "find_postings", "career"])

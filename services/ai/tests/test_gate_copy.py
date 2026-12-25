@@ -76,7 +76,7 @@ async def _start(resume_state) -> dict:
 
 async def test_the_offer_shows_the_draft_in_progress_above_its_card(monkeypatch):
     said: list[dict] = []
-    monkeypatch.setattr("app.harness.personal.tools.emit", said.append)
+    monkeypatch.setattr("app.harness.personal.start_document.emit", said.append)
     draft = "# 김서준 · 백엔드 개발자\n- 결제 승인 API 재설계\n- Kafka 이벤트 파이프라인"
     choice = await _start({"status": "active", "phase": "craft", "drafts": {"markdown": draft}})
     assert [event["token"] for event in said if "token" in event] == [

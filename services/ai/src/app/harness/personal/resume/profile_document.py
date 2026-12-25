@@ -292,7 +292,7 @@ async def _draft_document(document_svc, user_id: UUID, known):
 
 
 async def save_profile_document(state: dict, title: str | None = None) -> str:
-    from app.harness.personal.tools import bound_services
+    from app.harness.binding import bound_services
     from app.infrastructure.resume_workspace import md_to_doc
 
     svc = bound_services.get()

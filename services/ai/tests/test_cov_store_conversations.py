@@ -98,18 +98,6 @@ async def test_list_messages_scoped_to_personal_owner_or_current_member():
     assert p.items[0].attachments == []
 
 
-async def test_evidence_lookups_are_scoped():
-    eid = uuid4()
-    conv = uuid4()
-    db, conn = fake_db([{"eid": eid}], 2)
-    s = ConversationStore(db)
-    assert await s.evidence_ids_in(USER, conv) == [eid]
-    assert_scoped(conn.last, USER)
-    assert await s.evidence_refs_elsewhere(USER, conv, eid) == 2
-    assert_scoped(conn.last, USER)
-    assert conn.last[2] == (USER, conv, str(eid))
-
-
 async def test_share_queries():
     conv = uuid4()
     db, conn = fake_db(None, None, {"conversation_id": conv, "title": "t"}, [{"role": "USER"}])

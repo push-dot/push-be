@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from langgraph.checkpoint.memory import MemorySaver
 
 from app.domain.services.conversation import _live_event
-from app.harness.personal.tools import bound_services
+from app.harness.binding import bound_services
 from app.harness.personal.resume.graph import build_resume_graph
 from tests.test_harness_resume import _Approvals, _base, _config, _PhaseModel
 from tests.test_resume_flow_decisions import _events
