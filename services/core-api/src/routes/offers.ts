@@ -1,10 +1,10 @@
 import { hasBlocked, isBlockedBetween, noBlockBetween } from "../blocks.ts";
 import { isUndefinedColumn, one, query } from "../db.ts";
 import type { QueryResult } from "../db.ts";
-import { HttpError, data, fieldError, noContent, pageBody, requireUuid } from "../http.ts";
+import { HttpError, asBool, data, fieldError, noContent, pageBody, requireUuid } from "../http.ts";
 import { pageOf, pageResult, ts } from "../page.ts";
 import type { Ctx } from "../types.ts";
-import { notFound, readObject, textOf, countWhere, person, offerDto, OFFER_COLS, OFFER_FROM, notify } from "./recruiting-shared.ts";
+import { notFound, readObject, textOf, countWhere, person, offerDto, OFFER_COLS, OFFER_FROM, notify, senderActs } from "./recruiting-shared.ts";
 
 type Row = QueryResult["rows"][number];
 type Body = Awaited<ReturnType<typeof readObject>>;
@@ -25,6 +25,7 @@ async function listOffers(ctx: Ctx): Promise<Response> {
   const params: Array<unknown> = [ctx.user.id];
   const mine = box === "received" ? "o.profile_user_id" : "o.sender_id";
   let sql = OFFER_SELECT + withArchive("$1") + ` WHERE ${mine} = $1 AND oa.offer_id IS ${archived === "1" ? "NOT NULL" : "NULL"} AND ${BOTH_SIDES}`;
+  if (box === "sent") {sql += ` AND ${senderActs("o")}`;}
   const total = await countWhere(ctx, sql, " FROM offers o", params.slice());
   if (page.cursor) {
     params.push(page.cursor.createdAt, page.cursor.id);
@@ -38,7 +39,7 @@ async function listOffers(ctx: Ctx): Promise<Response> {
   return pageBody(paged.items.map((row) => row.item), paged.nextCursor, paged.hasMore, ctx.rid, total);
 }
 
-const OWN_OFFER = " WHERE o.id = $1 AND (o.sender_id = $2 OR o.profile_user_id = $2)";
+const OWN_OFFER = ` WHERE o.id = $1 AND ((o.sender_id = $2 AND ${senderActs("o")}) OR o.profile_user_id = $2)`;
 
 async function offerFor(ctx: Ctx, idRaw: string, visible = ` AND ${BOTH_SIDES}`): Promise<Row> {
   const id = requireUuid(idRaw, "id");
@@ -86,7 +87,7 @@ async function decideOffer(ctx: Ctx, idRaw: string, status: "ACCEPTED" | "DECLIN
   }
   row.status = status;
   row.responded_at = now;
-  if (status === "ACCEPTED") {
+  if (status === "ACCEPTED" && asBool(row.sender_acts)) {
     await notify(ctx, String(row.sender_id), "OFFER", "제안을 수락했어요", "", { kind: "offer", id: String(row.id) });
   }
   return data(200, offerDto(row), ctx.rid);
@@ -150,7 +151,7 @@ async function listOfferMessages(ctx: Ctx, idRaw: string): Promise<Response> {
 
 async function postOfferMessage(ctx: Ctx, idRaw: string): Promise<Response> {
   const offer = await offerFor(ctx, idRaw);
-  if (String(offer.status) !== "ACCEPTED") {throw new HttpError(409, "CONFLICT", "offer is not accepted");}
+  if (String(offer.status) !== "ACCEPTED" || !asBool(offer.sender_acts)) {throw new HttpError(409, "CONFLICT", "offer is not accepted");}
   const other = String(offer.sender_id) === ctx.user.id ? String(offer.profile_user_id) : String(offer.sender_id);
   const body = await readObject(ctx.request);
   const text = textOf(body.body, "body", 1, 2000);

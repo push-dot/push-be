@@ -250,10 +250,9 @@ export const countWhere = async (ctx: Ctx, sql: string, marker: string, params: 
     if (!(isMissingRelation(error) || isUndefinedColumn(error)) || !countSql.includes("company_members")) {throw error;}
     const fallback = countSql
       .replaceAll(" LEFT JOIN company_members cm ON cm.user_id = u.id", "")
-      .replaceAll(" LEFT JOIN company_members sm ON sm.user_id = o.sender_id", "")
       .replaceAll(" LEFT JOIN company_members rm ON rm.user_id = o.profile_user_id", "")
       .replaceAll(" LEFT JOIN companies co ON co.id = cm.company_id", "")
-      .replaceAll(" LEFT JOIN companies sc ON sc.id = sm.company_id", "")
+      .replaceAll(" LEFT JOIN companies sc ON sc.id = o.company_id", "")
       .replaceAll(" LEFT JOIN companies rc ON rc.id = rm.company_id", "");
     return read(fallback);
   }
@@ -301,6 +300,12 @@ export function person(row: Row, idKey: string, nameKey: string): Person {
   return { id: String(row[idKey] ?? ""), displayName: String(row[nameKey] ?? "") };
 }
 
+/** True while the sender of the offer acts for it: a member of its company, or a personal account that sent it without one. */
+export const senderActs = (offer: string): string =>
+  `CASE WHEN ${offer}.company_id IS NOT NULL
+    THEN EXISTS (SELECT 1 FROM company_members om WHERE om.user_id = ${offer}.sender_id AND om.company_id = ${offer}.company_id)
+    ELSE NOT EXISTS (SELECT 1 FROM users ou WHERE ou.id = ${offer}.sender_id AND ou.is_employer) END`;
+
 export function offerDto(row: Row): JsonObject {
   return {
     id: String(row.id),
@@ -332,7 +337,7 @@ export function offerDto(row: Row): JsonObject {
     status: String(row.status ?? "SENT"),
     readAt: ts(row.read_at),
     respondedAt: ts(row.responded_at),
-    canSend: String(row.status) === "ACCEPTED",
+    canSend: String(row.status) === "ACCEPTED" && asBool(row.sender_acts),
     createdAt: ts(row.created_at),
     archivedAt: ts(row.archived_at),
   };
@@ -342,15 +347,15 @@ export const OFFER_COLS = `o.id, o.sender_id, su.display_name AS sender_name, o.
   o.message, o.posting_id, jp.title AS posting_title, jp.company AS posting_company, jp.image_key AS posting_image,
   jp.location AS posting_location, jp.career_min AS posting_career_min, jp.career_max AS posting_career_max, jp.deadline AS posting_deadline,
   o.status, o.read_at, to_jsonb(o)->>'responded_at' AS responded_at, o.created_at, sp.headline AS sender_headline, sp.avatar_key AS sender_avatar, sc.name AS sender_company,
-  rp.headline AS recipient_headline, rp.avatar_key AS recipient_avatar, rc.name AS recipient_company`;
+  rp.headline AS recipient_headline, rp.avatar_key AS recipient_avatar, rc.name AS recipient_company,
+  ${senderActs("o")} AS sender_acts`;
 
 export const OFFER_FROM = `
   FROM offers o
   JOIN users su ON su.id = o.sender_id
   JOIN users ru ON ru.id = o.profile_user_id
   LEFT JOIN profiles sp ON sp.user_id = o.sender_id
-  LEFT JOIN company_members sm ON sm.user_id = o.sender_id
-  LEFT JOIN companies sc ON sc.id = sm.company_id
+  LEFT JOIN companies sc ON sc.id = o.company_id
   LEFT JOIN profiles rp ON rp.user_id = o.profile_user_id
   LEFT JOIN company_members rm ON rm.user_id = o.profile_user_id
   LEFT JOIN companies rc ON rc.id = rm.company_id
