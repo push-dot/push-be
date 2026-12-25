@@ -6,7 +6,7 @@ import { pageOf, ts } from "../page.ts";
 import { decodeCursor, encodeCursor } from "../time.ts";
 import type { Ctx } from "../types.ts";
 import { VAULT_KINDS } from "../vault/guards.ts";
-import { vaultFrame } from "./vault.ts";
+import { vaultFrame } from "./vault-requests.ts";
 
 const SECTIONS = ["needs_me", "in_progress", "done_today"] as const;
 type Section = (typeof SECTIONS)[number];

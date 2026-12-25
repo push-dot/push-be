@@ -1,185 +1,45 @@
 import asyncio
 import json
 import logging
-import os
 import random
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
-from datetime import datetime, timedelta
-from pathlib import Path
+from datetime import timedelta
 from typing import Any
 
-import httpx
 from redis.exceptions import ConnectionError as RedisConnectionError
 from redis.exceptions import TimeoutError as RedisTimeoutError
 
-from app.api.errors import error_text
 from app.clock import utcnow
-from app.db import is_pool_closed_error
 from app.domain.errors import DomainError, missing_provider_key
 from app.framework.provider_failure import (
     AUTH,
     CREDIT,
     provider_error_should_not_retry,
-    provider_failure,
 )
 from app.framework.tasks import MEMORY_SAVE, running, spawn
 from app.framework.trace import bind_trace_id, current_trace_id
 from app.framework.turn_times import begin as begin_turn_times
 from app.framework.turn_times import mark
-from app.harness.core_client import CoreError, idempotency_key
 from app.observability import get_datadog_trace_context, trace_span
 from app.queue.backoff import backoff_seconds, retry_delay
 from app.queue.circuit import HOLD_DELAY_S, ProviderCircuit
-from app.queue.completion import BACKGROUND_TYPES, doc_done_payload
 from app.queue.config import QUEUE_GROUPS, TURN_QUEUES, job_deadlines
+from app.queue.done_notices import _TURN
 from app.queue.fairness import refresh_slot, release_slot, try_slot
+from app.queue.job_ends import JobEnds, provider_error
+from app.queue.load_log import load_loop
 from app.queue.locks import LockBusy, job_lock
 from app.queue.streams import Message, StreamQueue
 
 logger = logging.getLogger(__name__)
 
 LOG_FIELDS = ("docIds", "promptHash", "tokensIn", "tokensOut")
-_TURN = frozenset({"chat", "employer_ai"})
 LOCK_BUSY_MIN_S = 2.0
 LOCK_BUSY_MAX_S = 5.0
 REDIS_SOCKET_TIMEOUT_S = 10
-LOAD_EVERY_S = 15
-CGROUP = Path("/sys/fs/cgroup")
 
-
-_warned_core_missing = False
-
-
-def core_from_env() -> Any:
-    global _warned_core_missing
-    origin = os.environ.get("CORE_ORIGIN", "").strip()
-    token = os.environ.get("INTERNAL_JOB_TOKEN", "").strip()
-    secret = os.environ.get("INTERNAL_API_SECRET", "").strip()
-    if not origin or not token or not secret:
-        if not _warned_core_missing:
-            _warned_core_missing = True
-            logger.warning("CORE_ORIGIN, INTERNAL_JOB_TOKEN or INTERNAL_API_SECRET is not set; "
-                           "ai-done notifications are skipped")
-        return None
-    from app.harness.core_client import CoreClient
-
-    return CoreClient(origin, secret, job_token=token)
-
-
-def _container_load() -> tuple[float, int, int | None] | None:
-    """Processor seconds so far, memory and memory limit in bytes from cgroup v2, or None."""
-    try:
-        stat = dict(line.split() for line in (CGROUP / "cpu.stat").read_text().splitlines())
-        memory = int((CGROUP / "memory.current").read_text())
-        limit = (CGROUP / "memory.max").read_text().strip()
-        return int(stat["usage_usec"]) / 1e6, memory, None if limit == "max" else int(limit)
-    except (OSError, ValueError, KeyError):
-        return None
-
-
-def _outcome(result) -> str | None:
-    if not isinstance(result, dict):
-        return None
-    if result.get("awaiting"):
-        return "waiting"
-    return "done" if "operationId" in result else None
-
-
-_notify_retries: set[asyncio.Task[object]] = set()
-
-
-def _notify_retryable(err: BaseException) -> bool:
-    """O-215: 429 and 5xx are retried; other 4xx answers are the caller's fault."""
-    if isinstance(err, CoreError):
-        return err.status == 429 or err.status >= 500
-    if isinstance(err, httpx.HTTPStatusError):
-        status = err.response.status_code
-        return status == 429 or status >= 500
-    # A request that never got an answer is safe to repeat with the same key.
-    return isinstance(err, httpx.TransportError)
-
-
-async def _retry_ai_done(core: Any, job: dict[str, Any], user_id: str,
-                         body: dict[str, Any], key: str) -> None:
-    try:
-        await core.call(
-            "POST", "/api/v1/internal/notifications/ai-done",
-            user_id=user_id, json=body, idempotency_key=key)
-    except Exception:
-        logger.warning("ai-done notify retry failed", extra={"job_id": str(job.get("id"))})
-
-
-async def notify_turn_done(core, job, result, outcome: str | None = None) -> None:
-    outcome = outcome or _outcome(result)
-    if core is None or outcome is None or job.get("type") not in _TURN:
-        return
-    conversation_id = job.get("conversation_id")
-    if not conversation_id:
-        return
-    user_id = str(job["user_id"])
-    body = {
-        "userId": user_id,
-        "conversationId": str(conversation_id),
-        "jobId": str(job["id"]),
-        **({} if outcome == "done" else {"outcome": outcome}),
-    }
-    key = idempotency_key(str(job["id"]), f"ai-done:{outcome}")
-    try:
-        await core.call(
-            "POST", "/api/v1/internal/notifications/ai-done",
-            user_id=user_id, json=body, idempotency_key=key)
-    except Exception as err:
-        if not _notify_retryable(err):
-            logger.warning("ai-done notify failed", exc_info=False)
-            return
-        logger.warning("ai-done notify failed, retrying once",
-                       extra={"job_id": str(job.get("id"))})
-        task = spawn(_retry_ai_done(core, job, user_id, body, key),
-                     name="worker.retry_ai_done")
-        _notify_retries.add(task)
-        task.add_done_callback(_notify_retries.discard)
-
-
-async def _retry_doc_done(core: Any, job: dict[str, Any], body: dict[str, Any], key: str) -> None:
-    try:
-        await core.call(
-            "POST", "/api/v1/internal/notifications/doc-done",
-            user_id=str(job["user_id"]), json=body, idempotency_key=key)
-    except Exception:
-        logger.warning("doc-done notify retry failed", extra={"job_id": str(job.get("id"))})
-
-
-async def notify_doc_done(
-    core: Any, job: dict[str, Any], result: dict[str, Any], now: datetime
-) -> None:
-    """O-107: ask core to push the notification row the completion transaction wrote."""
-    if core is None or job.get("type") not in BACKGROUND_TYPES:
-        return
-    _, payload = doc_done_payload(job, result, now)
-    body = {
-        "userId": payload["userId"],
-        "jobId": str(job["id"]),
-        "notificationId": payload["notificationId"],
-        "title": payload["title"],
-        "body": payload["body"],
-        "target": payload["target"],
-        "createdAt": payload["createdAt"],
-    }
-    key = idempotency_key(str(job["id"]), "doc-done")
-    try:
-        await core.call(
-            "POST", "/api/v1/internal/notifications/doc-done",
-            user_id=str(job["user_id"]), json=body, idempotency_key=key)
-    except Exception as err:
-        if not _notify_retryable(err):
-            logger.warning("doc-done notify failed", exc_info=False)
-            return
-        task = spawn(_retry_doc_done(core, job, body, key),
-                     name="worker.retry_doc_done")
-        _notify_retries.add(task)
-        task.add_done_callback(_notify_retries.discard)
 
 type Renew = Callable[[], Awaitable[object]]
 
@@ -246,18 +106,18 @@ class Worker:
         self.min_idle_ms = min_idle_ms
         self.settle = settle or _noop
         self.release = release or _noop
-        self.core = core
         self.fair_queue = fair_queue
         self.fair_every = fair_every
         self.circuit = circuit if circuit is not None else ProviderCircuit(queue.redis)
         self.probe = probe
+        self.ends = JobEnds(db, queue, group, self.release, self.settle, core, self.now)
         self._passed = 0
         self._running = 0
         self._stop = asyncio.Event()
 
     async def run_forever(self) -> None:
         tasks = [spawn(self._loop(), name="worker.loop") for _ in range(self.concurrency)]
-        load = spawn(self._load_loop(), name="worker.load")
+        load = spawn(load_loop(lambda: self._running), name="worker.load")
         try:
             await self._stop.wait()
             clock = asyncio.get_running_loop().time
@@ -273,38 +133,8 @@ class Worker:
                 task.cancel()
             await asyncio.gather(*tasks, load, return_exceptions=True)
 
-    async def _load_loop(self) -> None:
-        last = self._log_load(None)
-        while True:
-            await asyncio.sleep(LOAD_EVERY_S)
-            last = self._log_load(last)
-
-    def _log_load(self, last: tuple[float, float] | None) -> tuple[float, float] | None:
-        """Log what the container used since `last` while a job runs; return this reading."""
-        load = _container_load()
-        if load is None:
-            return None
-        cpu, memory, limit = load
-        now = time.monotonic()
-        if last is not None and self._running:
-            # The log format prints the message only, so the numbers go in it.
-            logger.info(json.dumps({
-                "event": "worker.load",
-                "jobs": self._running,
-                "cpuSeconds": round(cpu - last[0], 2),
-                "seconds": round(now - last[1], 1),
-                "memoryMb": memory // 2**20,
-                "memoryLimitMb": None if limit is None else limit // 2**20,
-            }))
-        return cpu, now
-
     def stop(self) -> None:
         self._stop.set()
-
-    def _core(self) -> Any:
-        if self.core is not None:
-            return self.core
-        return core_from_env()
 
     async def _probe_circuit(self) -> None:
         if self.probe is None:
@@ -510,149 +340,116 @@ class Worker:
         return None if home in self.queues else home
 
     async def _run(self, job, msg: Message, log: dict, renew_lock: Renew,
-               lost: asyncio.Event) -> str:
+                   lost: asyncio.Event) -> str:
         slots: list[str] = []
         member = str(job["id"])
-        streamed = False  # set before the generic except reads it, even if no emit ran
+        streamed = asyncio.Event()  # set before the generic except reads it, even if no emit ran
         try:
-            provider = self._provider_of(job)
-            if (provider is not None and await self.circuit.is_open(provider)
-                    and not await self._waited_too_long(job)):
-                await self._hold(job, msg)
+            if not await self._open(job, msg, member, slots):
                 return "delayed"
-            for scope, limit in self._slot_scopes(job):
-                if not await try_slot(self.queue.redis, scope, limit, member, self.now().timestamp()):
-                    await self._delay(
-                        job, msg, self.now(),
-                        delay_s=random.uniform(LOCK_BUSY_MIN_S, LOCK_BUSY_MAX_S))
-                    return "delayed"
-                slots.append(scope)
-            mark("locked")
 
             async def heartbeat():
                 await self.db.touch(job["id"], self.now())
 
             async def emit(kind, payload):
-                nonlocal streamed
                 if kind == "token":
-                    streamed = True
+                    streamed.set()
                 await self.db.emit(job["id"], kind, payload)
 
-            deadlines = job_deadlines()
-            runner = asyncio.current_task()
-            assert runner is not None  # _run always runs inside a task
-            beat = spawn(self._beat(job, renew_lock, slots, member, lost, runner),
-                  name="worker.heartbeat")
-            self._running += 1
-            try:
-                async with asyncio.timeout(deadlines.get(job["type"], deadlines["chat"])):
-                    result = await self.handlers[job["type"]](JobContext(job, heartbeat, emit, log))
-            except asyncio.CancelledError:
-                if not lost.is_set():
-                    raise
-                runner.uncancel()
-                await self.queue.ack(msg.queue, self.group, msg.id)
-                return "lost"
-            except JobCancelled:
-                await self.db.cancel(job["id"], self.now())
-                await self.release(self.db, job["id"])
-                await self.queue.ack(msg.queue, self.group, msg.id)
-                return "cancelled"
-            except JobFailed as err:
-                if await self._hold_for_provider_failure(job, msg, err.error, told=streamed):
-                    return "delayed"
-                await self.db.fail_final(job["id"], err.error, self.now())
-                await self.release(self.db, job["id"])
-                await notify_turn_done(self._core(), job, None, "failed")
-                await self.queue.ack(msg.queue, self.group, msg.id)
-                return "failed"
-            except DomainError as err:
-                error = {"code": err.code, "message": err.message, "details": err.details}
-                return await self._fail_now(job, msg, error)
-            finally:
-                self._running -= 1
-                beat.cancel()
-            finished_at = self.now()
-            if job.get("type") in BACKGROUND_TYPES and hasattr(self.db, "finish_background"):
-                await self.db.finish_background(job, result, finished_at)
-                await notify_doc_done(self._core(), job, result, finished_at)
-            else:
-                await self.db.finish(job["id"], result, finished_at)
-            try:
-                await self.settle(self.db, job["id"])
-            except Exception as settle_err:
-                if not is_pool_closed_error(settle_err):
-                    raise
-                # Shutdown closed the pool first; the open reservation is reconciled later.
-                logger.warning(
-                    "job %s finished but the database pool closed before settlement",
-                    job["id"],
-                )
-            await notify_turn_done(self._core(), job, result)
-            await self.queue.ack(msg.queue, self.group, msg.id)
-            return "done"
+            context = JobContext(job, heartbeat, emit, log)
+            step, result = await self._run_with_heartbeat(
+                context, msg, renew_lock, lost, slots, streamed)
+            return step or await self.ends.done(job, msg, result)
         except asyncio.CancelledError:
             # Shutdown: hand the job back; the un-acked message is reclaimed later.
             await _shield_bookkeeping(self.db.release_claim(job["id"], self.now()))
             raise
         except Exception as err:
-            if provider_error_should_not_retry(err):
-                ai = (job.get("payload") or {}).get("ai") or {}
-                dom = provider_failure(
-                    err, str(ai.get("provider") or "OPENAI"), str(ai.get("model") or "unknown"))
-                error = {"code": dom.code, "message": dom.message, "details": dom.details}
-                if await self._hold_for_provider_failure(job, msg, error):
-                    return "delayed"
-                return await self._fail_now(job, msg, error)
-            if missing_provider_key(err):
-                error = {
-                    "code": "NOT_CONFIGURED",
-                    "message": "managed AI is not configured",
-                    "details": None,
-                }
-                return await self._fail_now(job, msg, error)
-            if streamed:
-                # Reply text already reached the user; running the turn again would repeat it.
-                return await self._fail_now(job, msg, {
-                    "code": "TURN_INTERRUPTED",
-                    "message": "the reply stopped partway; send the message again",
-                    "details": None,
-                })
-            delay = retry_delay(
-                err, int(job.get("attempts") or 0) + 1, str(job.get("type") or "chat"))
-            if delay is None:
-                return await self._fail_now(job, msg, {
-                    "code": "RATE_LIMITED",
-                    "message": "the AI provider is busy; try again in a few minutes",
-                    "details": None,
-                })
-            try:
-                info = await self.db.fail(job["id"], {"message": error_text(err)}, self.now())
-            except Exception as fail_err:
-                if not is_pool_closed_error(fail_err):
-                    raise
-                # Shutdown closed the pool first; keep the job's original failure.
-                logger.error(
-                    "job %s failed but the database pool is closed; original error: %s",
-                    job["id"], err,
-                )
-                return "failed"
-            if info is None:
-                # Not RUNNING any more (cancelled, finished or requeued elsewhere).
-                await self.queue.ack(msg.queue, self.group, msg.id)
-                return "lost"
-            if info["status"] == "DEAD":
-                await self.queue.dead(job["id"], error_text(err))
-                await self.release(self.db, job["id"])
-                await notify_turn_done(self._core(), job, None, "failed")
-            else:
-                when = self.now() + timedelta(seconds=delay)
-                await self.queue.delay(job["queue"], job["id"], when)
-            await self.queue.ack(msg.queue, self.group, msg.id)
-            return "failed"
+            return await self._end_after_error(job, msg, err, streamed.is_set())
         finally:
             for scope in slots:
                 await release_slot(self.queue.redis, scope, member)
+
+    async def _open(self, job: dict[str, Any], msg: Message, member: str, slots: list[str]) -> bool:
+        """Take the job's fairness slots, noting each in `slots`. False: it was put back to wait."""
+        provider = self._provider_of(job)
+        if (provider is not None and await self.circuit.is_open(provider)
+                and not await self._waited_too_long(job)):
+            await self._hold(job, msg)
+            return False
+        for scope, limit in self._slot_scopes(job):
+            if not await try_slot(self.queue.redis, scope, limit, member, self.now().timestamp()):
+                await self._delay(
+                    job, msg, self.now(),
+                    delay_s=random.uniform(LOCK_BUSY_MIN_S, LOCK_BUSY_MAX_S))
+                return False
+            slots.append(scope)
+        mark("locked")
+        return True
+
+    async def _run_with_heartbeat(
+        self, context: JobContext, msg: Message, renew_lock: Renew, lost: asyncio.Event,
+        slots: list[str], streamed: asyncio.Event,
+    ) -> tuple[str | None, Any]:
+        """The handler's result, or the step the job ended with. The heartbeat beats until the end is written."""
+        job = context.job
+        deadlines = job_deadlines()
+        runner = asyncio.current_task()
+        assert runner is not None  # _run always runs inside a task
+        beat = spawn(self._beat(job, renew_lock, slots, str(job["id"]), lost, runner),
+                     name="worker.heartbeat")
+        self._running += 1
+        try:
+            async with asyncio.timeout(deadlines.get(job["type"], deadlines["chat"])):
+                result = await self.handlers[job["type"]](context)
+        except asyncio.CancelledError:
+            if not lost.is_set():
+                raise
+            runner.uncancel()
+            return await self.ends.lost(msg), None
+        except JobCancelled:
+            return await self.ends.cancelled(job, msg), None
+        except JobFailed as err:
+            if await self._hold_for_provider_failure(job, msg, err.error, told=streamed.is_set()):
+                return "delayed", None
+            return await self.ends.failed(job, msg, err.error), None
+        except DomainError as err:
+            error = {"code": err.code, "message": err.message, "details": err.details}
+            return await self.ends.fail_now(job, msg, error), None
+        finally:
+            self._running -= 1
+            beat.cancel()
+        return None, result
+
+    async def _end_after_error(self, job: dict[str, Any], msg: Message, err: Exception, streamed: bool) -> str:
+        """An error no end above names: the provider's refusal, a missing key, or one worth a retry."""
+        if provider_error_should_not_retry(err):
+            error = provider_error(job, err)
+            if await self._hold_for_provider_failure(job, msg, error):
+                return "delayed"
+            return await self.ends.fail_now(job, msg, error)
+        if missing_provider_key(err):
+            return await self.ends.fail_now(job, msg, {
+                "code": "NOT_CONFIGURED",
+                "message": "managed AI is not configured",
+                "details": None,
+            })
+        if streamed:
+            # Reply text already reached the user; running the turn again would repeat it.
+            return await self.ends.fail_now(job, msg, {
+                "code": "TURN_INTERRUPTED",
+                "message": "the reply stopped partway; send the message again",
+                "details": None,
+            })
+        delay = retry_delay(
+            err, int(job.get("attempts") or 0) + 1, str(job.get("type") or "chat"))
+        if delay is None:
+            return await self.ends.fail_now(job, msg, {
+                "code": "RATE_LIMITED",
+                "message": "the AI provider is busy; try again in a few minutes",
+                "details": None,
+            })
+        return await self.ends.retry(job, msg, err, delay)
 
     def _slot_scopes(self, job) -> list[tuple[str, int]]:
         scopes = [(f"slots:user:{job['user_id']}", self.user_slots)]
@@ -718,17 +515,6 @@ class Worker:
                 await self.queue.add(nxt["queue"], nxt["id"])
         except Exception:
             logger.warning("next job wake failed for job %s", job.get("id"), exc_info=True)
-
-    async def _fail_now(self, job, msg: Message, error: dict) -> str:
-        try:
-            await self.db.emit(job["id"], "error", {"error": error})
-        except Exception as exc:  # the job is failed all the same
-            logger.warning("error event of a failed job not sent: %s", type(exc).__name__)
-        await self.db.fail_final(job["id"], error, self.now())
-        await self.release(self.db, job["id"])
-        await notify_turn_done(self._core(), job, None, "failed")
-        await self.queue.ack(msg.queue, self.group, msg.id)
-        return "failed"
 
     @asynccontextmanager
     async def _lock(self, job) -> AsyncIterator[Renew]:

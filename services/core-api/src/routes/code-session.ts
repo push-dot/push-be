@@ -51,7 +51,8 @@ const callCode = async (
   const workerUrl = `https://code-api.internal${call.path}`;
   const send = outside((input, init) => ctx.env.CODE
     ? ctx.env.CODE.fetch(new Request(input, init))
-    : (ctx.deps.fetch ?? fetch)(new Request(input, init)), "codeSession");
+    // Not as a Request: Node loses the time limit of one when it cleans up memory.
+    : (ctx.deps.fetch ?? fetch)(input, init), "codeSession");
   return send(!ctx.env.CODE && origin ? `${origin}${call.publicPath}` : workerUrl, { method: "POST", headers, body: call.body });
 };
 

@@ -136,7 +136,7 @@ export const schemas = {
     status: enumOf("SENT", "READ", "ACCEPTED", "DECLINED"),
     readAt: nullable(dateTime),
     respondedAt: { ...nullable(dateTime), description: "When the recipient accepted or declined. Null while open, and for offers answered before this was recorded." },
-    canSend: { ...bool, description: "Whether POST /me/offers/{id}/messages would succeed for the caller: status ACCEPTED." },
+    canSend: { ...bool, description: "Whether POST /me/offers/{id}/messages would succeed for the caller: status ACCEPTED, and the sender is a member of the company the offer was sent for (a personal account's offer without a company needs no membership)." },
     createdAt: dateTime,
     archivedAt: { ...nullable(dateTime), description: "When the caller archived this offer. Null when not archived. Per caller." },
   }, ["id", "sender", "recipient", "message", "posting", "status", "readAt", "respondedAt", "canSend", "createdAt"]),

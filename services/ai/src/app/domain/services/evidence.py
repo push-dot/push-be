@@ -1,22 +1,19 @@
 from __future__ import annotations
+
 import asyncio
 import logging
-from app.clock import utcnow
-from datetime import datetime
 from typing import Optional
 from uuid import UUID, uuid4
 
+from app.clock import utcnow
 from app.db import DB, NotFoundError
 from app.domain import entities as ent
-from app.domain.errors import (
-    integration_required, internal, unreadable_source, validation_field)
+from app.domain.errors import integration_required, internal, unreadable_source, validation_field
 from app.domain.resident_number import mask_resident_numbers
 from app.domain.validators import code_point_len, hash_bytes, validate_https_url
 from app.infrastructure.store_evidence import EvidenceStore, SourceStore
 from app.infrastructure.store_operations import OperationStore
 from app.jsonutil import to_jsonable
-
-
 
 IMPORT_FORMATS = {"TEXT", "MARKDOWN", "PDF", "DOCX", "GITHUB"}
 INGEST_PATH = "/api/v1/internal/ingest"
@@ -28,7 +25,7 @@ logger = logging.getLogger(__name__)
 
 async def request_ingest(core, user_id: UUID, target: dict) -> None:
     if core is None:
-        from app.queue.worker import core_from_env
+        from app.queue.done_notices import core_from_env
         core = core_from_env()
     if core is None:
         return

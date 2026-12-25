@@ -16,7 +16,7 @@ from app.harness.personal.resume.phase_instructions import (
     _POSTING_PROVIDED_NOTE,
     phase_instructions,
 )
-from app.harness.personal.resume.progress import intake_panel
+from app.harness.personal.resume.progress_resume import intake_panel
 from tests.test_harness_resume import _Approvals, _base, _config, _PhaseModel, _run
 from tests.test_read_failure import _Reread
 from tests.test_resume_flow_decisions import _choice as _first_choice

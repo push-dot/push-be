@@ -10,7 +10,7 @@ import {
   LAST_LINE,
   LAST_MSG_LATERAL,
   personalOwnerPc,
-} from "../src/middleware/ratelimit.ts";
+} from "../src/middleware/ratelimit-sql.ts";
 import type { Row as DbRow } from "../src/types.ts";
 import { legacyConversationListSelect } from "./conversation-list-legacy.ts";
 

@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { QueryResult } from "../src/db.ts";
-import { dispatchNotificationJobs, runTaskReminders } from "../src/routes/notification-jobs.ts";
+import { dispatchNotificationJobs } from "../src/routes/notification-jobs.ts";
+import { runTaskReminders } from "../src/routes/notification-watches.ts";
 import type { Ctx, UserRow } from "../src/types.ts";
 
 const USER = "11111111-1111-4111-8111-111111111111";

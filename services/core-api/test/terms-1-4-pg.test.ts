@@ -5,14 +5,14 @@ import { after, before, test } from "node:test";
 
 import { agreedTerms } from "../../code-api/src/terms.ts";
 import { SECRET as CODE_SECRET, signedRequest } from "../../code-api/test/sign.ts";
-import { dispatch } from "../src/handler.ts";
+import { dispatch } from "../src/dispatch.ts";
 import type { CoreEnv } from "../src/handler.ts";
 import { HttpError, sha256Hex, uuid5Url } from "../src/http.ts";
 import { userForActAs } from "../src/internal-auth.ts";
 import { asJsonObject } from "../src/json.ts";
 import type { Query, Row } from "../src/db.ts";
 import { runEventTriggers } from "../src/routes/event-wakeups.ts";
-import { runTaskReminders } from "../src/routes/notification-jobs.ts";
+import { runTaskReminders } from "../src/routes/notification-watches.ts";
 import { runProposedFollowups, runRoutines } from "../src/routes/routine-runs.ts";
 import type { Ctx } from "../src/types.ts";
 import { botsPg } from "../test-support/bots-pg.ts";

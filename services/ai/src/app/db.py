@@ -206,7 +206,7 @@ class DB:
 
 
 def unique_violation(err: Exception) -> bool:
-    from app.pgproto import UniqueViolationError
+    from app.pg_values import UniqueViolationError
     if isinstance(err, UniqueViolationError):
         return True
     name = type(err).__name__

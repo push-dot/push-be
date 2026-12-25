@@ -17,7 +17,7 @@ from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
 from app.harness.personal.code_session import code_session_request
-from app.ingest.web_page import find_urls
+from app.ingest.web_text import find_urls
 
 
 def _dict(value: object) -> dict[str, Any]:

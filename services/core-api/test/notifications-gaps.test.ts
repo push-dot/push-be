@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import type { QueryResult, Row } from "../src/db.ts";
 import { handle } from '../src/handler.ts';
-import { watchNotices } from "../src/routes/notification-jobs.ts";
+import { watchNotices } from "../src/routes/notification-watches.ts";
 import type { CoreEnv, Deps } from '../src/handler.ts';
 import { resetLimits } from "../src/ratelimit.ts";
 import type { Ctx, UserRow } from "../src/types.ts";
@@ -53,7 +53,7 @@ const authed = (seen: Array<Call>, extra: Deps["query"]): Deps["query"] => async
     return { rows: [{ id: "11111111-1111-4111-8111-111111111111" }], rowCount: 1 };
   }
   if (sql.includes("idempotency_keys")) {return { rows: [], rowCount: 0 };}
-  if (sql.includes("is_employer") && sql.includes("FROM users") && !sql.includes("access_tokens")) {
+  if (sql.includes("is_employer") && sql.includes("FROM users") && !sql.includes("access_tokens") && !sql.includes("ou.is_employer")) {
     return { rows: [{ is_employer: false, display_name: "Ada" }], rowCount: 1 };
   }
   return extra(sql, params);
@@ -471,7 +471,7 @@ test("accepting an offer and sending a message notify the other person", async (
   const offerRow = {
     id: OFFER, sender_id: OTHER, sender_name: "Bea", profile_user_id: USER, recipient_name: "Ada",
     message: "합류해요", posting_id: null, status: "READ", read_at: NOW, created_at: NOW,
-    sender_company: "Acme", sender_headline: "Recruiter", sender_avatar: "avatars/bea.png",
+    sender_company: "Acme", sender_headline: "Recruiter", sender_avatar: "avatars/bea.png", sender_acts: true,
   };
   const seen: Array<Call> = [];
   const accepted = await handle(

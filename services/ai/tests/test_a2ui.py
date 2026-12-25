@@ -19,15 +19,10 @@ from app.domain.a2ui import CATALOG_ID, V091, V1, VERSIONS, auto_pick_line, fram
 from app.domain.chat_turns import bot_turn_events
 from app.domain.services.conversation import _live_event
 from app.harness.approval import tool_action_event
-from app.harness.personal.resume.progress import (
-    boost_fit,
-    boost_rounds,
-    feedback_plan,
-    intake_panel,
-    paper_event,
-    quality_diff,
-    todo_event,
-)
+from app.harness.personal.resume.progress import todo_event
+from app.harness.personal.resume.progress_closing import feedback_plan, paper_event, quality_diff
+from app.harness.personal.resume.progress_fit import boost_fit, boost_rounds
+from app.harness.personal.resume.progress_resume import intake_panel
 
 A2UI = Path(__file__).resolve().parents[3] / "packages" / "contracts" / "a2ui"
 FIXTURES = {V091: A2UI / "fixtures", V1: A2UI / "fixtures" / "v1.0"}

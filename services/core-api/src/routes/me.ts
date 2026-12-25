@@ -4,7 +4,7 @@ import type { Row } from "../db.ts";
 import { asBool, data, fieldError, noContent, pageBody, requireUuid } from "../http.ts";
 import { pageOf, pageResult, ts } from "../page.ts";
 import type { Ctx } from "../types.ts";
-import { unprocessable, notFound, readObject, rejectFields, textOf, boolOf, httpsUrl, jsonObject } from "./recruiting-shared.ts";
+import { unprocessable, notFound, readObject, rejectFields, textOf, boolOf, httpsUrl, jsonObject, senderActs } from "./recruiting-shared.ts";
 import { listBookmarks, listPostingViews, listPostingDocumentStatus, listSuggestedExperiences, listCareerTopics, listMatchChips } from "./me-career.ts";
 
 const LINK_KINDS = new Set(["job", "github", "portfolio", "blog", "other"]);
@@ -186,9 +186,10 @@ function sourceFilter(url: URL): "bot" | "push" | null {
   return source;
 }
 
-// A comment or offer notice behind a block, or about something hidden, is left out, as one of a deleted comment is gone. The row stays, so an unblock brings it back.
+// A comment or offer notice behind a block, about something hidden, or about an offer the reader does not act for, is left out,
+// as one of a deleted comment is gone. The row stays, so it comes back with the block or the membership.
 const readableNotice = `NOT EXISTS (SELECT 1 FROM offers no WHERE no.id = CASE WHEN notifications.target->>'kind' = 'offer' THEN (notifications.target->>'id')::uuid END
-    AND ${blockedBetween("no.sender_id", "no.profile_user_id")})
+    AND (${blockedBetween("no.sender_id", "no.profile_user_id")} OR (no.sender_id = $1 AND NOT ${senderActs("no")})))
   AND NOT EXISTS (SELECT 1 FROM posts np WHERE np.id = CASE WHEN notifications.target->>'kind' = 'post' THEN (notifications.target->>'id')::uuid END
     AND NOT ${readable("$1", "np")})
   AND NOT EXISTS (SELECT 1 FROM post_comments nc WHERE nc.id = CASE WHEN notifications.target->>'kind' = 'post' THEN (notifications.target->>'commentId')::uuid END

@@ -12,6 +12,7 @@ from redis.exceptions import TimeoutError as RedisTimeoutError
 
 from app.claimctx import LostClaim
 from app.queue.fairness import SLOT_STALE_S, try_slot
+from app.queue.load_log import log_load
 from app.queue.streams import StreamQueue
 from app.queue.worker import REDIS_SOCKET_TIMEOUT_S, JobContext, Worker
 
@@ -861,16 +862,16 @@ def test_the_load_line_says_what_the_container_used_since_the_last_one(
 ):
     box = worker(FakeRedis(decode_responses=True), MemoryJobs(), {"chat": handler})
     clock = iter([100.0, 115.0, 130.5])
-    monkeypatch.setattr("app.queue.worker.time", Mock(monotonic=lambda: next(clock)))
-    monkeypatch.setattr("app.queue.worker.CGROUP", tmp_path)
+    monkeypatch.setattr("app.queue.load_log.time", Mock(monotonic=lambda: next(clock)))
+    monkeypatch.setattr("app.queue.load_log.CGROUP", tmp_path)
     box._running = 3
     with caplog.at_level(logging.INFO, logger="app.queue.worker"):
         _cgroup(tmp_path, 5_000_000, 100 * 2**20)
-        last = box._log_load(None)
+        last = log_load(None, box._running)
         _cgroup(tmp_path, 12_500_000, 300 * 2**20)
-        last = box._log_load(last)
+        last = log_load(last, box._running)
         _cgroup(tmp_path, 13_000_000, 200 * 2**20, limit="max")
-        box._log_load(last)
+        log_load(last, box._running)
     assert _load_lines(caplog) == [
         {"event": "worker.load", "jobs": 3, "cpuSeconds": 7.5, "seconds": 15.0,
          "memoryMb": 300, "memoryLimitMb": 768},
@@ -881,19 +882,19 @@ def test_the_load_line_says_what_the_container_used_since_the_last_one(
 
 def test_no_cgroup_files_means_no_load_line_and_no_error(tmp_path, monkeypatch, caplog):
     box = worker(FakeRedis(decode_responses=True), MemoryJobs(), {"chat": handler})
-    monkeypatch.setattr("app.queue.worker.CGROUP", tmp_path / "absent")
+    monkeypatch.setattr("app.queue.load_log.CGROUP", tmp_path / "absent")
     box._running = 1
     with caplog.at_level(logging.DEBUG, logger="app.queue.worker"):
-        assert box._log_load((0.0, 0.0)) is None
+        assert log_load((0.0, 0.0), box._running) is None
     assert caplog.records == []
 
 
 def test_no_running_job_means_no_load_line(tmp_path, monkeypatch, caplog):
     box = worker(FakeRedis(decode_responses=True), MemoryJobs(), {"chat": handler})
-    monkeypatch.setattr("app.queue.worker.CGROUP", tmp_path)
+    monkeypatch.setattr("app.queue.load_log.CGROUP", tmp_path)
     _cgroup(tmp_path, 5_000_000, 100 * 2**20)
     with caplog.at_level(logging.INFO, logger="app.queue.worker"):
-        box._log_load(box._log_load(None))
+        log_load(log_load(None, box._running), box._running)
     assert _load_lines(caplog) == []
 
 
@@ -910,8 +911,8 @@ async def test_the_worker_counts_its_running_job_and_ends_the_load_loop(
         return {}
 
     box = worker(redis, db, {"chat": slow}, block_ms=10)
-    monkeypatch.setattr("app.queue.worker.CGROUP", tmp_path)
-    monkeypatch.setattr("app.queue.worker.LOAD_EVERY_S", 0.01)
+    monkeypatch.setattr("app.queue.load_log.CGROUP", tmp_path)
+    monkeypatch.setattr("app.queue.load_log.LOAD_EVERY_S", 0.01)
     _cgroup(tmp_path, 5_000_000, 100 * 2**20)
     await box.queue.add("q:chat", FIRST)
     with caplog.at_level(logging.INFO, logger="app.queue.worker"):

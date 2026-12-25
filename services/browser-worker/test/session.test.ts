@@ -5,7 +5,7 @@ import type { BrowserActionInput, BrowserUsageInput } from "../src/core.ts";
 import type { BrowserDriver, DriverOpenOptions, DriverSnapshot, FieldFill } from "../src/driver.ts";
 import { formHash, sanitizeForm } from "../src/policy.ts";
 import { BrowserSession } from "../src/session.ts";
-import type { DoState, DoStorage, StoredValue } from "../src/session.ts";
+import type { DoState, DoStorage, StoredValue } from "../src/session-parts.ts";
 import type { BrowserEnv, StorageState } from "../src/types.ts";
 
 function deferred<T>() {

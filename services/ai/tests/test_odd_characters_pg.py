@@ -9,7 +9,7 @@ from uuid import uuid4
 import pytest
 
 from app.domain.storable import storable, storable_text
-from app.ingest.web_page import _html_to_text
+from app.ingest.web_text import _html_to_text
 
 asyncpg = pytest.importorskip("asyncpg")
 URL = os.environ.get("BILLING_PG_URL", "")

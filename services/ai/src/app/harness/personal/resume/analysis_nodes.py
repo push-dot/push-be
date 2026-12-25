@@ -19,7 +19,7 @@ from app.harness.personal.resume.posting_input import (
     _remember_pasted_posting,
     merge_inputs,
 )
-from app.harness.personal.resume.progress import (
+from app.harness.personal.resume.progress_closing import (
     apply_recommendations_line,
     feedback_line,
     feedback_plan,

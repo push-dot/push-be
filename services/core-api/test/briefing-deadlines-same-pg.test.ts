@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 
-import { BRIEFING_DEADLINES } from "../src/routes/notification-jobs.ts";
+import { BRIEFING_DEADLINES } from "../src/routes/notification-briefing.ts";
 import { botsPg } from "../test-support/bots-pg.ts";
 import type { BotsPg, Person } from "../test-support/bots-pg.ts";
 

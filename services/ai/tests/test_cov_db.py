@@ -13,12 +13,22 @@ import pytest
 from app import db as dbmod
 from app.claimctx import LostClaim
 from app.db import (
-    DB, ConflictError, NotFoundError, _init_conn, create_pool, database_driver,
-    migration_file_names, migrations_dir, open_chat_checkpointer, pending_migration_names,
-    pg_transport, run_migrations, unique_violation,
+    DB,
+    ConflictError,
+    NotFoundError,
+    _init_conn,
+    create_pool,
+    database_driver,
+    migration_file_names,
+    migrations_dir,
+    open_chat_checkpointer,
+    pending_migration_names,
+    pg_transport,
+    run_migrations,
+    unique_violation,
 )
 from app.domain.errors import DomainError, internal
-from app.pgproto import PgError
+from app.pg_values import PgError
 from tests.cov_fakes import USER, FakeConn
 
 
@@ -145,7 +155,7 @@ async def test_revision_guard():
 
 
 def test_unique_violation():
-    from app.pgproto import UniqueViolationError
+    from app.pg_values import UniqueViolationError
 
     class Named(Exception):
         pass

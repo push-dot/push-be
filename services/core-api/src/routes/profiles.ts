@@ -7,7 +7,7 @@ import { queryForms, searchFields } from "../hangul.ts";
 import { HttpError, asBool, codePoints, data, fieldError, jsonList, noContent, pageBody, parseUuid, requireUuid } from "../http.ts";
 import { pageOf, pageResult, ts } from "../page.ts";
 import type { Ctx } from "../types.ts";
-import { JOB_CATEGORIES, unprocessable, notFound, readObject, rejectFields, textOf, intOf, boolOf, stringList, imageKeyOf, splitList, enumList, pushArray, anyOf, countWhere, relevance, assertSearchCursor, stampSearchCursor, offerDto, OFFER_SQL, notify } from "./recruiting-shared.ts";
+import { JOB_CATEGORIES, unprocessable, notFound, readObject, rejectFields, textOf, intOf, boolOf, stringList, imageKeyOf, splitList, enumList, pushArray, anyOf, countWhere, relevance, assertSearchCursor, stampSearchCursor, offerDto, OFFER_SQL, notify, senderActs } from "./recruiting-shared.ts";
 import { CAREER_STATUS, viewerCompanyOf, profileSelect, HIDDEN_FROM_VIEWER_COMPANY, profileDto, loadProfile, nameOnly, ensureProfile, isRow, careersOf } from "./profile-view.ts";
 import type { Row } from "./profile-view.ts";
 
@@ -73,7 +73,7 @@ async function listProfiles(ctx: Ctx): Promise<Response> {
     sql += " AND p.job_category IS NOT NULL AND p.job_category = (SELECT job_category FROM profiles WHERE user_id = $1)";
   }
   if (explore === "offers") {
-    sql += " AND EXISTS (SELECT 1 FROM offers o WHERE o.sender_id = $1 AND o.profile_user_id = p.user_id)";
+    sql += ` AND EXISTS (SELECT 1 FROM offers o WHERE o.sender_id = $1 AND o.profile_user_id = p.user_id AND ${senderActs("o")})`;
   }
   if (explore === "received") {
     sql += " AND EXISTS (SELECT 1 FROM offers o WHERE o.profile_user_id = $1 AND o.sender_id = p.user_id)";
@@ -377,7 +377,7 @@ async function offerProfile(ctx: Ctx, idRaw: string): Promise<Response> {
   const now = ctx.now.toISOString();
   try {
     await query(ctx.deps.query,
-      "INSERT INTO offers (id, sender_id, profile_user_id, message, posting_id, status, read_at, created_at) VALUES ($1,$2,$3,$4,$5,'SENT',NULL,$6)",
+      "INSERT INTO offers (id, sender_id, profile_user_id, message, posting_id, status, read_at, created_at, company_id) VALUES ($1,$2,$3,$4,$5,'SENT',NULL,$6,(SELECT company_id FROM company_members WHERE user_id = $2))",
       [offerId, ctx.user.id, id, message, postingId, now]);
   } catch (error) {
     if (isUnique(error)) {throw new HttpError(409, "CONFLICT", "offer already sent");}

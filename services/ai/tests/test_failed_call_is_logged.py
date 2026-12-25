@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import httpx
 
 from app.harness.personal import event_classify, mail_classify
-from app.ingest import web_page
+from app.ingest import web_github
 
 
 async def _fail(*_args, **_kwargs):
@@ -38,8 +38,8 @@ async def test_an_unreachable_github_is_logged(caplog):
         raise httpx.ConnectError("secret words")
 
     transport = httpx.MockTransport(away)
-    assert await web_page.fetch_github_tree("o", "r", transport=transport) == []
-    assert await web_page.fetch_github_file("o", "r", "a.py", transport=transport) == ""
-    assert await web_page.fetch_github_context("o", transport=transport) == ""
+    assert await web_github.fetch_github_tree("o", "r", transport=transport) == []
+    assert await web_github.fetch_github_file("o", "r", "a.py", transport=transport) == ""
+    assert await web_github.fetch_github_context("o", transport=transport) == ""
     assert caplog.text.count("GitHub not reached: ConnectError") == 3
     assert "secret words" not in caplog.text

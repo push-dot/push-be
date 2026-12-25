@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 
-import { DUE_WATCH } from "../src/routes/notification-jobs.ts";
+import { DUE_WATCH } from "../src/routes/notification-watches.ts";
 import { botsPg } from '../test-support/bots-pg.ts';
 import type { BotsPg } from '../test-support/bots-pg.ts';
 

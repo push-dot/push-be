@@ -7,7 +7,8 @@ from app.domain.a2ui import to_a2ui
 from app.domain.ui_text import english, english_text
 from app.harness import status
 from app.harness.personal.resume import closing, gates
-from app.harness.personal.resume.progress import craft_text, done_summary, fit_card, verify_text
+from app.harness.personal.resume.progress_closing import craft_text, done_summary, verify_text
+from app.harness.personal.resume.progress_fit import fit_card
 from app.harness.personal.tool_core import CARD_LABEL
 from app.harness.reply_lang import message_lang
 

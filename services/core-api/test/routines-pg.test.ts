@@ -5,7 +5,7 @@ import { after, before, test } from "node:test";
 
 import { uuid5Url } from "../src/http.ts";
 import { isJsonObject } from "../src/json.ts";
-import { runBriefings } from "../src/routes/notification-jobs.ts";
+import { runBriefings } from "../src/routes/notification-briefing.ts";
 import { consumeCheckBudget } from "../src/routes/routine-turns.ts";
 import { botsPg } from "../test-support/bots-pg.ts";
 import type { BotsPg } from "../test-support/bots-pg.ts";

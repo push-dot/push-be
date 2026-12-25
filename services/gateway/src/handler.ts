@@ -12,10 +12,9 @@ import { maskResidentNumbersInBody } from "./middleware/resident-number.ts";
 import { observabilityConfig, reportError } from "./observability.ts";
 import { authMe } from "./routes/auth.ts";
 import { health, liveness } from "./routes/health.ts";
-import {
-  aiOriginFor, getConversation, isBotThread, listConversations, listMessages, streamActive, streamBotActive, streamBotCancel,
-  streamCancel, streamMessage,
-} from "./routes/conversations.ts";
+import { getConversation, listConversations } from "./routes/conversations.ts";
+import { aiOriginFor, isBotThread, listMessages } from "./routes/conversation-messages.ts";
+import { streamActive, streamBotActive, streamBotCancel, streamCancel, streamMessage } from "./routes/conversation-stream.ts";
 import { aiModels, jobSites } from "./routes/catalog.ts";
 import { botAccessGate } from "./routes/bot-access.ts";
 import { minVersionGate } from "./routes/min-version.ts";
@@ -24,7 +23,8 @@ import { isCodeRoute, proxyCode, proxyInternalCodeSession } from "./routes/code.
 import { invalidateAfterWrite, isInternalCall, proxy, proxyPython } from "./routes/proxy.ts";
 
 export type { Deps, FrontEnv, Query } from "./types.ts";
-export { releaseExpired, resetLimits } from "./middleware/ratelimit.ts";
+export { releaseExpired } from "./middleware/ratelimit-leases.ts";
+export { resetLimits } from "./middleware/ratelimit.ts";
 
 const SERVICE = "gateway";
 

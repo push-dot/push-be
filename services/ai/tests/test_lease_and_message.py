@@ -16,7 +16,7 @@ DSN = os.environ.get(
     "PGPROTO_DSN", "postgresql://push:push@127.0.0.1:5432/push?sslmode=disable")
 
 LEASE_BATCH = 20
-# Same grant as services/gateway/src/middleware/ratelimit.ts. $4 is the batch, $5 is unused hits
+# Same grant as services/gateway/src/middleware/ratelimit-sql.ts. $4 is the batch, $5 is unused hits
 # being returned. The increment is stored as whole seconds on expires_at.
 # Near the cap the grant shrinks to max(1, room / 16) and never past room.
 _AFTER = "GREATEST(0, rate_limits.hits - GREATEST($5::int, 0))"
