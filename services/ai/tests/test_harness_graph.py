@@ -738,7 +738,7 @@ async def test_resume_fit_tool_bills_the_running_job(monkeypatch):
 async def _phase_prompt(monkeypatch, text):
     from types import SimpleNamespace
 
-    from app.harness.personal.resume import graph as resume_graph
+    from app.harness.personal.resume import phase_model
 
     async def stored_text(_db, _state):
         return text
@@ -750,8 +750,8 @@ async def _phase_prompt(monkeypatch, text):
             seen.extend(message.content for message in messages)
             return {"text": "ok"}
 
-    monkeypatch.setattr(resume_graph, "load_document_markdown", stored_text)
-    await resume_graph._output(Model(), "craft", {"inputs": {"documentId": "d"}}, SimpleNamespace(db=None))
+    monkeypatch.setattr(phase_model, "load_document_markdown", stored_text)
+    await phase_model._output(Model(), "craft", {"inputs": {"documentId": "d"}}, SimpleNamespace(db=None))
     return "\n".join(seen)
 
 
@@ -760,7 +760,7 @@ async def test_resume_phase_prompt_carries_the_text_of_the_attached_document(mon
 
 
 async def test_resume_phase_prompt_marks_where_a_long_document_was_cut(monkeypatch):
-    from app.harness.personal.resume.graph import _RESUME_TEXT_LIMIT
+    from app.harness.personal.resume.phase_model import _RESUME_TEXT_LIMIT
 
     prompt = await _phase_prompt(monkeypatch, "가" * _RESUME_TEXT_LIMIT + "끝")
     assert "가" * _RESUME_TEXT_LIMIT in prompt
@@ -771,7 +771,7 @@ async def test_resume_phase_prompt_marks_where_a_long_document_was_cut(monkeypat
 async def test_strategy_and_craft_prompts_keep_every_requirement(monkeypatch):
     from types import SimpleNamespace
 
-    from app.harness.personal.resume import graph as resume_graph
+    from app.harness.personal.resume import phase_model
 
     required = [f"필수 요건 {n}" for n in range(1, 7)]
     preferred = [f"우대 사항 {n}" for n in range(1, 8)]
@@ -785,13 +785,13 @@ async def test_strategy_and_craft_prompts_keep_every_requirement(monkeypatch):
     async def stored_text(_db, _state):
         return ""
 
-    monkeypatch.setattr(resume_graph, "load_document_markdown", stored_text)
+    monkeypatch.setattr(phase_model, "load_document_markdown", stored_text)
     state = {
         "inputs": {},
         "analysis": {"jobs": {"required": required, "preferred": preferred}},
     }
     for phase in ("strategy", "craft"):
-        await resume_graph._output(
+        await phase_model._output(
             Model(), phase, {**state, "phase": phase}, SimpleNamespace(db=None)
         )
     prompt = "\n".join(seen)
@@ -800,7 +800,7 @@ async def test_strategy_and_craft_prompts_keep_every_requirement(monkeypatch):
 
 
 async def test_resume_phase_prompt_keeps_a_document_at_the_limit_whole(monkeypatch):
-    from app.harness.personal.resume.graph import _RESUME_TEXT_LIMIT
+    from app.harness.personal.resume.phase_model import _RESUME_TEXT_LIMIT
 
     prompt = await _phase_prompt(monkeypatch, "가" * _RESUME_TEXT_LIMIT)
     assert "이하 생략" not in prompt

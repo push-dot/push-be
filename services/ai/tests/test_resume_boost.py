@@ -376,7 +376,7 @@ async def test_scores_bill_the_running_job_not_the_one_that_opened_the_gate(monk
 
 
 def test_the_resume_tool_context_carries_the_running_job():
-    from app.harness.personal.resume.graph import _context
+    from app.harness.personal.resume.phase_model import _context
     from app.harness.status import current_run
 
     run = current_run.set(SimpleNamespace(job_id="running"))

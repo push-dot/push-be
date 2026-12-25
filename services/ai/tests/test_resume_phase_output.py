@@ -9,7 +9,7 @@ _GAP = {"gap": "Kotlin", "posting_requirement": "Kotlin 경험", "action": "프�
 
 
 def test_parsed_accepts_an_object_and_rejects_a_top_level_array():
-    from app.harness.personal.resume.graph import _parsed
+    from app.harness.personal.resume.phase_model import _parsed
 
     assert _parsed(AIMessage(content=json.dumps(_GAP))) == _GAP
     assert _parsed(AIMessage(content=json.dumps([_GAP]))) is None
@@ -26,7 +26,7 @@ def test_reply_never_renders_json_looking_text():
 
 
 async def test_output_retries_a_non_object_phase_answer_then_falls_back():
-    from app.harness.personal.resume.graph import _output
+    from app.harness.personal.resume.phase_model import _output
 
     class Model:
         def __init__(self, replies):

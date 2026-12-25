@@ -2191,7 +2191,7 @@ async def test_a_turn_that_asks_for_korean_gets_the_korean_note_not_the_english_
 
 
 async def test_named_document_language_is_stored_and_reaches_output_prompts():
-    from app.harness.personal.resume.graph import _context, _output
+    from app.harness.personal.resume.phase_model import _context, _output
 
     for text, named in (("Write my resume in Korean", "Korean"), ("영어로 이력서 써줘", "English")):
         ScriptedLC.replies = [{"content": json.dumps({"message": "hello"})} for _ in range(20)]
