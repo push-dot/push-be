@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
-from uuid import NAMESPACE_URL, UUID, uuid5
+from uuid import UUID
 
 from pydantic import BaseModel
 
@@ -21,7 +21,6 @@ from app.framework.fit_judge import judge_fit
 from app.framework.permit import AiPermit
 from app.framework.untrusted import as_data, page_text
 from app.harness.approval import approval_id_for, site_granted, site_host, user_supplied
-from app.harness.approvals import insert_chat_approval
 from app.harness.binding import current_ai_gate
 from app.harness.card_rows import kst_times
 from app.harness.core_client import CoreError, idempotency_key
@@ -30,7 +29,6 @@ from app.harness.evidence_loop.stage import Task, run_stage
 from app.harness.evidence_loop.subagent import Corpus, light_model, single_call
 from app.harness.personal.card_rows import _apply_rows, _profile_rows, _stage_rows
 from app.harness.personal.code_session import OpenCodeSessionArgs, code_card, open_code_session
-from app.harness.personal.connections import unconnected
 from app.harness.personal.document_tools import (
     _document_lines,
     _edit_document,
@@ -59,9 +57,9 @@ from app.harness.personal.linked_file_tools import (
 from app.harness.personal.prompt import apply_on_web_only, tasks_off
 from app.harness.personal.resume.material import posting_link
 from app.harness.personal.site_tools import SITE_TOOLS
+from app.harness.personal.start_document import _start_document
 from app.harness.personal.terms import terms_apply
 from app.harness.personal.tool_args import (
-    _DOCUMENT_TARGETS,
     ApplyArgs,
     CalendarCreate,
     CalendarRange,
@@ -116,9 +114,8 @@ from app.harness.personal.vault import VAULT_TOOLS
 from app.harness.policy import ALWAYS_ASK_TOOLS, Exposure, Origin, Tier
 from app.harness.reply_lang import turn_lang
 from app.harness.source_text import read_source_text
-from app.harness.status import waiting
 from app.harness.tools import ToolContext, ToolSpec, emit
-from app.harness.turn import _dictated, drop_flow_notes, enter_flow, turn_model
+from app.harness.turn import _dictated, turn_model
 from app.infrastructure.posting_fit_cache import load_fit, read_plan
 from app.infrastructure.store_chat_jobs import user_message_id
 from app.ingest.web_page import LeftSite, fetch_page
@@ -157,161 +154,6 @@ def _core(name, tier, model, summary, method, path_of, *, write=False, drop=(), 
         summary if callable(summary) else lambda _args: summary,
         display=display, card_args=card_args,
     )
-
-
-async def _resume_row(ctx: ToolContext):
-    # A failed read must not look like "no resume flow" and overwrite an active one.
-    return await ctx.db.q().fetchrow(
-        "SELECT resume_state FROM conversations WHERE id = $1",
-        ctx.conversation_id,
-    )
-
-
-def start_document_choice_id(conversation_id: str, job_id: str) -> str:
-    return str(uuid5(NAMESPACE_URL, "push:start-document:" + conversation_id + ":" + job_id))
-
-
-def _resume_saved(row) -> dict:
-    if not row:
-        return {}
-    try:
-        raw = row["resume_state"]  # dict from pgproto, Record from asyncpg
-    except (KeyError, TypeError):
-        return {}
-    if isinstance(raw, str):
-        try:
-            raw = json.loads(raw)
-        except json.JSONDecodeError:
-            return {}
-    return raw if isinstance(raw, dict) else {}
-
-
-def _draft_offer(saved: dict) -> list[str]:
-    """The link opens the draft's document, saved when craft ran."""
-    from app.harness.personal.resume.drafts import draft_text
-    from app.harness.personal.resume.progress import draft_link, paper_event
-
-    text = draft_text(saved.get("drafts"))
-    doc_id = str(saved.get("profile_document_id") or "")
-    if not text:
-        return []
-    version = int(saved.get("draft_version") or 1)
-    said = [f"작성 중인 이력서 초안(v{version})이 있어요."]
-    paper = paper_event("resume", version, text)
-    if paper and (paper["heading"] or paper["lines"]):
-        head = [f"# {paper['heading']}"] if paper["heading"] else []
-        link = [f"> {draft_link(doc_id, '초안 전체 보기')} ›"] if doc_id else []
-        said.append("\n" + "\n".join([*head, *paper["lines"], *link]))
-    return said
-
-
-_HAS_MATERIAL = """SELECT
-  EXISTS (SELECT 1 FROM sources WHERE user_id = $1)
-  OR EXISTS (SELECT 1 FROM documents WHERE user_id = $1 AND status <> 'ARCHIVED')
-  OR EXISTS (SELECT 1 FROM career_evidence WHERE user_id = $1 AND NOT archived)
-  OR EXISTS (SELECT 1 FROM user_links WHERE user_id = $1 AND kind = 'github' AND ai_read
-             AND deleted_at IS NULL) AS found"""
-_TURN_MATERIAL = (
-    "posting", "postingId", "requirements", "pages", "links", "attachments", "documentId",
-    "document", "markdown", "text", "github",
-)
-_NOTHING_NOTE = (
-    "[시스템] 아직 서류를 쓸 자료가 없어요. 카드는 나가지 않았어요. "
-    "한 번의 짧은 답으로, 서류를 쓰려면 이력서 파일을 올리거나 "
-    "경력과 경험을 메시지에 적어 달라고 말해요. "
-    "공고 링크가 있으면 같이 보내 달라고 덧붙여요. 만들었다거나 시작했다고 말하지 않아요."
-)
-
-
-async def _nothing_to_start_from(ctx: ToolContext) -> bool:
-    """True only when it is certain; any doubt or failed read starts the flow."""
-    if ctx.db is None or any(ctx.inputs.get(key) for key in _TURN_MATERIAL):
-        return False
-    if re.search(r"https?://", ctx.user_text or "", re.IGNORECASE):
-        return False
-    try:
-        row = await ctx.db.q().fetchrow(_HAS_MATERIAL, UUID(str(ctx.user_id)))
-        if row is None or row["found"] is not False:
-            return False
-    except Exception:
-        logging.getLogger(__name__).warning("materials not read", exc_info=True)
-        return False
-    # A failed connections read reports none unconnected, which also starts the flow.
-    return {"github", "notion", "drive"} <= set(await unconnected(ctx.db, ctx.user_id))
-
-
-async def _turn_start(ctx: ToolContext, args: StartDocumentArgs) -> dict:
-    """The material of this turn, as the quick start takes it. With no file attached and no
-    experience typed, the person's one uploaded résumé is taken too."""
-    from app.harness.personal.resume.material import turn_material, uploaded_resume
-    from app.harness.personal.resume.profile_document import resolve_uploaded_source
-
-    turn = ctx.turn
-    material = await turn_material(
-        ctx.db,
-        {"text": turn.get("text") or "", "context": turn.get("context"), "user_id": ctx.user_id},
-        turn.get("posting_id"),
-        turn.get("read"),
-    )
-    if not (material["attachments"] or material.get("documentId") or args.experience_in_message):
-        material["attachments"] = await uploaded_resume(ctx.db, ctx.user_id)
-    stamped = await resolve_uploaded_source(ctx.db, {"user_id": ctx.user_id, "inputs": material})
-    return stamped.get("inputs") or material
-
-
-async def _start_document(ctx: ToolContext, args: StartDocumentArgs) -> dict:
-    saved = _resume_saved(await _resume_row(ctx))
-    # The agent speaks once after a flow ends; the turn's old request must not restart it
-    # and wipe the result.
-    finished = saved.get("job_id")
-    if saved.get("status") == "done" and finished and finished == ctx.usage_job_id:
-        return {
-            "done": True,
-            "note": "이 턴에 서류 작성을 끝냈어요. 사용자가 새 서류를 요청할 때만 다시 시작해요.",
-        }
-    if saved.get("status") == "active":
-        choice = {
-            "type": "choice",
-            "id": start_document_choice_id(ctx.conversation_id, ctx.job_id),
-            "kind": "RESUME_GATE",
-            "gate": "start_document",
-            "title": "이어서 작성할까요?",
-            "options": [
-                {"id": "continue", "label": "이어서 작성하기"},
-                {"id": "cancel", "label": "새로 시작하기"},
-            ],
-        }
-        for line in _draft_offer(saved):
-            emit({"token": line})
-        await insert_chat_approval(ctx.db, ctx.user_id, ctx.conversation_id, choice, None)
-        await ctx.db.q().execute(
-            "UPDATE approvals SET tool_args = $2::jsonb WHERE id = $1",
-            UUID(choice["id"]),
-            {"gate": choice["gate"]},
-        )
-        waiting(choice["id"], "answer")
-        emit(choice)
-        return {"choice": choice}
-    material = await _turn_start(ctx, args)
-    if (not args.experience_in_message and not any(material.get(key) for key in _TURN_MATERIAL)
-            and await _nothing_to_start_from(ctx)):
-        return {"error": "NOTHING_TO_START_FROM", "note": _NOTHING_NOTE}
-    state: dict[str, Any] = {"status": "active", "phase": "mode_select"}
-    if any(material.get(key) for key in (*_TURN_MATERIAL, "document_language")):
-        state["inputs"] = material
-    if args.targets:
-        state["output_targets"] = [item for item in _DOCUMENT_TARGETS if item in args.targets]
-    if args.experience_in_message:
-        from app.harness.personal.resume.posting_input import merge_inputs
-
-        state["inputs"] = merge_inputs(state.get("inputs") or {}, {"text": ctx.user_text})
-    await drop_flow_notes(ctx.db, ctx.conversation_id)
-    await ctx.db.q().execute(
-        "UPDATE conversations SET resume_state = $2::jsonb WHERE id = $1",
-        ctx.conversation_id,
-        json.dumps(state, ensure_ascii=False),
-    )
-    return enter_flow("resume_flow", resume=state)
 
 
 _APPLICATION_FOR_STAGE = "SELECT revision, notes FROM applications WHERE id = $1 AND user_id = $2"
