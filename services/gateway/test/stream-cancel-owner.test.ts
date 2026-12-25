@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import { handle, resetLimits } from '../src/handler.ts';
 import { MESSAGES_SQL, STREAM_SQL } from '../src/middleware/ratelimit.ts';
-import { CANCEL_SQL } from '../src/routes/conversations.ts';
+import { CANCEL_SQL } from '../src/routes/conversation-stream.ts';
 import type { Deps, FrontEnv, Query } from '../src/handler.ts';
 
 const USER_A = "aaaaaaaa-0000-4000-8000-00000000000a";

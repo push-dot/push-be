@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 
-import { CANCEL_SQL } from "../../gateway/src/routes/conversations.ts";
+import { CANCEL_SQL } from "../../gateway/src/routes/conversation-stream.ts";
 import { botsPg } from '../test-support/bots-pg.ts';
 import type { BotsPg, Person } from '../test-support/bots-pg.ts';
 
