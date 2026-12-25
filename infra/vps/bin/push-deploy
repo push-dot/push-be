@@ -6,6 +6,7 @@
 #   env             KEY='value' lines on stdin -> /opt/push-be/.env (0600)
 #   up <sha>        check the rendered compose, then build and start it
 #   ps | logs       current release status, last 200 log lines
+#   away <part> <seconds>   "staging" only: take one part of the test server away for 5 to 60 seconds
 # Prefix any verb with "staging" to act on the test server instead:
 # /opt/push-be-staging, compose project push-ai-staging, infra/vps/compose.staging.yaml.
 set -euo pipefail
@@ -36,6 +37,58 @@ release_dir() {
 }
 compose() {
   docker compose -p "$PROJECT" --env-file "$ROOT/.env" -f "$1/$COMPOSE_FILE" "${@:2}"
+}
+
+# Refused before the lock: a call that is not allowed waits for nothing and touches nothing.
+if [ "$verb" = away ]; then
+  [ "$PROJECT" = push-ai-staging ] || die "away works on the test server only"
+  [ "${#argv[@]}" = 3 ] || die "usage: staging away <part> <seconds>"
+  part="${argv[1]}"
+  seconds="${argv[2]}"
+  case "$part" in
+    redis | push-bot | push-agent | dispatcher | ingest-worker | front) services=("staging-$part") ;;
+    # The embed server is shared with production and is never touched: its staging users leave the network.
+    embed) services=(staging-push-bot staging-push-agent staging-ingest-worker) ;;
+    *) die "part is one of: redis push-bot push-agent dispatcher ingest-worker front embed" ;;
+  esac
+  [[ "$seconds" =~ ^([5-9]|[1-5][0-9]|60)$ ]] || die "seconds is 5 to 60"
+fi
+
+EMBED_NET=push-ai_embed-shared
+ids=()
+sleeper=""
+now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+on_embed_net() {
+  [[ " $(docker inspect -f '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}} {{end}}' "$1" 2>/dev/null) " == *" $EMBED_NET "* ]]
+}
+is_back() {
+  [ "$(docker inspect -f '{{.State.Running}} {{.State.Paused}}' "$1" 2>/dev/null)" = "true false" ] || return 1
+  [ "$part" != embed ] || on_embed_net "$1"
+}
+# Runs on every way out. A step that already holds is left alone, and each one is tried three times.
+bring_back() {
+  local status=$? i try ok=1
+  trap '' TERM HUP INT
+  set +e
+  [ -z "$sleeper" ] || kill "$sleeper" 2>/dev/null
+  for i in "${!ids[@]}"; do
+    for try in 1 2 3; do
+      is_back "${ids[i]}" && break
+      if [ "$part" = embed ]; then
+        docker network connect --alias "${services[i]}" "$EMBED_NET" "${ids[i]}" >/dev/null 2>&1
+      else
+        docker unpause "${ids[i]}" >/dev/null 2>&1
+      fi
+    done
+    is_back "${ids[i]}" || ok=0
+  done
+  if [ "$ok" = 1 ]; then
+    echo "push-deploy: $part back at $(now)"
+  else
+    echo "push-deploy: $part is NOT back at $(now), after try $try" >&2
+    status=1
+  fi
+  exit "$status"
 }
 
 exec 9>"$ROOT/.deploy.lock"
@@ -87,7 +140,34 @@ case "$verb" in
   logs)
     compose "$ROOT/current" logs --no-color --tail 200
     ;;
+  away)
+    found=()
+    for service in "${services[@]}"; do
+      id="$(compose "$ROOT/current" ps -q "$service" 2>/dev/null)" || die "compose could not list $part"
+      [[ "$id" =~ ^[0-9a-zA-Z_-]+$ ]] || die "$part is not running"
+      found+=("$id")
+    done
+    # A closed ssh connection must not kill the script before the part is back.
+    trap '' PIPE
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    trap 'exit 129' HUP
+    ids=("${found[@]}")
+    trap bring_back EXIT
+    echo "push-deploy: $part away at $(now) for ${seconds}s"
+    for id in "${ids[@]}"; do
+      if [ "$part" = embed ]; then
+        docker network disconnect "$EMBED_NET" "$id" >/dev/null 2>&1 || die "could not take $part away"
+      else
+        docker pause "$id" >/dev/null 2>&1 || die "could not take $part away"
+      fi
+    done
+    # In the background so that a signal ends the wait at once. It does not hold the lock.
+    sleep "$seconds" 9>&- &
+    sleeper=$!
+    wait "$sleeper"
+    ;;
   *)
-    die "usage: [staging] release <sha> | env | up <sha> | ps | logs"
+    die "usage: [staging] release <sha> | env | up <sha> | ps | logs | away <part> <seconds>"
     ;;
 esac
