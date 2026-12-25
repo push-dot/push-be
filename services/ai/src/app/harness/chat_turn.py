@@ -127,7 +127,7 @@ class Sent:
 
 
 async def _read_message(
-    db, spec, payload: dict, waiting, snapshot, resume: dict, text: str
+    db, spec, payload: dict[str, Any], waiting, snapshot, resume: dict[str, Any], text: str
 ) -> Reading:
     code_request = (spec.id == "personal" and bool(text.strip()) and not payload.get("system_note")
                     and code_session_request(text))
@@ -158,7 +158,7 @@ async def _read_message(
     return Reading(code_request, other, open_card, closing)
 
 
-async def _account_reads(runtime, payload: dict, conversation: dict, state: dict) -> None:
+async def _account_reads(runtime, payload: dict[str, Any], conversation: dict[str, Any], state: dict[str, Any]) -> None:
     asked = (state["messages"]
              and str(state.get("origin") or "user_turn") == "user_turn")
     (state["unconnected"], state["memory_on"], state["terms_new"],
@@ -185,8 +185,8 @@ async def _account_reads(runtime, payload: dict, conversation: dict, state: dict
 
 
 async def _leave_waiting(
-    db, spec, payload: dict, conversation: dict, snapshot, waiting, closing: bool, state: dict
-) -> tuple[dict, Any]:
+    db, spec, payload: dict[str, Any], conversation: dict[str, Any], snapshot, waiting, closing: bool, state: dict[str, Any]
+) -> tuple[dict[str, Any], Any]:
     """Cards the message passes by, rejects or closes; the conversation and thread as it goes on."""
     if waiting is not None:
         await _supersede_choices(db, payload["conversation_id"])
@@ -204,7 +204,7 @@ async def _leave_waiting(
     return conversation, snapshot
 
 
-def _heal(spec, payload: dict, conversation: dict, snapshot, waiting, state: dict) -> None:
+def _heal(spec, payload: dict[str, Any], conversation: dict[str, Any], snapshot, waiting, state: dict[str, Any]) -> None:
     # Heal calls a crashed turn left open too, or the provider rejects every later turn.
     crashed = None if waiting is not None else {"error": "TOOL_FAILED"}
     rerun = _already_ran(snapshot, payload.get("job_id"))
@@ -220,7 +220,7 @@ def _heal(spec, payload: dict, conversation: dict, snapshot, waiting, state: dic
             state["start_flow"] = start
 
 
-async def _seed_flow(runtime, payload: dict, conversation: dict, text: str, state: dict) -> None:
+async def _seed_flow(runtime, payload: dict[str, Any], conversation: dict[str, Any], text: str, state: dict[str, Any]) -> None:
     """The context of a turn outside a flow, and the flow a saved state or a quick start opens."""
     saved = _saved_resume(conversation.get("resume_state"))
     context = payload.get("context") if isinstance(payload.get("context"), dict) else {}
@@ -282,9 +282,9 @@ async def _seed_flow(runtime, payload: dict, conversation: dict, text: str, stat
 
 
 async def _new_turn(
-    runtime, spec, payload: dict, conversation: dict, snapshot, waiting, text: str,
+    runtime, spec, payload: dict[str, Any], conversation: dict[str, Any], snapshot, waiting, text: str,
     reading: Reading, code_tap: str | None,
-) -> dict:
+) -> dict[str, Any]:
     state = _state(payload, conversation)
     if spec.id == "personal":
         await _account_reads(runtime, payload, conversation, state)
@@ -316,7 +316,7 @@ async def _new_turn(
     return state
 
 
-async def _run_graph(runtime, graph, state, config: dict, stream_mode, sent: Sent):
+async def _run_graph(runtime, graph, state, config: dict[str, Any], stream_mode, sent: Sent):
     """The graph's events, the done event held back for the end of the turn."""
     try:
         async for item in runtime._stream_graph(graph, state, config, stream_mode):
@@ -334,7 +334,7 @@ async def _run_graph(runtime, graph, state, config: dict, stream_mode, sent: Sen
 
 
 async def _close_turn(
-    runtime, graph, spec, payload: dict, config: dict, ai, turn: dict, text: str, unasked: bool,
+    runtime, graph, spec, payload: dict[str, Any], config: dict[str, Any], ai, turn: dict[str, Any], text: str, unasked: bool,
     sent: Sent,
 ):
     """Saves what the run left, says when it left nothing, and ends with the card and done events."""
@@ -386,7 +386,7 @@ async def _close_turn(
 
 
 async def _store_reply(
-    runtime, payload: dict, after, ai, turn: dict, sent: Sent
+    runtime, payload: dict[str, Any], after, ai, turn: dict[str, Any], sent: Sent
 ) -> tuple[Any, str, str, str | None]:
     """(operation, reply, texts the model saw, what to say when there is no reply)."""
     operation = None
@@ -428,6 +428,7 @@ async def chat_turn(runtime, graph, payload, conversation, config, stream_mode, 
     payload, resume, text, code_tap = tapped
     reading = await _read_message(
         runtime.svc.db, spec, payload, waiting, snapshot, resume, text)
+    state: Command[Any] | dict[str, Any] | None
     if resume.get("approvalId"):
         if waiting is None:
             if not snapshot.next:
