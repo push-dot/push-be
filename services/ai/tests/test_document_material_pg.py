@@ -136,7 +136,7 @@ def _script(*before):
 @pytest.mark.parametrize("ask", [_ASK, "Make a resume for this posting from my upload: "])
 async def test_a_link_and_an_uploaded_resume_reach_the_flow(pool, fetched, ask):
     posting = await _posting(pool)
-    link = material.POSTING_LINK + posting
+    link = material.posting_link(posting)
     async with Provider(*_script()) as provider:
         person = await chat(pool, provider.url)
         source = await _resume(pool, person.user)
@@ -209,7 +209,7 @@ async def test_attached_posting_and_file_keep_their_result(pool, fetched, ask):
 @pytest.mark.parametrize("way", ["quick start", "start_document"])
 async def test_a_push_link_is_read_from_the_database(pool, fetched, way):
     posting, second = await _posting(pool), await _posting(pool)
-    text = f"이력서 만들어줘 {material.POSTING_LINK}{posting} {material.POSTING_LINK}{second}"
+    text = f"이력서 만들어줘 {material.posting_link(posting)} {material.posting_link(second)}"
     async with Provider(*_script()) as provider:
         person = await chat(pool, provider.url)
         source = await _resume(pool, person.user)
@@ -218,7 +218,7 @@ async def test_a_push_link_is_read_from_the_database(pool, fetched, way):
     inputs = await _inputs(pool, person)
     assert fetched == []
     assert inputs["postingId"] == posting
-    assert "정산 시스템" in inputs["pages"][material.POSTING_LINK + second]
+    assert "정산 시스템" in inputs["pages"][material.posting_link(second)]
 
 
 @pytest.mark.parametrize("case", ["unknown", "draft"])
@@ -228,9 +228,9 @@ async def test_a_link_that_names_no_visible_posting_stays_a_link(pool, fetched, 
         await pool.execute("UPDATE job_postings SET status = 'DRAFT' WHERE id = $1::uuid", posting)
     async with Provider(*_script()) as provider:
         person = await chat(pool, provider.url)
-        await _turn(pool, person, _ASK + material.POSTING_LINK + posting)
+        await _turn(pool, person, _ASK + material.posting_link(posting))
     inputs = await _inputs(pool, person)
-    assert fetched == [material.POSTING_LINK + posting]
+    assert fetched == [material.posting_link(posting)]
     assert "postingId" not in inputs
 
 

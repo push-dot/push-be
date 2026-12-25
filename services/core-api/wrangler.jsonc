@@ -39,6 +39,8 @@
     "APP_WEB_ORIGIN": "https://push-fo-web.youngjoon568.workers.dev",
     // The web page of a Push Bot invite, <origin>/invite/<code>.
     "BOT_INVITE_WEB_ORIGIN": "https://push.devcyjoon.tech",
+    // Posting links open <origin>/postings/<id>. The AI service has the same setting (compose files).
+    "PERSONAL_WEB_ORIGIN": "https://push.devcyjoon.tech",
     "APPLY_CONSENT_REQUIRED": "true",
     "BOT_CHECKS_ENABLED": "true",
     "COMPANY_MAIL_ENABLED": "true",
@@ -105,6 +107,7 @@
         "ACCESS_LOG_DAYS": "730",
         "MANAGED_AI": "1",
         "BOT_INVITE_WEB_ORIGIN": "https://push.devcyjoon.tech",
+        "PERSONAL_WEB_ORIGIN": "https://push.devcyjoon.tech",
         // Bots and Code link to the job page instead of applying.
         "APPLY_ON_WEB_ONLY": "true",
         "APPLY_CONSENT_REQUIRED": "true",
