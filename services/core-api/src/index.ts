@@ -20,6 +20,7 @@ import { purgeOldGoogleEvents } from "./routes/integrations.ts";
 import { retryRevocations } from "./oauth-revocations.ts";
 import { settleDueRuns } from "./run-settle.ts";
 import { errorForLog } from "./error-log.ts";
+import { watchServers } from "./server-watch.ts";
 import {
   logRequest, observabilityConfig, reportError, sentryOptions,
 } from "./observability.ts";
@@ -32,8 +33,10 @@ const readCache = new ReadCache<QueryResult>();
 const authCache = new AuthCache();
 
 const SERVICE = "core-api";
-/** Must match the daily cron in wrangler.jsonc; every other trigger runs the hourly jobs. */
-const DAILY_CRON = "45 3 * * *";
+/** The three crons of wrangler.jsonc; test/scheduled.test.ts keeps both sides the same. */
+export const HOURLY_CRON = "15 * * * *";
+export const DAILY_CRON = "45 3 * * *";
+export const WATCH_CRON = "*/15 * * * *";
 
 interface WorkerContext {
   waitUntil?: (promise: Promise<unknown>) => void;
@@ -79,6 +82,12 @@ const worker = {
   },
   async scheduled(event: { cron: string; scheduledTime: number }, env: CoreEnv, ctx: { waitUntil: (promise: Promise<unknown>) => void }): Promise<void> {
     const deps = { query: queryOf(env), ...(env.DATABASE_URL ? { transaction: neonTransaction(env.DATABASE_URL) } : undefined) };
+    if (event.cron === WATCH_CRON) {
+      ctx.waitUntil(watchServers({ env, deps, now: new Date(event.scheduledTime) }).catch((error: unknown) => {
+        console.error(`scheduled server watch threw: ${errorForLog(error)}`);
+      }));
+      return;
+    }
     if (event.cron === DAILY_CRON) {
       // Only STORAGE_SWEEP_QUEUE=1 queues orphans for deletion; anything else logs what it would queue.
       const mode = env.STORAGE_SWEEP_QUEUE === "1" ? "queue" : "log";
@@ -97,6 +106,10 @@ const worker = {
           console.error(`scheduled job memory-tidy/run threw: ${errorForLog(error)}`);
         },
       ));
+      return;
+    }
+    if (event.cron !== HOURLY_CRON) {
+      console.error(`scheduled: unknown cron ${event.cron}`);
       return;
     }
     if (!env.INTERNAL_JOB_TOKEN?.trim()) {console.error("scheduled jobs: INTERNAL_JOB_TOKEN is not configured, every job will answer 503");}

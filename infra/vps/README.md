@@ -182,6 +182,8 @@ Neon 스키마는 여전히 수동이다. `services/ai/scripts/migrate.py` 또�
 
 ## 경보 대응
 
+VPS가 통째로 멈추면 아래 경보도 나가지 못해서, Cloudflare에서 도는 core-api가 15분마다 `DISPATCH_HOST`와 `AI_HOST`의 `/healthz`를 확인한다. 90초 동안 답이 없으면 `ALERT_EMAIL_TO`로 "AI 서버가 응답하지 않아요" 메일을 보내고(2시간마다 다시), 답이 돌아오면 다시 응답한다는 메일을 보내며, 기록은 `ops_alerts`의 `server_down`·`server_back`에 남는다.
+
 `push-watchdog`가 5분마다 확인하는 것:
 
 | 경보 | 뜻 |
