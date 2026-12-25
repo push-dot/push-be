@@ -24,6 +24,7 @@ import { DOCUMENT_MAX_BYTES, assertCompanyStorageRoom, declaredTooLarge, isPdf }
 import { langOf } from "./agenda.ts";
 import { rejectArchived } from "./documents.ts";
 import { readObject, sentByApply } from "./recruiting-shared.ts";
+import { errorForLog } from "../error-log.ts";
 
 const AI_PROVIDERS = new Set(["OPENAI", "OPENROUTER", "CLAUDE", "GEMINI", "GROK"]);
 const EFFORTS = new Set(["LOW", "MEDIUM", "HIGH", "MAX"]);
@@ -552,7 +553,7 @@ export const postAttachment = async (ctx: Ctx, idRaw: string): Promise<Response>
       [id, conversationId, String(row.company_id), maskResidentNumbers(file.name), mime, key, content.byteLength, ctx.user.id]);
     await enqueueIngest(ctx, { attachmentId: id });
   } catch (error) {
-    await query(ctx.deps.query, "DELETE FROM conversation_attachments WHERE id = $1", [id]).catch(() => undefined);
+    await query(ctx.deps.query, "DELETE FROM conversation_attachments WHERE id = $1", [id]).catch((error: unknown) => { console.error(`attachment row of a failed upload not removed: ${errorForLog(error)}`); });
     await bucket.delete(key).catch(() => undefined);
     throw error;
   }

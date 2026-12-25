@@ -215,12 +215,12 @@ class ConversationService:
 
     async def stop_worker(self) -> None:
         try:
-            if self._worker_task:
-                self._worker_task.cancel()
-                try:
-                    await self._worker_task
-                except asyncio.CancelledError:
-                    pass
+            if task := self._worker_task:
+                task.cancel()
+                await asyncio.wait({task})
+                if not task.cancelled() and (error := task.exception()):
+                    logging.getLogger(__name__).warning(
+                        "chat worker ended with %s", type(error).__name__)
                 self._worker_task = None
             if self._inflight:
                 await asyncio.gather(*self._inflight, return_exceptions=True)

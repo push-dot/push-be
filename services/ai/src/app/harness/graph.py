@@ -1029,7 +1029,7 @@ async def _complete(chat, messages, *, text_only: bool = False, quiet: bool = Fa
             except TimeoutError:
                 aclose = getattr(iterator, "aclose", None)
                 if aclose is not None:
-                    with contextlib.suppress(Exception):
+                    with contextlib.suppress(Exception):  # the stalled stream is given up anyway
                         await aclose()
                 phase = "mid_stream" if received else "first_chunk"
                 shown = part.text if live else ""

@@ -375,6 +375,7 @@ async def _sync_documents_db(
 
 async def _company_label_db(db, conversation_id) -> str:
     import json
+    import logging
     raw = await read_artifact(db, conversation_id, "01_job_analyses.json")
     try:
         data = json.loads(raw) if raw else None
@@ -385,6 +386,6 @@ async def _company_label_db(db, conversation_id) -> str:
             name = (it.get("company") or {}).get("name") or ""
             if name.strip():
                 return name.strip()
-    except Exception:
-        pass
+    except (ValueError, AttributeError, RecursionError) as exc:
+        logging.getLogger(__name__).warning("company name not read: %s", type(exc).__name__)
     return ""

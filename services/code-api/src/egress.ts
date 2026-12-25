@@ -70,7 +70,7 @@ export async function forwardToOpenRouter(
     // Told before the container gets the answer, so a later 402 finds it on record.
     if (answer.ok) {await recordAnswer();}
     if (answer.status !== 402) {return answer;}
-    await report?.(false).catch(() => undefined);
+    await report?.(false).catch(() => { console.error("code model refusal not recorded"); });
     return json(402, { error: { message: NO_FUNDS_MARK, code: 402 } });
   }
   // The upstream Response is returned as is, so an SSE stream is not buffered.

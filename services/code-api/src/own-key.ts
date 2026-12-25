@@ -10,6 +10,7 @@ import type { KeyCompany } from "./models.ts";
 import { OWN_KEY_HOSTS } from "./sandbox.ts";
 import type { OwnRun } from "./sandbox.ts";
 import type { SessionNamespace } from "./types.ts";
+import { errorForLog } from "./error-log.ts";
 
 /** The longest wait for a company's rate limit, once per call. Also the wait when the company names none. */
 export const MAX_WAIT_SEC = 20;
@@ -107,7 +108,7 @@ export async function forwardOwnKey(request: Request, deps: OwnKeyDeps): Promise
   if (sent.model !== run.model) {return problem(403, "MODEL_NOT_ALLOWED", "only the model of this run is allowed");}
   const body = JSON.stringify(bodyFor(run.company, sent));
   const end = async (code: string, retryAfterSec: number | null = null): Promise<Response> => {
-    await stop(run, code, retryAfterSec).catch(() => undefined);
+    await stop(run, code, retryAfterSec).catch((error: unknown) => { console.error(`code run not told to stop: ${errorForLog(error)}`); });
     return ended();
   };
   for (let waited = false; ; waited = true) {

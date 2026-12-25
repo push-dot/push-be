@@ -1,6 +1,7 @@
 import { one, query } from "../db.ts";
 import type { Ctx } from "../types.ts";
 import { storeImage } from "./images.ts";
+import { errorForLog } from "../error-log.ts";
 
 export const PLACEHOLDER_NAME = "user";
 const MAX_NAME = 20;
@@ -66,6 +67,6 @@ const fillPhoto = async (ctx: Ctx, userId: string, raw: string | null): Promise<
 };
 
 export const fillProviderProfile = async (ctx: Ctx, userId: string, profile: ProviderProfile): Promise<void> => {
-  await fillName(ctx, userId, profile.name).catch(() => undefined);
-  await fillPhoto(ctx, userId, profile.picture).catch(() => undefined);
+  await fillName(ctx, userId, profile.name).catch((error: unknown) => { console.error(`sign-in name not kept: ${errorForLog(error)}`); });
+  await fillPhoto(ctx, userId, profile.picture).catch((error: unknown) => { console.error(`sign-in photo not kept: ${errorForLog(error)}`); });
 };

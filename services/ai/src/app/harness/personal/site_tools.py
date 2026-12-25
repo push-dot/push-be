@@ -139,15 +139,15 @@ async def _guarded(
         await session.page.route("**/*", handler)
     try:
         await action()
-        with contextlib.suppress(Exception):
+        with contextlib.suppress(Exception):  # a slow page is read as it is
             await session.page.wait_for_load_state("domcontentloaded", timeout=15000)
         if handler is not None:
             # A script may submit after the action: keep the guard up a moment longer.
-            with contextlib.suppress(Exception):
+            with contextlib.suppress(Exception):  # only an extra wait
                 await session.page.wait_for_timeout(1000)
     finally:
         if handler is not None:
-            with contextlib.suppress(Exception):
+            with contextlib.suppress(Exception):  # a closed page has no guard
                 await session.page.unroute("**/*", handler)
     return aborted
 
@@ -684,7 +684,7 @@ async def site_submit(ctx: ToolContext, args: SiteSubmitArgs) -> dict[str, Any]:
         await locator.click(timeout=10000)
     except Exception:
         return _not_submitted("click_failed")
-    with contextlib.suppress(Exception):
+    with contextlib.suppress(Exception):  # a slow page is read as it is
         await session.page.wait_for_load_state("domcontentloaded", timeout=15000)
     if not session.on_site():
         return {"status": "left_site", "submitted": True}

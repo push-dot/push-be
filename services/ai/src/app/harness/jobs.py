@@ -233,7 +233,7 @@ async def run_queue_turn(svc, ctx, cancelled) -> dict:
                 ticker.cancel()
         finally:
             ticker.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
+        with contextlib.suppress(asyncio.CancelledError):  # cancelled just above
             await ticker
         log_first_word(job)
     return result

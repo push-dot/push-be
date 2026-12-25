@@ -4,6 +4,7 @@ import { X509Certificate } from "node:crypto";
 import { HttpError } from "../http.ts";
 import type { CoreEnv } from "../types.ts";
 import { APPLE_ROOT_G3_PEM } from "./apple-root-g3.ts";
+import { errorForLog } from "../error-log.ts";
 
 export interface StoreReceipts {
   verifyApple(signedTransaction: string): Promise<{ productId: string; originalTransactionId: string; bundleId?: string; expiresAt: string | null; consumable: boolean; sandbox?: boolean; superseded?: boolean; accountToken?: string }>;
@@ -617,7 +618,7 @@ const receiptsOver = (env: CoreEnv, fetchImpl: typeof fetch, now: Date): StoreRe
     if (!env.GOOGLE_PLAY_KEY || !env.GOOGLE_PLAY_PACKAGE) {throw notConfigured("google play is not configured");}
     const accessToken = await googleAccessToken(env, fetchImpl, now);
     const res = await fetchImpl(playApp(env.GOOGLE_PLAY_PACKAGE) + "/purchases/subscriptionsv2/tokens/" + encodeURIComponent(purchaseToken),
-      { headers: { authorization: "Bearer " + accessToken } }).catch(() => null);
+      { headers: { authorization: "Bearer " + accessToken } }).catch((error: unknown) => { console.error(`google linked purchase not read: ${errorForLog(error)}`); return null; });
     if (!res?.ok) {return undefined;}
     const body: unknown = await res.json().catch(() => null);
     return isJsonObject(body) ? linkedOf(body) : undefined;

@@ -23,10 +23,11 @@ interface Rig {
   run?: OwnRun | null;
   answers?: Array<Response>;
   key?: () => Promise<string>;
+  stopFails?: boolean;
 }
 
 /** The proxy with a fake company behind it. */
-function rig({ run = OPENAI, answers = [], key = async () => KEY }: Rig = {}) {
+function rig({ run = OPENAI, answers = [], key = async () => KEY, stopFails = false }: Rig = {}) {
   const sent: Array<{ request: Request; body: JsonObject }> = [];
   const [stops, blocked, waits]: [Array<[string, number | null]>, Array<string>, Array<number>] = [[], [], []];
   let keys = 0;
@@ -38,7 +39,10 @@ function rig({ run = OPENAI, answers = [], key = async () => KEY }: Rig = {}) {
     return forwardOwnKey(new Request(over.url ?? ADDRESS[company], { method, headers: { ...auth, ...over.headers }, body: method === "GET" ? undefined : JSON.stringify(body) }), {
       run,
       key: async () => { keys += 1; return key(); },
-      stop: async (_run, code, retryAfterSec) => { stops.push([code, retryAfterSec]); },
+      stop: async (_run, code, retryAfterSec) => {
+        if (stopFails) {throw new Error("no object");}
+        stops.push([code, retryAfterSec]);
+      },
       refuse: (request) => gateRequest(request, { report: async (host) => { blocked.push(host); }, fetchImpl: async () => assert.fail("the gate passed it") }),
       fetchImpl: async (request) => {
         const parsed: unknown = JSON.parse(await request.clone().text());
@@ -195,4 +199,11 @@ test("a stop goes to the session's own object, without the token", async () => {
   await reportStop(namespace, "s-1")(OPENAI, "CODE_KEY_RATE_LIMITED", 9);
   assert.deepEqual([seen[0]?.name, new URL(seen[0]?.request.url ?? "").pathname], ["s-1", STOP_PATH]);
   assert.deepEqual(await seen[0]?.request.json(), { runId: "r-1", code: "CODE_KEY_RATE_LIMITED", retryAfterSec: 9 });
+});
+
+test("a run that cannot be told to stop is named in the log, and the container still gets its end", async (t) => {
+  const logged = t.mock.method(console, "error", () => undefined);
+  const { call } = rig({ answers: [new Response("billing_error", { status: 402 })], stopFails: true });
+  assert.equal((await call({ model: "gpt-6-luna" })).status, 403);
+  assert.match(String(logged.mock.calls[0]?.arguments[0]), /^code run not told to stop: Error/);
 });

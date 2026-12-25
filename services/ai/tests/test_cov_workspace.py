@@ -252,7 +252,14 @@ async def test_sync_documents_db_edge_cases(caplog):
     assert synced[0]["title"] == "생성 문서 이력서"
 
     db.files[(CONV, "01_job_analyses.json")] = {"body": "{oops", "content": None}
-    assert await ws._company_label_db(db, CONV) == ""
+    with caplog.at_level(logging.WARNING):
+        assert await ws._company_label_db(db, CONV) == ""
+        db.files[(CONV, "01_job_analyses.json")] = {
+            "body": '{"company": "secret"}', "content": None}
+        assert await ws._company_label_db(db, CONV) == ""
+    assert [m for m in caplog.messages
+            if m.startswith("company name")] == [
+        "company name not read: JSONDecodeError", "company name not read: AttributeError"]
 
     with caplog.at_level(logging.ERROR):
         failed = await ws._sync_documents_db(

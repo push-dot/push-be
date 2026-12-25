@@ -428,7 +428,7 @@ class BrowserGateway:
             await locator.click(timeout=10000)
         except Exception:
             return {"status": "click_failed"}
-        with contextlib.suppress(Exception):
+        with contextlib.suppress(Exception):  # a slow page is read as it is
             await session.page.wait_for_load_state("domcontentloaded", timeout=15000)
         if not session.on_site():
             await record_action(
