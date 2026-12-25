@@ -8,6 +8,7 @@ import { pkceChallenge } from "../src/crypto.ts";
 import { handle } from '../src/handler.ts';
 import type { CoreEnv, Deps } from '../src/handler.ts';
 import { resetLimits } from "../src/ratelimit.ts";
+import { readJson } from "../test-support/recorder.ts";
 import { resetAppleJwks, revokeAppleGrant } from "../src/routes/apple-auth.ts";
 import { ctxFor } from "../test-support/recorder.ts";
 
@@ -151,15 +152,20 @@ const createDb = () => {
       row.used_at = cells[1];
       return { rows: [{ code: row.code }], rowCount: 1 };
     }
+    if (sql.startsWith("UPDATE users SET display_name")) {
+      const row = users.find((item) => item.id === params[0] && item.display_name === params[2]);
+      if (row) {row.display_name = cells[1];}
+      return { rows: [], rowCount: row ? 1 : 0 };
+    }
     if (sql.startsWith("SELECT user_id FROM user_identities")) {return { rows: [], rowCount: 0 };}
     if (sql.startsWith("INSERT INTO user_identities")) {return { rows: [{ user_id: String(params[0]) }], rowCount: 1 };}
     if (sql.startsWith("INSERT INTO users") && sql.includes("password_hash, phone)")) {
-      // The personal social insert: (id, provider, subject, created_at, email, email_verified_at, phone).
+      // The personal social insert: (id, provider, subject, created_at, email, email_verified_at, phone, display_name).
       const email = params[4];
       if (email && users.some((row) => String(row.email).toLowerCase() === String(email).toLowerCase())) {throw duplicate();}
       if (users.some((row) => row.provider === params[1] && row.provider_subject === params[2])) {throw duplicate();}
       users.push({
-        id: cells[0], provider: cells[1], provider_subject: cells[2], display_name: "user", locale: "ko", created_at: cells[3],
+        id: cells[0], provider: cells[1], provider_subject: cells[2], display_name: cells[7] ?? "user", locale: "ko", created_at: cells[3],
         email: cells[4], email_verified_at: cells[5], is_employer: false, phone: cells[6], plan: "FREE", subscription_status: "NONE",
         stripe_customer_id: null, period_ends_at: null, company_id: null, company_role: null,
       });
@@ -586,4 +592,38 @@ test("a refused revoke logs the step, the status and Apple's word, never the bod
   await assert.rejects(revokeThrough(refusing("/auth/token", "invalid_grant")), /code exchange failed/);
   await assert.rejects(revokeThrough(refusing("/auth/revoke", "private words")), /revoke failed/);
   assert.deepEqual(logged, ["oauth apple token exchange failed: 400 invalid_grant", "oauth apple revoke failed: 400"]);
+});
+
+type Named = { data: { user: { displayName: string } } };
+
+const firstWeb = async (db: ReturnType<typeof createDb>, fields: Record<string, string>): Promise<string> => {
+  const { res } = await webCallback(db, { code: "c", ...fields });
+  const code = new URL(res.headers.get("location") ?? "").searchParams.get("code");
+  const answer = await handle(new Request("https://core.example/api/v1/auth/exchange", {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code, codeVerifier: VERIFIER }),
+  }), env(), deps(db));
+  return (await readJson<Named>(answer)).data.user.displayName;
+};
+
+const firstNative = async (db: ReturnType<typeof createDb>, fullName: Record<string, string>): Promise<string> => {
+  const answer = await handle(new Request("https://core.example/api/v1/auth/apple/native", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ identityToken: signJwt(claims()), nonce: NONCE, fullName }),
+  }), env(), deps(db));
+  return (await readJson<Named>(answer)).data.user.displayName;
+};
+
+const postedName = (first: string) => ({ user: JSON.stringify({ name: { firstName: first, lastName: "" } }) });
+
+test("a first Apple sign-in answers with the name the account gets, on the web and in the app", async () => {
+  const long = "Augusta Ada King Lovelace";
+  for (const [first, shown] of [["Ada", "Ada"], [long, long.slice(0, 20)], ["", "user"]] as const) {
+    prepare();
+    const web = createDb();
+    web.setToken(signJwt(claims({ aud: CLIENT_ID, nonce: undefined })));
+    assert.equal(await firstWeb(web, postedName(first)), shown);
+    prepare();
+    const app = createDb();
+    assert.equal(await firstNative(app, { givenName: first }), shown);
+  }
 });

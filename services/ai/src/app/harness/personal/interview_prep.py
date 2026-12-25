@@ -4,6 +4,7 @@ questions and STAR answers from that ledger alone; numbers and facts are checked
 STAR field still not grounded stays in needsInput. The result keeps the rule-based shape."""
 from __future__ import annotations
 
+import contextvars
 import logging
 
 from app.domain.content import code_point_slice
@@ -38,6 +39,12 @@ brief.fix가 있으면 그 지적을 고쳐서 다시 쓴다.
 JSON 하나로 답한다: {"questions": [{"requirement": 요구사항 그대로, "question": 질문, "evidence": ["E1"]}],
 "starAnswers": [{"evidenceId": 근거 id 그대로, "situation": {"text": "", "evidence": []}, "task": {"text": "", "evidence": []},
 "action": {"text": "", "evidence": []}, "result": {"text": "", "evidence": []}}]}"""
+
+
+# A caller that words the result (the chat tool) sets a list; it is non-empty when the answers that
+# are returned were not compared with the sources.
+not_checked: contextvars.ContextVar[list[bool] | None] = contextvars.ContextVar(
+    "interview_not_checked", default=None)
 
 
 def _question(requirement: str) -> str:
@@ -134,11 +141,16 @@ async def prepare(model, requirements: list[str], evidence: list, sources: list,
                  for eid, name, text, _ in fields(draft)
                  if (extra := unsupported_numbers(text, corpus.texts[eid]))]
         texts = "\n".join(text for _, _, text, _ in fields(draft))
+        missed = not_checked.get()
+        if missed is not None:
+            missed.clear()
         try:
             mismatches = await fact_check(light, texts, sources_text, emit, noun="면접 답변")
         except Exception as exc:
             logging.getLogger(__name__).warning(
                 "interview answers not checked against sources: %s", type(exc).__name__)
+            if missed is not None:
+                missed.append(True)
             # An unchecked draft still passes the number check and the ledger citation below.
             return found
         for item in mismatches:

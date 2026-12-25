@@ -9,9 +9,10 @@ import type { Ctx, UserRow } from "../types.ts";
 import { finishSignInStep } from "../sign-in-repeat.ts";
 import { clearDeletion, issue, resolveUser } from "./auth.ts";
 import { readObject } from "./recruiting-shared.ts";
+import { accountName } from "./provider-profile.ts";
 
 type Body = Awaited<ReturnType<typeof readObject>>;
-type Social = { provider: string; subject: string; email: string | null };
+type Social = { provider: string; subject: string; email: string | null; name: string };
 
 const SEND_PATH = "/api/v1/auth/phone/send";
 const VERIFY_PATH = "/api/v1/auth/phone/verify";
@@ -37,7 +38,7 @@ const DROP_CODE = "DELETE FROM phone_codes WHERE id = $1";
 const CONSUME_ONE = "UPDATE phone_codes SET consumed_at = $2 WHERE id = $1 AND consumed_at IS NULL RETURNING id";
 const BY_PHONE = "SELECT id FROM users WHERE phone = $1 AND is_employer = false";
 const INSERT_USER = "INSERT INTO users (id, provider, provider_subject, display_name, locale, created_at, email, email_verified_at, is_employer, password_hash, phone) VALUES ($1,'phone',$2,'user','ko',$3,NULL,NULL,false,NULL,$2) ON CONFLICT DO NOTHING";
-const INSERT_SOCIAL = "INSERT INTO users (id, provider, provider_subject, display_name, locale, created_at, email, email_verified_at, is_employer, password_hash, phone) VALUES ($1,$2,$3,'user','ko',$4,$5,$6,false,NULL,$7)";
+const INSERT_SOCIAL = "INSERT INTO users (id, provider, provider_subject, display_name, locale, created_at, email, email_verified_at, is_employer, password_hash, phone) VALUES ($1,$2,$3,$8,'ko',$4,$5,$6,false,NULL,$7)";
 const ME = "SELECT id, provider, provider_subject, is_employer FROM users WHERE id = $1";
 const LIST_PROVIDERS = "SELECT provider FROM user_identities WHERE user_id = $1";
 const IDENTITY = "SELECT user_id FROM user_identities WHERE provider = $1 AND provider_subject = $2";
@@ -186,9 +187,9 @@ const sendPhone = async (ctx: Ctx): Promise<Response> => {
   return data(202, await sendPhoneCode(ctx, phone), ctx.rid);
 };
 
-const insertSocial = async (ctx: Ctx, userId: string, social: Pick<Social, "provider" | "subject">, phone: string | null, email: string | null): Promise<void> => {
+const insertSocial = async (ctx: Ctx, userId: string, social: Pick<Social, "provider" | "subject" | "name">, phone: string | null, email: string | null): Promise<void> => {
   const now = ctx.now.toISOString();
-  await query(ctx.deps.query, INSERT_SOCIAL, [userId, social.provider, social.subject, now, email, email ? now : null, phone]);
+  await query(ctx.deps.query, INSERT_SOCIAL, [userId, social.provider, social.subject, now, email, email ? now : null, phone, accountName(social.name)]);
 };
 
 /** Checks the newest open code for this phone and takes one attempt. Returns the code row id, still unconsumed. */

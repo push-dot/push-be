@@ -29,6 +29,7 @@ from app.domain.plan_levers import PlanLevers, levers_for
 from app.domain.validators import code_point_len
 from app.framework.permit import AiPermit
 from app.framework.provider_failure import category_of, provider_failure, provider_request_id
+from app.framework.tasks import spawn
 from app.infrastructure.store_ai import AiUsageStore
 from app.infrastructure.store_applications import ApplicationStore
 from app.infrastructure.store_auth import UserStore
@@ -243,15 +244,24 @@ class AIGate:
             logging.getLogger(__name__).warning("hold not raised, owner row busy: job %s", job_id)
         return short
 
-    async def charge_unreported(self, turn: dict, transport=None) -> None:
+    async def charge_reported(self, user_id, job_id, request_id: str, model: str, usage: dict, *,
+                              usage_id=None, generation=None) -> None:
+        """A usage that came after its stream was cut: charged now, or later when the job is still running."""
+        if await self._charge_late(
+                user_id, job_id, request_id, model, usage, usage_id=usage_id, generation=generation):
+            turn = {"owner": (user_id, job_id), "usage_id": usage_id, "usage_generation": generation,
+                    "unreported": {request_id: model}}
+            spawn(self.charge_unreported(turn, known={request_id: usage}), name="ai.charge_unreported")
+
+    async def charge_unreported(self, turn: dict, transport=None, known: dict[str, dict] | None = None) -> None:
         """Charge the turn's requests that were cut before they reported their usage, at the cost OpenRouter has on
-        record a few seconds later. One it never answers for stays free."""
-        if not self.managed_key:
+        record a few seconds later. One it never answers for stays free. `known` holds usages that need no record."""
+        known = dict(known or {})
+        if not self.managed_key and not known:
             return
         user_id, job_id = turn["owner"]
         waiting = turn["unreported"]
         url = str(getattr(self._levers_config(), "ai_base_url", "")).rstrip("/") + "/generation"
-        known: dict[str, dict] = {}
         async with httpx.AsyncClient(transport=transport, timeout=10) as client:
             for delay in _RECORD_DELAYS_S:
                 await asyncio.sleep(delay)

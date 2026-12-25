@@ -27,6 +27,7 @@ from app.domain.validators import validate_https_url
 from app.framework.fit_judge import judge_fit
 from app.framework.permit import AiPermit
 from app.framework.untrusted import as_data, page_text
+from app.harness.reply_lang import turn_lang
 from app.harness.approval import (
     approval_conversation_id,
     approval_id_for,
@@ -1744,9 +1745,24 @@ async def _prepare_interview(ctx: ToolContext, args: PrepareArgs) -> dict:
     interviews = getattr(svc, "interviews", None) if svc else None
     if interviews is None:
         return {"error": "UNAVAILABLE"}
-    op = await interviews.prepare(
-        UUID(ctx.user_id), args.interview_id, args.expected_revision, None, model=turn_model.get())
-    return to_jsonable(op)
+    from app.harness.personal.interview_prep import not_checked
+
+    missed: list[bool] = []
+    token = not_checked.set(missed)
+    try:
+        op = await interviews.prepare(
+            UUID(ctx.user_id), args.interview_id, args.expected_revision, None,
+            model=turn_model.get())
+    finally:
+        not_checked.reset(token)
+    result: dict[str, object] = to_jsonable(op)
+    if missed:
+        result["note"] = (
+            "The answers were not compared with the sources. Tell the user they are unchecked."
+            if turn_lang.get() == "en" else
+            "답변을 서류·근거와 대조하지 못했어요. "
+            "사용자에게 대조하지 않은 답변이라고 알려 주세요.")
+    return result
 
 
 async def _find_matching_postings(ctx: ToolContext, args: MatchArgs) -> dict:

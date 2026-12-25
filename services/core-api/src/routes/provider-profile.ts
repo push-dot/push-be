@@ -42,9 +42,12 @@ const fetchPhoto = async (ctx: Ctx, url: URL): Promise<Uint8Array | null> => {
   return bytes.length > 0 && bytes.length <= MAX_PHOTO_BYTES ? bytes : null;
 };
 
+/** The name an account is given: what the provider sent, trimmed and cut, or the stand-in. */
+export const accountName = (raw: string): string => raw.trim().slice(0, MAX_NAME) || PLACEHOLDER_NAME;
+
 const fillName = async (ctx: Ctx, userId: string, raw: string): Promise<void> => {
-  const name = raw.trim().slice(0, MAX_NAME);
-  if (!name || name === PLACEHOLDER_NAME) {return;}
+  const name = accountName(raw);
+  if (name === PLACEHOLDER_NAME) {return;}
   await query(ctx.deps.query, "UPDATE users SET display_name = $2 WHERE id = $1 AND display_name = $3", [userId, name, PLACEHOLDER_NAME]);
 };
 

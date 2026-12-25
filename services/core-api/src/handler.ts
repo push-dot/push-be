@@ -583,28 +583,41 @@ async function idempotent(ctx: Ctx, path: string, route: (ctx: Ctx, path: string
     return response;
   }
   if (response.status === 204 || response.status === 205 || response.status === 304) {
-    const headers = [...response.headers.entries()];
-    try {
-      await query(ctx.deps.query,
-        "UPDATE idempotency_keys SET response_status = $2, response_body = $3, response_headers = $4::jsonb WHERE id = $1",
-        [id, response.status, new Uint8Array(), JSON.stringify(headers)]);
-    } catch (error) {
-      // The client still receives the result. A later retry may run again.
-      console.error(`idempotency answer not kept: ${errorForLog(error)}`);
-    }
+    await keepAnswer(ctx, id, response.status, new Uint8Array(), [...response.headers.entries()]);
     return new Response(null, { status: response.status, headers: response.headers });
   }
   const bytes = new Uint8Array(await response.arrayBuffer());
-  const headers = [...response.headers.entries()];
+  await keepAnswer(ctx, id, response.status, bytes, [...response.headers.entries()]);
+  return new Response(bytes, { status: response.status, headers: response.headers });
+}
+
+/**
+ * Stores the answer of a request that was carried out. A key left pending runs again after PENDING_MS, so
+ * an answer that cannot be stored is replaced by a small refusal: the client still receives the result now,
+ * and a later retry gets the conflict instead of doing the thing twice.
+ */
+async function keepAnswer(ctx: Ctx, id: string, status: number, body: Uint8Array, headers: Array<[string, string]>): Promise<void> {
+  const write = (kept: number, bytes: Uint8Array, named: Array<[string, string]>) => query(ctx.deps.query,
+    "UPDATE idempotency_keys SET response_status = $2, response_body = $3, response_headers = $4::jsonb WHERE id = $1",
+    [id, kept, bytes, JSON.stringify(named)]);
   try {
-    await query(ctx.deps.query,
-      "UPDATE idempotency_keys SET response_status = $2, response_body = $3, response_headers = $4::jsonb WHERE id = $1",
-      [id, response.status, bytes, JSON.stringify(headers)]);
+    await write(status, body, headers);
+    return;
+  } catch {
+    // Once more below: most failures of one statement pass.
+  }
+  try {
+    await write(status, body, headers);
+    return;
   } catch (error) {
-    // The client still receives the result. A later retry may run again.
     console.error(`idempotency answer not kept: ${errorForLog(error)}`);
   }
-  return new Response(bytes, { status: response.status, headers: response.headers });
+  const refusal = errorResponse(409, "IDEMPOTENCY_CONFLICT", "the request was carried out, its answer was not kept", ctx.rid);
+  try {
+    await write(refusal.status, new Uint8Array(await refusal.arrayBuffer()), [...refusal.headers.entries()]);
+  } catch (error) {
+    console.error(`idempotency key left open: ${errorForLog(error)}`);
+  }
 }
 
 async function sha256Bytes(bytes: Uint8Array): Promise<string> {
