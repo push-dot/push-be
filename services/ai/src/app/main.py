@@ -7,7 +7,7 @@ import os
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, cast
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -309,9 +309,9 @@ def create_app(
 
     app = FastAPI(lifespan=lifespan)
     app.state.audience = audience
-    app.add_exception_handler(DomainError, domain_error_handler)
-    app.add_exception_handler(RequestValidationError, validation_error_handler)
-    app.add_exception_handler(HTTPException, http_error_handler)
+    app.add_exception_handler(DomainError, cast("Any", domain_error_handler))
+    app.add_exception_handler(RequestValidationError, cast("Any", validation_error_handler))
+    app.add_exception_handler(HTTPException, cast("Any", http_error_handler))
     app.add_exception_handler(Exception, unhandled_error_handler)
 
     app.add_middleware(ApiMiddleware)

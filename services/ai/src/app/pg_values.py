@@ -238,7 +238,7 @@ def _row_description(payload: bytes) -> list[tuple[str, int]]:
 def _data_row(payload: bytes, cols: list[tuple[str, int]]) -> Row:
     count = struct.unpack("!H", payload[:2])[0]
     i = 2
-    values = []
+    values: list[str | None] = []
     for _ in range(count):
         ln = struct.unpack("!i", payload[i:i + 4])[0]
         i += 4
