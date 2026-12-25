@@ -637,6 +637,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Check deploy config formats
         env:
           AI_SHARED_SECRET: ${{ secrets.AI_SHARED_SECRET }}
@@ -723,7 +724,6 @@ jobs:
           # Optional observability. Empty values stay out of /opt/push-be/.env.
           SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
           SENTRY_ENVIRONMENT: ${{ vars.SENTRY_ENVIRONMENT }}
-          SENTRY_RELEASE: ${{ github.sha }}
           DD_TRACES_SAMPLE_RATE: ${{ vars.DD_TRACES_SAMPLE_RATE }}
           DD_API_KEY: ${{ secrets.DD_API_KEY }}
           DD_SITE: ${{ vars.DD_SITE }}
@@ -783,6 +783,11 @@ jobs:
           }
           # /opt/push-be/.env is rebuilt from GitHub on every deploy (0600, owned
           # by deploy). Values are written single-quoted and never printed.
+          # The containers' release is the last commit that touches them, so a deploy without one leaves them running.
+          SENTRY_RELEASE="$(git log -1 --format=%H -- services/ai services/sms-api infra/vps .github/workflows/ci.yml || true)"
+          [[ "$SENTRY_RELEASE" =~ ^[0-9a-f]{40}$ ]] || SENTRY_RELEASE="$GITHUB_SHA"
+          export SENTRY_RELEASE
+          echo "AI release $SENTRY_RELEASE"
           env_file="$RUNNER_TEMP/push-be.env"
           trap 'rm -f "$env_file"' EXIT
           jq -nr '

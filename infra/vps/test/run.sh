@@ -5,7 +5,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-scripts=(harden.sh install-push-logs.sh bin/check-compose bin/push-firewall bin/push-watchdog bin/push-deploy bin/service-healthy test/run.sh test/real-logrotate.sh test/real-push-logs.sh test/routes.sh)
+scripts=(harden.sh install-push-logs.sh bin/check-compose bin/push-firewall bin/push-watchdog bin/push-deploy bin/service-healthy test/run.sh test/real-logrotate.sh test/real-push-logs.sh test/routes.sh test/keep-containers.sh)
 for s in "${scripts[@]}"; do bash -n "$s"; done
 python3 test/push-logs-test.py
 if command -v shellcheck >/dev/null; then
@@ -98,7 +98,7 @@ push-ai-staging-staging-sms-api-1   sms-api:staging   "python -m sms_api"   stag
 ps_table() { # <agent row> [sms-api rows, default both stacks healthy]
   cat <<EOF
 NAME                   IMAGE              COMMAND                  SERVICE      CREATED         STATUS                   PORTS
-push-ai-dispatcher-1   push-bot:local     "python -m app.worke…"   dispatcher   2 minutes ago   Up 2 minutes (healthy)   8091/tcp
+push-ai-dispatcher-1   push-dispatcher:local     "python -m app.worke…"   dispatcher   2 minutes ago   Up 2 minutes (healthy)   8091/tcp
 push-ai-push-bot-1     push-bot:local     "python -m push_bot.…"   push-bot     2 minutes ago   Up 2 minutes (healthy)   8080/tcp
 ${2-$sms_rows}
 $1
@@ -264,4 +264,6 @@ elif [ -n "${CI:-}" ]; then
 else
   echo "Docker is not running; test/routes.sh skipped" >&2
 fi
+# A new release folder alone replaces no container.
+test/keep-containers.sh
 echo "infra/vps checks passed"

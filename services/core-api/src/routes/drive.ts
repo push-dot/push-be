@@ -290,7 +290,10 @@ export const disconnectDrive = async (ctx: Ctx): Promise<Response> => {
             encode(refresh_ciphertext, 'base64') AS refresh_ciphertext, encode(refresh_nonce, 'base64') AS refresh_nonce
      FROM google_drive_connections WHERE user_id = $1`,
     [ctx.user.id]);
-  if (!connection) {return noContent(ctx.rid);}
+  if (!connection) {
+    await withdrawConnectionConsent(ctx.deps.query, ctx.user.id, "drive", ctx.now);
+    return noContent(ctx.rid);
+  }
   const sealed = connection.refresh_ciphertext && connection.refresh_nonce
     ? { ct: String(connection.refresh_ciphertext), nonce: String(connection.refresh_nonce) }
     : { ct: String(connection.access_ciphertext), nonce: String(connection.access_nonce) };
