@@ -167,7 +167,7 @@ def _init_sentry(settings: ObservabilitySettings, *, fastapi: bool) -> None:
             "queues": False,
             "stack_frame_variables": False,
         },
-        before_send=sanitize_event,  # type: ignore[arg-type]
+        before_send=sanitize_event,  # type: ignore[arg-type]  # the SDK types the event as its own TypedDict
         integrations=integrations,
         # The app handles model-call errors itself (MODEL_FALLBACK retry, provider_failure logs a
         # real failure once); the OpenAI integration would report every handled 429/5xx.
@@ -326,7 +326,7 @@ def _leave_model_errors_to_the_app() -> None:
         return
     # shortcut: private SDK set (no public option); test_observability pins it, so an SDK
     # upgrade that drops it fails CI instead of silently reporting handled errors again.
-    LangchainIntegration._ignored_exceptions.add(BaseException)  # type: ignore[arg-type]
+    LangchainIntegration._ignored_exceptions.add(BaseException)  # type: ignore[arg-type]  # typed for Exception only
 
 
 def sanitize_event(event: dict[str, Any], hint: Any = None) -> dict[str, Any]:
