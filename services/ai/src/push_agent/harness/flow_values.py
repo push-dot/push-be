@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from typing import Any, cast
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 from langgraph.types import interrupt
@@ -13,9 +14,9 @@ from pydantic import BaseModel
 from app.harness.approvals import insert_chat_approval
 from app.harness.evidence_loop.ask import needs_ask
 from app.harness.evidence_loop.final import late_lines
-from app.harness.evidence_loop.ledger import empty_notes
+from app.harness.evidence_loop.ledger import Notes, empty_notes, squash
 from app.harness.evidence_loop.review import Reviewer
-from app.harness.evidence_loop.subagent import line, single_call, squash
+from app.harness.evidence_loop.subagent import line, single_call
 from app.harness.tools import emit
 from push_agent.domain.fair_hiring import DECISION_DISCLAIMER
 from push_agent.harness.nodes import DOC_LIMIT
@@ -83,7 +84,7 @@ def _profiles(found) -> list[dict]:
 
 def _notes(flow: dict):
     notes = empty_notes()
-    notes.update({k: v for k, v in (flow.get("notes") or {}).items() if k in notes})
+    notes.update(cast("Notes", {k: v for k, v in (flow.get("notes") or {}).items() if k in notes}))
     return notes
 
 
@@ -211,7 +212,7 @@ async def gate(
     """Ask one EMPLOYER_GATE question and wait. Returns {"option_id"} or {"text"}.
     shown: the exact writes this card asks about, stored with it so a write can be checked
     against what the employer saw."""
-    event = {
+    event: dict[str, Any] = {
         "type": "choice",
         "id": gate_card_id(state, gate_id),
         "kind": "EMPLOYER_GATE",
@@ -335,4 +336,4 @@ def flow_summary(flow: dict) -> str:
         "review": "서류 검토를 마쳤어요.",
         "interview": "면접 질문을 만들었어요.",
         "sourcing": "인재 찾기를 마쳤어요.",
-    }.get(name, "기업 흐름을 마쳤어요.")
+    }.get(cast("str", name), "기업 흐름을 마쳤어요.")
