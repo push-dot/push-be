@@ -8,7 +8,7 @@ import { test } from "node:test";
 import { ACTION_RULES, TOKEN_ENV, ownKeyConfig, CHECKPOINT, CHECKPOINT_FILE, ContainerRunner, INSTALL_PLUGINS, RESTORE, OPENROUTER_MODEL, PROXIED_KEY, PUSH_ACTION, REPLY_RULES, actionDraftOf, branchOf, diffEvents, opencodeConfig, parseAgentLine, pluginFiles, redactor } from "../src/agent.ts";
 import type { Action, ActionDraft } from "../src/actions.ts";
 import { coreRuns } from "../src/core-runs.ts";
-import type { CoreRuns, PublishedAs, PullRequestDraft, RunUsage } from "../src/core-runs.ts";
+import type { CoreRuns, LostRun, PublishedAs, PullRequestDraft, RunUsage } from "../src/core-runs.ts";
 import { HttpError, isJsonObject } from "../src/http.ts";
 import { DiffTally, presentPublish } from "../src/publish.ts";
 import type { Publish, PublishDraft } from "../src/publish.ts";
@@ -85,6 +85,9 @@ class FakeSandbox implements Sandbox {
   checkMs = 0;
   commitMs = 0;
   readied = 0;
+  /** The container stopped under the run. */
+  gone = false;
+  alive(): Promise<boolean> { return Promise.resolve(!this.gone); }
   readyWhy: Array<StartWhy> = [];
   marked = false;
   killed = 0;
@@ -226,10 +229,32 @@ class FakeCore implements CoreRuns {
     return OR_KEY;
   }
 
-  settle(runId: string, usage: RunUsage, instance: Instance, waive?: boolean, keyRefused?: boolean, providerRefused?: boolean) {
+  /** What each settle said of a lost run, and how many of the next ones fail. */
+  lostSettles: Array<LostRun | undefined> = [];
+  failSettles = 0;
+  lostFree = true;
+  reported: Array<{ runId: string; ready: boolean }> = [];
+  failChanges = false;
+
+  settle(runId: string, usage: RunUsage, instance: Instance, waive?: boolean, keyRefused?: boolean, providerRefused?: boolean, lost?: LostRun) {
     this.calls.push("settle");
+    if (this.failSettles > 0) {
+      this.failSettles -= 1;
+      return Promise.reject(new HttpError(503, "TEMPORARILY_UNAVAILABLE", "core is away"));
+    }
     this.settled.push({ runId, usage: { ...usage }, instance, waive, keyRefused, providerRefused });
+    this.lostSettles.push(lost);
+    return Promise.resolve(Boolean(lost) && !lost?.changes && this.lostFree);
+  }
+
+  changes(runId: string, ready: boolean) {
+    if (this.failChanges) {return Promise.reject(new HttpError(503, "TEMPORARILY_UNAVAILABLE", "core is away"));}
+    this.reported.push({ runId, ready });
     return Promise.resolve();
+  }
+
+  lost() {
+    return Promise.resolve({ free: true, changes: false });
   }
 
   openPullRequest(_runId: string, draft: PullRequestDraft) {
@@ -1961,4 +1986,113 @@ test("the config folder keeps OpenCode from installing its plugin package during
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+const FREE_TEXT = "The run was cut off by a problem on our side. No credits were used.";
+
+/** An agent run whose process ends with `exit`; `gone` when the container stops with it. */
+const ending = (exit: number, gone: boolean, lines: Array<string> = []): FakeSandbox => {
+  const sandbox = new FakeSandbox(async function* () {
+    sandbox.gone = gone;
+    yield* lines;
+  });
+  sandbox.agentExit = exit;
+  return sandbox;
+};
+
+const lastError = (events: Array<RunnerEvent>) => events.filter((event) => event.kind === "error").at(-1)?.payload;
+
+test("a container that goes away under the run is lost: core hears it and the person reads that no credits were used", async () => {
+  const core = new FakeCore();
+  const { outcome, events } = await run(ending(-1, true), core);
+  assert.equal(outcome, "failed");
+  assert.deepEqual(core.lostSettles, [{ changes: false }]);
+  assert.deepEqual([lastError(events)?.code, lastError(events)?.message], ["RUN_LOST", FREE_TEXT]);
+
+  const charged = new FakeCore();
+  charged.lostFree = false;
+  const third = await run(ending(-1, true), charged, { prompt: "플래그 이름을 바꿔 줘" });
+  assert.equal(lastError(third.events)?.message, "작업이 저희 쪽 문제로 끊겼어요.");
+});
+
+test("a run the person's program or its time took down is not lost", async () => {
+  for (const [name, sandbox] of [
+    ["the agent failed in a live container", ending(1, false)],
+    ["exit 137", ending(137, true)],
+    ["out of memory", ending(1, true, ["FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory"])],
+    ["disk full", ending(1, true, ["error: write failed: No space left on device"])],
+  ] as const) {
+    const core = new FakeCore();
+    const { events } = await run(sandbox, core);
+    assert.deepEqual(core.lostSettles, [undefined], name);
+    assert.equal(lastError(events)?.code, "AGENT_FAILED", name);
+  }
+
+  const slow = new FakeCore();
+  const sandbox = new FakeSandbox(async function* () {
+    sandbox.gone = true;
+    yield* [];
+    await new Promise((resolve) => { setTimeout(resolve, 80); });
+  });
+  const timedOut = await run(sandbox, slow, {}, new AbortController().signal, { wallMs: 40, silentMs: 60_000 });
+  assert.equal(lastError(timedOut.events)?.code, "RUN_TIMEOUT");
+  assert.deepEqual(slow.lostSettles, [undefined]);
+});
+
+test("a stop at the moment the container goes away is a stop", async () => {
+  const stop = new AbortController();
+  const core = new FakeCore();
+  const sandbox = new FakeSandbox(async function* () {
+    sandbox.gone = true;
+    stop.abort();
+    yield* [];
+  });
+  const { outcome } = await run(sandbox, core, {}, stop.signal);
+  assert.equal(outcome, "cancelled");
+  assert.deepEqual(core.lostSettles, [undefined]);
+});
+
+test("a settle that fails twice works the third time, and after four tries it is left to core", async () => {
+  const retry = { wallMs: 60_000, silentMs: 60_000, retryMs: 1 };
+  const twice = new FakeCore();
+  twice.failSettles = 2;
+  await run(ending(-1, true), twice, {}, new AbortController().signal, retry);
+  assert.deepEqual(twice.calls.filter((call) => call === "settle").length, 3);
+  assert.equal(twice.settled.length, 1);
+
+  const never = new FakeCore();
+  never.failSettles = 9;
+  const { events } = await run(ending(-1, true), never, {}, new AbortController().signal, retry);
+  assert.equal(never.calls.filter((call) => call === "settle").length, 4);
+  // Core did not say it is free, so nothing is said about credits.
+  assert.equal(lastError(events)?.message, "The run was cut off by a problem on our side.");
+});
+
+test("saved changes are reported to core; a report that fails leaves the publish as it is, and the settle repeats it", async () => {
+  const told = new FakeCore();
+  const first = await run(new FakeSandbox([text("Done.")]), told);
+  assert.deepEqual(told.reported.map((report) => report.ready), [true]);
+  assert.equal(first.drafts.length, 1);
+
+  const away = new FakeCore();
+  away.failChanges = true;
+  const second = await run(new FakeSandbox([text("Done.")]), away);
+  assert.equal(second.outcome, "completed");
+  assert.equal(second.events.some((event) => event.kind === "publish_pending"), true);
+
+  // The container is gone after the changes were saved: they are there to approve, and no text speaks of cost.
+  const kept = new FakeCore();
+  kept.failChanges = true;
+  const sandbox = new FakeSandbox([text("Done.")]);
+  const events: Array<RunnerEvent> = [];
+  const runner = new ContainerRunner({ sandbox, core: () => kept, limits: { wallMs: 60_000, silentMs: 60_000 } });
+  await runner.run(input({ savePublish: keep([]) }), async (event) => {
+    events.push(event);
+    if (event.kind === "publish_pending") {
+      sandbox.gone = true;
+      throw new Error("the container is gone");
+    }
+  }, new AbortController().signal);
+  assert.deepEqual(kept.lostSettles, [{ changes: true }]);
+  assert.equal(lastError(events)?.message, "The run stopped because of a problem on our side. Its changes are ready for you to look at.");
 });

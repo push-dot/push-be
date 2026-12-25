@@ -9,6 +9,8 @@
  * POST /api/v1/internal/code-runs/{id}/settle        end the run; its key's spend and the container time are charged after (run-settle.ts)
  * POST /api/v1/internal/code-runs/{id}/pull-request  open (or find) the pull request for the run's branch
  * POST /api/v1/internal/code-runs/{id}/push-token    mint a repository token to push the run's approved publish
+ * POST /api/v1/internal/code-runs/{id}/changes       whether the run left changes the person can approve
+ * POST /api/v1/internal/code-runs/lost               a session's runner is gone, or the person stopped its run
  *
  * push-token and pull-request act as the user (their GitHub App user token, refreshed as needed) when they
  * authorized the app, else as the app (a scoped installation token); both answers say which in `as`.
@@ -34,7 +36,7 @@ import type { JsonObject } from "../json.ts";
 import { issueRunKey } from "../openrouter-keys.ts";
 import { userAccessToken } from "../github-user.ts";
 import { RUN_CAP_MICRO, grantedAvailableMicro } from "../project-run-credits.ts";
-import { chargeRun, dropRunKey, endRun, settleLeftRuns, closeSoon } from "../run-settle.ts";
+import { chargeRun, dropRunKey, endRun, freeLostRun, kstDayStart, setDelivers, settleLeftRuns, closeSoon } from "../run-settle.ts";
 import type { Ctx } from "../types.ts";
 import { CODE_PUSH, CONTENTS_READ, PULL_REQUEST_WRITE, installationToken } from "./github.ts";
 import type { TokenScope } from "./github.ts";
@@ -44,14 +46,8 @@ export const CODE_RUNS = "/api/v1/internal/code-runs";
 const REPO_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const BRANCH = /^push\/code-[0-9a-f]{8}$/;
 const BASE_BRANCH = /^[A-Za-z0-9._/-]{1,200}$/;
-const KST_OFFSET_MS = 9 * 60 * 60 * 1000;
 /** Blank runs a user gets free per KST day; the rest are charged as usual. */
 const FREE_BLANK_RUNS = 3;
-
-const kstDayStart = (now: Date): Date => {
-  const kst = new Date(now.getTime() + KST_OFFSET_MS);
-  return new Date(Date.UTC(kst.getUTCFullYear(), kst.getUTCMonth(), kst.getUTCDate()) - KST_OFFSET_MS);
-};
 
 /**
  * How many of the user's runs already ended blank and free today. A stale settle at zero key spend
@@ -60,7 +56,7 @@ const kstDayStart = (now: Date): Date => {
 const freeBlankRunsToday = async (q: Query, userId: string, since: string): Promise<number> => {
   const row = await one(q,
     `SELECT count(*)::int AS n FROM code_run_credits
-      WHERE user_id = $1 AND status = 'SETTLED' AND settled_micro = 0 AND input_tokens IS NOT NULL AND updated_at >= $2`,
+      WHERE user_id = $1 AND status = 'SETTLED' AND settled_micro = 0 AND input_tokens IS NOT NULL AND lost_free IS NOT TRUE AND updated_at >= $2`,
     [userId, since]);
   return Number(row?.n ?? 0);
 };
@@ -267,6 +263,8 @@ const settleRun = async (ctx: Ctx, runId: string): Promise<Response> => {
     waive: { kind: "bool" },
     keyRefused: { kind: "bool" },
     providerRefused: { kind: "bool" },
+    lost: { kind: "bool" },
+    changes: { kind: "bool" },
   });
   const usage = usageOf(body);
   const instance = pricedInstance(body);
@@ -284,6 +282,12 @@ const settleRun = async (ctx: Ctx, runId: string): Promise<Response> => {
   // Our own OpenRouter account refused the run before any answer: free, with no daily limit.
   const refused = body.present.has("providerRefused") && body.values.providerRefused === true && !ownKey
     && Object.values(usage).every((count) => count === 0);
+  // A stage call that did not arrive is made up for here.
+  if (body.present.has("changes") && body.values.changes === true) {await setDelivers(ctx, run, true);}
+  // The run's container was lost through our fault.
+  if (!refused && body.present.has("lost") && body.values.lost === true && await freeLostRun(ctx, run, "container_gone", counted, container)) {
+    return data(200, { runId, status: "SETTLED", chargedMicro: "0", lostFree: true }, ctx.rid);
+  }
   const free = (refused || waive) && await withTransaction(ctx, async (q) => {
     await lockOwner(q, "PERSONAL", ctx.user.id);
     if (!refused && await freeBlankRunsToday(q, ctx.user.id, kstDayStart(ctx.now).toISOString()) >= FREE_BLANK_RUNS) {return false;}
@@ -376,17 +380,46 @@ const pushToken = async (ctx: Ctx, runId: string): Promise<Response> => {
   const repo = row.repo_full_name ? String(row.repo_full_name) : "";
   if (!repo) {throw new HttpError(409, "REPO_REQUIRED", "this session has no repository");}
   const { token, as } = await publishToken(ctx, repo, CODE_PUSH);
+  await setDelivers(ctx, { id: runId, userId: ctx.user.id }, true);
   return data(200, { githubToken: token, as }, ctx.rid);
+};
+
+const changes = async (ctx: Ctx, runId: string): Promise<Response> => {
+  const body = await strictBody(ctx.request, { ready: { kind: "bool", required: true } });
+  await runRow(ctx, runId);
+  await setDelivers(ctx, { id: runId, userId: ctx.user.id }, body.values.ready === true);
+  return data(200, { runId }, ctx.rid);
+};
+
+/**
+ * Nobody runs the session's latest run any more. With `stopped` the person pressed stop, so it is charged as usual;
+ * else it is free when it may be. `changes` says the run stopped with something to approve.
+ */
+const lostRun = async (ctx: Ctx): Promise<Response> => {
+  const body = await strictBody(ctx.request, { sessionId: { kind: "uuid", required: true }, stopped: { kind: "bool" } });
+  const row = await one(ctx.deps.query,
+    "SELECT run_id, delivers FROM code_run_credits WHERE session_id = $1 AND user_id = $2 ORDER BY created_at DESC LIMIT 1",
+    [String(body.values.sessionId), ctx.user.id]);
+  // Nothing was reserved, so nothing is charged.
+  if (!row) {return data(200, { free: true, changes: false }, ctx.rid);}
+  const run = { id: String(row.run_id), userId: ctx.user.id };
+  if (body.present.has("stopped") && body.values.stopped === true) {
+    await query(ctx.deps.query, "UPDATE code_run_credits SET stopped = true WHERE run_id = $1 AND status = 'RESERVED' AND ended_at IS NULL", [run.id]);
+    return data(200, { free: false, changes: row.delivers === true }, ctx.rid);
+  }
+  return data(200, { free: await freeLostRun(ctx, run, "runner_gone"), changes: row.delivers === true }, ctx.rid);
 };
 
 export const dispatchCodeRuns = async (ctx: Ctx, path: string): Promise<Response | null> => {
   if (ctx.request.method !== "POST") {return null;}
   if (path === CODE_RUNS) {return startRun(ctx);}
-  const match = path.match(/^\/api\/v1\/internal\/code-runs\/([^/]+)\/(settle|pull-request|push-token|key|own-key)$/);
+  if (path === `${CODE_RUNS}/lost`) {return lostRun(ctx);}
+  const match = path.match(/^\/api\/v1\/internal\/code-runs\/([^/]+)\/(settle|pull-request|push-token|key|own-key|changes)$/);
   if (!match) {return null;}
   const runId = requireUuid(decodeURIComponent(match[1]), "id");
   if (match[2] === "settle") {return settleRun(ctx, runId);}
   if (match[2] === "key") {return issueKey(ctx, runId);}
+  if (match[2] === "changes") {return changes(ctx, runId);}
   if (match[2] === "own-key") {return ownRunKey(ctx, runId);}
   return match[2] === "push-token" ? pushToken(ctx, runId) : openPullRequest(ctx, runId);
 };

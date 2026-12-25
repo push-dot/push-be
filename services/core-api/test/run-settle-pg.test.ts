@@ -176,13 +176,15 @@ test("a charge is never more than the amount held at the start, nor more than th
   assert.equal(await availableMicro(db.pg.query, poor.id), 0n);
 });
 
-test("a Code run whose runner died is charged its key's spend before the next run", async (t) => {
+test("a Code run whose runner died is settled before the next run, a running one is left alone", async (t) => {
   if (!db) {return t.skip(SKIP);}
   const user = await paid();
   const dead = await reserved(user, "code_run", HELD, 46);
   const alive = await reserved(user, "code_run", HELD, 20);
   await settleLeftRuns(world(() => 0.01).ctx, user.id);
-  assert.equal(Number((await row("code_run", dead)).settled_micro), 30_000);
+  // Free, as a run lost with its runner (lost-run-pg.test.ts).
+  assert.equal((await row("code_run", dead)).status, "SETTLED");
+  assert.equal(Number((await row("code_run", dead)).settled_micro), 0);
   assert.equal((await row("code_run", alive)).status, "RESERVED");
 });
 

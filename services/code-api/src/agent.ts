@@ -28,6 +28,7 @@ import type { CheckpointTiming } from "./checkpoint.ts";
 import { MAX_PROPOSALS } from "./actions.ts";
 import type { ActionDraft } from "./actions.ts";
 import { workspaceName } from "./attachments.ts";
+import { isEnglish, runLost } from "./run-lost.ts";
 import { HttpError, base64Of, isJsonObject } from "./http.ts";
 import type { Json, JsonObject } from "./http.ts";
 import type { CoreRuns, RunUsage } from "./core-runs.ts";
@@ -81,9 +82,18 @@ export interface RunLimits {
   wallMs: number;
   /** The agent printed nothing for this long: it is stuck. */
   silentMs: number;
+  /** The pause before a failed settle is tried again, times the try's number. */
+  retryMs?: number;
 }
 
 export const DEFAULT_LIMITS: RunLimits = { wallMs: 30 * 60_000, silentMs: 10 * 60_000 };
+
+/** A settle that fails is tried this many times more, so an ended run is not taken for a lost one. */
+const SETTLE_RETRIES = 3;
+/** The person's own program filled the memory or the disk: such a run is not lost through our fault. */
+const OUT_OF_ROOM = /out of memory|cannot allocate memory|no space left|ENOSPC|ENOMEM|heap limit/i;
+/** The exit code of a process that was killed, as by the kernel when memory runs out. */
+const KILLED = 137;
 
 const WORKSPACE = "/workspace";
 const MAX_TEXT = 4000;
@@ -451,8 +461,6 @@ function titleOf(prompt: string): string {
   return clip(line, 72);
 }
 
-const isEnglish = (prompt: string): boolean => /[A-Za-z]/.test(prompt) && !/[가-힣]/.test(prompt);
-
 /** The line stored when the agent ended without text: what it left for the user to review. */
 function blankReply(prompt: string, files: number, actions: number): string {
   const english = isEnglish(prompt);
@@ -635,6 +643,8 @@ export class ContainerRunner implements AgentRunner {
   private readonly sandbox: Sandbox;
   private readonly core: (userId: string) => CoreRuns;
   private readonly limits: RunLimits;
+  /** The current run's program ran out of memory or disk. */
+  private outOfRoom = false;
   private readonly nowMs: () => number;
   private readonly checkpointTiming: CheckpointTiming;
   /** OpenCode's own session in this container, so a follow-up message keeps the conversation. */
@@ -711,6 +721,27 @@ export class ContainerRunner implements AgentRunner {
     let waive = false;
     const began = this.nowMs();
     this.blocks = { emit, hosts: new Set() };
+    this.outOfRoom = false;
+    // Set once the run saved changes to approve; core hears it at once, and again with the settle.
+    let hasChanges = false;
+    let settled = false;
+    /** Ends the run at core. True when core made a lost run free. */
+    const settle = async (lost: boolean): Promise<boolean> => {
+      settled = true;
+      for (let attempt = 0; ; attempt++) {
+        try {
+          return await core.settle(runId, usage, this.sandbox.instance, waive, codeOf(keyStop.signal.reason) === "CODE_KEY_REFUSED",
+            !company && calls.refused && !calls.answered, lost ? { changes: hasChanges } : undefined);
+        } catch (error) {
+          // A run whose settle never arrives counts as lost: core then makes it free or charges its key's spend.
+          if (attempt >= SETTLE_RETRIES) {
+            console.error(`code run ${runId} settle failed: ${error instanceof HttpError ? error.code : "error"}`);
+            return false;
+          }
+          await new Promise((resolve) => { setTimeout(resolve, (this.limits.retryMs ?? 1000) * (attempt + 1)); });
+        }
+      }
+    };
     const ms: PhaseMs = {
       grant: null, grantSteps: null, key: null, warmCheck: null, start: null, ready: null, clone: null, setup: null, firstOutput: null, agent: null, commit: null,
     };
@@ -790,7 +821,11 @@ export class ContainerRunner implements AgentRunner {
       const changes = diff.exitCode === 0 ? diffEvents(diff.lines.join("\n"), scrub) : [];
       for (const event of changes) {await emit(event);}
       let summary = clip(texts.join("\n\n").trim(), MAX_TEXT);
-      const publishId = repo ? await this.stage(input, { runId, repo, branch, base, cwd, model, summary, stop, scrub, emit }) : null;
+      const saved = async (): Promise<void> => {
+        hasChanges = true;
+        await core.changes(runId, true).catch(() => { console.error(`code run ${runId} could not report its changes`); });
+      };
+      const publishId = repo ? await this.stage(input, { runId, repo, branch, base, cwd, model, summary, stop, scrub, emit, saved }) : null;
       if (repo) {await input.checkpoint?.clear().catch(() => { console.error(`code run ${runId} checkpoint clear failed`); });}
       const proposed = repo ? await this.proposeActions(input, stop, scrub, emit) : 0;
       if (!summary) {
@@ -819,8 +854,16 @@ export class ContainerRunner implements AgentRunner {
       }
       const failure = failureOf(keyStop.signal.aborted ? keyStop.signal.reason : error, wall.aborted && !keyStop.signal.aborted, scrub);
       console.error(`code run ${runId} failed: ${failure.code}`);
-      if (started) {failure.timing = timing();}
-      await emit({ kind: "error", payload: failure });
+      // The container is gone, and neither the person's program nor a limit of the run took it down: our fault.
+      const lost = started && !wall.aborted && !keyStop.signal.aborted && !(error instanceof HttpError) && !this.outOfRoom
+        && !OUT_OF_ROOM.test(String(failure.message)) && await this.sandbox.alive?.() === false;
+      let payload = failure;
+      if (lost) {
+        const free = await settle(true);
+        payload = runLost(input.prompt, hasChanges ? "CHANGES" : free ? "FREE" : "CHARGED");
+      }
+      if (started) {payload.timing = timing();}
+      await emit({ kind: "error", payload });
       return "failed";
     } finally {
       this.blocks = null;
@@ -832,13 +875,7 @@ export class ContainerRunner implements AgentRunner {
           console.error(`code run ${runId} key proxy reset failed: ${error instanceof SandboxError ? error.code : "error"}`);
         });
       }
-      if (started) {
-        await core.settle(runId, usage, this.sandbox.instance, waive, codeOf(keyStop.signal.reason) === "CODE_KEY_REFUSED",
-          !company && calls.refused && !calls.answered).catch((error: unknown) => {
-          // If this settle fails, the stale settle charges the key's spend as today; accepted.
-          console.error(`code run ${runId} settle failed: ${error instanceof HttpError ? error.code : "error"}`);
-        });
-      }
+      if (started && !settled) {await settle(false);}
     }
   }
 
@@ -933,6 +970,8 @@ export class ContainerRunner implements AgentRunner {
         if (parsed.agentSession) {this.agentSession = parsed.agentSession;}
         if (parsed.usage) {addUsage(usage, parsed.usage);}
         if (parsed.error) {error = parsed.error;}
+        // What the tools themselves print, not what the agent says about the code.
+        if (OUT_OF_ROOM.test(parsed.error ?? "") || (!line.startsWith("{") && OUT_OF_ROOM.test(line))) {this.outOfRoom = true;}
         if (parsed.text) {texts.push(parsed.text);}
         for (const event of parsed.events) {
           await emit(event);
@@ -941,6 +980,7 @@ export class ContainerRunner implements AgentRunner {
         if (signal.aborted) {break;}
       }
       const code = await proc.exitCode.catch(() => -1);
+      if (code === KILLED && !signal.aborted) {this.outOfRoom = true;}
       if (silent.signal.aborted && !stop.aborted) {throw new RunError("AGENT_STALLED", "the agent stopped responding");}
       if (stop.aborted) {throw stop.reason ?? new DOMException("The operation was aborted", "AbortError");}
       if (code !== 0) {return error ?? `the agent exited with ${code}`;}
@@ -958,7 +998,7 @@ export class ContainerRunner implements AgentRunner {
    */
   private async stage(input: RunInput, run: {
     runId: string; repo: string; branch: string; base: string; cwd: string; model: string; summary: string;
-    stop: AbortSignal; scrub: (text: string) => string; emit: (event: RunnerEvent) => Promise<void>;
+    stop: AbortSignal; scrub: (text: string) => string; emit: (event: RunnerEvent) => Promise<void>; saved: () => Promise<void>;
   }): Promise<string | null> {
     const title = titleOf(input.prompt);
     const committed = await this.collect(["bash", "-c", COMMIT], {
@@ -984,6 +1024,7 @@ export class ContainerRunner implements AgentRunner {
       runId: run.runId, repo: run.repo, branch: run.branch, baseBranch: run.base, commitSha: valueOf(packed.lines, "sha"),
       title, summary: run.summary, files: tally.files, diff: tally.diff, diffTruncated: tally.truncated, bundle,
     });
+    await run.saved();
     await run.emit({
       kind: "publish_pending",
       payload: { publishId: saved.id, files: saved.files.map((file) => ({ ...file })), totals: { ...totalsOf(saved.files) } },
@@ -1161,7 +1202,9 @@ export class ContainerRunner implements AgentRunner {
       size += line.length;
       lines.push(scrub(line));
     }
-    return { lines, exitCode: await proc.exitCode };
+    const exitCode = await proc.exitCode;
+    if (exitCode === KILLED && !options.signal.aborted) {this.outOfRoom = true;}
+    return { lines, exitCode };
   }
 }
 
