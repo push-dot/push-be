@@ -103,6 +103,12 @@ from app.harness.personal.resume.explore import (
     prefetch,
     run_explore,
 )
+from app.harness.personal.resume.file_names import (
+    _target_company,
+    _target_posting,
+    edited_pdf_name,
+    resume_source,
+)
 from app.harness.personal.resume.github_agent import (
     github_agent,
 )
@@ -609,7 +615,6 @@ def _must_stop(state: dict, phase: str) -> bool:
     return phase in DECISION_GATES
 
 
-_RESUME_EXT = (".pdf", ".docx", ".doc")
 _SAVED_LINE = "내 서류에 저장했어요"
 _FILE_GATE = "결과를 확인할까요?"
 _FILE_TASK = "이력서 수정 · 올린 파일 · 경력"
@@ -638,146 +643,6 @@ _PROFILE_STEPS = (
 _EXTERNAL_NOTE = (
     "올린 파일을 고친 결과다. PDF를 만들어 내 서류에 저장한다. PDF로 만들지 묻지 않는다."
 )
-
-
-def _file_label(value) -> str:
-    return value.strip() if isinstance(value, str) else ""
-
-
-def _is_resume_file(name: str) -> bool:
-    return name.lower().endswith(_RESUME_EXT)
-
-
-def resume_source(state: dict) -> str:
-    inputs = state.get("inputs") if isinstance(state.get("inputs"), dict) else {}
-    if inputs.get("source") == "external":
-        return "external"
-    for item in inputs.get("attachments") or []:
-        if isinstance(item, dict):
-            mime = str(item.get("mimeType") or item.get("mime_type") or item.get("mime") or "")
-            name = _file_label(item.get("fileName") or item.get("file_name") or item.get("name"))
-            lowered = mime.lower()
-            file_mime = "pdf" in lowered or "word" in lowered or "officedocument" in lowered
-            if file_mime or _is_resume_file(name):
-                return "external"
-        elif _is_resume_file(_file_label(item)):
-            return "external"
-    if _is_resume_file(_file_label(inputs.get("fileName") or inputs.get("file_name"))):
-        return "external"
-    return "profile"
-
-
-_ROLE_ENUM = {"dev", "data", "design", "plan", "marketing", "sales", "hr", "ops"}
-_ROLE_WORDS = (
-    "프론트엔드",
-    "백엔드",
-    "풀스택",
-    "데이터",
-    "디자인",
-    "기획",
-    "마케팅",
-    "머신러닝",
-    "devops",
-    "ios",
-    "android",
-    "qa",
-)
-_NAME_CAP = 80
-_UNSAFE = set('/\\:*?"<>|')
-
-
-def _file_part(value: str) -> str:
-    kept = [ch for ch in value if ch not in _UNSAFE and ord(ch) >= 32 and not ch.isspace()]
-    return "".join(kept).strip("._")
-
-
-def _cap_stem(stem: str) -> str:
-    stem = stem.strip("._")
-    if len(stem) > _NAME_CAP:
-        stem = stem[:_NAME_CAP].rstrip("._")
-    return stem or "이력서"
-
-
-def _role_word(text: str) -> str:
-    lowered = text.lower()
-    for word in _ROLE_WORDS:
-        if word.lower() in lowered:
-            return word
-    return ""
-
-
-def _target_role(state: dict) -> str:
-    posting = _target_posting(state)
-    if not posting:
-        return ""
-    labeled = []
-    for key in ("role", "job_category", "jobCategory", "category"):
-        value = posting.get(key)
-        if isinstance(value, str) and value.strip():
-            labeled.append(value.strip())
-    title = posting.get("title")
-    title = title.strip() if isinstance(title, str) else ""
-    for field in labeled:
-        if field.lower() in _ROLE_ENUM:
-            continue
-        hit = _role_word(field)
-        if hit:
-            return hit
-        if len(field) <= 20 and not any(ch.isspace() for ch in field):
-            return _file_part(field)
-    return _role_word(title)
-
-
-def _original_stem(state: dict) -> str:
-    inputs = state.get("inputs") if isinstance(state.get("inputs"), dict) else {}
-    raw = ""
-    for item in inputs.get("attachments") or []:
-        if isinstance(item, dict):
-            raw = _file_label(item.get("fileName") or item.get("file_name") or item.get("name"))
-        elif _is_resume_file(_file_label(item)):
-            raw = _file_label(item)
-        if raw:
-            break
-    if not raw:
-        raw = _file_label(inputs.get("fileName") or inputs.get("file_name")) or "이력서.pdf"
-    return raw.rsplit(".", 1)[0] if "." in raw else raw
-
-
-def edited_pdf_name(state: dict, display_name: str) -> str:
-    company = _file_part(_target_company(state))
-    if company:
-        parts = [_file_part(display_name), company, _file_part(_target_role(state))]
-        return _cap_stem("_".join(part for part in parts if part)) + ".pdf"
-    stem = _file_part(_original_stem(state)) or "이력서"
-    suffix = "_수정본"
-    room = _NAME_CAP - len(suffix)
-    if len(stem) > room:
-        stem = stem[:room].rstrip("._") or "이력서"
-    return _cap_stem(f"{stem}{suffix}") + ".pdf"
-
-
-def _target_posting(state: dict) -> dict | None:
-    inputs = state.get("inputs") if isinstance(state.get("inputs"), dict) else {}
-    posting = inputs.get("posting")
-    if isinstance(posting, dict):
-        return posting
-    analysis = state.get("analysis") if isinstance(state.get("analysis"), dict) else {}
-    jobs = analysis.get("jobs")
-    if isinstance(jobs, dict):
-        return jobs
-    if isinstance(jobs, list):
-        for item in jobs:
-            if isinstance(item, dict):
-                return item
-    return None
-
-
-def _target_company(state: dict) -> str:
-    posting = _target_posting(state)
-    if not posting:
-        return ""
-    company = posting.get("company")
-    return company.strip() if isinstance(company, str) else ""
 
 
 def _apply_fields(state: dict, follow: dict | None) -> dict:
