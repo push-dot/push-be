@@ -356,7 +356,7 @@ const readBlockLines = async (
 };
 
 /** K-07: read only the blocks of the page the user chose, into RAG. */
-export const importNotionPage = async (ctx: Ctx): Promise<Response> => {
+const importNotionPage = async (ctx: Ctx): Promise<Response> => {
   if (!enabled(ctx)) {throw featureOff();}
   const { values } = await strictBody(ctx.request, { pageId: { kind: "str", required: true } });
   const pageId = normalizePageId(String(values.pageId));
@@ -410,7 +410,7 @@ const notionConnection = async (ctx: Ctx): Promise<void> => {
   await requireConnectionConsent(ctx, "notion");
 };
 
-export const notionStatus = async (ctx: Ctx): Promise<Response> => {
+const notionStatus = async (ctx: Ctx): Promise<Response> => {
   if (!enabled(ctx) || !configured(ctx)) {
     return data(200, { enabled: false, connected: false, needsReauth: false, pageIds: [], ...await consentStatus(ctx, "notion") }, ctx.rid);
   }
@@ -429,7 +429,7 @@ export const notionStatus = async (ctx: Ctx): Promise<Response> => {
   return data(200, { enabled: true, connected, needsReauth: reconnect, pageIds, ...await consentStatus(ctx, "notion") }, ctx.rid);
 };
 
-export const notionSearch = async (ctx: Ctx): Promise<Response> => {
+const notionSearch = async (ctx: Ctx): Promise<Response> => {
   if (!enabled(ctx)) {throw featureOff();}
   const q = (ctx.url.searchParams.get("q") ?? "").trim();
   if (q.length > 200) {throw fieldError("q", "must be at most 200 characters");}
@@ -490,7 +490,7 @@ export const notionSearch = async (ctx: Ctx): Promise<Response> => {
   return pageBody(items, nextCursor, hasMore, ctx.rid);
 };
 
-export const notionPages = async (ctx: Ctx): Promise<Response> => {
+const notionPages = async (ctx: Ctx): Promise<Response> => {
   if (!enabled(ctx)) {throw featureOff();}
   await notionConnection(ctx);
   const selected = await query(ctx.deps.query,
@@ -504,7 +504,7 @@ export const notionPages = async (ctx: Ctx): Promise<Response> => {
   return data(200, { pageIds: pages.map((page) => page.id).sort(), pages }, ctx.rid);
 };
 
-export const putNotionPages = async (ctx: Ctx): Promise<Response> => {
+const putNotionPages = async (ctx: Ctx): Promise<Response> => {
   if (!enabled(ctx)) {throw featureOff();}
   const { values } = await strictBody(ctx.request, { pageIds: { kind: "str[]", required: true } });
   const raw = values.pageIds;
@@ -530,7 +530,7 @@ export const putNotionPages = async (ctx: Ctx): Promise<Response> => {
   return data(200, { pageIds: unique }, ctx.rid);
 };
 
-export const deleteNotionPage = async (ctx: Ctx, idRaw: string): Promise<Response> => {
+const deleteNotionPage = async (ctx: Ctx, idRaw: string): Promise<Response> => {
   const pageId = normalizePageId(idRaw);
   if (!pageId) {throw fieldError("pageId", "must be a Notion page id");}
   const work = async (q: Query): Promise<void> => {
@@ -548,7 +548,7 @@ export const deleteNotionPage = async (ctx: Ctx, idRaw: string): Promise<Respons
   return noContent(ctx.rid);
 };
 
-export const disconnectNotion = async (ctx: Ctx): Promise<Response> => {
+const disconnectNotion = async (ctx: Ctx): Promise<Response> => {
   // No flag check: a user can always remove a connection and the data it imported.
   const connection = await one(ctx.deps.query,
     "SELECT encode(access_ciphertext, 'base64') AS access_ciphertext, encode(access_nonce, 'base64') AS access_nonce FROM notion_connections WHERE user_id = $1",

@@ -12,12 +12,12 @@ import type { Ctx } from "../types.ts";
 import { googleAccessToken, stopChannels } from "./integrations.ts";
 import { requireJob } from "./notification-jobs.ts";
 
-export const CALENDAR_WEBHOOK = "/api/v1/integrations/google/calendar/webhook";
-export const CALENDAR_WATCH = "/api/v1/integrations/google/calendar/watch";
+const CALENDAR_WEBHOOK = "/api/v1/integrations/google/calendar/webhook";
+const CALENDAR_WATCH = "/api/v1/integrations/google/calendar/watch";
 
 const featureOff = (): HttpError => new HttpError(403, "FEATURE_DISABLED", "google calendar is not enabled");
 
-export const watchOn = (ctx: Ctx): boolean =>
+const watchOn = (ctx: Ctx): boolean =>
   ctx.env.GOOGLE_CALENDAR_ENABLED === "true" && ctx.env.GOOGLE_CALENDAR_WATCH_ENABLED === "true";
 
 /** Google will not give this person a channel: asking again every hour changes nothing. */

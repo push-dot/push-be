@@ -5,13 +5,13 @@ import type { Query } from "../db.ts";
 import { HttpError, data, fieldError, uuid5Url } from "../http.ts";
 import { termsApply } from "../switches.ts";
 import type { Ctx } from "../types.ts";
-import { BOT_SERVICES, isService, serviceConnected, serviceFeature, serviceState } from "./service-registry.ts";
+import { BOT_SERVICES, serviceConnected, serviceFeature, serviceState } from "./service-registry.ts";
 
 /** F-10: internal SQL events and the four external service targets are all registered. */
-export const EVENT_SERVICES = ["INTERNAL", ...BOT_SERVICES] as const;
+const EVENT_SERVICES = ["INTERNAL", ...BOT_SERVICES] as const;
 export type EventService = (typeof EVENT_SERVICES)[number];
 
-export const EVENT_TYPES = {
+const EVENT_TYPES = {
   INTERNAL: ["DEADLINE", "INTERVIEW", "APPLICATION_CHANGE"],
   GMAIL: ["MESSAGE"],
   GOOGLE_CALENDAR: ["CHANGE"],
@@ -19,7 +19,7 @@ export const EVENT_TYPES = {
   EMAIL: ["RECEIVED"],
 } as const;
 
-export const isEventService = (value: string): value is EventService =>
+const isEventService = (value: string): value is EventService =>
   (EVENT_SERVICES as ReadonlyArray<string>).includes(value);
 
 export const eventServiceOf = (value: string): EventService => {
@@ -85,7 +85,7 @@ export const listEventTriggers = async (ctx: Ctx, rawBotId: string): Promise<Res
   return data(200, { triggers }, ctx.rid);
 };
 
-export const setEventTrigger = async (ctx: Ctx, rawBotId: string): Promise<Response> => {
+const setEventTrigger = async (ctx: Ctx, rawBotId: string): Promise<Response> => {
   const botId = await botIdOf(ctx, rawBotId);
   const { values } = await strictBody(ctx.request, {
     service: { kind: "str", required: true },
@@ -122,5 +122,3 @@ export const dispatchEventTriggers = async (ctx: Ctx, path: string): Promise<Res
   if (ctx.request.method === "PUT") {return setEventTrigger(ctx, match[1]);}
   return null;
 };
-
-export { isService };

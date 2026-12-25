@@ -5,7 +5,7 @@ import { switchedOff } from "../switches.ts";
 import { requireJob } from "./notification-jobs.ts";
 
 /** Daily cron entry: ask push-bot to tidy the memories of users who are due (O-45). */
-export const runMemoryTidy = async (ctx: Ctx): Promise<Response> => {
+const runMemoryTidy = async (ctx: Ctx): Promise<Response> => {
   await requireJob(ctx);
   if (switchedOff(ctx.env, "MEMORY_TIDY_ENABLED")) {return data(200, { status: "off", users: 0 }, ctx.rid);}
   const origin = (ctx.env.AI_ORIGIN || "").trim().replace(/\/+$/, "");

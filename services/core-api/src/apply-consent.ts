@@ -3,7 +3,7 @@ import { isJsonObject } from "./json.ts";
 import type { CoreEnv } from "./types.ts";
 
 /** The wording of push-fe @push/shared; a new wording is a new version. */
-export const APPLY_CONSENT_VERSION = "1.0";
+const APPLY_CONSENT_VERSION = "1.0";
 
 const APPLY = /^\/api\/v1\/postings\/([^/]+)\/apply$/;
 

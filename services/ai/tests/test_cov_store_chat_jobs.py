@@ -6,7 +6,7 @@ from app.claimctx import LostClaim, claim_job, claim_token
 from app.infrastructure.store_chat_jobs import (
     STALE_RUNNING_S, ChatJobStore, QueueJobs, _affected, user_message_id,
 )
-from tests.cov_fakes import NOW, USER, fake_db
+from tests.cov_fakes import NOW, fake_db
 
 JOB = uuid4()
 
@@ -95,14 +95,9 @@ async def test_emit_with_claim(claimed):
 
 
 async def test_reads_are_scoped():
-    conv = uuid4()
-    db, conn = fake_db(JOB, "RUNNING", 9, None, [{"id": 1, "type": "t", "payload": {}}])
+    db, conn = fake_db("RUNNING", [{"id": 1, "type": "t", "payload": {}}])
     s = ChatJobStore(db)
-    assert await s.active_for_conversation(USER, conv) == JOB
-    assert conn.last[2] == (USER, conv) and "user_id=$1" in conn.last[1]
     assert await s.status(JOB) == "RUNNING"
-    assert await s.max_event_id(JOB) == 9
-    assert await s.max_event_id(JOB) == 0
     assert await s.events_since(JOB, 3) == [{"id": 1, "type": "t", "payload": {}}]
     assert conn.last[2] == (JOB, 3)
 
@@ -122,43 +117,14 @@ async def test_delete_events_after_without_claim():
     assert conn.last == ("execute", "DELETE FROM chat_events WHERE job_id=$1 AND id>$2", (JOB, 5))
 
 
-async def test_emit_many_empty_and_unclaimed():
-    db, conn = fake_db()
-    s = ChatJobStore(db)
-    await s.emit_many(JOB, [])
-    assert conn.calls == []
-    await s.emit_many(JOB, [("a", {"x": 1}), ("b", {})])
-    assert conn.last[0] == "executemany"
-    assert conn.last[2][0] == [(JOB, "a", {"x": 1}), (JOB, "b", {})]
-
-
-async def test_emit_many_claimed(claimed):
-    db, conn = fake_db("INSERT 0 1", "INSERT 0 0")
-    s = ChatJobStore(db)
-    await s.emit_many(JOB, [("a", {"x": 1})])
-    assert conn.last[2][1] == '[{"type": "a", "payload": {"x": 1}}]'
-    with pytest.raises(LostClaim):
-        await s.emit_many(JOB, [("a", {})])
-
-
-async def test_claim_variants_and_get():
-    db, conn = fake_db({"id": JOB}, None, {"id": JOB}, None, {"id": JOB}, None)
+async def test_claim_with_token_and_get():
+    db, conn = fake_db({"id": JOB}, None, {"id": JOB}, None)
     s = ChatJobStore(db)
     assert await s.claim_with_token(JOB, "c") == {"id": JOB}
     assert conn.last[2][0] == JOB and conn.last[2][2] == "c"
     assert await s.claim_with_token(JOB, "c") is None
-    assert await s.claim_id(JOB) == {"id": JOB}
-    assert await s.claim_id(JOB) is None
     assert await s.get(JOB) == {"id": JOB}
     assert await s.get(JOB) is None
-
-
-async def test_touch_owner():
-    db, conn = fake_db("UPDATE 1", "UPDATE 0")
-    s = ChatJobStore(db)
-    assert await s.touch_owner(JOB, "c") is True
-    assert conn.last[2][:2] == (JOB, "c")
-    assert await s.touch_owner(JOB, "c") is False
 
 
 async def test_save_checkpoint_unclaimed():
@@ -184,7 +150,7 @@ async def test_pending_ids():
 
 async def test_queue_jobs_delegate_to_worker_sql():
     row = {"status": "RETRY"}
-    db, conn = fake_db({"id": JOB}, None, None, row, None, None, None, None, None, "DONE", None)
+    db, conn = fake_db({"id": JOB}, None, None, row, None, None, None, None, None, "DONE")
     q = QueueJobs(ChatJobStore(db))
     assert await q.claim(JOB, NOW) == {"id": JOB}
     assert "ai_jobs" in conn.last[1] and conn.last[2] == (JOB, NOW)
@@ -204,5 +170,3 @@ async def test_queue_jobs_delegate_to_worker_sql():
     assert "'CANCELLED'" in conn.last[1]
     s = q.store
     assert await s.worker_status(JOB) == "DONE"
-    await s.worker_set_state(JOB, "idle")
-    assert conn.last[2][:2] == (JOB, "idle")

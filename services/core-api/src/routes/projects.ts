@@ -187,7 +187,7 @@ const manifest = async (row: Row): Promise<Row> => {
   return { projectId: bp.id, blueprintRevision: bp.revision, files };
 };
 
-export const listProjects = async (ctx: Ctx): Promise<Response> => {
+const listProjects = async (ctx: Ctx): Promise<Response> => {
   const appRaw = ctx.url.searchParams.get("applicationId");
   const params: Array<unknown> = [ctx.user.id];
   const where = ["user_id = $1", "source = 'GAP'"];
@@ -200,10 +200,10 @@ export const listProjects = async (ctx: Ctx): Promise<Response> => {
   return listPage(ctx.deps.query, ctx.rid, BP_COLS, "project_blueprints", where, params, pageOf(ctx.url), blueprintDto);
 };
 
-export const getProject = async (ctx: Ctx, idRaw: string): Promise<Response> =>
+const getProject = async (ctx: Ctx, idRaw: string): Promise<Response> =>
   data(200, blueprintDto(await loadBlueprint(ctx, requireUuid(idRaw, "id"))), ctx.rid);
 
-export const selectProject = async (ctx: Ctx, idRaw: string): Promise<Response> => {
+const selectProject = async (ctx: Ctx, idRaw: string): Promise<Response> => {
   const id = requireUuid(idRaw, "id");
   const { values } = await strictBody(ctx.request, { expectedRevision: { kind: "int", required: true } });
   const expected = Number(values.expectedRevision);
@@ -219,14 +219,14 @@ export const selectProject = async (ctx: Ctx, idRaw: string): Promise<Response> 
   return data(200, { blueprint: blueprintDto(next), manifest: await manifest(next) }, ctx.rid);
 };
 
-export const listRuns = async (ctx: Ctx, idRaw: string): Promise<Response> => {
+const listRuns = async (ctx: Ctx, idRaw: string): Promise<Response> => {
   const id = requireUuid(idRaw, "id");
   const page = pageOf(ctx.url);
   await loadBlueprint(ctx, id);
   return listPage(ctx.deps.query, ctx.rid, RUN_COLS, "cli_runs", ["user_id = $1", "project_id = $2"], [ctx.user.id, id], page, runDto);
 };
 
-export const createRun = async (ctx: Ctx, idRaw: string): Promise<Response> => {
+const createRun = async (ctx: Ctx, idRaw: string): Promise<Response> => {
   const projectId = requireUuid(idRaw, "id");
   const { values } = await strictBody(ctx.request, {
     provider: { kind: "str", required: true },
@@ -263,7 +263,7 @@ export const createRun = async (ctx: Ctx, idRaw: string): Promise<Response> => {
   return data(201, runDto(run), ctx.rid);
 };
 
-export const startRun = async (ctx: Ctx, projectRaw: string, runRaw: string): Promise<Response> => {
+const startRun = async (ctx: Ctx, projectRaw: string, runRaw: string): Promise<Response> => {
   const projectId = requireUuid(projectRaw, "id");
   const runId = requireUuid(runRaw, "runId");
   const { values } = await strictBody(ctx.request, {
@@ -313,7 +313,7 @@ export const startRun = async (ctx: Ctx, projectRaw: string, runRaw: string): Pr
 
 const LAUNCH_NEXT = new Map([["NOT_CLAIMED", ["CLAIMED"]], ["CLAIMED", ["STARTED", "UNKNOWN"]], ["STARTED", ["UNKNOWN"]]]);
 
-export const reportLaunch = async (ctx: Ctx, projectRaw: string, runRaw: string): Promise<Response> => {
+const reportLaunch = async (ctx: Ctx, projectRaw: string, runRaw: string): Promise<Response> => {
   const projectId = requireUuid(projectRaw, "id");
   const runId = requireUuid(runRaw, "runId");
   const { values } = await strictBody(ctx.request, {
@@ -339,7 +339,7 @@ export const reportLaunch = async (ctx: Ctx, projectRaw: string, runRaw: string)
   return data(200, runDto(await saveRun(ctx, { ...run, launch_status: status }, expected)), ctx.rid);
 };
 
-export const recoverRun = async (ctx: Ctx, projectRaw: string, runRaw: string): Promise<Response> => {
+const recoverRun = async (ctx: Ctx, projectRaw: string, runRaw: string): Promise<Response> => {
   const projectId = requireUuid(projectRaw, "id");
   const runId = requireUuid(runRaw, "runId");
   const { values } = await strictBody(ctx.request, {
@@ -367,7 +367,7 @@ export const recoverRun = async (ctx: Ctx, projectRaw: string, runRaw: string): 
   return data(200, runDto(await saveRun(ctx, next, expected)), ctx.rid);
 };
 
-export const reportResult = async (ctx: Ctx, projectRaw: string, runRaw: string): Promise<Response> => {
+const reportResult = async (ctx: Ctx, projectRaw: string, runRaw: string): Promise<Response> => {
   const projectId = requireUuid(projectRaw, "id");
   const runId = requireUuid(runRaw, "runId");
   const { values } = await strictBody(ctx.request, {
@@ -399,7 +399,7 @@ const httpUrl = (value: string): boolean => {
   }
 };
 
-export const createProjectEvidence = async (ctx: Ctx, idRaw: string): Promise<Response> => {
+const createProjectEvidence = async (ctx: Ctx, idRaw: string): Promise<Response> => {
   const projectId = requireUuid(idRaw, "id");
   const { values } = await strictBody(ctx.request, {
     runId: { kind: "uuid", required: true },
@@ -435,7 +435,7 @@ export const createProjectEvidence = async (ctx: Ctx, idRaw: string): Promise<Re
   return data(201, evidenceDto(row), ctx.rid);
 };
 
-export const listProjectEvidence = async (ctx: Ctx, idRaw: string): Promise<Response> => {
+const listProjectEvidence = async (ctx: Ctx, idRaw: string): Promise<Response> => {
   const id = requireUuid(idRaw, "id");
   const page = pageOf(ctx.url);
   await loadBlueprint(ctx, id);
@@ -548,7 +548,7 @@ const commitFile = async (ctx: Ctx, token: string, repoFullName: string, path: s
 
 const REPO_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
-export const registerBlueprintRepo = async (ctx: Ctx, idRaw: string): Promise<Response> => {
+const registerBlueprintRepo = async (ctx: Ctx, idRaw: string): Promise<Response> => {
   const id = requireUuid(idRaw, "id");
   const { values } = await strictBody(ctx.request, { repoFullName: { kind: "str", required: true } });
   const repoFullName = String(values.repoFullName);
@@ -587,7 +587,7 @@ export const registerBlueprintRepo = async (ctx: Ctx, idRaw: string): Promise<Re
   return data(200, repoDto(updated), ctx.rid);
 };
 
-export const createActionRun = async (ctx: Ctx, idRaw: string): Promise<Response> => {
+const createActionRun = async (ctx: Ctx, idRaw: string): Promise<Response> => {
   const projectId = requireUuid(idRaw, "id");
   const { values } = await strictBody(ctx.request, {
     runner: { kind: "str", required: true },
@@ -681,7 +681,7 @@ const byokKey = (value: unknown): string => {
   return key;
 };
 
-export const startActionRun = async (ctx: Ctx, runRaw: string): Promise<Response> => {
+const startActionRun = async (ctx: Ctx, runRaw: string): Promise<Response> => {
   const runId = requireUuid(runRaw, "id");
   const { values } = await strictBody(ctx.request, { approvalId: { kind: "uuid", required: true }, key: { kind: "str" } });
   const approvalId = String(values.approvalId);
@@ -770,7 +770,7 @@ export const startActionRun = async (ctx: Ctx, runRaw: string): Promise<Response
   }
 };
 
-export const getActionRun = async (ctx: Ctx, runRaw: string): Promise<Response> => {
+const getActionRun = async (ctx: Ctx, runRaw: string): Promise<Response> => {
   const runId = requireUuid(runRaw, "id");
   const run = await loadRunById(ctx, runId);
   if (!run) {throw notFound();}

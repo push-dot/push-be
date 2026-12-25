@@ -14,7 +14,7 @@ function pad(n: number, width = 2): string {
   return String(n).padStart(width, "0");
 }
 
-export function parseUtc(value: unknown): UtcParts {
+function parseUtc(value: unknown): UtcParts {
   if (value instanceof Date) {
     return fromEpoch(value.getTime(), value.getUTCMilliseconds() * 1000);
   }

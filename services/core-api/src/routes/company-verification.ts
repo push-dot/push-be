@@ -17,7 +17,7 @@ const VALID_MONTHS = 12;
  * has that domain. Linked at read time, so a company that joins Push later links without a backfill. A domain
  * that matches more than one company links to none.
  */
-export const linkedCompanyName = (domain: string): string => `(SELECT min(lc.name)
+const linkedCompanyName = (domain: string): string => `(SELECT min(lc.name)
       FROM companies lc JOIN company_members lm ON lm.company_id = lc.id JOIN users lu ON lu.id = lm.user_id
       WHERE lc.verified_at IS NOT NULL AND lc.deletion_requested_at IS NULL AND lu.is_employer
         AND split_part(lower(COALESCE(lu.email, '')), '@', 2) = ${domain}

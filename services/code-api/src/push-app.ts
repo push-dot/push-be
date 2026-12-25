@@ -17,7 +17,7 @@
 import { HttpError, fieldError, isJsonObject } from "./http.ts";
 import type { Json, JsonObject } from "./http.ts";
 
-export type ToolTier = "READ" | "SAFE_WRITE" | "RISKY_WRITE";
+type ToolTier = "READ" | "SAFE_WRITE" | "RISKY_WRITE";
 
 export interface PushAppTool {
   name: string;
@@ -63,7 +63,7 @@ export const PUSH_APP_TOOLS: ReadonlyArray<PushAppTool> = [
 
 const BY_NAME = new Map(PUSH_APP_TOOLS.map((tool) => [tool.name, tool]));
 
-export function pushAppTool(name: string): PushAppTool | null {
+function pushAppTool(name: string): PushAppTool | null {
   return BY_NAME.get(name) ?? null;
 }
 

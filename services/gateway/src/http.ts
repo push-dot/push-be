@@ -14,7 +14,7 @@ const CODES: Record<string, Sentence & { reasons?: Record<string, Sentence> }> =
 const reasonOf = (code: string, details: unknown): Sentence | undefined =>
   typeof details === "object" && details !== null && "reason" in details && typeof details.reason === "string"
     ? CODES[code]?.reasons?.[details.reason] : undefined;
-export const userMessageOf = (code: string, details?: unknown): string => (reasonOf(code, details) ?? CODES[code] ?? CODES.INTERNAL).ko;
+const userMessageOf = (code: string, details?: unknown): string => (reasonOf(code, details) ?? CODES[code] ?? CODES.INTERNAL).ko;
 
 export type Lang = "ko" | "en";
 export const langOf = (acceptLanguage: string | null, userLocale: string | null | undefined): Lang => {
@@ -103,7 +103,7 @@ const allowedOrigin = (origin: string, env: FrontEnv): boolean =>
   || (env.EXTRA_WEB_ORIGINS ?? "").split(",").map((item) => item.trim()).includes(origin)
   || (env.APP_ENV === "development" && ORIGIN_RE.test(origin));
 
-export function corsHeaders(request: Request, env: FrontEnv): Headers {
+function corsHeaders(request: Request, env: FrontEnv): Headers {
   const headers = new Headers();
   const origin = request.headers.get("origin") || "";
   if (origin && allowedOrigin(origin, env)) {

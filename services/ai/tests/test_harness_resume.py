@@ -10,8 +10,9 @@ from langgraph.types import Command
 from app.graphs.resume_prompt import phase_prompt_for_harness
 from app.harness.core_client import CoreClient
 from app.harness.personal.resume.drafts import draft_text
+from app.harness.personal.resume.flow import _must_stop
 from app.harness.personal.resume.gates import _choice
-from app.harness.personal.resume.graph import _must_stop, build_resume_graph
+from app.harness.personal.resume.graph import build_resume_graph
 from app.harness.registry import REGISTRY
 from app.harness.router import select_harness
 from app.harness.tools import ToolContext
@@ -897,7 +898,7 @@ async def _craft_run(monkeypatch, changes):
     async def saved(state, title=None):
         return "doc-1"
 
-    monkeypatch.setattr("app.harness.personal.resume.graph.save_profile_document", saved)
+    monkeypatch.setattr("app.harness.personal.resume.work_node.save_profile_document", saved)
     outputs = {"analyze": {"scenario": "D"}, "craft": {"markdown": "# 김서준\n- 결제 API", "changes": changes}}
     graph = _graph(_Approvals(), model=_PhaseModel(outputs))
     seen = await _drive(graph, _config(), _base(phase="analyze"))
@@ -923,7 +924,7 @@ async def test_craft_body_is_what_gets_saved_and_linked(monkeypatch):
         kept["body"] = draft_text(state.get("drafts"))
         return "doc-1"
 
-    monkeypatch.setattr("app.harness.personal.resume.graph.save_profile_document", saved)
+    monkeypatch.setattr("app.harness.personal.resume.work_node.save_profile_document", saved)
     body = "# 김서준\n- 결제 API"
     outputs = {"analyze": {"scenario": "D"}, "craft": {"markdown": body, "message": "초안을 썼어요.", "changes": ["성과를 앞에 뒀어요"]}}
     seen = await _drive(_graph(_Approvals(), model=_PhaseModel(outputs)), _config(), _base(phase="analyze"))

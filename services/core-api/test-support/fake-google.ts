@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 
 import { parseJson } from "./recorder.ts";
 
-export type FakeGoogleMessage = {
+type FakeGoogleMessage = {
   id: string;
   threadId: string;
   sender: string;
@@ -27,7 +27,7 @@ export type FakeGoogleFixtures = {
   calendar: { summary?: string; nextSyncToken: string; events: Array<FakeGoogleEvent> };
 };
 
-export type FakeGoogleRequest = { method: string; url: string; body: string };
+type FakeGoogleRequest = { method: string; url: string; body: string };
 
 export type FakeGoogleOptions = {
   revokeStatus?: number;
@@ -43,7 +43,7 @@ export type FakeGoogle = {
   revokeBody: unknown;
 };
 
-export const loadFakeGoogleFixtures = (): FakeGoogleFixtures =>
+const loadFakeGoogleFixtures = (): FakeGoogleFixtures =>
   parseJson<FakeGoogleFixtures>(
     readFileSync(new URL("./fake-google/fixtures.json", import.meta.url), "utf8"),
   );

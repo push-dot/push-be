@@ -25,11 +25,10 @@ from app.harness.evidence_loop import ask as evidence_ask
 from app.harness.evidence_loop import final as evidence_final
 from app.harness.personal import code_session, interview_prep
 from app.harness.personal import tools as personal_tools
-from app.harness.personal.resume import closing, gates, posting_input, progress
-from app.harness.personal.resume import graph as resume_graph
+from app.harness.personal.resume import analysis_nodes, closing, gates, posting_input, progress
 from app.harness.personal.resume import tools as resume_tools
 from app.harness.tools import _description
-from app.korean_style import REPLY_STYLE, chat_issues, paragraph_issues, plan_issues
+from app.korean_style import REPLY_STYLE, chat_issues, plan_issues
 from push_agent.harness import flows as employer_flows
 from push_agent.harness import nodes as employer_nodes
 from push_agent.harness import tools as employer_tools
@@ -161,7 +160,7 @@ def fixed_strings() -> dict[str, str]:
             gates._GATES,
             closing._PHASE_DONE,
             gates._TEMPLATE_MAKE,
-            resume_graph._READ_FAILED_ASK,
+            analysis_nodes._READ_FAILED_ASK,
             posting_input._PASTED_POSTING,
             closing._SAVED_LINE,
             gates._FILE_GATE,
@@ -170,7 +169,7 @@ def fixed_strings() -> dict[str, str]:
             closing._PROFILE_SUB,
             closing._TARGET_LABELS,
             closing._LATE_LABELS,
-            resume_graph._feedback_text({}),
+            analysis_nodes._feedback_text({}),
         ],
     )
     _add(bag, "chat_graph", [chat_graph._CAP_NOTE, chat_graph._FLOW_DONE])
@@ -512,23 +511,6 @@ def test_formal_endings_in_quotes_and_code_blocks_are_not_flagged():
 
 def test_formal_endings_in_corner_bracket_quotes_are_not_flagged():
     assert not chat_issues("『일정 확인도 못 했습니다』")
-
-
-def test_paragraph_issues_allows_two_sentences_per_paragraph_and_lists():
-    text = (
-        "초안을 고쳤어요. 경력 순서를 바꿨죠.\n\n"
-        "- 첫 줄: 결제 퍼널\n- 둘째 줄: 정산 배치\n\n"
-        "이대로 저장할까요?"
-    )
-    assert paragraph_issues(text) == []
-
-
-def test_paragraph_issues_flags_a_paragraph_over_two_sentences():
-    issues = paragraph_issues(
-        "초안을 고쳤어요. 경력 순서를 바꿨죠. 말투도 다듬었어요. 이대로 저장할까요?"
-    )
-    assert len(issues) == 1
-    assert "4문장" in issues[0]
 
 
 def test_reply_style_has_the_paragraph_rule():

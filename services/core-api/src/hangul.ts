@@ -29,7 +29,7 @@ export interface QueryForms {
 }
 
 /** Makes `s` literal for LIKE/ILIKE ... ESCAPE '\': the user's `%` and `_` stay characters, not wildcards. */
-export const likeEscape = (s: string): string => s.replaceAll(/[\\%_]/g, (c) => "\\" + c);
+const likeEscape = (s: string): string => s.replaceAll(/[\\%_]/g, (c) => "\\" + c);
 
 export const likeContains = (s: string): string => "%" + likeEscape(s) + "%";
 

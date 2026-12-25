@@ -110,13 +110,6 @@ def test_html_to_text_truncates_to_max_text():
     assert len(web_page._html_to_text("<p>" + "a" * 20000 + "</p>")) == web_page._MAX_TEXT
 
 
-def test_github_usernames_lowercases_dedupes_and_skips_reserved():
-    text = ("github.com/Alice github.com/alice https://github.com/settings "
-            "github . com/bob-dev github.com/pricing")
-    assert web_page.github_usernames(text) == ["alice", "bob-dev"]
-    assert web_page.github_usernames(None) == []
-
-
 # --- SSRF guard ---------------------------------------------------------------
 
 @pytest.mark.parametrize("url", [

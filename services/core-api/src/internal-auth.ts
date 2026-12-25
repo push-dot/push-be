@@ -106,7 +106,7 @@ export const AI_WRITE_ROUTES: ReadonlyArray<readonly [RegExp, ReadonlySet<string
   [/^\/api\/v1\/documents\/[^/]+\/edits$/, new Set(["POST"])],
 ];
 
-export const isAiWrite = (method: string, path: string): boolean =>
+const isAiWrite = (method: string, path: string): boolean =>
   AI_WRITE_ROUTES.some(([pattern, methods]) => methods.has(method) && pattern.test(path));
 
 // AI calls that commit the user need the TOOL_ACTION card the user approved for the same target, in

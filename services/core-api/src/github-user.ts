@@ -39,7 +39,7 @@ const DELETE = "DELETE FROM github_user_tokens WHERE user_id = $1";
 const DELETE_STALE = "DELETE FROM github_user_tokens WHERE user_id = $1 AND refresh_ciphertext = decode($2, 'base64')";
 
 /** What GitHub's token endpoint hands back. Expiries are null when the app does not expire user tokens. */
-export interface UserGrant {
+interface UserGrant {
   accessToken: string;
   accessExpiresAt: string | null;
   refreshToken: string | null;

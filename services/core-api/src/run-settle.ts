@@ -34,7 +34,7 @@ const JOB_BATCH = 50;
 
 const KST_OFFSET_MS = 9 * 60 * 60 * 1000;
 /** Lost Code runs that are free per KST day and account. Further ones are charged like any run. */
-export const LOST_FREE_PER_DAY = 2;
+const LOST_FREE_PER_DAY = 2;
 const NO_TOKENS: RunTokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 
 export const kstDayStart = (now: Date): Date => {

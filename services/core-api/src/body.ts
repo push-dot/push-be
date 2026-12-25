@@ -2,7 +2,7 @@ import type { Json, JsonObject } from "./json.ts";
 import { HttpError, fieldError, parseUuid } from "./http.ts";
 import { formatJsonTimestamp } from "./time.ts";
 
-export type FieldKind = "str" | "int" | "num" | "bool" | "uuid" | "uuid[]" | "str[]" | "object" | "any";
+type FieldKind = "str" | "int" | "num" | "bool" | "uuid" | "uuid[]" | "str[]" | "object" | "any";
 
 export type FieldSpec = { kind: FieldKind; required?: boolean; nullable?: boolean };
 

@@ -162,7 +162,7 @@ const failedUpdate = async (ctx: Ctx, table: string, id: string): Promise<never>
   throw conflict(current.revision);
 };
 
-export const listApplications = async (ctx: Ctx): Promise<Response> => {
+const listApplications = async (ctx: Ctx): Promise<Response> => {
   const page = pageOf(ctx.url);
   const stage = ctx.url.searchParams.get("stage") || null;
   if (stage !== null && !validStage(stage)) {throw fieldError("stage", "unsupported stage");}
@@ -249,7 +249,7 @@ const loadFit = async (ctx: Ctx, id: string): Promise<Row | null> => {
   }
 };
 
-export const getApplication = async (ctx: Ctx, idRaw: string): Promise<Response> => {
+const getApplication = async (ctx: Ctx, idRaw: string): Promise<Response> => {
   const id = requireUuid(idRaw, "id");
   const row = await loadApp(ctx, id);
   const dto = appDto(row);
@@ -257,7 +257,7 @@ export const getApplication = async (ctx: Ctx, idRaw: string): Promise<Response>
   return data(200, fit ? { ...dto, fit } : dto, ctx.rid);
 };
 
-export const createApplication = async (ctx: Ctx): Promise<Response> => {
+const createApplication = async (ctx: Ctx): Promise<Response> => {
   const { values } = await strictBody(ctx.request, { jobId: { kind: "uuid", required: true }, notes: { kind: "str" } });
   const jobId = String(values.jobId);
   const job = await loadJob(ctx, jobId);
@@ -274,7 +274,7 @@ export const createApplication = async (ctx: Ctx): Promise<Response> => {
   return data(201, appDto(row), ctx.rid);
 };
 
-export const importApplication = async (ctx: Ctx): Promise<Response> => {
+const importApplication = async (ctx: Ctx): Promise<Response> => {
   const { values } = await strictBody(ctx.request, {
     jobId: { kind: "uuid", required: true },
     stage: { kind: "str", required: true },
@@ -304,7 +304,7 @@ export const importApplication = async (ctx: Ctx): Promise<Response> => {
   return data(201, appDto(row), ctx.rid);
 };
 
-export const patchApplication = async (ctx: Ctx, idRaw: string): Promise<Response> => {
+const patchApplication = async (ctx: Ctx, idRaw: string): Promise<Response> => {
   const id = requireUuid(idRaw, "id");
   const { values, present } = await strictBody(ctx.request, {
     expectedRevision: { kind: "int", required: true },
@@ -361,14 +361,14 @@ export const patchApplication = async (ctx: Ctx, idRaw: string): Promise<Respons
   return data(200, appDto(app), ctx.rid);
 };
 
-export const applicationTimeline = async (ctx: Ctx, idRaw: string): Promise<Response> => {
+const applicationTimeline = async (ctx: Ctx, idRaw: string): Promise<Response> => {
   const id = requireUuid(idRaw, "id");
   const page = pageOf(ctx.url);
   await loadApp(ctx, id);
   return listPage(ctx.deps.query, ctx.rid, EVENT_COLS, "application_events", ["user_id = $1", "application_id = $2"], [ctx.user.id, id], page, eventDto);
 };
 
-export const applicationChecklist = async (ctx: Ctx, idRaw: string): Promise<Response> => {
+const applicationChecklist = async (ctx: Ctx, idRaw: string): Promise<Response> => {
   const id = requireUuid(idRaw, "id");
   const app = await loadApp(ctx, id);
   const counts = await one(ctx.deps.query,
@@ -391,7 +391,7 @@ export const applicationChecklist = async (ctx: Ctx, idRaw: string): Promise<Res
   }, ctx.rid);
 };
 
-export const createSubmissionDraft = async (ctx: Ctx, idRaw: string): Promise<Response> => {
+const createSubmissionDraft = async (ctx: Ctx, idRaw: string): Promise<Response> => {
   const appId = requireUuid(idRaw, "id");
   const { values } = await strictBody(ctx.request, {
     expectedRevision: { kind: "int", required: true },
@@ -435,7 +435,7 @@ export const createSubmissionDraft = async (ctx: Ctx, idRaw: string): Promise<Re
   return data(201, draftDto(row), ctx.rid);
 };
 
-export const submitApplication = async (ctx: Ctx, idRaw: string): Promise<Response> => {
+const submitApplication = async (ctx: Ctx, idRaw: string): Promise<Response> => {
   const appId = requireUuid(idRaw, "id");
   const { values } = await strictBody(ctx.request, {
     expectedRevision: { kind: "int", required: true },
@@ -507,7 +507,7 @@ export const submitApplication = async (ctx: Ctx, idRaw: string): Promise<Respon
   return data(201, submissionDto(sub), ctx.rid);
 };
 
-export const listSubmissions = async (ctx: Ctx, idRaw: string): Promise<Response> => {
+const listSubmissions = async (ctx: Ctx, idRaw: string): Promise<Response> => {
   const id = requireUuid(idRaw, "id");
   const page = pageOf(ctx.url);
   await loadApp(ctx, id);

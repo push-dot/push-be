@@ -13,7 +13,7 @@ export interface JsonObject {
   [key: string]: Json;
 }
 
-export function isJson(value: unknown): value is Json {
+function isJson(value: unknown): value is Json {
   if (value === null || typeof value === "string" || typeof value === "number" || typeof value === "boolean") {return true;}
   if (Array.isArray(value)) {return value.every(isJson);}
   if (typeof value === "object") {return Object.values(value).every(isJson);}
@@ -42,7 +42,7 @@ export function requestIdOf(request: Request): string {
   return /^[A-Za-z0-9._:-]{1,128}$/.test(rid) ? rid : "req_" + crypto.randomUUID();
 }
 
-export function jsonResponse(status: number, body: unknown, rid: string, contentType = "application/json; charset=utf-8"): Response {
+function jsonResponse(status: number, body: unknown, rid: string, contentType = "application/json; charset=utf-8"): Response {
   const text = JSON.stringify(body);
   return new Response(text, {
     status,

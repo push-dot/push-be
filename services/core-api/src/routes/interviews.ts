@@ -83,7 +83,7 @@ const queryTime = (ctx: Ctx, name: string): string | null => {
   return parseTimeField(raw, name);
 };
 
-export const listInterviews = async (ctx: Ctx): Promise<Response> => {
+const listInterviews = async (ctx: Ctx): Promise<Response> => {
   const appRaw = ctx.url.searchParams.get("applicationId");
   let applicationId: string | null = null;
   if (appRaw) {
@@ -117,10 +117,10 @@ const loadInterview = async (ctx: Ctx, id: string): Promise<Row> => {
   return row;
 };
 
-export const getInterview = async (ctx: Ctx, idRaw: string): Promise<Response> =>
+const getInterview = async (ctx: Ctx, idRaw: string): Promise<Response> =>
   data(200, interviewDto(await loadInterview(ctx, requireUuid(idRaw, "id"))), ctx.rid);
 
-export const createInterview = async (ctx: Ctx): Promise<Response> => {
+const createInterview = async (ctx: Ctx): Promise<Response> => {
   const { values } = await strictBody(ctx.request, {
     applicationId: { kind: "uuid", required: true },
     title: { kind: "str", required: true },
@@ -168,7 +168,7 @@ export const createInterview = async (ctx: Ctx): Promise<Response> => {
   return data(201, interviewDto(row), ctx.rid);
 };
 
-export const patchInterview = async (ctx: Ctx, idRaw: string): Promise<Response> => {
+const patchInterview = async (ctx: Ctx, idRaw: string): Promise<Response> => {
   const id = requireUuid(idRaw, "id");
   const { values } = await strictBody(ctx.request, {
     expectedRevision: { kind: "int", required: true },

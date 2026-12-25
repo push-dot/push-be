@@ -56,10 +56,10 @@ export const leases = new Map<string, Lease>();
 // Open SSE streams are counted per user across isolates in concurrency_slots
 // (openSharedStream). This isolate map is only the no-DB fallback for local
 // dev and tests.
-export const MAX_STREAMS = 3;
+const MAX_STREAMS = 3;
 const STREAM_TTL_MS = 60_000;
 const streams = new Map<string, number>();
-export const openStream = (key: string): (() => void) | null => {
+const openStream = (key: string): (() => void) | null => {
   const open = streams.get(key) ?? 0;
   if (open >= MAX_STREAMS) {return null;}
   streams.set(key, open + 1);
@@ -261,7 +261,7 @@ export const CONVERSATION_STATUS = "CASE WHEN na.conversation_id IS NOT NULL THE
   + "WHEN ac.conversation_id IS NOT NULL THEN 'RUNNING' "
   + "ELSE 'DONE' END AS status";
 
-export const QUEUE_POSITION = "qr.queue_position";
+const QUEUE_POSITION = "qr.queue_position";
 
 const CONVERSATION_LIST_SELECT = "SELECT c.id, c.revision, c.application_id, c.title, c.pinned, "
   + "c.created_at, c.updated_at, "

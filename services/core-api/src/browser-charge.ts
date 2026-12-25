@@ -34,7 +34,7 @@ const rateOf = (env: CoreEnv): bigint => {
 };
 
 /** Whole seconds, rounded up, as Cloudflare bills them. */
-export const browserCredits = (ms: number, perHour: bigint): bigint =>
+const browserCredits = (ms: number, perHour: bigint): bigint =>
   (BigInt(Math.ceil(ms / 1000)) * perHour + SECONDS_PER_HOUR - 1n) / SECONDS_PER_HOUR;
 
 const charge = async (q: Query, ctx: Ctx, id: string, jobId: string | null, total: bigint): Promise<boolean> => {

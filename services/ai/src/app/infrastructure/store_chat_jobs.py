@@ -159,16 +159,6 @@ class ChatJobStore:
             "INSERT INTO chat_events (job_id, type, payload) "
             "VALUES ($1,$2,$3)", job_id, type_, _dump(payload))
 
-    async def active_for_conversation(
-            self, user_id: UUID,
-            conversation_id: UUID) -> Optional[UUID]:
-        return await self.db.q().fetchval(
-            "SELECT id FROM chat_jobs "
-            "WHERE user_id=$1 AND conversation_id=$2 "
-            "AND status IN ('PENDING','RUNNING') "
-            "ORDER BY created_at DESC LIMIT 1",
-            user_id, conversation_id)
-
     async def status(self, job_id: UUID) -> Optional[str]:
         return await self.db.q().fetchval(
             "SELECT status FROM chat_jobs WHERE id=$1", job_id)
@@ -192,39 +182,11 @@ class ChatJobStore:
             "DELETE FROM chat_events WHERE job_id=$1 AND id>$2",
             job_id, event_id)
 
-    async def max_event_id(self, job_id: UUID) -> int:
-        val = await self.db.q().fetchval(
-            "SELECT COALESCE(MAX(id), 0) FROM chat_events WHERE job_id=$1",
-            job_id)
-        return int(val or 0)
-
     async def events_since(self, job_id: UUID, after_id: int) -> list[dict]:
         rows = await self.db.q().fetch(
             "SELECT id, type, payload FROM chat_events "
             "WHERE job_id=$1 AND id>$2 ORDER BY id", job_id, after_id)
         return [dict(r) for r in rows]
-
-    async def emit_many(self, job_id: UUID, events: list[tuple[str, dict]]) -> None:
-        if not events:
-            return
-        token = bound_claim(job_id)
-        if token:
-            import json
-            tag = await self.db.q().execute(
-                "INSERT INTO chat_events (job_id, type, payload) "
-                "SELECT $1, e.type, e.payload "
-                "FROM jsonb_to_recordset($2::jsonb) AS e(type text, payload jsonb) "
-                "WHERE EXISTS (SELECT 1 FROM chat_jobs WHERE id=$1 "
-                "AND status='RUNNING' AND checkpoint->>'claim'=$3)",
-                job_id, json.dumps(
-                    [{"type": type_, "payload": _dump(payload)}
-                     for type_, payload in events]), token)
-            if _affected(tag) == 0:
-                raise LostClaim()
-            return
-        await self.db.q().executemany(
-            "INSERT INTO chat_events (job_id, type, payload) VALUES ($1,$2,$3)",
-            [(job_id, type_, _dump(payload)) for type_, payload in events])
 
     async def claim_with_token(self, job_id: UUID, claim: str) -> Optional[dict]:
         row = await self.db.pool.fetchrow(
@@ -234,21 +196,6 @@ class ChatJobStore:
             "WHERE id=$1 AND status='PENDING' AND run_at<=now() "
             "RETURNING id, user_id, conversation_id, payload, attempt, status",
             job_id, utcnow(), claim)
-        return dict(row) if row else None
-
-    async def touch_owner(self, job_id: UUID, claim: str) -> bool:
-        tag = await self.db.q().execute(
-            "UPDATE chat_jobs SET updated_at=$3 WHERE id=$1 AND status='RUNNING' "
-            "AND checkpoint->>'claim'=$2",
-            job_id, claim, utcnow())
-        return _affected(tag) != 0
-
-    async def claim_id(self, job_id: UUID) -> Optional[dict]:
-        row = await self.db.pool.fetchrow(
-            "UPDATE chat_jobs SET status='RUNNING', attempt=attempt+1, "
-            "updated_at=$2 WHERE id=$1 AND status='PENDING' AND run_at<=now() "
-            "RETURNING id, user_id, conversation_id, payload, attempt",
-            job_id, utcnow())
         return dict(row) if row else None
 
     async def get(self, job_id: UUID) -> Optional[dict]:
@@ -380,13 +327,6 @@ class ChatJobStore:
 
     async def worker_status(self, job_id) -> Optional[str]:
         return await self.db.q().fetchval("SELECT status FROM ai_jobs WHERE id=$1", job_id)
-
-    async def worker_set_state(self, job_id, state: str) -> None:
-        await self.db.q().execute(
-            "UPDATE ai_jobs SET checkpoint = COALESCE(checkpoint, '{}'::jsonb) "
-            "|| jsonb_build_object('conversation_state', $2::text), updated_at=$3 "
-            "WHERE id=$1",
-            job_id, state, utcnow())
 
 
 class QueueJobs:

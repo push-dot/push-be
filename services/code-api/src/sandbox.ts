@@ -11,7 +11,7 @@ import type { KeyCompany } from "./models.ts";
 export type Instance = "lite" | "basic" | "standard-1" | "standard-2" | "standard-3" | "standard-4";
 
 /** Used when CODE_INSTANCE is unset or not one core-api can bill. */
-export const DEFAULT_INSTANCE: Instance = "standard-1";
+const DEFAULT_INSTANCE: Instance = "standard-1";
 /** The sizes core-api prices container time for (core-api code-run-prices.ts CONTAINER_MICRO_PER_100_SECONDS). */
 const BILLED_INSTANCES: ReadonlyArray<Instance> = ["standard-1", "standard-2"];
 
@@ -22,8 +22,8 @@ export function instanceOf(value: string | undefined): Instance {
 }
 
 /** Idle sleep bounds (ms): CODE_IDLE_MS is clamped to them. The upper bound is also the default. */
-export const MIN_IDLE_MS = 5 * 60_000;
-export const MAX_IDLE_MS = 10 * 60_000;
+const MIN_IDLE_MS = 5 * 60_000;
+const MAX_IDLE_MS = 10 * 60_000;
 export const DEFAULT_IDLE_MS = MAX_IDLE_MS;
 
 /** CODE_IDLE_MS clamped to MIN_IDLE_MS..MAX_IDLE_MS, or DEFAULT_IDLE_MS when it is unset or not a number. */
@@ -136,9 +136,9 @@ export interface Sandbox {
 }
 
 /** The image name in wrangler.jsonc containers[].images. */
-export const AGENT_IMAGE = "agent";
+const AGENT_IMAGE = "agent";
 /** Commands run as this user (container/Dockerfile), not root. */
-export const AGENT_USER = "agent";
+const AGENT_USER = "agent";
 const READY_TIMEOUT_MS = 120_000;
 const PROBE_TIMEOUT_MS = 10_000;
 /** A line longer than this is cut. The agent prints one JSON event per line, far below it. */

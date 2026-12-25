@@ -82,7 +82,7 @@ const KEYS = "SELECT company, last4, status, saved_at FROM code_api_keys WHERE u
 const CONSENTS = "SELECT service FROM connection_consents WHERE user_id = $1 AND withdrawn_at IS NULL";
 
 /** GET /api/v1/me/code-keys. Saved keys show, and can be deleted, also when they cannot be used. */
-export const listCodeKeys = async (ctx: Ctx): Promise<Response> => {
+const listCodeKeys = async (ctx: Ctx): Promise<Response> => {
   const reason = refusalOf(ctx);
   const [keys, consents] = await Promise.all([
     query(ctx.deps.query, KEYS, [ctx.user.id]), query(ctx.deps.query, CONSENTS, [ctx.user.id]),
