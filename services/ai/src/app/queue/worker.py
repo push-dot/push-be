@@ -8,6 +8,7 @@ import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -43,6 +44,8 @@ _TURN = frozenset({"chat", "employer_ai"})
 LOCK_BUSY_MIN_S = 2.0
 LOCK_BUSY_MAX_S = 5.0
 REDIS_SOCKET_TIMEOUT_S = 10
+LOAD_EVERY_S = 15
+CGROUP = Path("/sys/fs/cgroup")
 
 
 _warned_core_missing = False
@@ -62,6 +65,17 @@ def core_from_env() -> Any:
     from app.harness.core_client import CoreClient
 
     return CoreClient(origin, secret, job_token=token)
+
+
+def _container_load() -> tuple[float, int, int | None] | None:
+    """Processor seconds so far, memory and memory limit in bytes from cgroup v2, or None."""
+    try:
+        stat = dict(line.split() for line in (CGROUP / "cpu.stat").read_text().splitlines())
+        memory = int((CGROUP / "memory.current").read_text())
+        limit = (CGROUP / "memory.max").read_text().strip()
+        return int(stat["usage_usec"]) / 1e6, memory, None if limit == "max" else int(limit)
+    except (OSError, ValueError, KeyError):
+        return None
 
 
 def _outcome(result) -> str | None:
@@ -237,19 +251,46 @@ class Worker:
         self.circuit = circuit if circuit is not None else ProviderCircuit(queue.redis)
         self.probe = probe
         self._passed = 0
+        self._running = 0
         self._stop = asyncio.Event()
 
     async def run_forever(self) -> None:
         tasks = [spawn(self._loop(), name="worker.loop") for _ in range(self.concurrency)]
+        load = spawn(self._load_loop(), name="worker.load")
         try:
             await self._stop.wait()
             # Loops finish the job in hand; whatever outlives the drain is cancelled
             # and released back to the queue by _run.
             await asyncio.wait(tasks, timeout=self.drain_s)
         finally:
-            for task in tasks:
+            for task in [*tasks, load]:
                 task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
+            await asyncio.gather(*tasks, load, return_exceptions=True)
+
+    async def _load_loop(self) -> None:
+        last = self._log_load(None)
+        while True:
+            await asyncio.sleep(LOAD_EVERY_S)
+            last = self._log_load(last)
+
+    def _log_load(self, last: tuple[float, float] | None) -> tuple[float, float] | None:
+        """Log what the container used since `last` while a job runs; return this reading."""
+        load = _container_load()
+        if load is None:
+            return None
+        cpu, memory, limit = load
+        now = time.monotonic()
+        if last is not None and self._running:
+            # The log format prints the message only, so the numbers go in it.
+            logger.info(json.dumps({
+                "event": "worker.load",
+                "jobs": self._running,
+                "cpuSeconds": round(cpu - last[0], 2),
+                "seconds": round(now - last[1], 1),
+                "memoryMb": memory // 2**20,
+                "memoryLimitMb": None if limit is None else limit // 2**20,
+            }))
+        return cpu, now
 
     def stop(self) -> None:
         self._stop.set()
@@ -491,6 +532,7 @@ class Worker:
             assert runner is not None  # _run always runs inside a task
             beat = spawn(self._beat(job, renew_lock, slots, member, lost, runner),
                   name="worker.heartbeat")
+            self._running += 1
             try:
                 async with asyncio.timeout(deadlines.get(job["type"], deadlines["chat"])):
                     result = await self.handlers[job["type"]](JobContext(job, heartbeat, emit, log))
@@ -523,6 +565,7 @@ class Worker:
                 await self.queue.ack(msg.queue, self.group, msg.id)
                 return "failed"
             finally:
+                self._running -= 1
                 beat.cancel()
             finished_at = self.now()
             if job.get("type") in BACKGROUND_TYPES and hasattr(self.db, "finish_background"):
