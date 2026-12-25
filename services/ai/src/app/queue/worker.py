@@ -514,7 +514,9 @@ class Worker:
                 return "delayed"
             for scope, limit in self._slot_scopes(job):
                 if not await try_slot(self.queue.redis, scope, limit, member, self.now().timestamp()):
-                    await self._delay(job, msg, self.now())
+                    await self._delay(
+                        job, msg, self.now(),
+                        delay_s=random.uniform(LOCK_BUSY_MIN_S, LOCK_BUSY_MAX_S))
                     return "delayed"
                 slots.append(scope)
 

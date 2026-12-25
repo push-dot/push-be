@@ -221,11 +221,18 @@ async def test_conversation_lock_blocks_second_job():
 
 
 @pytest.mark.asyncio
-async def test_user_slot_limit_requeues_with_delay():
+@pytest.mark.parametrize("limit", ["user", "company"])
+async def test_a_turn_over_the_account_or_company_limit_comes_back_soon(limit):
     redis = FakeRedis(decode_responses=True)
     db = MemoryJobs()
     db.jobs[FIRST] = queued(FIRST, user_id=USER)
     db.jobs[SECOND] = queued(SECOND, user_id=USER)
+    scope = f"slots:user:{USER}"
+    if limit == "company":
+        company = uuid4()
+        db.jobs[FIRST]["company_id"] = db.jobs[SECOND]["company_id"] = company
+        db.jobs[SECOND]["user_id"] = uuid4()
+        scope = f"slots:company:{company}"
     started = asyncio.Event()
     release = asyncio.Event()
 
@@ -235,7 +242,7 @@ async def test_user_slot_limit_requeues_with_delay():
             await release.wait()
         return {"messageId": "m"}
 
-    box = worker(redis, db, {"chat": slow}, user_slots=1)
+    box = worker(redis, db, {"chat": slow}, **{f"{limit}_slots": 1})
     queue = box.queue
     await queue.add("q:chat", FIRST)
     await queue.add("q:chat", SECOND)
@@ -247,11 +254,11 @@ async def test_user_slot_limit_requeues_with_delay():
     assert db.jobs[SECOND]["attempts"] == 0
     delayed = await redis.zrange("q:delayed", 0, -1, withscores=True)
     assert str(SECOND) in delayed[0][0]
-    assert delayed[0][1] == pytest.approx((NOW + timedelta(seconds=30)).timestamp())
+    assert 2 <= delayed[0][1] - NOW.timestamp() <= 5
     release.set()
     await task
     assert db.jobs[FIRST]["status"] == "DONE"
-    assert await redis.zcard(f"slots:user:{USER}") == 0
+    assert await redis.zcard(scope) == 0
 
 
 @pytest.mark.asyncio
