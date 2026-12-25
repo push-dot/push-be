@@ -40,7 +40,7 @@ class Retriever:
         from app.rag.llama_adapters import TeiEmbedding, TeiRerank
         from app.rag.vector_store import RagNodesStore
 
-        items = []
+        items: list[MetadataFilter | MetadataFilters] = []
         if tenant.user_id is not None:
             items.append(MetadataFilter(key="user_id", value=str(tenant.user_id)))
         if tenant.company_id is not None:
