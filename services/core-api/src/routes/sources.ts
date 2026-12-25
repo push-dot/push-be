@@ -9,7 +9,7 @@ import type { Ctx } from "../types.ts";
 import { checkPdf } from "../pdf-check.ts";
 import { checkedFileName, fileNameHeader, isMultipart, mimeBody, rawMimeType, readCapped, tooLarge } from "../upload-body.ts";
 import { DEVICE_TEXT_MAX_CHARS, DOCUMENT_MAX_BYTES, FORM_OVERHEAD_BYTES, assertStorageRoom, claimsPdfOrWord, declaredTooLarge, isPdf, isReadableText, normalizeText, sniffDocument } from "../upload-rules.ts";
-import { readObject, textOf } from "./recruiting-shared.ts";
+import { readForm, readObject, textOf } from "./recruiting-shared.ts";
 
 type Row = NonNullable<Awaited<ReturnType<typeof one>>>;
 
@@ -48,7 +48,7 @@ const readDevice = async (form: FormData, kind: string): Promise<DeviceUpload> =
 
 const readMultipart = async (request: Request): Promise<SourceUpload | DeviceUpload> => {
   if (declaredTooLarge(request, DOCUMENT_MAX_BYTES)) {throw tooLarge();}
-  const form = await request.formData();
+  const form = await readForm(request);
   const kind = form.get("kind");
   if (!kind || typeof kind !== "string") {throw fieldError("kind", "required");}
   if (form.has("textSource")) {return readDevice(form, kind);}
