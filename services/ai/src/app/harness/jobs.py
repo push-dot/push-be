@@ -12,6 +12,7 @@ from app.domain.errors import (
     FAILED_REPLY,
     NOT_CHARGED,
     NOT_CONFIGURED,
+    RESTART_REPLY,
     TURN_INTERRUPTED,
     UNAVAILABLE_REPLY,
     DomainError,
@@ -78,7 +79,22 @@ async def run_queue_turn(svc, ctx, cancelled) -> dict:
     # What the person has read so far; a reply the provider cuts off is stored with it.
     read: list[str] = []
 
+    english = resolve_lang(str(payload.get("text") or ""), payload.get("lang")) == "en"
+    # Goes once before this run's first text, if the person already read part of an older answer.
+    # `attempts` cannot tell: a worker stopped by a deploy hands the job back without counting one.
+    restart = ""
+    if job.get("ran_before") and not unasked and await svc.db.q().fetchval(
+            "SELECT 1 FROM chat_events WHERE job_id = $1 AND type = 'token' LIMIT 1", job["id"]):
+        said = english_text(RESTART_REPLY) if english else RESTART_REPLY
+        restart = f"\n\n{said}\n\n"
+
     writing = asyncio.Lock()
+
+    async def say(text: str) -> None:
+        nonlocal restart
+        async with writing:
+            before, restart = restart, ""
+            await ctx.emit("token", {"text": before + text})
 
     async def flush() -> None:
         nonlocal pending, pending_chars, streamed
@@ -87,16 +103,14 @@ async def run_queue_turn(svc, ctx, cancelled) -> dict:
             pending, pending_chars = [], 0
             streamed = True
             read.append(text)
-            async with writing:
-                await ctx.emit("token", {"text": text})
+            await say(text)
 
     async def fallback(text: str) -> str | None:
         """Flush the turn's own tokens; if it said nothing, stream the fallback reply instead and return it."""
         await flush()
         if streamed:
             return None
-        async with writing:
-            await ctx.emit("token", {"text": text})
+        await say(text)
         return text
 
     async def end_failed(err: DomainError) -> NoReturn:
@@ -111,7 +125,6 @@ async def run_queue_turn(svc, ctx, cancelled) -> dict:
             if retry:
                 raise BackgroundRetry(err.code) from None
             raise JobFailed(error) from None
-        english = resolve_lang(str(payload.get("text") or ""), payload.get("lang")) == "en"
         said = FAILED_REPLY
         refused = (err.details or {}).get("cause") == CREDIT
         if refused:

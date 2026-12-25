@@ -397,16 +397,22 @@ async def _agreed(_permit) -> bool:
     return True
 
 
-def child(url: str, job: str, user: str, conversation: str) -> None:
+def child(url: str, job: str, user: str, conversation: str, company: str = "") -> None:
     """A worker process of its own that takes one job and is killed by the test."""
     import pytest
 
     async def run():
         pool = await asyncpg.create_pool(os.environ["BILLING_PG_URL"], min_size=1, max_size=4)
-        person = await chat(pool, url, ids=(user, None, conversation))
+        person = await chat(pool, url, kind="employer_ai" if company else "chat",
+                            ids=(user, company or None, conversation))
         await person.queue.add(person.queue_name, job)
         await person.work()
 
+    if company:
+        # conftest registers what push-agent does at start; this process has no conftest.
+        from push_agent.harness.spec import register
+
+        register()
     patch = pytest.MonkeyPatch()
     shorten(patch)
     # conftest answers the agreement question for tests; this process has no conftest.

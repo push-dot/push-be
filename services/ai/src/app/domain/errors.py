@@ -33,6 +33,8 @@ UNAVAILABLE_REPLY = "지금은 답을 만들 수 없어요. 잠시 뒤 다시 �
 NOT_CHARGED = " 크레딧은 차감되지 않았어요."
 # Added after the part of an answer the provider cut off.
 CUT_REPLY = "답이 중간에 끊겼어요. 한 번 더 보내 주세요."
+# Before the first text of a run that follows one whose half answer the person already read.
+RESTART_REPLY = "답이 끊겨서 처음부터 다시 쓸게요."
 EMPTY_REPLY = "EMPTY_REPLY"
 
 

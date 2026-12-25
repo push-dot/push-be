@@ -16,6 +16,7 @@ from fakeredis.aioredis import FakeRedis
 
 from app.clock import utcnow
 from app.domain.errors import FAILED_REPLY
+from app.harness import graph as graph_module
 from app.queue import circuit
 from app.queue.circuit import FAIL_THRESHOLD, ProviderCircuit
 from app.queue.dispatcher import PgJobs
@@ -175,58 +176,6 @@ async def test_a_failure_after_a_tool_wrote_keeps_the_write_and_charges_the_call
         assert await pool.fetchval(saved, person.user) == 1
 
 
-async def test_a_killed_worker_leaves_a_job_that_runs_again_and_is_charged_once(pool):
-    part = (
-        "첫 번째 문장은 여기까지예요. 두 번째 문장도 있어요. "
-        "세 번째 문장이에요. 네 번째 문장이에요. 다섯"
-    )
-    async with Provider(stalls(part)) as provider:
-        person = await chat(pool, provider.url)
-        job = await person.send()
-        worker = await asyncio.create_subprocess_exec(
-            sys.executable,
-            "-c",
-            "import sys; from tests.provider_turn import child; child(*sys.argv[1:])",
-            provider.url,
-            str(job),
-            str(person.user),
-            str(person.conversation),
-            stdout=asyncio.subprocess.DEVNULL,
-            stderr=asyncio.subprocess.DEVNULL,
-        )
-        try:
-            for _ in range(300):
-                got = await person.seen(job)
-                if got.said or worker.returncode is not None:
-                    break
-                await asyncio.sleep(0.1)
-        finally:
-            if worker.returncode is None:
-                worker.send_signal(signal.SIGKILL)
-            await worker.wait()
-        got = await person.seen(job)
-        assert (got.status, got.ends, got.hold[0]) == ("RUNNING", [], "RESERVED")
-        assert got.said
-        # The dispatcher finds the heartbeat gone and gives the job to another worker.
-        async with pool.acquire() as conn:
-            beat = await conn.fetchval("SELECT heartbeat_at FROM ai_jobs WHERE id = $1", job)
-            [retried] = await PgJobs(conn).mark_retry(
-                [job], utcnow() + timedelta(seconds=600), {job: beat}
-            )
-        assert retried["status"] == "RETRY"
-        provider.then(answer())
-        assert await asyncio.wait_for(person.work(), 40) == "done"
-        got = await person.seen(job)
-    assert (got.status, got.ends, got.hold, got.balance) == (
-        "DONE",
-        ["done"],
-        ("SETTLED", COST),
-        GRANT - COST,
-    )
-    assert got.said.endswith(ANSWER)
-    assert person.svc.messages[-1].text == ANSWER
-
-
 @pytest.mark.parametrize("kind", ["chat", "employer_ai"])
 @pytest.mark.parametrize("lang", ["ko", "en"])
 async def test_a_turn_without_any_answer_fails_with_a_sentence_at_once(pool, kind, lang):
@@ -296,6 +245,127 @@ async def test_a_cut_off_answer_says_so_in_the_stream_and_the_stored_reply(pool,
         assert await pool.fetchval(remembered, person.user) == 0
         conversation.title = "제목"  # the shared fake store cannot name a thread
         await _sends_again(person, provider, SENT[lang])
+
+
+RESTART = {
+    "ko": "답이 끊겨서 처음부터 다시 쓸게요.",
+    "en": "The reply was cut off, so I'm writing it again from the start.",
+}
+
+
+async def _killed(pool, person, provider, lang, *, text_first=True):
+    """A worker process of its own takes the job, is killed, and the dispatcher requeues it."""
+    job = await person.send(SENT[lang])
+    worker = await asyncio.create_subprocess_exec(
+        sys.executable,
+        "-c",
+        "import sys; from tests.provider_turn import child; child(*sys.argv[1:])",
+        provider.url,
+        str(job),
+        str(person.user),
+        str(person.conversation),
+        str(person.company or ""),
+        stdout=asyncio.subprocess.DEVNULL,
+        stderr=asyncio.subprocess.DEVNULL,
+    )
+    try:
+        for _ in range(300):
+            got = await person.seen(job)
+            reached = got.said if text_first else provider.asked
+            if reached or worker.returncode is not None:
+                break
+            await asyncio.sleep(0.1)
+    finally:
+        if worker.returncode is None:
+            worker.send_signal(signal.SIGKILL)
+        await worker.wait()
+    got = await person.seen(job)
+    assert (got.status, got.ends, got.hold[0]) == ("RUNNING", [], "RESERVED")
+    assert bool(got.said) == text_first
+    # The dispatcher finds the heartbeat gone and gives the job to another worker.
+    async with pool.acquire() as conn:
+        beat = await conn.fetchval("SELECT heartbeat_at FROM ai_jobs WHERE id = $1", job)
+        [retried] = await PgJobs(conn).mark_retry(
+            [job], utcnow() + timedelta(seconds=600), {job: beat}
+        )
+    assert retried["status"] == "RETRY"
+    return job, got.said
+
+
+async def _stopped(person, lang, monkeypatch):
+    """A deploy: the running worker is cancelled and hands the job back, with no attempt counted."""
+    job = await person.send(SENT[lang])
+    with monkeypatch.context() as patch:
+        patch.setattr(graph_module, "CHUNK_IDLE_TIMEOUT_S", 90.0)
+        running = asyncio.create_task(person.work())
+        for _ in range(300):
+            if (await person.seen(job)).said or running.done():
+                break
+            await asyncio.sleep(0.05)
+        running.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await running
+    got = await person.seen(job)
+    assert (got.status, got.attempts, got.ends, got.hold[0]) == ("QUEUED", 0, [], "RESERVED")
+    assert got.said
+    await person.queue.add(person.queue_name, job)
+    return job, got.said
+
+
+@pytest.mark.parametrize("kind", ["chat", "employer_ai"])
+@pytest.mark.parametrize("lang", ["ko", "en"])
+@pytest.mark.parametrize("how", ["killed", "stopped"])
+async def test_a_second_run_says_it_starts_again_and_is_charged_once(
+    pool, monkeypatch, kind, lang, how
+):
+    async with Provider(stalls(HALF[lang])) as provider:
+        person = await chat(pool, provider.url, kind=kind)
+        if how == "killed":
+            job, half = await _killed(pool, person, provider, lang)
+        else:
+            job, half = await _stopped(person, lang, monkeypatch)
+        provider.then(answer())
+        assert await asyncio.wait_for(person.work(), 40) == "done"
+        got = await person.seen(job)
+    assert got.said == f"{half}\n\n{RESTART[lang]}\n\n{ANSWER}"
+    assert (got.status, got.ends, got.hold, got.balance) == (
+        "DONE",
+        ["done"],
+        ("SETTLED", COST),
+        GRANT - COST,
+    )
+    assert person.svc.messages[-1].text == ANSWER
+
+
+@pytest.mark.parametrize("kind", ["chat", "employer_ai"])
+async def test_a_second_run_after_no_text_adds_nothing(pool, kind):
+    async with Provider(SILENT) as provider:
+        person = await chat(pool, provider.url, kind=kind)
+        job, _ = await _killed(pool, person, provider, "ko", text_first=False)
+        provider.then(answer())
+        assert await asyncio.wait_for(person.work(), 40) == "done"
+        got = await person.seen(job)
+    assert got.said == ANSWER
+
+
+@pytest.mark.parametrize("kind", ["chat", "employer_ai"])
+@pytest.mark.parametrize("lang", ["ko", "en"])
+@pytest.mark.parametrize("second", ["refused", "cut-off"])
+async def test_a_second_run_that_fails_says_it_starts_again_once(
+    pool, monkeypatch, kind, lang, second
+):
+    async with Provider(stalls(HALF[lang])) as provider:
+        person = await chat(pool, provider.url, kind=kind)
+        job, half = await _stopped(person, lang, monkeypatch)
+        provider.then(status(500) if second == "refused" else drops(HALF[lang]))
+        assert await asyncio.wait_for(person.work(), 40) == "failed"
+        got = await person.seen(job)
+    starts = f"{half}\n\n{RESTART[lang]}\n\n"
+    assert got.said.startswith(starts)
+    assert got.said.count(RESTART[lang]) == 1
+    stored = person.svc.messages[-1].text
+    assert got.said == starts + stored
+    assert stored == FAILED[lang] if second == "refused" else stored.endswith("\n\n" + CUT[lang])
 
 
 async def _open_circuit(pool, url, redis):
