@@ -7,13 +7,12 @@ from langgraph.types import Command
 
 from app.domain.a2ui import to_a2ui
 from app.harness.approvals import card_options
+from app.harness.personal.resume.answers import _apply_answer, _section_answer
 from app.harness.personal.resume.gates import _choice
 from app.harness.personal.resume.graph import (
     _POSTING_PROVIDED_NOTE,
     _READ_FAILED_ASK,
     _advance,
-    _apply_answer,
-    _section_answer,
     build_resume_graph,
     phase_instructions,
 )
