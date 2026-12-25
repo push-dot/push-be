@@ -13,7 +13,7 @@ from uuid import NAMESPACE_URL, UUID, uuid5
 
 from app.clock import utcnow
 from app.harness.card_rows import MissingItem, card_read, card_rows, memory_hash
-from app.ingest.web_page import find_urls
+from app.ingest.web_text import find_urls
 
 # Set only while a tool display hook runs, so the hook can scope rows to this conversation.
 approval_conversation_id: contextvars.ContextVar[str | None] = contextvars.ContextVar(

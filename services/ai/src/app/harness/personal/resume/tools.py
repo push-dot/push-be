@@ -23,16 +23,16 @@ from app.harness.tools import OptionalId, ToolContext, ToolSpec
 from app.infrastructure import files
 from app.infrastructure.posting_fit_cache import read_plan
 from app.ingest.pdf_text import read_pdf_text
-from app.ingest.web_page import (
+from app.ingest.web_github import (
     GithubRateLimited,
-    LeftSite,
     fetch_github_context,
     fetch_github_file,
     fetch_github_tree,
-    fetch_page,
-    find_urls,
     github_targets,
 )
+from app.ingest.web_http import LeftSite
+from app.ingest.web_page import fetch_page
+from app.ingest.web_text import find_urls
 
 _FINAL_MD = re.compile(r"05_final_\w+\.md")
 

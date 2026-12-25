@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import asyncio
 
-from app.ingest import web_page
-from app.ingest.web_page import _parse_connect_target, _start_egress_proxy
+from app.ingest import web_browser
+from app.ingest.web_browser import _parse_connect_target, _start_egress_proxy
 
 
 async def _connect(port, payload):
@@ -58,9 +58,9 @@ async def test_proxy_pipes_to_validated_ip(monkeypatch):
     echo_server = await asyncio.start_server(echo, "127.0.0.1", 0)
     echo_port = echo_server.sockets[0].getsockname()[1]
     monkeypatch.setattr(
-        web_page, "_resolve_public", lambda host: ["127.0.0.1"]
+        web_browser, "_resolve_public", lambda host: ["127.0.0.1"]
     )
-    monkeypatch.setattr(web_page, "_PORTS", frozenset({echo_port}))
+    monkeypatch.setattr(web_browser, "_PORTS", frozenset({echo_port}))
     server, port = await _start_egress_proxy()
     try:
         reader, writer = await _connect(
