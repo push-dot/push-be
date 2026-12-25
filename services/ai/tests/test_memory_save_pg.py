@@ -9,7 +9,6 @@ import os
 import time
 from uuid import uuid4
 
-import asyncpg
 import httpx
 import pytest
 from langchain_core.messages import HumanMessage
@@ -21,14 +20,14 @@ from app.harness.personal import conversation_memory as cm
 from app.harness.runtime import _stable_ids
 from tests.provider_turn import Provider, answer, chat, shorten
 
-pytestmark = pytest.mark.skipif(
-    not os.environ.get("BILLING_PG_URL"), reason="BILLING_PG_URL not set"
-)
-
 
 @pytest.fixture
 async def pool():
-    made = await asyncpg.create_pool(os.environ["BILLING_PG_URL"], min_size=1, max_size=10)
+    url = os.environ.get("BILLING_PG_URL")
+    if not url:
+        pytest.skip("BILLING_PG_URL not set")
+    asyncpg = pytest.importorskip("asyncpg")
+    made = await asyncpg.create_pool(url, min_size=1, max_size=10)
     yield made
     await made.close()
 

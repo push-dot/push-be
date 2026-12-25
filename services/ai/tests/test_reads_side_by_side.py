@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import os
 
-import asyncpg
 import pytest
 
 from app.db import _init_conn
@@ -115,6 +114,7 @@ async def test_turns_at_once_on_a_small_pool_do_not_block_each_other(monkeypatch
     shorten(monkeypatch)
     monkeypatch.setattr(conversation_memory, "shared_embedder", _Embedder)
     url = os.environ["BILLING_PG_URL"]
+    asyncpg = pytest.importorskip("asyncpg")
     pool = await asyncpg.create_pool(url, min_size=1, max_size=4)
     small = await asyncpg.create_pool(url, min_size=0, max_size=size, init=_init_conn)
     try:

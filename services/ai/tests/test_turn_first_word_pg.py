@@ -8,12 +8,13 @@ import logging
 import os
 from uuid import UUID
 
-import asyncpg
 import pytest
 
-from app.framework import turn_times
-from app.harness.personal import conversation_memory
-from tests.provider_turn import ANSWER, USAGE, Provider, answer, chat, shorten, tool_call
+asyncpg = pytest.importorskip("asyncpg")
+
+from app.framework import turn_times  # noqa: E402
+from app.harness.personal import conversation_memory  # noqa: E402
+from tests.provider_turn import ANSWER, USAGE, Provider, answer, chat, shorten, tool_call  # noqa: E402
 
 pytestmark = pytest.mark.skipif(
     not os.environ.get("BILLING_PG_URL"), reason="BILLING_PG_URL not set"

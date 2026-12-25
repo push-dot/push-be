@@ -87,7 +87,7 @@ test("the fifth signup from the same IPv4 /24 is flagged but still created, with
 test("five different IPv6 /64s and one IPv4 spread 11 minutes apart create no review rows", { skip: URL_ ? false : SKIP }, async () => {
   resetLimits();
   const now = new Date();
-  const site = randomInt(0x10000).toString(16);
+  const site = randomInt(65_536).toString(16);
   const v6: Array<string> = [];
   for (let i = 1; i <= 5; i += 1) {v6.push(await phoneSignup(`2001:db8:${site}:${i}::1`, now));}
   assert.equal((await reviewsFor(v6)).length, 0);
