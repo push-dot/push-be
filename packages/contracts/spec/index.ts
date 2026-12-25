@@ -1,6 +1,9 @@
 import { routes as accountRoutes, schemas as accountSchemas } from "./account.ts";
 import { routes as agendaRoutes, schemas as agendaSchemas } from "./agenda.ts";
 import { routes as careerRoutes, schemas as careerSchemas } from "./career.ts";
+import { routes as projectsRoutes, schemas as projectsSchemas } from "./projects.ts";
+import { routes as integrationsRoutes, schemas as integrationsSchemas } from "./integrations.ts";
+import { routes as routinesRoutes, schemas as routinesSchemas } from "./routines.ts";
 import { routes as codeRoutes, schemas as codeSchemas } from "./code.ts";
 import { routes as conversationsRoutes, schemas as conversationsSchemas } from "./conversations.ts";
 import { routes as documentsRoutes, schemas as documentsSchemas } from "./documents.ts";
@@ -24,6 +27,9 @@ const areas = [
   { routes: botChatRoutes, schemas: botChatSchemas },
   { routes: botTranscriptRoutes, schemas: botTranscriptSchemas },
   { routes: careerRoutes, schemas: careerSchemas },
+  { routes: projectsRoutes, schemas: projectsSchemas },
+  { routes: integrationsRoutes, schemas: integrationsSchemas },
+  { routes: routinesRoutes, schemas: routinesSchemas },
   { routes: codeRoutes, schemas: codeSchemas },
   { routes: conversationsRoutes, schemas: conversationsSchemas },
   { routes: documentsRoutes, schemas: documentsSchemas },
