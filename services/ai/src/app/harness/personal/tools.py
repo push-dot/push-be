@@ -52,6 +52,14 @@ from app.harness.personal.google_tools import (
     _watch_calendar,
     calendar_window,
 )
+from app.harness.personal.linked_file_tools import (
+    _drive_import_file,
+    _drive_list_files,
+    _github_list_files,
+    _github_read_file,
+    _notion_import_page,
+    _notion_list_pages,
+)
 from app.harness.personal.prompt import apply_on_web_only, tasks_off
 from app.harness.personal.resume.material import posting_link
 from app.harness.personal.site_tools import SITE_TOOLS
@@ -107,14 +115,7 @@ from app.harness.personal.tool_args import (
     UpsertTaskArgs,
     WriteMemoryTopicArgs,
 )
-from app.harness.personal.tool_core import (
-    CARD_LABEL,
-    _audit_read,
-    _cell,
-    _flag_on,
-    _svc,
-    _with_due_text,
-)
+from app.harness.personal.tool_core import CARD_LABEL, _cell, _flag_on, _svc, _with_due_text
 from app.harness.personal.vault import VAULT_TOOLS
 from app.harness.policy import ALWAYS_ASK_TOOLS, Decision, Exposure, Origin, Tier, decide
 from app.harness.reply_lang import turn_lang
@@ -173,160 +174,6 @@ def _core(name, tier, model, summary, method, path_of, *, write=False, drop=(), 
         summary if callable(summary) else lambda _args: summary,
         display=display, card_args=card_args,
     )
-
-
-async def _drive_list_files(ctx: ToolContext, _args: EmptyArgs) -> dict[str, Any]:
-    if not _flag_on("GOOGLE_DRIVE_ENABLED"):
-        return {"error": "FEATURE_DISABLED"}
-    result = await ctx.core.call(
-        "GET",
-        "/api/v1/integrations/drive",
-        user_id=ctx.user_id,
-        company_id=ctx.company_id,
-    )
-    # Core answers 200 with enabled false while Drive is off for this user.
-    if result.get("enabled") is False:
-        return {"error": "FEATURE_DISABLED"}
-    if result.get("consentRequired") is True:
-        return {"error": "CONNECTION_CONSENT_REQUIRED"}
-    raw = result.get("files")
-    files = [
-        {
-            "id": str(item.get("id") or ""),
-            "name": str(item.get("name") or ""),
-            "mimeType": str(item.get("mimeType") or ""),
-            "status": str(item.get("status") or ""),
-        }
-        for item in raw if isinstance(item, dict)
-    ] if isinstance(raw, list) else []
-    return {
-        "connected": result.get("connected") is True,
-        "needsReauth": result.get("needsReauth") is True,
-        "files": files,
-    }
-
-
-async def _drive_import_file(ctx: ToolContext, args: DriveImportArgs) -> dict[str, Any]:
-    if not _flag_on("GOOGLE_DRIVE_ENABLED"):
-        return {"error": "FEATURE_DISABLED"}
-    try:
-        result = await ctx.core.call(
-            "POST",
-            "/api/v1/integrations/drive/import",
-            user_id=ctx.user_id,
-            company_id=ctx.company_id,
-            json={"fileId": args.file_id},
-            idempotency_key=idempotency_key(ctx.job_id, ctx.tool_call_id),
-        )
-    except CoreError as err:
-        if err.code not in {"FEATURE_DISABLED", "NOT_FOUND", "INTEGRATION_REQUIRED", "NEEDS_REAUTH", "CONNECTION_CONSENT_REQUIRED"}:
-            raise
-        return {"error": err.code}
-    return {
-        "text": as_data(str(result.get("text") or ""), "google_drive"),
-        "sourceId": result.get("sourceId"),
-        "title": result.get("title"),
-    }
-
-
-# The answers of core the model can explain to the user.
-_NOTION_ERRORS = {"FEATURE_DISABLED", "NOTION_RECONNECT_REQUIRED", "NOT_CONNECTED", "CONNECTION_CONSENT_REQUIRED", "PAGE_NOT_SELECTED"}
-
-
-async def _notion_list_pages(ctx: ToolContext, _args: EmptyArgs) -> dict[str, Any]:
-    if not _flag_on("NOTION_ENABLED"):
-        return {"error": "FEATURE_DISABLED"}
-    try:
-        result = await ctx.core.call(
-            "GET",
-            "/api/v1/integrations/notion/pages",
-            user_id=ctx.user_id,
-            company_id=ctx.company_id,
-        )
-    except CoreError as err:
-        if err.code not in _NOTION_ERRORS:
-            raise
-        return {"error": err.code}
-    return {"pages": [
-        {"id": str(page.get("id") or ""), "title": str(page.get("title") or "")}
-        for page in result.get("pages") or [] if isinstance(page, dict)]}
-
-
-async def _notion_import_page(ctx: ToolContext, args: NotionImportArgs) -> dict[str, Any]:
-    if not _flag_on("NOTION_ENABLED"):
-        return {"error": "FEATURE_DISABLED"}
-    try:
-        result = await ctx.core.call(
-            "POST",
-            "/api/v1/integrations/notion/import",
-            user_id=ctx.user_id,
-            company_id=ctx.company_id,
-            json={"pageId": args.page_id},
-            idempotency_key=idempotency_key(ctx.job_id, ctx.tool_call_id),
-        )
-    except CoreError as err:
-        if err.code not in _NOTION_ERRORS:
-            raise
-        return {"error": err.code}
-    return {
-        "text": as_data(str(result.get("text") or ""), "notion"),
-        "sourceId": result.get("sourceId"),
-        "title": result.get("title"),
-    }
-
-
-def _items(result: dict[str, Any]) -> list[dict[str, Any]]:
-    raw = result.get("data") if isinstance(result.get("data"), list) else result.get("items")
-    return [item for item in raw if isinstance(item, dict)] if isinstance(raw, list) else []
-
-
-async def _github_list_files(ctx: ToolContext, args: GitHubFilesArgs) -> dict[str, Any]:
-    # Core does not ask about the terms on repo-files (Code reads it too), so it is asked here.
-    if not _flag_on("GITHUB_READ_ENABLED") or not await terms_apply(ctx.db, ctx.user_id):
-        return {"error": "FEATURE_DISABLED"}
-    result = await ctx.core.call(
-        "GET",
-        "/api/v1/integrations/github/repo-files?"
-        + urlencode({"repo": args.repo, "query": args.query}),
-        user_id=ctx.user_id,
-        company_id=ctx.company_id,
-    )
-    files = _items(result)
-    text = "\n".join(
-        f"- [{item.get('kind') or ''}] {item.get('path') or ''}" for item in files
-    ) or "파일이 없어요."
-    await _audit_read(ctx, "github.files", "github_list_files", None,
-                      {"repo": args.repo, "query": args.query})
-    return {"text": as_data(text, "github"), "count": len(files)}
-
-
-async def _github_read_file(ctx: ToolContext, args: GitHubReadArgs) -> dict[str, Any]:
-    if not _flag_on("GITHUB_READ_ENABLED"):
-        return {"error": "FEATURE_DISABLED"}
-    try:
-        result = await ctx.core.call(
-            "GET",
-            "/api/v1/integrations/github/contents?"
-            + urlencode({"repo": args.repo, "path": args.path}),
-            user_id=ctx.user_id,
-            company_id=ctx.company_id,
-        )
-    except CoreError as err:
-        if err.code != "FEATURE_DISABLED":
-            raise
-        return {"error": err.code}
-    if result.get("kind") == "dir":
-        raw_entries = result.get("entries")
-        entries: list[Any] = raw_entries if isinstance(raw_entries, list) else []
-        body = "\n".join(f"- {name}" for name in entries if isinstance(name, str))
-    else:
-        body = str(result.get("text") or "")
-    await _audit_read(ctx, "github.read", "github_read_file", None,
-                      {"repo": args.repo, "path": args.path})
-    return {
-        "text": as_data(f"{args.repo}/{args.path}\n\n{body}", "github"),
-        "path": args.path,
-    }
 
 
 _PROFILE_NOW = (
