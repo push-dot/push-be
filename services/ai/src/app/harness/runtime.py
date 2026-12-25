@@ -41,19 +41,20 @@ from app.harness.personal.resume.graph import (
     _remember_pasted_posting,
     merge_inputs,
 )
+from app.harness.personal.resume.material import turn_material
 from app.harness.personal.resume.profile_document import resolve_uploaded_source
 from app.harness.personal.resume.turn_intent import (
     _ANSWER_WORDS, about_flow, obvious_flow_reply,
 )
 from app.harness.personal.resume.subject import (
-    own_material, resume_request, saved_for_turn, turn_links, turn_posting,
+    resume_request, saved_for_turn, turn_links, turn_posting,
 )
 from app.harness.personal.connections import unconnected
 from app.harness.personal.terms import terms_apply
 from app.harness.personal.memory_consent import switch_state
 from app.harness.personal.upcoming import upcoming_context
 from app.harness.policy import Tier
-from app.harness.reply_lang import app_lang, lang_of_turn, named_document_language, turn_lang
+from app.harness.reply_lang import app_lang, lang_of_turn, turn_lang
 from app.harness.router import select_harness
 from app.harness.source_text import (
     SOURCE_TEXT_PER_DOCUMENT_CAP,
@@ -73,8 +74,6 @@ from app.jsonutil import to_jsonable
 
 _PLACEHOLDER_TITLES = {"새 채팅", "New chat", ""}
 _TEXT_GATES = ("RESUME_GATE", "EMPLOYER_GATE")
-_POSTING_TEXT_CAP = 6000
-_PAGES_PER_TURN = 2
 # The save runs after the answer, so this holds no one up; after this long it is given up.
 _INPUT_KEYS = ("pages", "attachments", "documentId", "postingId", "github", "links")
 
@@ -103,13 +102,7 @@ def _job_uuid(job_id: object) -> UUID | None:
         return None
 
 
-def _json_list(raw: object) -> list[Any]:
-    if isinstance(raw, str):
-        try:
-            raw = json.loads(raw)
-        except json.JSONDecodeError:
-            return []
-    return raw if isinstance(raw, list) else []
+
 
 
 def bot_context(row: Any) -> dict[str, Any] | None:
@@ -337,32 +330,8 @@ async def _evidence_text(db, user_id, ids: list[str]) -> str:
     return "\n\n".join(parts)
 
 
-async def _turn_inputs(payload: dict) -> dict:
-    context = payload.get("context") if isinstance(payload.get("context"), dict) else {}
-    links = turn_links(payload)
-    # GitHub links go to the GitHub step, so they never take one of the turn's page reads.
-    github = [url for url in links if own_material(url)]
-    others = [url for url in links if not own_material(url)]
-    urls = others[:_PAGES_PER_TURN]
-    bodies = await asyncio.gather(*(fetch_page_text(url) for url in urls), return_exceptions=True)
-    pages = {}
-    for url, body in zip(urls, bodies):
-        if isinstance(body, BaseException):
-            logging.getLogger(__name__).warning("page prefetch failed", exc_info=body)
-            # Keep the link so the resume flow knows a posting was given but could not be read.
-            pages[url] = ""
-        else:
-            pages[url] = body
-    incoming = {"pages": pages, "attachments": [str(item) for item in context.get("evidenceIds") or []]}
-    document_id = context.get("documentId")
-    if document_id:
-        incoming["documentId"] = str(document_id)
-    if github:
-        incoming["github"] = github
-    # Links past the prefetched ones stay openable: the flow's open_page reads them on demand.
-    if others[_PAGES_PER_TURN:]:
-        incoming["links"] = others[_PAGES_PER_TURN:]
-    return incoming
+async def _turn_inputs(payload: dict, db=None, posting_id: object = None) -> dict:
+    return await turn_material(db, payload, posting_id, fetch=fetch_page_text)
 
 
 def _pending(snapshot) -> dict | None:
@@ -535,42 +504,8 @@ class HarnessRuntime:
             found["job_created_at"] = row["job_created_at"]
         return found
 
-    async def _posting_input(self, posting_id: object) -> dict[str, Any]:
-        """The posting a turn works on, read by id: the flow has its text before any tool call."""
-        try:
-            row = await self.svc.db.q().fetchrow(
-                "SELECT id, company, title, description, requirements, preferred, source_url "
-                "FROM job_postings WHERE id = $1",
-                UUID(str(posting_id)),
-            )
-        except Exception:
-            logging.getLogger(__name__).warning("posting read failed", exc_info=True)
-            row = None
-        if not row:
-            return {"postingId": str(posting_id)}
-        posting = {
-            "id": str(row["id"]),
-            "company": row["company"],
-            "title": row["title"],
-            "description": (row["description"] or "")[:_POSTING_TEXT_CAP],
-            "requirements": _json_list(row["requirements"]),
-            "preferred": _json_list(row["preferred"]),
-        }
-        if row["source_url"]:
-            posting["url"] = row["source_url"]
-        return {"postingId": posting["id"], "posting": posting}
-
     async def _inputs(self, payload: dict[str, Any], posting_id: object = None) -> dict[str, Any]:
-        raw = payload.get("context")
-        context = raw if isinstance(raw, dict) else {}
-        incoming = await _turn_inputs(payload)
-        posting_id = posting_id or context.get("postingId")
-        if posting_id:
-            incoming.update(await self._posting_input(posting_id))
-        named = named_document_language(str(payload.get("text") or ""))
-        if named:
-            incoming["document_language"] = named
-        return incoming
+        return await _turn_inputs(payload, self.svc.db, posting_id)
 
     async def _open(self, payload):
         conversation = await self._conversation(payload)
@@ -871,7 +806,9 @@ class HarnessRuntime:
                     state["intent"] = intent
                     posting = turn_posting(payload, conversation.get("bot"))
                     incoming = await self._inputs(payload, posting)
-                    kept = saved_for_turn(saved, posting, turn_links(payload))
+                    # A posting named by its link is this turn's posting too.
+                    kept = saved_for_turn(
+                        saved, posting or incoming.get("postingId"), turn_links(payload))
                     dropped = kept is not saved and bool(saved.get("inputs"))
                     if dropped:
                         await drop_flow_notes(self.svc.db, payload["conversation_id"])

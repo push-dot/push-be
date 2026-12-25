@@ -64,6 +64,8 @@ class ToolContext:
     stored_results: dict[str, dict] = field(default_factory=dict)
     # The user answered this call's own card with yes. Added last, as above.
     approved: bool = False
+    # What this turn gave: its text, context, the bot's posting and the pages read so far.
+    turn: dict = field(default_factory=dict)
 
     @property
     def usage_job_id(self) -> str:
