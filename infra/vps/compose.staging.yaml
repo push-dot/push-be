@@ -190,7 +190,7 @@ services:
     user: "65532:65532"
     command: ["--configFile=/etc/traefik/staging-front.yml"]
     # A release build must not slow the chats: these weights count only when the processor is full.
-    cpu_shares: 2048
+    cpu_shares: 4096
     mem_limit: 64m
     pids_limit: 64
     networks:
@@ -243,7 +243,7 @@ services:
     <<: *bot-image
     command: ["python", "-m", "push_bot.worker"]
     stop_grace_period: 30s
-    cpu_shares: 2048
+    cpu_shares: 4096
     mem_limit: 768m
     shm_size: 64m
     environment:
@@ -271,7 +271,7 @@ services:
     <<: *agent-image
     command: ["python", "-m", "push_agent.worker"]
     stop_grace_period: 30s
-    cpu_shares: 2048
+    cpu_shares: 4096
     mem_limit: 256m
     environment:
       <<: *ai-env
@@ -345,7 +345,7 @@ services:
       - 64mb
       - --maxmemory-policy
       - volatile-lru
-    cpu_shares: 2048
+    cpu_shares: 4096
     mem_limit: 96m
     pids_limit: 64
     environment:
