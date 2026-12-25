@@ -1,6 +1,7 @@
 import { DISPLAY_MICRO, STRIPE_LAPSED, botTopups, boundTransaction, currentStore, ensureMonthlyGrant, grantMicro, grantStorePeriod, lockOwner, monthGranted, refillDay, storeCutoff, storeExpiry, topupMicro } from "../billing/credits.ts";
 import { availableMicro, reservedMicro } from "../jobs/credits.ts";
 import { createStoreReceipts, googlePlayPubsub } from '../billing/stores.ts';
+import { recordOpsAlert } from "./routine-outcomes.ts";
 import type { StoreReceipts } from '../billing/stores.ts';
 import { isLockTimeout, isMissingRelation, one, query } from '../db.ts';
 import type { Query, Transaction } from '../db.ts';
@@ -330,13 +331,14 @@ const CLAIM_PURCHASE = "INSERT INTO iap_subscriptions (id, user_id, platform, or
 
 const claimPurchase = async (
   ctx: Ctx,
+  userId: string,
   platform: "APP_STORE" | "GOOGLE_PLAY",
   receipt: { productId: string; originalTransactionId: string; bundleId?: string; expiresAt: string | null; sandbox?: boolean },
   status: "ACTIVE" | "CONSUMED",
   named: boolean,
 ): Promise<void> => {
   const row = await one(ctx.deps.query, CLAIM_PURCHASE,
-    [crypto.randomUUID(), ctx.user.id, platform, receipt.originalTransactionId, receipt.productId, receipt.expiresAt, status, receipt.sandbox === true, receipt.bundleId ?? null]);
+    [crypto.randomUUID(), userId, platform, receipt.originalTransactionId, receipt.productId, receipt.expiresAt, status, receipt.sandbox === true, receipt.bundleId ?? null]);
   if (!row) {throw named ? otherAccount() : new HttpError(409, "CONFLICT", "purchase belongs to another account");}
   if (row.status === "REPLACED") {throw new HttpError(400, "VALIDATION_ERROR", "purchase is not valid");}
 };
@@ -371,6 +373,14 @@ const claimNamed = async (ctx: Ctx, receipt: { originalTransactionId: string; ex
   if (owner && (await currentStore(q, owner, ctx.now))?.live !== true) {await query(q, END_PLAN, [owner, storeCutoff(ctx.now)]);}
   const paidUntil = storeExpiry(row.expires_at);
   return paidUntil !== null && receipt.expiresAt !== null && Date.parse(paidUntil) >= Date.parse(receipt.expiresAt);
+};
+
+/** One credit pack, once: its purchase row and its ledger row. The caller holds the account's lock. */
+const bookPack = async (
+  ctx: Ctx, userId: string, platform: Parameters<typeof claimPurchase>[2], receipt: Parameters<typeof claimPurchase>[3], named: boolean,
+): Promise<void> => {
+  await claimPurchase(ctx, userId, platform, receipt, "CONSUMED", named);
+  await userLedger(ctx, userId, topupMicro(receipt.productId), receipt.originalTransactionId);
 };
 
 const requireKind = (env: CoreEnv, productId: string, apps: Array<IapApp>): IapKind => {
@@ -440,11 +450,11 @@ export const verifyIap = async (ctx: Ctx): Promise<Response> => {
     const tx: Ctx = { ...ctx, deps: { ...ctx.deps, query: q } };
     const paidBefore = await claimNamed(tx, receipt, named, kind === "TOPUP");
     const known = await one(q, "SELECT 1 FROM iap_subscriptions WHERE original_transaction_id = $1", [receipt.originalTransactionId]);
-    await claimPurchase(tx, platform, receipt, kind === "TOPUP" ? "CONSUMED" : "ACTIVE", named !== null);
     if (kind === "TOPUP") {
-      await userLedger(tx, ctx.user.id, topupMicro(receipt.productId), receipt.originalTransactionId);
+      await bookPack(tx, ctx.user.id, platform, receipt, named !== null);
       return;
     }
+    await claimPurchase(tx, ctx.user.id, platform, receipt, "ACTIVE", named !== null);
     await query(q,
       "UPDATE users SET plan = $2, subscription_status = 'ACTIVE', period_ends_at = COALESCE($3::timestamptz, period_ends_at) WHERE id = $1",
       [ctx.user.id, current, receipt.expiresAt]);
@@ -503,7 +513,7 @@ const storeNote = async (
   if (upper === "REFUND" || upper === "EXPIRED" || upper === "REVOKE" || upper === "GRACE_PERIOD_EXPIRED") {
     // A top-up row is CONSUMED from verify (REFUNDED once refunded), whatever the product id is configured as today.
     const row = await one(ctx.deps.query,
-      "SELECT status = 'REPLACED' AS replaced, user_id, product_id, status IN ('CONSUMED', 'REFUNDED') AS topup FROM iap_subscriptions WHERE original_transaction_id = $1",
+      "SELECT status = 'REPLACED' AS replaced, user_id, product_id, NOT EXISTS (SELECT 1 FROM billing_ledger l WHERE l.user_id = iap_subscriptions.user_id AND l.type = 'PURCHASE' AND l.reference_id = iap_subscriptions.original_transaction_id) AS unbooked, status IN ('CONSUMED', 'REFUNDED') AS topup FROM iap_subscriptions WHERE original_transaction_id = $1",
       [transactionId]);
     if (row?.user_id) {await lockUser(ctx, row.user_id);}
     let drivesPlan = false;
@@ -522,6 +532,8 @@ const storeNote = async (
       await refundTopup(ctx, String(row.user_id), transactionId);
       return;
     }
+    // A refund that arrived before any booking left a row without a purchase: there is nothing to take back.
+    if (row.topup === true && row.unbooked === true) {return;}
     if (row.topup === true) {
       await takeBack(ctx, { userId: String(row.user_id) }, topupMicro(String(row.product_id)), transactionId);
       return;
@@ -562,10 +574,56 @@ const storeNote = async (
   }
 };
 
+type AppleNote = Awaited<ReturnType<StoreReceipts["decodeAppleNotification"]>>;
+
+/** Books a pack the app never reported, for the account the purchase names. The reason when it cannot. */
+const bookNotice = async (ctx: Ctx, note: AppleNote): Promise<string | null> => {
+  const named = note.accountToken ?? null;
+  if (note.sandbox === true && !sandboxAllowed(ctx, named ?? "")) {return null;}
+  if (named) {await lockUser(ctx, named);}
+  const row = await one(ctx.deps.query, "SELECT user_id, status FROM iap_subscriptions WHERE original_transaction_id = $1", [note.originalTransactionId]);
+  if (row) {
+    // Booked or refunded already. Only a purchase another account holds is worth a record.
+    const holder = (row.user_id === null || row.user_id === undefined) ? null : String(row.user_id);
+    return row.status !== "REFUNDED" && named && holder && holder !== named ? "other_account" : null;
+  }
+  if (!named) {return "no_account_name";}
+  if (!await liveAccount(ctx.deps.query, named)) {return "account_gone";}
+  await bookPack(ctx, named, "APP_STORE", note, true);
+  return null;
+};
+
+/** One record per transaction, however often Apple repeats the notice. */
+const recordUnbooked = (ctx: Ctx, note: AppleNote, reason: string): Promise<void> => inTransactionOf(ctx)(async (q) => {
+  await query(q, "SELECT pg_advisory_xact_lock(hashtext($1))", [note.originalTransactionId]);
+  const transaction = ` transaction=${note.originalTransactionId} reason=`;
+  if (await one(q, "SELECT 1 FROM ops_alerts WHERE kind = 'iap_notice_unbooked' AND position($1 in detail) > 0", [transaction])) {return;}
+  await recordOpsAlert({ ...ctx, deps: { ...ctx.deps, query: q } }, "iap_notice_unbooked", `product=${note.productId}${transaction}${reason}`);
+});
+
+/** A pack refunded before it was booked keeps a REFUNDED row, so a late purchase notice books nothing. */
+const keepRefund = (ctx: Ctx, note: AppleNote): Promise<void> => inTransactionOf(ctx)(async (q) => {
+  const named = note.accountToken ?? null;
+  if (note.sandbox === true && !sandboxAllowed(ctx, named ?? "")) {return;}
+  if (named) {await lockOwner(q, "PERSONAL", named);}
+  await query(q,
+    "INSERT INTO iap_subscriptions (id, user_id, platform, original_transaction_id, product_id, status, sandbox, bundle_id, detached_at) SELECT $1, u.id, 'APP_STORE', $3, $4, 'REFUNDED', $5, $6, CASE WHEN u.id IS NULL THEN now() END FROM (SELECT 1) one LEFT JOIN users u ON u.id = $2::uuid ON CONFLICT (original_transaction_id) DO NOTHING",
+    [crypto.randomUUID(), named, note.originalTransactionId, note.productId, note.sandbox === true, note.bundleId ?? null]);
+});
+
 export const appleWebhook = async (ctx: Ctx): Promise<Response> => {
   const raw = await ctx.request.text();
   if (!raw) {throw new HttpError(400, "VALIDATION_ERROR", "unreadable body");}
   const note = await storePort(ctx).decodeAppleNotification(raw);
+  const type = note.notificationType.toUpperCase();
+  const app = appOf(ctx.env, note.bundleId);
+  if (type === "ONE_TIME_CHARGE" && note.originalTransactionId) {
+    if (requireKind(ctx.env, note.productId, app) !== "TOPUP") {throw new HttpError(400, "VALIDATION_ERROR", "unknown product", { field: "productId" });}
+    const reason = await inTransactionOf(ctx)((q) => bookNotice({ ...ctx, deps: { ...ctx.deps, query: q } }, note));
+    if (reason) {await recordUnbooked(ctx, note, reason);}
+    return data(200, { received: true }, ctx.rid);
+  }
+  if ((type === "REFUND" || type === "REVOKE") && note.originalTransactionId && productKind(ctx.env, note.productId, app) === "TOPUP") {await keepRefund(ctx, note);}
   await grantNote(ctx, note.notificationType, note.originalTransactionId, note.productId, note.expiresAt, note.sandbox === true, false, note.bundleId);
   return data(200, { received: true }, ctx.rid);
 };

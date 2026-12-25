@@ -8,7 +8,7 @@ export interface StoreReceipts {
   verifyApple(signedTransaction: string): Promise<{ productId: string; originalTransactionId: string; bundleId?: string; expiresAt: string | null; consumable: boolean; sandbox?: boolean; superseded?: boolean; accountToken?: string }>;
   verifyGoogle(purchaseToken: string, productId: string, subscription: boolean, signal?: AbortSignal): Promise<{ productId: string; originalTransactionId: string; bundleId?: string; expiresAt: string | null; consumable: boolean; sandbox?: boolean; linkedPurchaseToken?: string; deferredProductId?: string; grace?: boolean }>;
   googleLinkedToken(purchaseToken: string): Promise<string | undefined>;
-  decodeAppleNotification(body: string): Promise<{ notificationType: string; originalTransactionId: string; productId: string; bundleId?: string; expiresAt: string | null; sandbox?: boolean }>;
+  decodeAppleNotification(body: string): Promise<{ notificationType: string; originalTransactionId: string; productId: string; bundleId?: string; expiresAt: string | null; sandbox?: boolean; accountToken?: string }>;
   decodeGoogleNotification(body: unknown, authorization: string | null): Promise<{ notificationType: string; purchaseToken: string; productId: string; expiresAt: string | null }>;
 }
 
@@ -632,6 +632,7 @@ export const createStoreReceipts = (env: CoreEnv, fetchImpl: typeof fetch, now: 
       bundleId,
       expiresAt: expiresOf(signed.expiresDate ?? signed.expiresAt),
       sandbox: (signed.environment ?? data.environment) === "Sandbox",
+      accountToken: accountTokenOf(signed.appAccountToken),
     };
   },
   decodeGoogleNotification: async (body, authorization) => {
