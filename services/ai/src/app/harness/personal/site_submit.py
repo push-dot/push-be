@@ -9,13 +9,8 @@ from datetime import timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
-from app.browser.gateway import (
-    _CLASSIFY,
-    BrowserGateway,
-    _forbidden,
-    _label_text,
-    sanitize_form,
-)
+from app.browser.action_rules import _CLASSIFY, _forbidden, _label_text, sanitize_form
+from app.browser.gateway import BrowserGateway
 from app.browser.site_session import SiteSession
 from app.browser.worker_client import gateway_for
 from app.clock import utcnow

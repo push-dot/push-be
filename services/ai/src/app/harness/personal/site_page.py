@@ -9,9 +9,8 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 from uuid import UUID
 
-from app.browser.gateway import (
+from app.browser.action_rules import (
     _CLASSIFY,
-    BrowserGateway,
     _forbidden,
     _forbidden_path,
     _google_login,
@@ -19,6 +18,7 @@ from app.browser.gateway import (
     _login_submit,
     _submit_like,
 )
+from app.browser.gateway import BrowserGateway
 from app.browser.site_session import (
     _CHECKED_LABEL,
     _TYPE_REFUSED,

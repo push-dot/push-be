@@ -9,13 +9,8 @@ from uuid import uuid4
 import httpx
 import pytest
 
-from app.browser.gateway import (
-    BrowserGateway,
-    form_hash,
-    guard_private_navigation,
-    normalize_origin,
-    sanitize_form,
-)
+from app.browser.action_rules import form_hash, normalize_origin, sanitize_form
+from app.browser.gateway import BrowserGateway, guard_private_navigation
 from app.browser.worker_client import BrowserWorkerClient, RemoteGateway, _flatten
 from app.clock import utcnow
 from app.domain.access_mode import AccessMode
@@ -426,7 +421,7 @@ async def test_submit_form_clicks_once_and_records_only_labels(monkeypatch):
 
 
 async def test_production_keeps_no_site_record_and_the_audit_event_names_the_host_alone(monkeypatch):
-    from app.browser.gateway import record_action
+    from app.browser.action_record import record_action
 
     monkeypatch.delenv("BOT_SITE_ACTIONS_ENABLED")
     db = FakeDB()
@@ -730,7 +725,7 @@ async def test_private_navigation_route_blocks_non_public_addresses(monkeypatch)
 
 
 async def test_field_labels_are_stored_without_the_characters_postgres_refuses():
-    from app.browser.gateway import record_action
+    from app.browser.action_record import record_action
 
     db = FakeDB()
     await record_action(ctx_of(db), action="fill", session=session_for(), field_labels=["이\0름", "a\ud83d"])

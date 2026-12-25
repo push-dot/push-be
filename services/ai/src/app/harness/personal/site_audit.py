@@ -38,7 +38,7 @@ def _audit_site(action: str) -> Callable[[ToolContext, BaseModel, dict], Awaitab
     """I-10 for the legacy site tools: action, label and outcome only, never input values."""
 
     async def audit(ctx: ToolContext, args: BaseModel, result: dict) -> None:
-        from app.browser.gateway import record_action
+        from app.browser.action_record import record_action
 
         status = str(result.get("status") or "")
         if action == "submit" and result.get("submitted"):
