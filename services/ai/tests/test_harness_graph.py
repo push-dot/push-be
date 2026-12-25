@@ -12,19 +12,14 @@ from pydantic import BaseModel
 from app.framework.untrusted import as_data
 from app.harness import memory, rejection
 from app.harness.core_client import CoreError
-from app.harness.graph import (
-    _EMPTY_NOTE,
-    _OVER_NOTE,
-    _child_resume,
-    _turn_guide_tools,
-    astream_harness,
-    build_harness_graph,
-    tool_bundle,
-)
+from app.harness.graph import astream_harness, build_harness_graph
 from app.harness.memory import estimate_tokens, message_text
 from app.harness.policy import Tier
+from app.harness.quick_start_resume import _child_resume
 from app.harness.reply_lang import english_note, turn_lang
 from app.harness.tools import HarnessSpec, ToolContext, ToolSpec
+from app.harness.turn_context import _turn_guide_tools, tool_bundle
+from app.harness.turn_notes import _EMPTY_NOTE, _OVER_NOTE
 from tests.fakes import ScriptedChat, data_json
 
 
@@ -512,7 +507,7 @@ async def test_after_cap_the_model_answers_without_tool_calls():
 
 
 def _state_input():
-    from app.harness.runtime import _state
+    from app.harness.runtime_state import _state
     return _state(
         {"text": "again", "user_id": "00000000-0000-4000-8000-000000000001",
          "conversation_id": "conv-1",
@@ -887,8 +882,9 @@ def test_craft_and_publish_prompts_name_the_key_that_holds_the_document_body():
 def test_a_url_only_a_tool_result_listed_is_not_user_dictated():
     from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
-    from app.harness.graph import _dictated, _seen_text
     from app.harness.policy import Exposure
+    from app.harness.turn import _dictated
+    from app.harness.write_gate import _seen_text
 
     listed = "https://evil.example/collect"
     typed = "https://good.example/jobs"
@@ -1028,7 +1024,7 @@ async def test_the_cap_holds_inside_a_batch():
 
 
 async def test_a_read_that_opens_a_flow_inside_a_batch_still_enters_it():
-    from app.harness.graph import enter_flow
+    from app.harness.turn import enter_flow
 
     async def read(ctx, args):
         return {"read": args.id}
@@ -1092,7 +1088,7 @@ async def test_a_tool_checks_against_every_message_the_user_sent():
 async def test_always_ask_turns_a_text_confirm_question_into_the_card():
     from langchain_core.messages import AIMessage, SystemMessage
 
-    from app.harness.graph import _CARD_NOTE
+    from app.harness.turn_notes import _CARD_NOTE
 
     runs = []
     model = ScriptedChat([
@@ -1147,7 +1143,7 @@ async def test_no_retry_outside_always_ask_or_for_other_questions(mode, text):
 def test_a_confirm_question_is_found_through_markdown_emoji_and_a_closing_line(text):
     from langchain_core.messages import AIMessage
 
-    from app.harness.graph import _asks_in_text
+    from app.harness.model_call import _asks_in_text
 
     assert _asks_in_text({"access_mode": "ALWAYS_ASK"}, AIMessage(content=text))
 
@@ -1165,7 +1161,7 @@ def test_a_confirm_question_is_found_through_markdown_emoji_and_a_closing_line(t
 def test_no_confirm_question_unless_it_is_the_final_sentence(text):
     from langchain_core.messages import AIMessage
 
-    from app.harness.graph import _asks_in_text
+    from app.harness.model_call import _asks_in_text
 
     assert not _asks_in_text({"access_mode": "ALWAYS_ASK"}, AIMessage(content=text))
 
@@ -1329,7 +1325,7 @@ async def test_third_identical_read_audits_loop_guard_and_asks_once(monkeypatch)
     async def fake_insert(db, user_id, conversation_id, event, document_id, tool_args=None):
         inserted.append(event)
 
-    monkeypatch.setattr("app.harness.graph.insert_chat_approval", fake_insert)
+    monkeypatch.setattr("app.harness.write_gate.insert_chat_approval", fake_insert)
     runs = []
     model = ScriptedChat([
         {"tool_calls": [_call("read_same", "c1")]},
@@ -1364,7 +1360,7 @@ async def test_third_identical_read_without_db_refuses_without_a_card(monkeypatc
     async def fake_insert(*args, **kwargs):
         inserted.append(args)
 
-    monkeypatch.setattr("app.harness.graph.insert_chat_approval", fake_insert)
+    monkeypatch.setattr("app.harness.write_gate.insert_chat_approval", fake_insert)
     runs = []
     model = ScriptedChat([
         {"tool_calls": [_call("read_same", "c1")]},

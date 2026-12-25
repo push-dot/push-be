@@ -5,7 +5,7 @@ import type { TestContext } from "node:test";
 
 import { handleInboundEmail } from "../src/email-handler.ts";
 import { handle } from "../src/handler.ts";
-import { runProposedFollowups } from "../src/routes/routines.ts";
+import { runProposedFollowups } from "../src/routes/routine-runs.ts";
 import { USER, ctxFor, recorder } from "../test-support/recorder.ts";
 
 const ID = "00000000-0000-4000-8000-0000000000c1";

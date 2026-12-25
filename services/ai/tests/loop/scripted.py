@@ -12,8 +12,8 @@ from langchain_core.messages import AIMessage
 
 from app.domain import entities as ent
 from app.harness.approval import _SUPPLIED
-from app.infrastructure.posting_fit_cache import _PLAN
 from app.harness.evidence_loop.subagent import LIGHT_MODEL
+from app.infrastructure.posting_fit_cache import _PLAN
 from app.ingest.web_page import Page
 from tests import harness_fakes as hf
 from tests import test_cov_svc_fakes as f
@@ -122,7 +122,7 @@ def service(case: dict):
 
 # Every module that fetches a page or judges fit (its own provider call, outside the turn model) by a name
 # bound at import; a scripted run reads the case's pages and gets a fixed fit score instead.
-_PATCHED = (("app.harness.runtime", "fetch_page_text"),
+_PATCHED = (("app.harness.runtime_state", "fetch_page_text"),
             ("app.harness.personal.reading_tools", "fetch_page"), ("app.harness.personal.resume.tools", "fetch_page"),
             ("app.harness.personal.resume.source_agents", "fetch_page"), ("app.framework.fit_judge", "judge_fit"),
             ("app.harness.personal.resume.tools", "judge_fit"), ("app.harness.personal.career_tools", "judge_fit"),

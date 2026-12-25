@@ -17,7 +17,7 @@ import app.db
 import app.queue.worker
 from app.domain.services import ai as ai_service
 from app.framework import models
-from app.harness import graph, model
+from app.harness import model, model_call
 from app.workers import dispatcher_main
 from tests.conn_pool import ConnPool
 from tests.provider_turn import shorten
@@ -94,8 +94,8 @@ async def chat_pool():
 def short_waits(monkeypatch, caplog):
     shorten(monkeypatch)
     # No test with it is about a late provider: the first call of a process imports for over 1 s.
-    for owner, name in ((models, "_TIMEOUT_SECONDS"), (graph, "FIRST_CHUNK_TIMEOUT_S"),
-                        (graph, "CHUNK_IDLE_TIMEOUT_S")):
+    for owner, name in ((models, "_TIMEOUT_SECONDS"), (model_call, "FIRST_CHUNK_TIMEOUT_S"),
+                        (model_call, "CHUNK_IDLE_TIMEOUT_S")):
         monkeypatch.setattr(owner, name, 30.0)
     monkeypatch.setattr(model, "_CALL_TIMEOUT_SECONDS", 60)
     caplog.set_level(logging.INFO, logger="app.framework.turn_times")

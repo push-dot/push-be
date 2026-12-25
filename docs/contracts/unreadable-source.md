@@ -39,11 +39,11 @@ Enum values, final:
 
 Added to these payloads:
 
-- `Source` — `packages/contracts/spec/documents.ts:594-602` (GET `/sources/{id}`).
-- `DocumentsSourceUpload` — `documents.ts:603-611` (POST `/sources` response; always `UNKNOWN` at creation).
-- `DocumentsLibraryItem` — `documents.ts:612-623` (GET `/sources`, PATCH rename). Upload rows carry the
+- `Source` — `packages/contracts/spec/sources.ts:128-138` (GET `/sources/{id}`).
+- `DocumentsSourceUpload` — `sources.ts:139-149` (POST `/sources` response; always `UNKNOWN` at creation).
+- `DocumentsLibraryItem` — `sources.ts:150-163` (GET `/sources`, PATCH rename). Upload rows carry the
   stored value; AI-origin rows report `READABLE` (native JSON, no extraction).
-- `DocumentsProfileDraft` — `documents.ts:624-631` **unchanged**. A 200 is only returned when the text
+- `DocumentsProfileDraft` — `sources.ts:164-178` **unchanged**. A 200 is only returned when the text
   is READABLE; the 422 error carries `details.textQuality = "UNREADABLE"`.
 
 `textQuality`, not `parseStatus`: `sources.status` already means storage lifecycle (`STORED`). Keeping
@@ -53,8 +53,8 @@ the extraction outcome separate leaves PR2 free to add a parse status without ov
 
 Returned by both:
 
-- `GET /api/v1/sources/{id}/profile-draft` (`documents.ts:360-366`).
-- `POST /api/v1/documents/{id}/profile` (`documents.ts:104-113`) when `{id}` is an uploaded source with
+- `GET /api/v1/sources/{id}/profile-draft` (`sources.ts:70-76`).
+- `POST /api/v1/documents/{id}/profile` (`documents.ts:101-127`) when `{id}` is an uploaded source with
   `text_quality = 'UNREADABLE'`.
 
 Body (existing envelope; AI `app/api/errors.py:35-36`, core `http.ts:62-64`):
@@ -166,14 +166,14 @@ ALTER TABLE sources ADD CONSTRAINT sources_text_quality_chk
 
 Contracts
 
-- `packages/contracts/spec/documents.ts:104-113` — POST `/documents/{id}/profile` description: add 422
+- `packages/contracts/spec/documents.ts:101-127` — POST `/documents/{id}/profile` description: add 422
   `UNREADABLE_SOURCE`.
-- `packages/contracts/spec/documents.ts:360-366` — profile-draft description: add 422
+- `packages/contracts/spec/sources.ts:70-76` — profile-draft description: add 422
   `UNREADABLE_SOURCE` and the details shape.
-- `packages/contracts/spec/documents.ts:594-611` — `textQuality` on `Source` and
+- `packages/contracts/spec/sources.ts:128-149` — `textQuality` on `Source` and
   `DocumentsSourceUpload`.
-- `packages/contracts/spec/documents.ts:612-623` — `textQuality` on `DocumentsLibraryItem`.
-- `packages/contracts/spec/documents.ts:624-631` — `DocumentsProfileDraft` unchanged (documented why).
+- `packages/contracts/spec/sources.ts:150-163` — `textQuality` on `DocumentsLibraryItem`.
+- `packages/contracts/spec/sources.ts:164-178` — `DocumentsProfileDraft` unchanged (documented why).
 - `packages/contracts/src/schema.ts` — regenerate with `npm run contracts`.
 
 Core (`services/core-api`)

@@ -141,7 +141,7 @@ async def test_a_retried_job_leaves_the_gate_it_opened_for_the_person():
 
 
 async def test_a_new_message_still_answers_the_waiting_text_gate(monkeypatch):
-    monkeypatch.setattr("app.harness.runtime.about_flow", AsyncMock(return_value=True))
+    monkeypatch.setattr("app.harness.chat_turn.about_flow", AsyncMock(return_value=True))
     rows = Rows({"company_id": None, "resume_state": {"status": "active", "phase": "mode_select"}})
     seen: list = []
     runtime, _svc = _runtime(rows, seen)

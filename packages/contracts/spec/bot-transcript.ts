@@ -1,6 +1,6 @@
 import type { Route, Schema } from "./shared.ts";
 import { get, ref, obj, arr, str, int, bool, uuid, dateTime, nullable, enumOf, raw, pathParam, query } from "./shared.ts";
-import { a2uiVersionHeader, chatEvents, statusPhases } from "./conversations.ts";
+import { a2uiVersionHeader, chatEvents, statusPhases } from "./chat-events.ts";
 
 const id = pathParam("id", { type: "string", description: "A bot id, or the literal push for the caller's Push Bot." });
 

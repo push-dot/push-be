@@ -494,7 +494,7 @@ test("the terms version is defined once and every consumer reads the same value"
     .filter((file) => file.endsWith(".ts"))
     .filter((file) => /\bconst TERMS_VERSION\s*=/.test(read(`services/core-api/src/${file}`)));
   assert.deepEqual(declared, ["terms-versions.ts"]);
-  for (const file of ["services/core-api/src/terms-versions.ts", "packages/contracts/spec/account.ts", "packages/contracts/openapi.json", "packages/contracts/src/schema.ts"]) {
+  for (const file of ["services/core-api/src/terms-versions.ts", "packages/contracts/spec/account.ts", "packages/contracts/spec/sign-in.ts", "packages/contracts/openapi.json", "packages/contracts/src/schema.ts"]) {
     assert.doesNotMatch(read(file), /2026-10-29/, file);
   }
   for (const file of ["packages/contracts/spec/account.ts", "packages/contracts/openapi.json", "packages/contracts/src/schema.ts"]) {

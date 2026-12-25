@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { bytesToBase64, encryptAes, masterKey } from "../src/crypto.ts";
 import { storeUserAuthorization } from "../src/github-user.ts";
 import { LIMIT_MS } from "../src/outside.ts";
-import { notionFetch } from "../src/routes/notion.ts";
+import { notionFetch } from "../src/routes/notion-client.ts";
 import { ctxWith } from "../test-support/ctx.ts";
 import { local } from "../test-support/faulty.ts";
 

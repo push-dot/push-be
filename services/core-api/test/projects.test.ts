@@ -74,7 +74,7 @@ const bpAccessCtx = (query: ReturnType<typeof recorder>["query"], plan: string, 
 };
 
 test("a PRO blueprint records the credit path", async () => {
-  const { recordBlueprintAccess } = await import("../src/routes/projects.ts");
+  const { recordBlueprintAccess } = await import("../src/routes/blueprint-access.ts");
   const BP = "44444444-4444-4444-8444-444444444446";
   const { query, calls } = recorder((sql) => {
     if (sql.startsWith("SELECT id, state, access_path")) {return [{ id: BP, state: "DRAFT", access_path: null }];}
@@ -90,7 +90,7 @@ test("a PRO blueprint records the credit path", async () => {
 });
 
 test("a FREE blueprint gets one credit trial and the second use asks for a plan", async () => {
-  const { recordBlueprintAccess } = await import("../src/routes/projects.ts");
+  const { recordBlueprintAccess } = await import("../src/routes/blueprint-access.ts");
   const BP = "44444444-4444-4444-8444-444444444447";
   const { query } = recorder((sql) => {
     if (sql.startsWith("SELECT id, state, access_path")) {return [{ id: BP, state: "DRAFT", access_path: null }];}
@@ -104,7 +104,7 @@ test("a FREE blueprint gets one credit trial and the second use asks for a plan"
 });
 
 test("a FREE blueprint can always take the BYOK path", async () => {
-  const { recordBlueprintAccess } = await import("../src/routes/projects.ts");
+  const { recordBlueprintAccess } = await import("../src/routes/blueprint-access.ts");
   const BP = "44444444-4444-4444-8444-444444444448";
   const { query, calls } = recorder((sql) => {
     if (sql.startsWith("SELECT id, state, access_path")) {return [{ id: BP, state: "DRAFT", access_path: null }];}
@@ -117,7 +117,7 @@ test("a FREE blueprint can always take the BYOK path", async () => {
 });
 
 test("a blueprint keeps the path it already recorded", async () => {
-  const { recordBlueprintAccess } = await import("../src/routes/projects.ts");
+  const { recordBlueprintAccess } = await import("../src/routes/blueprint-access.ts");
   const BP = "44444444-4444-4444-8444-444444444449";
   const { query } = recorder((sql) => {
     if (sql.startsWith("SELECT id, state, access_path")) {return [{ id: BP, state: "DRAFT", access_path: "CREDIT" }];}
@@ -132,7 +132,7 @@ test("a blueprint keeps the path it already recorded", async () => {
 });
 
 test("the blueprint status route returns the recorded path", async () => {
-  const { getBlueprintAccess } = await import("../src/routes/projects.ts");
+  const { getBlueprintAccess } = await import("../src/routes/blueprint-access.ts");
   const BP = "44444444-4444-4444-8444-44444444444a";
   const { query } = recorder((sql) => {
     if (sql.startsWith("SELECT id, state, access_path")) {return [{ id: BP, state: "DRAFT", access_path: "BYOK" }];}

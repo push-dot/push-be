@@ -193,7 +193,7 @@ test("an invalid_grant refresh marks the integration as needing reauthorization,
 });
 
 test("google connect asks for gmail only while the gmail beta flag is on (D5)", async () => {
-  const { googleConnect } = await import("../src/routes/integrations.ts");
+  const { googleConnect } = await import("../src/routes/google-account.ts");
   const { masterKey } = await import("../src/crypto.ts");
   const { ctxFor } = await import("../test-support/recorder.ts");
   const master = Buffer.from(new Uint8Array(32).fill(7)).toString("base64");

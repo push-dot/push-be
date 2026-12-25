@@ -296,8 +296,8 @@ def test_a_file_the_user_picked_is_read_without_a_card_and_stays_outside_text(na
     from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
     from app.domain.access_mode import AccessMode
-    from app.harness.graph import _exposure
     from app.harness.policy import Decision, Exposure, Tier, decide
+    from app.harness.write_gate import _exposure
 
     tool = _tool(name)
     assert {decide(mode, tool.tier, name) for mode in AccessMode} == {Decision.EXECUTE}

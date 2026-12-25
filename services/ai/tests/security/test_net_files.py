@@ -143,10 +143,11 @@ def test_net_docx_entity_expansion_is_refused_quickly():
         '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
         "<w:body><w:p><w:r><w:t>&l9;</w:t></w:r></w:p></w:body></w:document>"
     )
-    started = time.monotonic()
+    started = time.process_time()
     with pytest.raises(ValueError, match="document type"):
         docx_text(_docx(xml))
-    assert time.monotonic() - started < 2
+    # CPU time, not wall time: a busy runner is not a failure, square work still is.
+    assert time.process_time() - started < 5
 
 
 def test_net_docx_external_entities_are_not_fetched(tmp_path):

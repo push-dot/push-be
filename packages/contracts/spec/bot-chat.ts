@@ -3,7 +3,8 @@ import {
   get, post, ref, obj, closed, arr, str, int, bool, uuid, dateTime, enumOf,
   body, ok, sse, pathParam, query,
 } from "./shared.ts";
-import { PERSONAL_INTENTS, a2uiVersionHeader, aiOptions, chatEvents, messageText, stamped, statusPhases } from "./conversations.ts";
+import { a2uiVersionHeader, chatEvents, stamped, statusPhases } from "./chat-events.ts";
+import { PERSONAL_INTENTS, aiOptions, messageText } from "./conversations.ts";
 
 const id = pathParam("id", { type: "string", description: "A bot id, or the literal push for the caller's Push Bot." });
 

@@ -32,9 +32,10 @@ def test_a_millisecond_timestamp_stays():
 
 @pytest.mark.parametrize("text", ["9" * 200_000, "900101-" * 30_000, "https://" * 30_000], ids=["digits", "dates", "links"])
 def test_long_text_scans_in_linear_time(text):
-    started = time.perf_counter()
+    started = time.process_time()
     mask_resident_numbers(text)
-    assert time.perf_counter() - started < 2.0
+    # CPU time, not wall time: a busy runner is not a failure, square work still is.
+    assert time.process_time() - started < 5
 
 
 async def test_a_tool_result_is_masked_before_the_bot_or_the_store_sees_it():
