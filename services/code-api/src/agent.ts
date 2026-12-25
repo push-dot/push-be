@@ -28,7 +28,7 @@ import type { Checkpointer, CheckpointTiming } from "./checkpoint.ts";
 import { isEnglish, runLost } from "./run-lost.ts";
 import { HttpError } from "./http.ts";
 import type { JsonObject } from "./http.ts";
-import type { CoreRuns, RunUsage } from "./core-runs.ts";
+import type { CoreRuns, RunGrant, RunUsage } from "./core-runs.ts";
 import { NO_FUNDS_MARK } from "./egress.ts";
 import { keyCompanyOf } from "./models.ts";
 import type { KeyCompany } from "./models.ts";
@@ -36,12 +36,14 @@ import { pluginSnapshot } from "./runner.ts";
 import type { AgentRunner, PublishJob, PublishResult, RunInput, RunOutcome, RunnerEvent } from "./runner.ts";
 import { CA_ENV, CA_SOURCE, SandboxError } from "./sandbox.ts";
 import type { ReadyTiming, Sandbox, StartWhy } from "./sandbox.ts";
-import { ACTION_BIN, ACTION_RULES, REPLY_RULES, placeActionTool, proposeActions } from "./agent-actions.ts";
+import { ACTION_BIN, ACTION_RULES, REPLY_RULES, placeActionTool } from "./agent-actions.ts";
 import { PROXIED_KEY, TOKEN_ENV, OPENROUTER_MODEL, opencodeConfig, companyModel, ownKeyConfig, installPlugins } from "./agent-config.ts";
 import { RunError, codeOf, failureOf } from "./agent-error.ts";
 import { promptWithAttachments, placeAttachments } from "./agent-files.ts";
-import { branchOf, blankReply, gitAuthEnv, PREPARE_REPO, PREPARE_SCRATCH, GIT_IDENTITY, placeBundle, stage, checkpointerOf, restore } from "./agent-git.ts";
-import { WORKSPACE, PATH, redactor, clip, emptyUsage, parseAgentLine, addUsage, diffEvents, valueOf, lastLines, collect } from "./agent-output.ts";
+import { branchOf, gitAuthEnv, PREPARE_REPO, PREPARE_SCRATCH, GIT_IDENTITY, placeBundle, checkpointerOf, restore } from "./agent-git.ts";
+import { finishRun, settleWithRetry } from "./agent-outcome.ts";
+import type { PhaseMs, RunState } from "./agent-outcome.ts";
+import { WORKSPACE, PATH, redactor, clip, emptyUsage, parseAgentLine, addUsage, valueOf, lastLines, collect } from "./agent-output.ts";
 
 /** A host name the status event may carry, and how many a run reports. */
 const HOST_NAME = /^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$/;
@@ -58,12 +60,9 @@ export interface RunLimits {
 
 const DEFAULT_LIMITS: RunLimits = { wallMs: 30 * 60_000, silentMs: 10 * 60_000 };
 
-/** A settle that fails is tried this many times more, so an ended run is not taken for a lost one. */
-const SETTLE_RETRIES = 3;
 /** The person's own program filled the memory or the disk: such a run is not lost through our fault. */
 const OUT_OF_ROOM = /out of memory|cannot allocate memory|no space left|ENOSPC|ENOMEM|heap limit/i;
 
-const MAX_TEXT = 4000;
 /** The model as OpenCode names it, and what tells it where to call. */
 interface Launch {
   model: string;
@@ -78,28 +77,6 @@ export interface ContainerRunnerDeps {
   /** How often checkpoints are taken. Tests shorten it. */
   checkpoint?: CheckpointTiming;
 }
-
-/** Cold-start phases measured in a run, in ms. Null when the run did not reach the phase, or (start, ready) the container was warm. */
-type PhaseMs = {
-  /** core's credit reservation (and repository token). */
-  grant: number | null;
-  /** core's own steps inside grant (lookup, stale, reserve, github; github overlaps reserve). */
-  grantSteps: JsonObject | null;
-  /** core issuing the run's OpenRouter key, alongside warmCheck through setup. */
-  key: number | null;
-  /** The probe that tells a warm container from a new one, before start. */
-  warmCheck: number | null;
-  start: number | null;
-  ready: number | null;
-  clone: number | null;
-  /** After the checkout: plugins, push-action, attachments and the plugins status event. The agent launches after this and key. */
-  setup: number | null;
-  firstOutput: number | null;
-  /** The agent process, launch to exit. */
-  agent: number | null;
-  /** After the agent until the run's last event: diff, commit, bundle, publish draft and proposed actions. */
-  commit: number | null;
-};
 
 export class ContainerRunner implements AgentRunner {
   private readonly sandbox: Sandbox;
@@ -177,32 +154,15 @@ export class ContainerRunner implements AgentRunner {
     const usage = emptyUsage();
     const wall = AbortSignal.timeout(this.limits.wallMs);
     const stop = AbortSignal.any([signal, wall, keyStop.signal]);
-    let scrub = redactor([]);
-    let started = false;
-    let proxied = false;
-    let waive = false;
+    const state: RunState = { scrub: redactor([]), started: false, proxied: false, waive: false, hasChanges: false, settled: false };
     const began = this.nowMs();
     this.blocks = { emit, hosts: new Set() };
     this.outOfRoom = false;
-    // Set once the run saved changes to approve; core hears it at once, and again with the settle.
-    let hasChanges = false;
-    let settled = false;
     /** Ends the run at core. True when core made a lost run free. */
     const settle = async (lost: boolean): Promise<boolean> => {
-      settled = true;
-      for (let attempt = 0; ; attempt++) {
-        try {
-          return await core.settle(runId, usage, this.sandbox.instance, waive, codeOf(keyStop.signal.reason) === "CODE_KEY_REFUSED",
-            !company && calls.refused && !calls.answered, lost ? { changes: hasChanges } : undefined);
-        } catch (error) {
-          // A run whose settle never arrives counts as lost: core then makes it free or charges its key's spend.
-          if (attempt >= SETTLE_RETRIES) {
-            console.error(`code run ${runId} settle failed: ${error instanceof HttpError ? error.code : "error"}`);
-            return false;
-          }
-          await new Promise((resolve) => { setTimeout(resolve, (this.limits.retryMs ?? 1000) * (attempt + 1)); });
-        }
-      }
+      state.settled = true;
+      return settleWithRetry(() => core.settle(runId, usage, this.sandbox.instance, state.waive, codeOf(keyStop.signal.reason) === "CODE_KEY_REFUSED",
+        !company && calls.refused && !calls.answered, lost ? { changes: state.hasChanges } : undefined), runId, this.limits.retryMs);
     };
     const ms: PhaseMs = {
       grant: null, grantSteps: null, key: null, warmCheck: null, start: null, ready: null, clone: null, setup: null, firstOutput: null, agent: null, commit: null,
@@ -214,131 +174,135 @@ export class ContainerRunner implements AgentRunner {
       return record;
     };
     try {
-      await emit({ kind: "status", payload: { phase: "preparing", model } });
-      const grant = await core.start({ runId, sessionId: input.sessionId, model, repoFullName: input.repoFullName, ownKey: company !== null, instance: this.sandbox.instance });
-      ms.grant = this.nowMs() - began;
-      ms.grantSteps = grant.timing ?? null;
-      started = true;
-      scrub = redactor([grant.githubToken ?? ""]);
-      const branch = branchOf(input.sessionId);
+      const { grant, secret, branch, cwd, base, files } = await this.open(input, { core, runId, model, company, stop, emit, ms, began, state });
+      const { texts, agentDone } = await this.work(input, { runId, company, model, routed, secret, cwd, files, stop, usage, emit, ms, state });
       const repo = input.repoFullName;
-      const cwd = repo ? `${WORKSPACE}/repo` : `${WORKSPACE}/scratch`;
-      // The key and the container are made ready together. A failed key stops the container work at once
-      // (core has released the reservation); a failed container waits for the key so settle revokes it.
-      const keyAt = this.nowMs();
-      // A run on the user's own key never asks for a key of ours.
-      const keying = company ? Promise.resolve(randomToken()) : core.key(runId).finally(() => { ms.key = this.nowMs() - keyAt; });
-      const halt = new AbortController();
-      keying.catch(() => halt.abort());
-      const [keyed, prepared] = await Promise.allSettled([
-        keying,
-        this.prepare(input, { githubToken: grant.githubToken, branch, cwd }, AbortSignal.any([stop, halt.signal]), scrub, emit, ms),
-      ]);
-      if (keyed.status === "rejected") {throw keyed.reason;}
-      const secret = keyed.value;
-      scrub = redactor([secret, grant.githubToken ?? ""]);
-      if (prepared.status === "rejected") {throw prepared.reason;}
-      const { base, files } = prepared.value;
-      const running: JsonObject = { phase: "running", model };
-      if (repo) {running.branch = branch;}
-      if (grant.purchasedCredits) {running.purchasedCredits = true;}
-      await emit({ kind: "status", payload: running });
-      const prompt = promptWithAttachments(input.prompt, files);
-      const texts: Array<string> = [];
-      const agentAt = this.nowMs();
-      const emitAgent = (event: RunnerEvent): Promise<void> => {
-        ms.firstOutput ??= this.nowMs() - agentAt;
-        return emit(event);
-      };
-      const proxy = this.sandbox.keyProxy;
-      if (!proxy) {throw new SandboxError("KEY_PROXY_UNAVAILABLE", "the key proxy is off; refusing to put the real key in the container");}
-      proxied = true;
-      let launch: Launch;
-      if (company) {
-        launch = { model: companyModel(model), env: { [TOKEN_ENV]: secret, OPENCODE_CONFIG_CONTENT: ownKeyConfig(company, model) } };
-        await proxy.setOwnRun({ runId, userId: input.userId, token: secret, company, model: launch.model });
-      } else {
-        launch = { model: routed, env: { OPENROUTER_API_KEY: PROXIED_KEY, OPENCODE_CONFIG_CONTENT: opencodeConfig(routed) } };
-        await proxy.setKey(secret, runId);
-      }
-      const checkpointer = repo && input.checkpoint ? checkpointerOf(this.sandbox, this.checkpointTiming, this.nowMs, input.checkpoint, cwd, stop, () => scrub) : null;
-      let agentError: string | null = null;
-      let ended = false;
-      try {
-        agentError = await this.agent(prompt, launch, cwd, repo ? `${ACTION_BIN}:${PATH}` : PATH, stop, scrub, usage, texts, emitAgent, checkpointer);
-        ended = agentError === null;
-      } finally {
-        // A run that ends badly (the agent failed, stalled, timed out, or was cancelled) gets one last checkpoint of what it changed.
-        await checkpointer?.stop(ended ? undefined : AbortSignal.timeout(this.checkpointTiming.finalMs));
-      }
-      const agentDone = this.nowMs();
-      ms.agent = agentDone - agentAt;
-      if (agentError?.includes(NO_FUNDS_MARK)) {
-        console.error("code run refused: the AI provider answered 402");
-        // No word about credits: after an answer the run is charged.
-        throw new RunError("AGENT_FAILED", isEnglish(input.prompt) ? "I can't answer right now. Please try again later." : "지금은 답을 만들 수 없어요. 잠시 뒤 다시 해 주세요.");
-      }
-      if (agentError) {throw new RunError("AGENT_FAILED", agentError);}
-      const diff = await collect(this.sandbox,["bash", "-c", "git add -A && git -c core.quotepath=off diff --cached --no-color --no-ext-diff"], { cwd, env: { PATH }, signal: stop }, scrub);
-      const changes = diff.exitCode === 0 ? diffEvents(diff.lines.join("\n"), scrub) : [];
-      for (const event of changes) {await emit(event);}
-      let summary = clip(texts.join("\n\n").trim(), MAX_TEXT);
-      const saved = async (): Promise<void> => {
-        hasChanges = true;
-        await core.changes(runId, true).catch(() => { console.error(`code run ${runId} could not report its changes`); });
-      };
-      const publishId = repo ? await stage(this.sandbox, input,{ runId, repo, branch, base, cwd, model, summary, stop, scrub, emit, saved }) : null;
-      if (repo) {await input.checkpoint?.clear().catch(() => { console.error(`code run ${runId} checkpoint clear failed`); });}
-      const proposed = repo ? await proposeActions(this.sandbox, input,stop, scrub, emit) : 0;
-      if (!summary) {
-        const changedFiles = changes.filter((event) => event.kind === "diff").length;
-        if (changedFiles === 0 && !publishId && proposed === 0) {
-          console.error(`code run ${runId} ended without a reply (${texts.length} agent text blocks)`);
-          waive = true;
-          throw new RunError("EMPTY_REPLY", "the agent ended without a reply");
-        }
-        summary = blankReply(input.prompt, changedFiles, proposed);
-        await emit({ kind: "token", payload: { text: summary } });
-        console.info(`code run ${runId} blank reply replaced (${texts.length} agent text blocks)`);
-      }
-      const done: JsonObject = { summary, model, usage: { ...usage }, filesChanged: changes.filter((event) => event.kind === "diff").length };
-      if (input.prUrl) {done.prUrl = input.prUrl;}
-      if (publishId) {done.publishId = publishId;}
-      if (grant.purchasedCredits) {done.purchasedCredits = true;}
-      ms.commit = this.nowMs() - agentDone;
-      done.timing = timing();
-      await emit({ kind: "done", payload: done });
-      return "completed";
+      return await finishRun(this.sandbox, input, { core, runId, repo, branch, base, cwd, model, stop, emit, texts, usage, grant, ms, agentDone, timing, nowMs: this.nowMs, state });
     } catch (error) {
-      if (signal.aborted) {
-        if (started) {timing();}
-        return "cancelled";
-      }
-      const failure = failureOf(keyStop.signal.aborted ? keyStop.signal.reason : error, wall.aborted && !keyStop.signal.aborted, scrub);
-      console.error(`code run ${runId} failed: ${failure.code}`);
-      // The container is gone, and neither the person's program nor a limit of the run took it down: our fault.
-      const lost = started && !wall.aborted && !keyStop.signal.aborted && !(error instanceof HttpError) && !this.outOfRoom
-        && !OUT_OF_ROOM.test(String(failure.message)) && await this.sandbox.alive?.() === false;
-      let payload = failure;
-      if (lost) {
-        const free = await settle(true);
-        payload = runLost(input.prompt, hasChanges ? "CHANGES" : free ? "FREE" : "CHARGED");
-      }
-      if (started) {payload.timing = timing();}
-      await emit({ kind: "error", payload });
-      return "failed";
+      return await this.report(error, { input, runId, signal, wall, keyStop, emit, settle, timing, state });
     } finally {
       this.blocks = null;
       this.own = null;
       // A finished run's key must not stay usable through the container's intercept.
-      if (proxied) {
+      if (state.proxied) {
         const { keyProxy } = this.sandbox;
         await (company ? keyProxy?.setOwnRun(null) : keyProxy?.setKey(""))?.catch((error: unknown) => {
           console.error(`code run ${runId} key proxy reset failed: ${error instanceof SandboxError ? error.code : "error"}`);
         });
       }
-      if (started && !settled) {await settle(false);}
+      if (state.started && !state.settled) {await settle(false);}
     }
+  }
+
+  /** Prepare the run: core's reservation, then the key and the container together. */
+  private async open(input: RunInput, run: {
+    core: CoreRuns; runId: string; model: string; company: KeyCompany | null; stop: AbortSignal;
+    emit: (event: RunnerEvent) => Promise<void>; ms: PhaseMs; began: number; state: RunState;
+  }): Promise<{ grant: RunGrant; secret: string; branch: string; cwd: string; base: string; files: Array<{ name: string; mediaType: string; kind: string; path: string }> }> {
+    const { core, runId, model, company, stop, emit, ms, began, state } = run;
+    await emit({ kind: "status", payload: { phase: "preparing", model } });
+    const grant = await core.start({ runId, sessionId: input.sessionId, model, repoFullName: input.repoFullName, ownKey: company !== null, instance: this.sandbox.instance });
+    ms.grant = this.nowMs() - began;
+    ms.grantSteps = grant.timing ?? null;
+    state.started = true;
+    state.scrub = redactor([grant.githubToken ?? ""]);
+    const branch = branchOf(input.sessionId);
+    const repo = input.repoFullName;
+    const cwd = repo ? `${WORKSPACE}/repo` : `${WORKSPACE}/scratch`;
+    // The key and the container are made ready together. A failed key stops the container work at once
+    // (core has released the reservation); a failed container waits for the key so settle revokes it.
+    const keyAt = this.nowMs();
+    // A run on the user's own key never asks for a key of ours.
+    const keying = company ? Promise.resolve(randomToken()) : core.key(runId).finally(() => { ms.key = this.nowMs() - keyAt; });
+    const halt = new AbortController();
+    keying.catch(() => halt.abort());
+    const [keyed, prepared] = await Promise.allSettled([
+      keying,
+      this.prepare(input, { githubToken: grant.githubToken, branch, cwd }, AbortSignal.any([stop, halt.signal]), state.scrub, emit, ms),
+    ]);
+    if (keyed.status === "rejected") {throw keyed.reason;}
+    const secret = keyed.value;
+    state.scrub = redactor([secret, grant.githubToken ?? ""]);
+    if (prepared.status === "rejected") {throw prepared.reason;}
+    const { base, files } = prepared.value;
+    const running: JsonObject = { phase: "running", model };
+    if (repo) {running.branch = branch;}
+    if (grant.purchasedCredits) {running.purchasedCredits = true;}
+    await emit({ kind: "status", payload: running });
+    return { grant, secret, branch, cwd, base, files };
+  }
+
+  /** Start the agent: the key goes to the proxy, then the agent runs to its end. */
+  private async work(input: RunInput, run: {
+    runId: string; company: KeyCompany | null; model: string; routed: string; secret: string; cwd: string;
+    files: Array<{ name: string; mediaType: string; kind: string; path: string }>; stop: AbortSignal; usage: RunUsage;
+    emit: (event: RunnerEvent) => Promise<void>; ms: PhaseMs; state: RunState;
+  }): Promise<{ texts: Array<string>; agentDone: number }> {
+    const { runId, company, model, routed, secret, cwd, files, stop, usage, emit, ms, state } = run;
+    const repo = input.repoFullName;
+    const scrub = state.scrub;
+    const prompt = promptWithAttachments(input.prompt, files);
+    const texts: Array<string> = [];
+    const agentAt = this.nowMs();
+    const emitAgent = (event: RunnerEvent): Promise<void> => {
+      ms.firstOutput ??= this.nowMs() - agentAt;
+      return emit(event);
+    };
+    const proxy = this.sandbox.keyProxy;
+    if (!proxy) {throw new SandboxError("KEY_PROXY_UNAVAILABLE", "the key proxy is off; refusing to put the real key in the container");}
+    state.proxied = true;
+    let launch: Launch;
+    if (company) {
+      launch = { model: companyModel(model), env: { [TOKEN_ENV]: secret, OPENCODE_CONFIG_CONTENT: ownKeyConfig(company, model) } };
+      await proxy.setOwnRun({ runId, userId: input.userId, token: secret, company, model: launch.model });
+    } else {
+      launch = { model: routed, env: { OPENROUTER_API_KEY: PROXIED_KEY, OPENCODE_CONFIG_CONTENT: opencodeConfig(routed) } };
+      await proxy.setKey(secret, runId);
+    }
+    const checkpointer = repo && input.checkpoint ? checkpointerOf(this.sandbox, this.checkpointTiming, this.nowMs, input.checkpoint, cwd, stop, () => scrub) : null;
+    let agentError: string | null = null;
+    let ended = false;
+    try {
+      agentError = await this.agent(prompt, launch, cwd, repo ? `${ACTION_BIN}:${PATH}` : PATH, stop, scrub, usage, texts, emitAgent, checkpointer);
+      ended = agentError === null;
+    } finally {
+      // A run that ends badly (the agent failed, stalled, timed out, or was cancelled) gets one last checkpoint of what it changed.
+      await checkpointer?.stop(ended ? undefined : AbortSignal.timeout(this.checkpointTiming.finalMs));
+    }
+    const agentDone = this.nowMs();
+    ms.agent = agentDone - agentAt;
+    if (agentError?.includes(NO_FUNDS_MARK)) {
+      console.error("code run refused: the AI provider answered 402");
+      // No word about credits: after an answer the run is charged.
+      throw new RunError("AGENT_FAILED", isEnglish(input.prompt) ? "I can't answer right now. Please try again later." : "지금은 답을 만들 수 없어요. 잠시 뒤 다시 해 주세요.");
+    }
+    if (agentError) {throw new RunError("AGENT_FAILED", agentError);}
+    return { texts, agentDone };
+  }
+
+  /** Settle the outcome of a run that did not complete. */
+  private async report(error: unknown, run: {
+    input: RunInput; runId: string; signal: AbortSignal; wall: AbortSignal; keyStop: AbortController;
+    emit: (event: RunnerEvent) => Promise<void>; settle: (lost: boolean) => Promise<boolean>; timing: () => JsonObject; state: RunState;
+  }): Promise<RunOutcome> {
+    const { input, runId, signal, wall, keyStop, emit, settle, timing, state } = run;
+    if (signal.aborted) {
+      if (state.started) {timing();}
+      return "cancelled";
+    }
+    const failure = failureOf(keyStop.signal.aborted ? keyStop.signal.reason : error, wall.aborted && !keyStop.signal.aborted, state.scrub);
+    console.error(`code run ${runId} failed: ${failure.code}`);
+    // The container is gone, and neither the person's program nor a limit of the run took it down: our fault.
+    const lost = state.started &&!wall.aborted && !keyStop.signal.aborted && !(error instanceof HttpError) && !this.outOfRoom
+      && !OUT_OF_ROOM.test(String(failure.message)) && await this.sandbox.alive?.() === false;
+    let payload = failure;
+    if (lost) {
+      const free = await settle(true);
+      payload = runLost(input.prompt, state.hasChanges ? "CHANGES" : free ? "FREE" : "CHARGED");
+    }
+    if (state.started) {payload.timing = timing();}
+    await emit({ kind: "error", payload });
+    return "failed";
   }
 
   /**

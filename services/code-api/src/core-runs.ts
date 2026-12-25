@@ -12,7 +12,7 @@ import type { Instance } from "./sandbox.ts";
 import type { ToolEnv } from "./session.ts";
 
 /** A run's credit reservation. Its model key comes after, from CoreRuns.key. */
-interface RunGrant {
+export interface RunGrant {
   /** GitHub App installation token for the session's repository. Null when the session has none. */
   githubToken: string | null;
   /** The plan's Code limit is used up, so this run takes purchased credits. */
