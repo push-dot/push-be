@@ -1729,6 +1729,13 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
                     db, str(state.get("user_id")), str(state.get("conversation_id")), str(job_of(state)))
                 if refused is not None:
                     return _blocked_write(state, tool.name, summary, tier, call_id, used, refused)
+            if tool.name == "apply_to_posting":
+                from app.harness.personal.apply_deadline import apply_refusal
+
+                # No card for an application core would refuse. After a tap core checks again.
+                refused = await apply_refusal(db, str(state.get("user_id")), getattr(args, "posting_id", None))
+                if refused is not None:
+                    return _blocked_write(state, tool.name, summary, tier, call_id, used, refused)
             try:
                 event, created = await create_tool_approval(
                     db,

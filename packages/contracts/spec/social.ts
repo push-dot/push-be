@@ -527,7 +527,7 @@ export const routes: Array<Route> = [
   get("core", "/api/v1/posts/{id}", {
     tag,
     summary: "Get a post",
-    description: "Increments the view count.",
+    description: "A signed-in reader counts once per post and Korean day, the author never. viewCount in the answer is the count before this read.",
     params: [id],
     responses: { 200: ok(ref("Post")) },
   }),
