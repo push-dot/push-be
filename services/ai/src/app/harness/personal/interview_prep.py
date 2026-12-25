@@ -5,6 +5,7 @@ STAR field still not grounded stays in needsInput. The result keeps the rule-bas
 from __future__ import annotations
 
 import logging
+
 from app.domain.content import code_point_slice
 from app.domain.validators import code_point_len
 from app.harness.evidence_loop.ledger import add_evidence, empty_notes, ledger_text, verified
@@ -136,7 +137,8 @@ async def prepare(model, requirements: list[str], evidence: list, sources: list,
         try:
             mismatches = await fact_check(light, texts, sources_text, emit, noun="면접 답변")
         except Exception as exc:
-            logging.getLogger(__name__).warning("interview answers not checked against sources: %s", type(exc).__name__)
+            logging.getLogger(__name__).warning(
+                "interview answers not checked against sources: %s", type(exc).__name__)
             # An unchecked draft still passes the number check and the ledger citation below.
             return found
         for item in mismatches:

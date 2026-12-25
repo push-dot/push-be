@@ -137,5 +137,6 @@ async def stamp_created_by(db, document_id, conversation_id) -> None:
     try:
         await db.q().execute(_STAMP_SQL, doc_id, _uuid(conversation_id))
     except Exception as exc:
-        logging.getLogger(__name__).warning("document not linked to its chat: %s", type(exc).__name__)
+        logging.getLogger(__name__).warning(
+            "document not linked to its chat: %s", type(exc).__name__)
         return

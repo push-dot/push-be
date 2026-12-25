@@ -276,7 +276,7 @@ CONVERSATION_MEMORIES_SQL = (
 def remove_images(storage_dir: str, keys) -> None:
     # shortcut: only clears this host's disk; delete from R2 too when images move there.
     directory = image_dir(storage_dir)
-    failed: Counter = Counter()
+    failed: Counter[str] = Counter()
     for key in keys:
         if os.path.basename(key) != key:
             continue

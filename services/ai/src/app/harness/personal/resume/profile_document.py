@@ -67,7 +67,8 @@ async def load_profile_resume(db, user_id) -> tuple[str, str]:
             "SELECT resume_source_id FROM profiles WHERE user_id = $1", owner
         )
     except Exception as exc:
-        logging.getLogger(__name__).warning("profile resume source not read: %s", type(exc).__name__)
+        logging.getLogger(__name__).warning(
+            "profile resume source not read: %s", type(exc).__name__)
         return "", ""
     try:
         source_id = row["resume_source_id"] if row else None
@@ -322,7 +323,7 @@ async def save_profile_document(state: dict, title: str | None = None) -> str:
         state["profile_unsaved"] = False
     except Exception as exc:
         logging.getLogger(__name__).warning("profile document not saved: %s", type(exc).__name__)
-        # The caller must not say it was saved. Keep the created document's id so a retry adds a version.
+        # The caller must not say it was saved. Keep the new document's id so a retry adds a version.
         state["profile_unsaved"] = True
         return str(doc.id) if doc is not None else ""
     return str(doc.id)

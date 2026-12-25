@@ -1,4 +1,4 @@
-"""A card that cannot be read while its tap runs fails the job, which is tried again; it is not taken for another card."""
+"""A card that cannot be read while its tap runs fails the job; it is not taken for another card."""
 from types import SimpleNamespace
 
 import pytest

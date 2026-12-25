@@ -1399,11 +1399,13 @@ async def _attached_source_text(db, state: dict) -> str:
         try:
             found = await read_source_text(db, state.get("user_id"), item)
         except Exception as exc:
-            logging.getLogger(__name__).warning("attached file left out of the resume: %s", type(exc).__name__)
+            logging.getLogger(__name__).warning(
+                "attached file left out of the resume: %s", type(exc).__name__)
             continue
         if not found or found.get("error"):
             logging.getLogger(__name__).warning(
-                "attached file left out of the resume: %s", found.get("error") if found else "not found")
+                "attached file left out of the resume: %s",
+                found.get("error") if found else "not found")
             continue
         text = str(found.get("text") or "").strip()
         if text:
@@ -1434,7 +1436,8 @@ async def resume_source_for(
     try:
         evidence = await _fit_document(ctx or _context(db, state), FitArgs())
     except Exception as exc:
-        logging.getLogger(__name__).warning("evidence left out of the resume: %s", type(exc).__name__)
+        logging.getLogger(__name__).warning(
+            "evidence left out of the resume: %s", type(exc).__name__)
         evidence = ""
     if evidence.strip():
         return "library", evidence
@@ -2069,7 +2072,8 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
                     int(current.get("draft_version") or 1),
                     [str(item) for item in changes] if isinstance(changes, list) else [],
                     "" if stored.get("profile_unsaved")
-                    else str(stored.get("profile_document_id") or current.get("profile_document_id") or ""),
+                    else str(stored.get("profile_document_id")
+                             or current.get("profile_document_id") or ""),
                     kind=paper_kind(_targets(current)[0]),
                 ) or reply
                 left = verify_text(findings)

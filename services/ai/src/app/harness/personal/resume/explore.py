@@ -2,9 +2,9 @@
 the 00_notes.json ledger, and the loop ends on its own answer or when the plan's budget runs out."""
 from __future__ import annotations
 
-import logging
 import asyncio
 import json
+import logging
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import replace

@@ -1,8 +1,15 @@
 """A profile version that was not saved is not told as saved, and the log hears of it."""
 from types import SimpleNamespace
 
-from tests.test_harness_resume import _Approvals, _base, _config, _drive, _graph, _PhaseModel
-from tests.test_harness_resume import _flat_fit  # noqa: F401 (autouse fixture)
+from tests.test_harness_resume import (
+    _Approvals,
+    _base,
+    _config,
+    _drive,
+    _flat_fit,  # noqa: F401 (autouse fixture)
+    _graph,
+    _PhaseModel,
+)
 
 
 class _Unsaved:
@@ -19,7 +26,8 @@ class _Unsaved:
 async def test_a_version_that_was_not_saved_is_not_told_as_saved(caplog):
     from app.harness.personal.tools import bound_services
 
-    outputs = {"analyze": {"scenario": "D"}, "craft": {"markdown": "# 김서준\n- 결제 API", "changes": ["x"]}}
+    craft = {"markdown": "# 김서준\n- 결제 API", "changes": ["x"]}
+    outputs = {"analyze": {"scenario": "D"}, "craft": craft}
     token = bound_services.set(SimpleNamespace(document_svc=_Unsaved(), db=None))
     try:
         state = _base(phase="analyze", user_id="00000000-0000-4000-8000-000000000001")

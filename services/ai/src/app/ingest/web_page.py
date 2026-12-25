@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-import logging
 import asyncio
 import ipaddress
+import logging
 import os
 import re
 import socket
@@ -247,8 +247,7 @@ class _PinnedTransport(httpx.AsyncBaseTransport):
             network_backend=_PinnedBackend(self.pins))
 
     async def handle_async_request(self, request: httpx.Request):
-        from httpx._transports.default import (
-            AsyncResponseStream, map_httpcore_exceptions)
+        from httpx._transports.default import AsyncResponseStream, map_httpcore_exceptions
         req = httpcore.Request(
             method=request.method,
             url=httpcore.URL(

@@ -18,13 +18,16 @@ def _said(caplog, line):
 
 async def test_a_failed_classifier_call_is_logged(monkeypatch, caplog):
     for module, call, line in (
-        (mail_classify, mail_classify.classify_messages, "mail classification failed: PermissionError"),
-        (event_classify, event_classify.classify_events, "event classification failed: PermissionError"),
+        (mail_classify, mail_classify.classify_messages,
+         "mail classification failed: PermissionError"),
+        (event_classify, event_classify.classify_events,
+         "event classification failed: PermissionError"),
     ):
         monkeypatch.setattr(module, "single_call", _fail)
         monkeypatch.setattr(module, "light_model", lambda _model: object())
         monkeypatch.setattr(module, "with_managed_default",
-                            lambda _raw: {"provider": "OPENAI", "model": "m", "effort": "low", "api_key": "k"})
+                            lambda _raw: {
+            "provider": "OPENAI", "model": "m", "effort": "low", "api_key": "k"})
         deps = SimpleNamespace(ai=SimpleNamespace(gate=object()))
         assert await call(deps, "u", [{"id": "1"}]) is None
         _said(caplog, line)

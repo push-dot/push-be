@@ -929,7 +929,7 @@ class HarnessRuntime:
     async def _stored_gate(self, approval_id) -> str:
         if not approval_id:
             return ""
-        # A read that fails is raised: the job is tried again, never run as if the card were another one.
+        # A failed read is raised: the job is tried again, never run as if the card were another one.
         row = await self.svc.db.q().fetchrow(
             "SELECT tool_args FROM approvals WHERE id = $1", UUID(str(approval_id)))
         if not row:
@@ -950,7 +950,7 @@ class HarnessRuntime:
     async def _stored_card(self, approval_id) -> tuple[str, dict]:
         if not approval_id:
             return "", {}
-        # A read that fails is raised: the job is tried again, never run as if the card were another one.
+        # A failed read is raised: the job is tried again, never run as if the card were another one.
         row = await self.svc.db.q().fetchrow(
             "SELECT kind, tool_args FROM approvals WHERE id = $1", UUID(str(approval_id)))
         if not row:

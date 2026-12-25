@@ -1,7 +1,7 @@
-import logging
 import asyncio
 import io
 import json
+import logging
 import zipfile
 from typing import Final
 from uuid import UUID
@@ -58,7 +58,8 @@ async def read_source(query, source_id: UUID) -> dict | None:
         else:
             raw = data.decode("utf-8", errors="replace")
     except Exception as exc:
-        logging.getLogger(__name__).warning("source not readable for search: %s", type(exc).__name__)
+        logging.getLogger(__name__).warning(
+            "source not readable for search: %s", type(exc).__name__)
         raw = ""
     text = mask_resident_numbers(raw)
     return {"user_id": row["user_id"], "text": text,

@@ -6,8 +6,8 @@ model can pick one up when the user comes back to it.
 
 from __future__ import annotations
 
-import logging
 import json
+import logging
 from typing import Any
 
 from app.framework.untrusted import as_data

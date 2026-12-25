@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-import logging
 import io
+import logging
 import zipfile
 from xml.sax.saxutils import escape
 
@@ -112,10 +112,10 @@ def render_pdf(md_lines: list[str], template: str | None = None,
 
 
 def _stamp_photo(pdf: bytes, photo: bytes) -> bytes | None:
+    from pypdf import PdfReader, PdfWriter
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.utils import ImageReader
     from reportlab.pdfgen import canvas
-    from pypdf import PdfReader, PdfWriter
 
     overlay = io.BytesIO()
     sheet = canvas.Canvas(overlay, pagesize=A4)
