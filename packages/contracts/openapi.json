@@ -1277,6 +1277,10 @@
           "revision": {
             "type": "integer"
           },
+          "sentToCompany": {
+            "description": "True when it was sent through POST /postings/{id}/apply and the posting is still there",
+            "type": "boolean"
+          },
           "sourceUrl": {
             "anyOf": [
               {
@@ -1335,6 +1339,191 @@
           "createdAt",
           "updatedAt",
           "stageEnteredAt"
+        ],
+        "type": "object"
+      },
+      "ApplicationSent": {
+        "properties": {
+          "contact": {
+            "description": "The present values, as the company sees them",
+            "properties": {
+              "displayName": {
+                "type": "string"
+              },
+              "email": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "displayName",
+              "email"
+            ],
+            "type": "object"
+          },
+          "copy": {
+            "enum": [
+              "KEPT",
+              "NONE"
+            ],
+            "type": "string"
+          },
+          "documents": {
+            "items": {
+              "properties": {
+                "content": {
+                  "type": "string"
+                },
+                "id": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "kind": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "The kind of the document as it is now; null once it is deleted"
+                },
+                "title": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "title",
+                "kind",
+                "content"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "files": {
+            "items": {
+              "properties": {
+                "fileName": {
+                  "type": "string"
+                },
+                "id": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "mimeType": {
+                  "type": "string"
+                },
+                "pageCount": {
+                  "anyOf": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "size": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "id",
+                "fileName",
+                "mimeType",
+                "size",
+                "pageCount"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "profile": {
+            "anyOf": [
+              {
+                "properties": {
+                  "capturedAt": {
+                    "anyOf": [
+                      {
+                        "format": "date-time",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "careers": {
+                    "items": {},
+                    "type": "array"
+                  },
+                  "headline": {
+                    "type": "string"
+                  },
+                  "jobCategory": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "skills": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "tenureYears": {
+                    "anyOf": [
+                      {
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "headline",
+                  "jobCategory",
+                  "tenureYears",
+                  "careers",
+                  "skills",
+                  "capturedAt"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The profile as it was when sent"
+          },
+          "sentAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "copy",
+          "sentAt",
+          "documents",
+          "files",
+          "profile",
+          "contact"
         ],
         "type": "object"
       },
@@ -15137,6 +15326,98 @@
           "applications"
         ],
         "x-owner": "ai"
+      }
+    },
+    "/api/v1/applications/{id}/sent": {
+      "get": {
+        "description": "The applicant's own application only. copy is NONE when nothing was kept (a recorded or imported application, or one from before copies were made). Reading changes nothing.",
+        "operationId": "getApplicationsByIdSent",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/ApplicationSent"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Read the copy of what an application was sent with",
+        "tags": [
+          "applications"
+        ],
+        "x-owner": "core"
+      }
+    },
+    "/api/v1/applications/{id}/sent/files/{fileId}": {
+      "get": {
+        "description": "Content-Type is the stored MIME type of the file; Content-Disposition is attachment.",
+        "operationId": "getApplicationsByIdSentFilesByFileId",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "fileId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "File bytes"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Download a file sent with the application",
+        "tags": [
+          "applications"
+        ],
+        "x-owner": "core"
       }
     },
     "/api/v1/applications/{id}/submission-drafts": {

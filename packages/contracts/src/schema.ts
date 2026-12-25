@@ -217,6 +217,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/applications/{id}/sent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the copy of what an application was sent with
+         * @description The applicant's own application only. copy is NONE when nothing was kept (a recorded or imported application, or one from before copies were made). Reading changes nothing.
+         */
+        get: operations["getApplicationsByIdSent"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/applications/{id}/sent/files/{fileId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download a file sent with the application
+         * @description Content-Type is the stored MIME type of the file; Content-Disposition is attachment.
+         */
+        get: operations["getApplicationsByIdSentFilesByFileId"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/applications/{id}/submission-drafts": {
         parameters: {
             query?: never;
@@ -6706,6 +6746,8 @@ export interface components {
             /** @description The posting this application came from (jobs.source_posting_id). Null for an application made from a pasted or imported job. */
             postingId: string | null;
             revision: number;
+            /** @description True when it was sent through POST /postings/{id}/apply and the posting is still there */
+            sentToCompany?: boolean;
             /** @description The job's original posting link, http(s) only. Null when the job has none (a pasted job, or one made by applying to a posting). */
             sourceUrl: string | null;
             /** @enum {string} */
@@ -6717,6 +6759,41 @@ export interface components {
             title: string;
             /** Format: date-time */
             updatedAt: string;
+        };
+        ApplicationSent: {
+            /** @description The present values, as the company sees them */
+            contact: {
+                displayName: string;
+                email: string;
+            };
+            /** @enum {string} */
+            copy: "KEPT" | "NONE";
+            documents: {
+                content: string;
+                /** Format: uuid */
+                id: string;
+                /** @description The kind of the document as it is now; null once it is deleted */
+                kind: string | null;
+                title: string;
+            }[];
+            files: {
+                fileName: string;
+                /** Format: uuid */
+                id: string;
+                mimeType: string;
+                pageCount: number | null;
+                size: number;
+            }[];
+            /** @description The profile as it was when sent */
+            profile: {
+                capturedAt: string | null;
+                careers: unknown[];
+                headline: string;
+                jobCategory: string | null;
+                skills: string[];
+                tenureYears: number | null;
+            } | null;
+            sentAt: string | null;
         };
         Approval: {
             applicationId: string | null;
@@ -10322,6 +10399,55 @@ export interface operations {
                     "application/json": {
                         data: components["schemas"]["Operation"];
                     };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getApplicationsByIdSent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["ApplicationSent"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getApplicationsByIdSentFilesByFileId: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                fileId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description File bytes */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
                 };
             };
             default: components["responses"]["Error"];

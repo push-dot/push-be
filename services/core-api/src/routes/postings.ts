@@ -1,5 +1,4 @@
 import { isMissingRelation, isUndefinedColumn, isUnique, namesUndefinedColumn, one, query, withCalendar } from '../db.ts';
-import { objectKeyOf, readFile } from "../files.ts";
 import { applyConsentOf } from "../apply-consent.ts";
 import { langOf } from "./agenda.ts";
 import { missingContact } from "./contact.ts";
@@ -8,15 +7,20 @@ import type { JsonObject } from "../json.ts";
 import { enqueueIngest } from "../jobs/ingest.ts";
 import { queryForms, searchFields } from "../hangul.ts";
 import {
-  HttpError, asBool, codePoints, data, downloadHeaders, fieldError, jsonList, noContent, pageBody, requireUuid,
+  HttpError, asBool, codePoints, data, fieldError, jsonList, noContent, pageBody, requireUuid,
 } from "../http.ts";
 import { pageOf, pageResult, ts } from "../page.ts";
 import { switchedOff } from "../switches.ts";
 import type { Ctx } from "../types.ts";
 import { stageEnteredAt } from "./applications.ts";
+import {
+  applicationFiles, objectOf, snapshotDocuments, snapshotText, storedFileResponse, tenureOf, textOrNull,
+} from "./application-copy.ts";
 import { DEADLINE_EVENT_COLS, ON_DEADLINE_EVENT, deadlineEventSelect } from "./calendar.ts";
 import {
   applicationFlags,
+  sentByApply,
+  sentToCompany,
   JOB_CATEGORIES,
   GUEST_ID,
   unprocessable,
@@ -159,10 +163,10 @@ function postingFlags(userParam: string): string {
 }
 
 const applicantCountSql = (): string =>
-  "(SELECT count(*)::int FROM applications a JOIN jobs j ON j.id = a.job_id WHERE j.source_posting_id = p.id) AS applicant_count";
+  `(SELECT count(*)::int FROM applications a JOIN jobs j ON j.id = a.job_id WHERE j.source_posting_id = p.id AND ${sentByApply("a")}) AS applicant_count`;
 
 const APPLICANT_COUNT_RETURNING =
-  "(SELECT count(*)::int FROM applications a JOIN jobs j ON j.id = a.job_id WHERE j.source_posting_id = job_postings.id) AS applicant_count";
+  `(SELECT count(*)::int FROM applications a JOIN jobs j ON j.id = a.job_id WHERE j.source_posting_id = job_postings.id AND ${sentByApply("a")}) AS applicant_count`;
 
 const detailSql = (withStatus: boolean, where: string): string =>
   `SELECT ${POSTING_COLS}${withStatus ? ", p.status" : ""}, p.description, p.requirements, p.work_conditions, ${DRAFT_SOURCE_COL}, ${postingFlags("$2")}, ${applicantCountSql()} FROM job_postings p WHERE ${where}`;
@@ -371,11 +375,6 @@ const verifiedCompany = async (ctx: Ctx): Promise<{ id: string; name: string }> 
   return { id: String(row.id), name: String(row.name ?? "") };
 };
 
-const snapshotText = (value: unknown): string => {
-  if (value !== null && value !== undefined && typeof value === "object") {return JSON.stringify(value);}
-  return String(value ?? "");
-};
-
 /** Every write that leaves a posting open goes through here. 409, because the web shows the message of a 409. */
 const refuseOpenPosting = (ctx: Ctx): void => {
   if (!switchedOff(ctx.env, "REAL_POSTINGS_ENABLED")) {return;}
@@ -527,22 +526,23 @@ function applicationDto(row: Row) {
     fitScore: (row.fit_score === null || row.fit_score === undefined) || row.fit_score === "" ? null : Number(row.fit_score),
     stageEnteredAt: stageEnteredAt(row),
     companyConsent: row.company_consent_version ? { version: String(row.company_consent_version), agreedAt: ts(row.company_consented_at) } : null,
+    sentToCompany: asBool(row.sent_to_company),
   };
 }
 
 const companyApplicationDto = (row: Row) => {
   // notes, nextActionAt and fitScore are the applicant's own tracking: never the company's.
-  const { postingId: _postingId, sourceUrl: _sourceUrl, notes: _notes, stageEnteredAt: _stageEnteredAt, nextActionAt: _nextActionAt, fitScore: _fitScore, companyConsent: _companyConsent, ...dto } = applicationDto(row);
+  const { postingId: _postingId, sourceUrl: _sourceUrl, notes: _notes, stageEnteredAt: _stageEnteredAt, nextActionAt: _nextActionAt, fitScore: _fitScore, companyConsent: _companyConsent, sentToCompany: _sentToCompany, ...dto } = applicationDto(row);
   return dto;
 };
 
-const APPLICATION_COLS = "a.id, a.revision, a.job_id, a.company, a.title, a.stage, a.notes, a.applied_at, a.next_action_at, a.imported, a.created_at, a.updated_at, to_jsonb(a) -> 'stage_entered_at' AS stage_entered_at, a.company_consent_version, a.company_consented_at, j.source_posting_id AS posting_id, j.source_url AS source_url";
+const APPLICATION_COLS = `${sentToCompany("a")} AS sent_to_company, a.id, a.revision, a.job_id, a.company, a.title, a.stage, a.notes, a.applied_at, a.next_action_at, a.imported, a.created_at, a.updated_at, to_jsonb(a) -> 'stage_entered_at' AS stage_entered_at, a.company_consent_version, a.company_consented_at, j.source_posting_id AS posting_id, j.source_url AS source_url`;
 
 const existingApplication = (ctx: Ctx, postingId: string) => one(ctx.deps.query,
   `SELECT ${APPLICATION_COLS}
    FROM applications a JOIN jobs j ON j.id = a.job_id
    WHERE a.user_id = $1 AND j.source_posting_id = $2
-   ORDER BY a.created_at DESC LIMIT 1`,
+   ORDER BY ${sentByApply("a")} DESC, a.created_at DESC LIMIT 1`,
   [ctx.user.id, postingId]);
 
 const idList = (value: unknown, field: string): Array<string> => {
@@ -719,7 +719,7 @@ async function applyPosting(ctx: Ctx, idRaw: string): Promise<Response> {
   return data(201, applicationDto({
     id: applicationId, revision: 1, job_id: jobId, posting_id: id, source_url: null, company: posting.company, title: posting.title,
     stage: "APPLIED", notes: "", applied_at: now, next_action_at: null, imported: false, created_at: now, updated_at: now,
-    stage_entered_at: { APPLIED: now }, company_consent_version: consent, company_consented_at: consent ? now : null,
+    stage_entered_at: { APPLIED: now }, sent_to_company: true, company_consent_version: consent, company_consented_at: consent ? now : null,
   }), ctx.rid);
 }
 
@@ -863,7 +863,7 @@ const listCompanyPostings = async (ctx: Ctx): Promise<Response> => {
     const count = await one(ctx.deps.query, "SELECT count(*)::int AS total" + where + " AND $1::uuid IS NOT NULL", params.slice());
     const total = Number(count?.total ?? 0);
     const cols = withStatus ? `${POSTING_COLS}, p.status` : POSTING_COLS;
-    const unseen = "(SELECT count(*)::int FROM applications a JOIN jobs j ON j.id = a.job_id WHERE j.source_posting_id = p.id AND (to_jsonb(a) ->> 'company_seen_at') IS NULL) AS new_applicant_count";
+    const unseen = `(SELECT count(*)::int FROM applications a JOIN jobs j ON j.id = a.job_id WHERE j.source_posting_id = p.id AND ${sentByApply("a")} AND (to_jsonb(a) ->> 'company_seen_at') IS NULL) AS new_applicant_count`;
     const creator = "(SELECT u.display_name FROM users u WHERE u.id = NULLIF(to_jsonb(p) ->> 'created_by', '')::uuid) AS created_by_name";
     let sql = `SELECT ${cols}, ${applicantCountSql()}, ${unseen}, ${creator}, ${DRAFT_SOURCE_COL}, ${postingFlags("$1")}` + where;
     if (page.cursor) {
@@ -899,7 +899,7 @@ const postingApplicantCounts = async (ctx: Ctx, idRaw: string): Promise<Response
             count(*) FILTER (WHERE a.stage = 'REJECTED')::int AS rejected
      FROM applications a
      JOIN jobs j ON j.id = a.job_id
-     WHERE j.source_posting_id = $1`,
+     WHERE j.source_posting_id = $1 AND ${sentByApply("a")}`,
     [id]);
   const applied = Number(row?.applied ?? 0);
   const screening = Number(row?.screening ?? 0);
@@ -923,7 +923,7 @@ const isRow = (value: unknown): value is Row => Boolean(value) && typeof value =
 const APPLICANT_SQL = `SELECT a.id, a.user_id, a.revision, a.job_id, a.company, a.title, a.stage, a.notes, a.applied_at, a.next_action_at, a.imported, a.created_at, a.updated_at,
   (to_jsonb(a) -> 'applicant_snapshot') AS applicant_snapshot
   FROM applications a JOIN jobs j ON j.id = a.job_id
-  WHERE a.id = $1 AND j.source_posting_id = $2`;
+  WHERE a.id = $1 AND j.source_posting_id = $2 AND ${sentByApply("a")}`;
 
 const loadApplicant = async (ctx: Ctx, postingId: string, applicationId: string): Promise<Row> => {
   const row = await one(ctx.deps.query, APPLICANT_SQL, [applicationId, postingId]);
@@ -959,7 +959,7 @@ const listApplicants = async (ctx: Ctx, idRaw: string): Promise<Response> => {
     JOIN jobs j ON j.id = a.job_id
     JOIN users u ON u.id = a.user_id
     LEFT JOIN profiles pr ON pr.user_id = a.user_id
-    WHERE j.source_posting_id = $1`;
+    WHERE j.source_posting_id = $1 AND ${sentByApply("a")}`;
   if (stage) {
     params.push(stage);
     sql += ` AND a.stage = $${params.length}`;
@@ -1021,51 +1021,6 @@ const DOCUMENT_KINDS = ["PROFILE", "PDF", "FILE"];
 const documentKinds = (value: unknown): Array<string> => {
   const present = new Set(documentRows(value).map((row) => String(row.kind ?? "")));
   return DOCUMENT_KINDS.filter((kind) => present.has(kind));
-};
-
-const snapshotDocuments = async (ctx: Ctx, applicationId: string): Promise<Array<{ id: string; title: string; content: string }>> => {
-  const rows = await query(ctx.deps.query,
-    "SELECT id, title, content FROM application_snapshots WHERE application_id = $1 ORDER BY created_at, id",
-    [applicationId]);
-  return rows.rows.map((row) => ({
-    id: String(row.id),
-    title: String(row.title ?? ""),
-    content: snapshotText(row.content),
-  }));
-};
-
-const applicationFiles = async (ctx: Ctx, applicationId: string): Promise<Array<{ id: string; fileName: string; mimeType: string; size: number; pageCount: number | null }>> => {
-  try {
-    const rows = await query(ctx.deps.query,
-      "SELECT id, file_name, mime_type, size, page_count FROM application_files WHERE application_id = $1 ORDER BY created_at, id",
-      [applicationId]);
-    return rows.rows.map((row) => ({
-      id: String(row.id),
-      fileName: String(row.file_name ?? ""),
-      mimeType: String(row.mime_type ?? ""),
-      size: Number(row.size ?? 0),
-      pageCount: row.page_count === null || row.page_count === undefined ? null : Number(row.page_count),
-    }));
-  } catch (error) {
-    if (isMissingRelation(error) || isUndefinedColumn(error)) {return [];}
-    throw error;
-  }
-};
-
-const objectOf = (value: unknown): Row | null => {
-  let raw = value;
-  if (typeof raw === "string") {
-    try { raw = JSON.parse(raw); } catch { return null; }
-  }
-  return isRow(raw) ? raw : null;
-};
-
-const textOrNull = (value: unknown): string | null => (value === null || value === undefined) ? null : String(value);
-
-const tenureOf = (value: unknown): number | null => {
-  if ((value === null || value === undefined) || value === "") {return null;}
-  const n = Number(value);
-  return Number.isFinite(n) ? n : null;
 };
 
 const strings = (value: unknown): Array<string> => (Array.isArray(value) ? value.map(String) : []);
@@ -1150,7 +1105,7 @@ const getApplicant = async (ctx: Ctx, postingRaw: string, applicationRaw: string
   const submitted = snap !== null && snap !== undefined;
   return data(200, {
     application: companyApplicationDto(application),
-    documents,
+    documents: documents.map(({ id, title, content }) => ({ id, title, content })),
     files,
     applicant: {
       displayName: String(person?.display_name ?? ""),
@@ -1180,20 +1135,9 @@ const streamApplicationFile = async (ctx: Ctx, postingRaw: string, applicationRa
      FROM application_files f
      JOIN applications a ON a.id = f.application_id
      JOIN jobs j ON j.id = a.job_id
-     WHERE f.id = $1 AND f.application_id = $2 AND j.source_posting_id = $3`,
+     WHERE f.id = $1 AND f.application_id = $2 AND j.source_posting_id = $3 AND ${sentByApply("a")}`,
     [fileId, applicationId, postingId]);
-  if (!row) {throw notFound();}
-  const key = objectKeyOf(row.object_key);
-  const bytes = key ? await readFile(ctx.env.FILES, key) : null;
-  if (!bytes) {throw notFound();}
-  return new Response(bytes, {
-    status: 200,
-    headers: {
-      ...downloadHeaders(String(row.file_name ?? "file")),
-      "content-length": String(bytes.byteLength),
-      "x-request-id": ctx.rid,
-    },
-  });
+  return storedFileResponse(ctx, row);
 };
 
 const patchApplicant = async (ctx: Ctx, postingRaw: string, applicationRaw: string): Promise<Response> => {

@@ -5,8 +5,9 @@ import { HttpError, data, fieldError, hashJson, requireUuid } from "../http.ts";
 import { listPage, pageOf, ts } from "../page.ts";
 import type { JsonObject } from "../json.ts";
 import type { Ctx } from "../types.ts";
+import { getSent, getSentFile } from "./application-copy.ts";
 import { rejectArchived } from "./documents.ts";
-import { openableUrl } from "./recruiting-shared.ts";
+import { openableUrl, sentToCompany } from "./recruiting-shared.ts";
 
 const STAGE_ORDER = ["DISCOVERED", "PREPARING", "READY", "APPLIED", "SCREENING", "INTERVIEW", "OFFER", "ACCEPTED"];
 const TERMINAL = new Set(["ACCEPTED", "REJECTED", "WITHDRAWN"]);
@@ -14,7 +15,7 @@ const MANUAL = "MANUAL_RECORD";
 const ADAPTER = "ADAPTER";
 
 const APP_COLS = "id, user_id, revision, job_id, company, title, stage, notes, applied_at, next_action_at, imported, created_at, updated_at";
-const APP_SELECT = APP_COLS + ", (SELECT g.fit_score FROM gap_analyses g WHERE g.application_id = applications.id ORDER BY g.created_at DESC, g.id DESC LIMIT 1) AS fit_score, to_jsonb(applications) -> 'stage_entered_at' AS stage_entered_at, (SELECT j.source_posting_id FROM jobs j WHERE j.id = applications.job_id) AS posting_id, (SELECT j.source_url FROM jobs j WHERE j.id = applications.job_id) AS source_url, company_consent_version, company_consented_at";
+const APP_SELECT = APP_COLS + `, ${sentToCompany("applications")} AS sent_to_company` + ", (SELECT g.fit_score FROM gap_analyses g WHERE g.application_id = applications.id ORDER BY g.created_at DESC, g.id DESC LIMIT 1) AS fit_score, to_jsonb(applications) -> 'stage_entered_at' AS stage_entered_at, (SELECT j.source_posting_id FROM jobs j WHERE j.id = applications.job_id) AS posting_id, (SELECT j.source_url FROM jobs j WHERE j.id = applications.job_id) AS source_url, company_consent_version, company_consented_at";
 const EVENT_COLS = "id, user_id, application_id, type, payload, created_at";
 const DRAFT_COLS = "id, user_id, application_id, application_revision, mode, adapter, document_version_ids, confirmed_submitted, payload_hash, created_at";
 const SUB_COLS = "id, user_id, application_id, mode, adapter, status, document_version_ids, approval_id, receipt_url, error_code, created_at, updated_at";
@@ -80,6 +81,7 @@ const appDto = (row: Row) => {
     appliedAt: ts(row.applied_at),
     nextActionAt: ts(row.next_action_at),
     imported: Boolean(row.imported),
+    sentToCompany: Boolean(row.sent_to_company),
   };
   const dates = { createdAt: ts(row.created_at), updatedAt: ts(row.updated_at), stageEnteredAt: stageEnteredAt(row) };
   const tail = row.company_consent_version
@@ -519,11 +521,14 @@ export const dispatchApplications = async (ctx: Ctx, path: string): Promise<Resp
     return null;
   }
   if (path === "/api/v1/applications/import") {return method === "POST" ? importApplication(ctx) : null;}
+  const file = path.match(/^\/api\/v1\/applications\/([^/]+)\/sent\/files\/([^/]+)$/);
+  if (file) {return method === "GET" ? getSentFile(ctx, file[1], file[2]) : null;}
   const m = path.match(/^\/api\/v1\/applications\/([^/]+)(?:\/([a-z-]+))?$/);
   if (!m) {return null;}
   const [, id, sub] = m;
   if (!sub && method === "GET") {return getApplication(ctx, id);}
   if (!sub && method === "PATCH") {return patchApplication(ctx, id);}
+  if (sub === "sent" && method === "GET") {return getSent(ctx, id);}
   if (sub === "timeline" && method === "GET") {return applicationTimeline(ctx, id);}
   if (sub === "checklist" && method === "GET") {return applicationChecklist(ctx, id);}
   if (sub === "submission-drafts" && method === "POST") {return createSubmissionDraft(ctx, id);}
