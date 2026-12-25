@@ -607,6 +607,8 @@ async def test_a_parked_job_starts_within_a_second_of_its_time_without_the_datab
     await queue.delay("q:chat", CHAT, due)
     clock, holder = [NOW], {"live": 0, "opened": 0}
     box = Dispatcher(queue, opener(holder, [], []), SECRET, now=lambda: clock[0])
+    # As after an earlier tick: the tick at start has nothing to read.
+    box._busy, box._outbox_read_at = False, NOW
     stop = asyncio.Event()
     tasks = box.start_periodic(stop)
     try:

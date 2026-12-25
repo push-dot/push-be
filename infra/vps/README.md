@@ -87,7 +87,7 @@ CI가 하는 일:
 1. 새 마이그레이션이 있으면 머지 전에 Migrate 워크플로를 운영과 staging 모두에 돌린다(`gh workflow run migrate.yml -f transport=tcp -f environment=staging`, 그다음 `-f environment=production`). 코드가 새 컬럼을 먼저 읽으면 배포 직후 500이 난다.
 2. 게이트웨이, core, VPS는 같은 CI 실행으로 함께 나간다. act-as 서명 형식이 바뀌면 한쪽만 새 버전일 때 AI의 core 호출이 모두 401이 된다. 배포 잡 하나가 셋을 차례로 올리므로 잡을 나누거나 일부만 다시 돌리지 않는다.
 3. `INTERNAL_ALLOWED_IPS`(게이트웨이)는 선택이다. 비우면 IP는 보지 않고 서명만 확인한다. 넣을 때는 VPS 출구 IP를 쉼표로 나열한다.
-4. VPS 배포는 `push-bot`과 `push-agent`를 새 컨테이너가 healthy가 된 다음에 바꾼다(최대 90초). 그 1분 동안 서비스마다 컨테이너가 둘이다. 남은 메모리가 그 서비스 한도 + 512 MB보다 적거나 `QUEUE_BACKEND=postgres`면 예전처럼 먼저 멈추고 새로 띄우며, 로그에 한 줄로 알려요. 새 컨테이너가 healthy가 되지 않으면 배포는 실패하고 예전 컨테이너가 계속 답해요.
+4. VPS 배포는 `push-bot`, `push-agent`, `dispatcher`를 새 컨테이너가 healthy가 된 다음에 바꾼다(최대 90초). 그 1분 동안 서비스마다 컨테이너가 둘이다. 남은 메모리가 그 서비스 한도 + 512 MB보다 적거나 `QUEUE_BACKEND=postgres`면 예전처럼 먼저 멈추고 새로 띄우며, 로그에 한 줄로 알려요. 새 컨테이너가 healthy가 되지 않으면 배포는 실패하고 예전 컨테이너가 계속 답해요.
    처음 한 번은 root가 `harden.sh`를 다시 돌려 `push-deploy`와 `push-watchdog`을 설치하세요. 로그 읽기 키를 쓰고 있으면 `install-push-logs.sh`도 다시 돌리세요(컨테이너 번호가 배포마다 늘어요).
 
 ## Neon 연결과 DB 풀
