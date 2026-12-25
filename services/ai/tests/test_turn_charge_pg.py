@@ -12,6 +12,7 @@ from app.domain import entities as ent
 from app.domain.errors import DomainError
 from app.domain.services import ai as ai_service
 from app.domain.services.ai import AIGate
+from app.framework import tasks
 from app.harness.model import GateModel, settle_turn
 from app.queue.dispatcher import PgJobs
 from tests.permits import PERMIT
@@ -42,9 +43,9 @@ class _Real(AIGate):
         super().__init__(DB(pool), "k", None)
         self.books, self.late = books, None
 
-    async def charge_unreported(self, turn, transport=None):
+    async def charge_unreported(self, turn, transport=None, known=None):
         self.late = asyncio.current_task()
-        await super().charge_unreported(turn, httpx.MockTransport(self.books))
+        await super().charge_unreported(turn, httpx.MockTransport(self.books), known)
 
 
 @pytest.fixture(autouse=True)
@@ -160,6 +161,28 @@ async def test_a_cost_known_while_the_job_is_still_closing_is_charged_at_the_nex
     await gate.charge_unreported(turn)
     assert (len(tries), books.asked, turn["unreported"]) == (2, 1, {})
     assert await available(pool, user) == GRANT - 2_500 - 465
+
+
+async def test_a_usage_after_a_cut_stream_is_charged_once_the_job_has_closed(pg, monkeypatch):  # noqa: F811
+    pool, new_user, _ = pg
+    user, books = await new_user(), _Books(RECORD)
+    gate, turn, jid = await _cut(pool, user, books)
+
+    async def close():
+        await pool.execute("UPDATE ai_jobs SET status = 'DONE' WHERE id = $1", jid)
+        await settle(pool, jid)
+
+    tries = _after_first_try(monkeypatch, gate, close)
+    await settle_turn(gate, {**turn, "unreported": {}}, True)
+    ai = ent.AiOptions(provider="OPENAI", model=DEEPSEEK, effort="LOW")
+    late = GateModel(gate, user, ai, jid, turn)._late()
+
+    await late(f"gen-{jid}", DEEPSEEK, {"input_tokens": 8, "output_tokens": 153})
+    await asyncio.gather(*tasks.running("ai.charge_unreported"))
+
+    # The usage is known, so OpenRouter is not asked. The table: (8 x 0.45 + 153 x 1.8) x 2.5.
+    assert (len(tries), books.asked) == (2, 0)
+    assert await available(pool, user) == GRANT - 2_500 - 698
 
 
 @pytest.mark.parametrize(("status", "expected_tries"), [("RUNNING", 4), ("QUEUED", 1), ("RETRY", 1)])
