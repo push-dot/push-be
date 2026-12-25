@@ -47,6 +47,8 @@ async def create_suggestion(
     key = normalize_suggestion_key(item_key)
     if ctx.db is None:
         return {"error": "UNAVAILABLE"}
+    if not title.strip():
+        return {"error": "TITLE_REQUIRED", "note": "[시스템] 제안 제목이 필요해요. 제목을 넣어 다시 불러요."}
     if _RELATIVE_DAY.search(title) or _RELATIVE_DAY.search(body):
         today = datetime.now(KST)
         tomorrow = today + timedelta(days=1)
