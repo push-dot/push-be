@@ -382,7 +382,7 @@ test("offers: messages are listed only for a participant and paginate", async ()
   assert.deepEqual(res.body.data, [{ id: "f3000000-0000-4000-8000-000000000002", offerId: OFFER, sender: { id: OTHER, displayName: "Bob" }, body: "hey", createdAt: "2026-10-22T00:00:02Z" }]);
   assert.equal(res.body.page?.hasMore, true);
   const lookup = w.seen.find((c) => c.sql.startsWith("SELECT oa.archived_at, o.id"))!;
-  assert.match(lookup.sql, /WHERE o\.id = \$1 AND \(o\.sender_id = \$2 OR o\.profile_user_id = \$2\) AND NOT /);
+  assert.match(lookup.sql, /WHERE o\.id = \$1 AND \(\(o\.sender_id = \$2 AND CASE .*? END\) OR o\.profile_user_id = \$2\) AND NOT /s);
   await w.call("GET", `/api/v1/me/offers/${OFFER}/messages?cursor=${res.body.page.nextCursor}`);
   assert.match(w.seen.at(-1)!.sql, /AND \(m\.created_at, m\.id\) < \(\$2, \$3\)/);
 

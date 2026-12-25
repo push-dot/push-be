@@ -30,7 +30,7 @@ const authed = (seen: Array<Call>, extra: Deps["query"]): Deps["query"] => async
     };
   }
   if (sql.includes("idempotency_keys")) {return { rows: [], rowCount: 0 };}
-  if (sql.includes("is_employer") && sql.includes("FROM users") && !sql.includes("access_tokens")) {
+  if (sql.includes("is_employer") && sql.includes("FROM users") && !sql.includes("access_tokens") && !sql.includes("ou.is_employer")) {
     return { rows: [{ is_employer: false }], rowCount: 1 };
   }
   return extra(sql, params);
