@@ -137,11 +137,10 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Health check
-        env:
-          BASE: ${{ github.base_ref || 'develop' }}
+        # Always develop: a release pull request to main has its content, and main lacks develop's exceptions.
         run: |
           python3 scripts/health.py --test
-          python3 scripts/health.py --base "origin/$BASE"
+          python3 scripts/health.py --base origin/develop
 
   # 3.12 is the floor (requires-python, Workers); 3.15 is the VPS image (services/ai/Dockerfile).
   test-ai:
