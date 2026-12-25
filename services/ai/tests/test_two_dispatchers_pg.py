@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import asyncio
 import os
-import signal
 import uuid
 from datetime import timedelta
 from typing import cast
@@ -125,6 +124,7 @@ async def test_one_followup_calls_core_once():
 
 class Answer:
     is_success = True
+    status_code = 204
 
 
 class Channel:
@@ -167,30 +167,6 @@ async def test_the_first_tick_does_not_wait():
     finally:
         stop.set()
         await box.stop_periodic(tasks)
-
-
-async def test_sigterm_lets_the_running_step_finish(monkeypatch):
-    monkeypatch.setenv("DISPATCH_PORT", "0")
-    box = Dispatcher(StreamQueue(FakeRedis(decode_responses=True)), open_db, "s")
-    began, finished = asyncio.Event(), []
-
-    async def tick(now):
-        began.set()
-        await asyncio.sleep(0.5)
-        finished.append(True)
-
-    box.tick = tick
-    running = asyncio.create_task(box.run_forever())
-    loop = asyncio.get_running_loop()
-    try:
-        await asyncio.wait_for(began.wait(), 5)
-        await asyncio.sleep(0.1)
-        signal.raise_signal(signal.SIGTERM)
-        await asyncio.wait_for(running, 10)
-        assert finished == [True]
-    finally:
-        loop.remove_signal_handler(signal.SIGTERM)
-        loop.remove_signal_handler(signal.SIGINT)
 
 
 async def test_a_step_that_does_not_end_is_cancelled(monkeypatch):

@@ -1,4 +1,5 @@
 import asyncio
+import signal
 from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid4
 
@@ -895,3 +896,30 @@ async def test_without_core_settings_followups_are_left_to_the_hourly_run(caplog
     await box.run_followups(NOW + timedelta(minutes=1))
     assert caplog.text.count("follow-up is due") == 1
     assert await redis.zcard(FOLLOWUP_KEY) == 1
+
+
+@pytest.mark.asyncio
+async def test_sigterm_lets_the_running_step_finish(monkeypatch):
+    pytest.importorskip("uvicorn")
+    monkeypatch.setenv("DISPATCH_PORT", "0")
+    queue = StreamQueue(FakeRedis(decode_responses=True))
+    box = Dispatcher(queue, opener({"live": 0, "opened": 0}, [], []), SECRET)
+    began, finished = asyncio.Event(), []
+
+    async def tick(now):
+        began.set()
+        await asyncio.sleep(0.5)
+        finished.append(True)
+
+    box.tick = tick
+    running = asyncio.create_task(box.run_forever())
+    loop = asyncio.get_running_loop()
+    try:
+        await asyncio.wait_for(began.wait(), 5)
+        await asyncio.sleep(0.1)
+        signal.raise_signal(signal.SIGTERM)
+        await asyncio.wait_for(running, 10)
+        assert finished == [True]
+    finally:
+        loop.remove_signal_handler(signal.SIGTERM)
+        loop.remove_signal_handler(signal.SIGINT)
