@@ -19,7 +19,7 @@ from app.observability import init_observability, shutdown_observability
 
 VALUES = json.loads(os.environ["VALUES"])
 TEXT = " / ".join(VALUES)
-events = open(os.environ["EVENTS"], "w", encoding="utf-8")  # noqa: SIM115  open for the life of the process
+events = open(os.environ["EVENTS"], "w", encoding="utf-8")  # noqa: SIM115 - open for the life of the process
 
 
 class Recorder(Transport):

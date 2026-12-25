@@ -863,7 +863,7 @@ async def queued_behind_owner(pool, user, *calls):
     row in this order."""
     async def waiting(count):
         sql = "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
-        while await pool.fetchval(sql) < count:  # noqa: ASYNC110  the database is polled; no event tells
+        while await pool.fetchval(sql) < count:  # noqa: ASYNC110 - the database is polled; no event tells
             await asyncio.sleep(0.02)
 
     tasks = []
