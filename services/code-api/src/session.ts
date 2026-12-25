@@ -24,9 +24,10 @@ import { coreRuns, notifyCode, notifyPublished } from "./core-runs.ts";
 import { runLost } from "./run-lost.ts";
 import type { LostReason } from "./run-lost.ts";
 import type { CodePush } from "./core-runs.ts";
-import type { CodeEvent, EventKind, Session, SessionStore } from "./types.ts";
+import type { EventKind, Session, SessionStore } from "./types.ts";
 import { DEFAULT_CAPS, failureOf, newParagraph, payField, terminalEnd, textField } from "./session-values.ts";
 import type { Pay, RunCaps, RunEnd, ToolEnv } from "./session-values.ts";
+import { Hub, noop, sse } from "./session-hub.ts";
 
 /** A run slot expires after this long, so a run that died without releasing cannot hold its caps forever. */
 const RUNNING_WINDOW_MS = 45 * 60_000;
@@ -35,54 +36,9 @@ export interface SessionHost {
   fetch(request: Request): Promise<Response>;
 }
 
-const encoder = new TextEncoder();
-/** The comment line the keepalive writes. Clients ignore it; a write to a gone client fails. */
-const PING = ": ping\n\n";
-/** A quiet run emits nothing for minutes, so the open stream is pinged this often to see whether its reader still pulls. */
-const KEEPALIVE_MS = 5000;
-/** A stream whose reader has not pulled for this long counts as gone: the client hung up without a cancel reaching us. */
-const STALL_MS = 15_000;
-
-function noop(): void {}
-
 function isAbort(error: unknown, signal: AbortSignal): boolean {
   if (signal.aborted) {return true;}
   return error instanceof Error && error.name === "AbortError";
-}
-
-function frame(event: CodeEvent): string {
-  const body = { ...event.payload, type: event.kind, seq: event.seq, at: event.createdAt };
-  return `id: ${event.seq}\ndata: ${JSON.stringify(body)}\n\n`;
-}
-
-class Hub {
-  /** Each listener comes with a probe: false once its client is gone. */
-  private readonly listeners = new Map<string, Map<(event: CodeEvent) => void, () => boolean>>();
-  private readonly idle = new Map<string, Set<() => void>>();
-
-  subscribe(id: string, fn: (event: CodeEvent) => void, probe: () => boolean = () => true): () => void {
-    const set = this.listeners.get(id) ?? new Map<(event: CodeEvent) => void, () => boolean>();
-    set.set(fn, probe);
-    this.listeners.set(id, set);
-    return () => { set.delete(fn); };
-  }
-
-  onIdle(id: string, fn: () => void): () => void {
-    const set = this.idle.get(id) ?? new Set();
-    set.add(fn);
-    this.idle.set(id, set);
-    return () => { set.delete(fn); };
-  }
-
-  publish(id: string, event: CodeEvent): void {
-    for (const fn of this.listeners.get(id)?.keys() ?? []) {fn(event);}
-  }
-
-  markIdle(id: string): void {
-    const waiters = this.idle.get(id);
-    this.idle.delete(id);
-    for (const fn of waiters ?? []) {fn();}
-  }
 }
 
 export class SessionRuntime {
@@ -203,7 +159,7 @@ export class SessionRuntime {
   ): Promise<Response> {
     const startSeq = await this.withLock(sessionId, () => this.admit(sessionId, userId, text, pay, attachments));
     if (!stream) {return data(202, { id: sessionId, status: "running" }, rid);}
-    return this.sse(sessionId, startSeq, rid, signal);
+    return sse(this.hub, this.store, this.now, sessionId, startSeq, rid, signal);
   }
 
   /** The model and what pays for it were checked by the handler. Null keeps what the session has. */
@@ -669,7 +625,7 @@ export class SessionRuntime {
         throw new HttpError(409, "NO_ACTIVE_STREAM", "no active stream");
       }
     });
-    return this.sse(sessionId, after, rid, signal);
+    return sse(this.hub, this.store, this.now, sessionId, after, rid, signal);
   }
 
   private async cancel(sessionId: string, userId: string, rid: string): Promise<Response> {
@@ -702,117 +658,6 @@ export class SessionRuntime {
     }, rid);
   }
 
-  private sse(sessionId: string, afterSeq: number, rid: string, signal?: AbortSignal): Response {
-    let cursor = afterSeq;
-    let unsub: () => void = noop;
-    let offIdle: () => void = noop;
-    let closed = false;
-    let drained: () => void = noop;
-    let keepalive: ReturnType<typeof setInterval> | null = null;
-    const stream = new ReadableStream<Uint8Array>({
-      // The reader took a chunk: it is alive, so any earlier full queue no longer counts.
-      pull: () => { drained(); },
-      start: (controller) => {
-        const buffered: Array<CodeEvent> = [];
-        let replaying = true;
-        let idle = false;
-        const stop = (): void => {
-          if (closed) {return;}
-          closed = true;
-          if (keepalive !== null) {clearInterval(keepalive); keepalive = null;}
-          unsub();
-          offIdle();
-          signal?.removeEventListener("abort", stop);
-          try { controller.close(); } catch { /* the client already hung up */ }
-        };
-        let stalledAt: number | null = null;
-        drained = () => { stalledAt = null; };
-        const send = (event: CodeEvent): void => {
-          if (closed || event.seq <= cursor) {return;}
-          cursor = event.seq;
-          try {
-            controller.enqueue(encoder.encode(frame(event)));
-            if ((controller.desiredSize ?? 0) <= 0) {stalledAt ??= this.now().getTime();}
-          } catch {
-            stop();
-          }
-        };
-        const probe = (): boolean => {
-          if (closed) {return false;}
-          // enqueue never throws for a reader that stopped pulling; a full queue (desiredSize <= 0) that stays full is the signal.
-          if (controller.desiredSize === null) {
-            stop();
-            return false;
-          }
-          if (controller.desiredSize <= 0) {
-            const at = this.now().getTime();
-            stalledAt ??= at;
-            if (at - stalledAt > STALL_MS) {
-              stop();
-              return false;
-            }
-            return true;
-          }
-          stalledAt = null;
-          return true;
-        };
-        // A quiet run emits nothing for minutes. Ping so a reader that left fills the queue
-        // within one interval, instead of only being noticed when the run ends.
-        keepalive = setInterval(() => {
-          if (closed) {return;}
-          try {
-            const at = this.now().getTime();
-            controller.enqueue(encoder.encode(PING));
-            if ((controller.desiredSize ?? 0) <= 0) {stalledAt ??= at;}
-            // A run can end with no push, so nothing would probe this listener: close it here.
-            if (stalledAt !== null && at - stalledAt > STALL_MS) {stop();}
-          } catch {
-            stop();
-          }
-        }, KEEPALIVE_MS);
-        unsub = this.hub.subscribe(sessionId, (event) => {
-          if (replaying) {buffered.push(event);}
-          else {send(event);}
-        }, probe);
-        if (signal?.aborted) {stop();}
-        else {signal?.addEventListener("abort", stop, { once: true });}
-        offIdle = this.hub.onIdle(sessionId, () => {
-          idle = true;
-          if (!replaying) {stop();}
-        });
-        void this.store.eventsAfter(sessionId, cursor).then(async (events) => {
-          for (const event of events) {send(event);}
-          replaying = false;
-          for (const event of buffered) {send(event);}
-          buffered.length = 0;
-          if (idle) {
-            stop();
-            return;
-          }
-          const session = await this.store.getSession(sessionId);
-          if (!session || session.status !== "running") {stop();}
-        }).catch((error: unknown) => {
-          if (!closed) {controller.error(error);}
-          stop();
-        });
-      },
-      cancel: () => {
-        if (keepalive !== null) {clearInterval(keepalive); keepalive = null;}
-        unsub();
-        offIdle();
-        closed = true;
-      },
-    }, { highWaterMark: 1 });
-    return new Response(stream, {
-      status: 200,
-      headers: {
-        "content-type": "text/event-stream",
-        "cache-control": "no-cache",
-        "x-accel-buffering": "no",
-        "x-request-id": rid,
-      },
-    });
-  }
 }
 
 export function localHost(runtime: SessionRuntime): SessionHost {
