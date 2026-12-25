@@ -109,7 +109,7 @@ async def test_ultra_reads_the_masked_text_that_replaced_an_attachment(monkeypat
     async def no_pdf(_data):
         raise AssertionError("a replaced attachment is read as text, not by the PDF reader")
 
-    monkeypatch.setattr("push_agent.harness.flows.stored_bytes", stored)
+    monkeypatch.setattr("push_agent.harness.review_flow.stored_bytes", stored)
     out = await _review("ULTRA", TextStore(), read_pdf=no_pdf).ainvoke(dict(STATE))
     assert out["flow"]["status"] == "done"
     assert "900101-1******" in out["flow"]["documents"]
