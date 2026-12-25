@@ -22,7 +22,11 @@ LEX = {  # comments and strings of each language; every other ending is read lik
     "js": SLASH + r"`(?:\\.|[^`\\])*`|" + QUOTED + r")|(?P<r>(?<=[=(,:\[!&|?{};])[ \t]*/(?![/*])(?:\\.|\[(?:\\.|[^\]\n])*\]|[^/\\\n\[])+/)",
     # One character between single quotes only: a Rust lifetime has no closing quote.
     "other": SLASH + r'r#".*?"#|""".*?"""|' + STRING + r"|'(?:\\.|[^'\\\n])')",
+    # Rust: block comments nest (one level read), strings span lines, raw strings end with their own number of #.
+    "rs": r"(?P<c>//[^\n]*|/\*(?:/\*.*?\*/|(?!\*/).)*\*/)|(?P<s>" + r'b?r(?P<h>#*)".*?"(?P=h)|"(?:\\.|[^"\\])*"'
+          + r"|'(?:\\u\{[0-9a-fA-F_]*\}|\\x[0-9a-fA-F]{2}|\\.|[^'\\\n])')",
 }
+TEST_MODULE = r"#\[cfg\(test\)\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{"
 def views(name, text):
     """The text with only the code left, and with only the comments left; line numbers stay."""
     kind = name.rsplit(".", 1)[-1]
@@ -32,6 +36,19 @@ def views(name, text):
             if text[i] != "\n":
                 code[i], comments[i] = " ", text[i] if m.lastgroup == "c" else " "
     return "".join(code), "".join(comments)
+def test_lines(code):
+    """The line numbers of the #[cfg(test)] modules of Rust code; none if the end of one is not found."""
+    found = set()
+    for m in re.finditer(TEST_MODULE, code):
+        depth = 1
+        for brace in re.compile(r"[{}]").finditer(code, m.end()):
+            depth += 1 if brace.group() == "{" else -1
+            if not depth:
+                found.update(range(code.count("\n", 0, m.start()) + 1, code.count("\n", 0, brace.start()) + 2))
+                break
+        if depth:
+            return set()
+    return found
 def hits(name, text):
     """rule -> the line numbers of one file."""
     code, comments = views(name, text)
@@ -54,8 +71,11 @@ def hits(name, text):
         silent += at(r"\bexcept\b[^:]*:\s*pass\b", code) + [line for line in at(r"\bsuppress\(", code) if line not in said]
     if kind in ("ts", "tsx", "js", "mjs"):
         silent += at(r"\.catch\(\s*(async\s+)?(\([^()]*\)|\w+)\s*=>\s*(\{\s*\}|undefined\b)\s*,?\s*\)", code)
-    found.update(silent_catch=sorted(silent), files_over_500=[501] * (total > 500), files_over_1000=[1001] * (total > 1000),
-                 lines_over_500=list(range(501, total + 1)))
+    # The size rules count code lines only: a Rust test module inside the file is not code.
+    tests = test_lines(code) if kind == "rs" else set()
+    sized = [line for line in range(1, total + 1) if line not in tests]
+    found.update(silent_catch=sorted(silent), files_over_500=[501] * (len(sized) > 500),
+                 files_over_1000=[1001] * (len(sized) > 1000), lines_over_500=sized[500:])
     if kind in ("ts", "tsx"):
         # A file that binds a value called any: `key: any,` there is the value, not the type.
         binds = re.search(r"import\s*\{[^}]*\bany\b[^}]*\}|\b(const|let|var|function)\s+any\b", code)
@@ -151,6 +171,14 @@ def test():
         return {rule: len(lines) for rule, lines in hits(name, text).items() if lines}
     long = "x = 1\n" * (1001 if not SKIP.search("src/clock.py") and not SKIP.search("scripts/build_openapi.ts") else 0)
     assert one("a.py", long) == {"files_over_500": 1, "files_over_1000": 1, "lines_over_500": 501} and one("tests/test_a.py", long) == {}
+    # 590 lines, 286 of them code: a test module in the middle, with braces in a string, a character and comments.
+    inside = ('#[cfg(test)]\nmod tests {\n    const A: &str = "}";\n    const B: char = \'}\';\n    const C: &str = r##"\n}"# }\n"##;\n'
+              "    // }\n    /* /* */ } */\n    fn f<'a>(x: &'a str) {}\n")
+    inside += "    fn g() {}\n" * (303 - inside.count("\n")) + "}\n"
+    mixed = "fn a() {}\n" * 100 + inside + "fn b() {}\n" * 186
+    assert mixed.count("\n") == 590 and one("a.rs", mixed) == {}
+    assert one("a.rs", mixed + "fn c() {}\n" * 215) == {"files_over_500": 1, "lines_over_500": 1}
+    assert one("a.rs", mixed.replace(inside, inside[:-2] + "\n")) == {"files_over_500": 1, "lines_over_500": 90}
     assert one("a.py", "x = 1  # TODO\n") == {"todo": 1} and one("a.rs", "fn f<'a>(x: &'a str) {} // TODO\n") == {"todo": 1}
     assert one("a.py", 'P = r"(TODO|FIXME)"\n"""TODO"""\n') == {} and one("a.ts", 'const p = /TODO|"/; const s = "TODO";\n') == {}
     assert one("a.ts", "// eslint-disable-next-line\n/* @ts-ignore */\n") == {"lint_off": 2} and one("a.rs", "#[allow(dead_code)]\n") == {"lint_off": 1}
