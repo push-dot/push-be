@@ -212,9 +212,13 @@ export const parityGroup = async (group: string, base: CoreEnv = { APP_ENV: "pro
   const log: Array<Array<Logged>> = [];
   let query: Query;
   let close = nothing;
+  let clearLimits = nothing;
   if (url) {
     const { livePg } = await import("./pg.ts");
-    const pg = await livePg(url);
+    // The goldens hold UTC timestamps; a local server answers in its own zone.
+    const utc = new URL(url);
+    utc.searchParams.set("options", "-c TimeZone=UTC");
+    const pg = await livePg(utc.href);
     close = pg.close;
     try {
       await pg.query(readFileSync(resolve(DIR, "seed.sql"), "utf8"));
@@ -224,6 +228,8 @@ export const parityGroup = async (group: string, base: CoreEnv = { APP_ENV: "pro
       throw error;
     }
     query = recording(pg.query, log, () => current);
+    // Every case starts unlimited, as in replay; this statement is not recorded.
+    clearLimits = async () => { await pg.query("DELETE FROM rate_limits"); };
   } else {
     query = replay(read(queriesFile, listOf(listOf(isLogged))), () => current);
   }
@@ -233,6 +239,7 @@ export const parityGroup = async (group: string, base: CoreEnv = { APP_ENV: "pro
     for (const [index, item] of cases.entries()) {
       current = index;
       resetLimits();
+      await clearLimits();
       if (item.sql) {
         const result = await query(item.sql);
         const rows = result.rows.map((row) => Object.fromEntries(Object.entries(row).map(([k, v]) => [k, (v === null || v === undefined) ? null : String(v)])));

@@ -2139,7 +2139,7 @@ async def test_english_personal_turn_is_english_in_tokens_status_cards_and_model
     svc = service(_experience_rows())
     items = await run(HarnessRuntime(svc, model_cls=_RecordingLC), _payload(
         "Plan a small project that shows Customer support chatbot side project",
-        intent="experience"))
+        intent="experience") | {"lang": "en"})
 
     custom = [chunk for mode, chunk in items if mode == "custom"]
     assert any(chunk.get("type") == "status" for chunk in custom)
