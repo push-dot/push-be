@@ -1,6 +1,6 @@
 import type { Ctx } from "./types.ts";
 
-export type CallbackService = "google" | "notion" | "github_app" | "github_login";
+export type CallbackService = "google" | "notion" | "github_app" | "github_login" | "apple";
 
 /**
  * The origin a provider calls back on. A service named in OAUTH_CALLBACK_SERVICES (unset: google) returns to

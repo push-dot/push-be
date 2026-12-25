@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createHash, generateKeyPairSync, sign } from 'node:crypto';
+import { createHash, createHmac, generateKeyPairSync, randomUUID, sign } from 'node:crypto';
 import type { KeyObject } from 'node:crypto';
 import { test } from "node:test";
 
@@ -22,9 +22,12 @@ const GOOGLE_ID = "11111111-1111-4111-8111-111111111111";
 const VERIFIER = "apple-verifier-0123456789abcdef";
 const NONCE = "raw-nonce-value";
 
-const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
-const PEM = privateKey.export({ type: "pkcs8", format: "pem" }).toString().replaceAll('\n', String.raw`\n`);
+// Ours, which signs the client secret, is ES256. Apple's, which signs identity tokens, is RSA.
+const { privateKey: ownKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+const PEM = ownKey.export({ type: "pkcs8", format: "pem" }).toString().replaceAll('\n', String.raw`\n`);
+const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const PUBLIC_JWK = publicKey.export({ format: "jwk" });
+const APPLE_JWK = { kty: "RSA", kid: KEY_ID, alg: "RS256", use: "sig", n: PUBLIC_JWK.n, e: PUBLIC_JWK.e };
 
 type Row = Awaited<ReturnType<Deps["query"]>>["rows"][number];
 type Claims = Record<string, string | number | boolean | undefined>;
@@ -48,13 +51,13 @@ const nonceClaim = createHash("sha256").update(NONCE).digest("hex");
 
 const b64url = (value: string): string => Buffer.from(value).toString("base64url");
 
-const signJwt = (claims: Claims, key: KeyObject = privateKey): string => {
-  const header = b64url(JSON.stringify({ alg: "ES256", kid: KEY_ID }));
-  const body = b64url(JSON.stringify(claims));
-  const input = `${header}.${body}`;
-  const sig = sign("sha256", Buffer.from(input), { key, dsaEncoding: "ieee-p1363" });
-  return `${input}.${sig.toString("base64url")}`;
+const signedBy = (header: { alg: string; kid: string }, claims: Claims, signature: (input: string) => Buffer): string => {
+  const input = `${b64url(JSON.stringify(header))}.${b64url(JSON.stringify(claims))}`;
+  return `${input}.${signature(input).toString("base64url")}`;
 };
+
+const signJwt = (claims: Claims, key: KeyObject = privateKey, kid: string = KEY_ID): string =>
+  signedBy({ alg: "RS256", kid }, claims, (input) => sign("sha256", Buffer.from(input), key));
 
 const claims = (extra: Claims = {}) => ({
   iss: "https://appleid.apple.com",
@@ -64,6 +67,8 @@ const claims = (extra: Claims = {}) => ({
   nonce: nonceClaim,
   email: RELAY,
   email_verified: true,
+  // Apple makes a new token each time; an RSA signature over the same claims would repeat it.
+  jti: randomUUID(),
   ...extra,
 });
 
@@ -88,7 +93,10 @@ const createDb = () => {
   const codes: Array<Row> = [];
   const claimed = new Set<unknown>();
   const tokenBodies: Array<string> = [];
+  const keyLoads: Array<string> = [];
+  const keyList: Array<object> = [APPLE_JWK];
   let idToken = "";
+  let tokenError = "";
 
   const query: Deps["query"] = async (sql, params = []) => {
     const cells = params.map(cell);
@@ -196,20 +204,23 @@ const createDb = () => {
   const fetchImpl: typeof fetch = async (input, init) => {
     const url = String(input);
     if (url.includes("/auth/keys")) {
-      return Response.json({
-        keys: [{ kty: PUBLIC_JWK.kty, crv: PUBLIC_JWK.crv, x: PUBLIC_JWK.x, y: PUBLIC_JWK.y, kid: KEY_ID, alg: "ES256", use: "sig" }],
-      });
+      keyLoads.push(url);
+      return Response.json({ keys: keyList });
     }
     if (url.includes("/auth/token")) {
       const body = init?.body instanceof URLSearchParams ? init.body.toString() : String(init?.body ?? "");
       tokenBodies.push(body);
+      if (tokenError) {return Response.json({ error: tokenError, error_description: "private words" }, { status: 400 });}
       if (!idToken) {return Response.json({ error: "no" }, { status: 500 });}
       return Response.json({ id_token: idToken });
     }
     return Response.json({ error: "miss" }, { status: 500 });
   };
 
-  return { users, states, codes, tokenBodies, query, fetchImpl, setToken: (token: string) => { idToken = token; } };
+  return {
+    users, states, codes, tokenBodies, keyLoads, keyList, query, fetchImpl,
+    setToken: (token: string) => { idToken = token; }, refuse: (word: string) => { tokenError = word; },
+  };
 };
 
 const deps = (db: ReturnType<typeof createDb>): Deps => ({
@@ -224,9 +235,31 @@ const startUrl = (challenge: string, accountType = "PERSONAL"): string =>
   + "&redirectUri=" + encodeURIComponent("push://auth/callback")
   + "&accountType=" + accountType;
 
+const later = (seconds: number): Date => new Date(NOW.getTime() + seconds * 1000);
+
 const prepare = (): void => {
   resetLimits();
   resetAppleJwks();
+};
+
+const native = (db: ReturnType<typeof createDb>, identityToken: string, now = NOW): Promise<Response> =>
+  handle(new Request("https://core.example/api/v1/auth/apple/native", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ identityToken, nonce: NONCE }),
+  }), env(), { ...deps(db), now: () => now });
+
+/** Starts a web sign-in and posts what Apple would post back. */
+const webCallback = async (db: ReturnType<typeof createDb>, fields: Record<string, string>): Promise<{ res: Response; state: string }> => {
+  resetLimits();
+  const started = await handle(new Request(startUrl(await pkceChallenge(VERIFIER))), env(), deps(db));
+  const start: Start = await started.json();
+  const res = await handle(new Request("https://core.example/api/v1/auth/apple/callback", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ state: start.data.state, ...fields }),
+  }), env(), deps(db));
+  return { res, state: start.data.state };
 };
 
 test("apple start returns a form_post url and rejects employers", async () => {
@@ -241,9 +274,9 @@ test("apple start returns a form_post url and rejects employers", async () => {
   assert.equal(url.searchParams.get("response_mode"), "form_post");
   assert.equal(url.searchParams.get("response_type"), "code");
   assert.equal(url.searchParams.get("client_id"), CLIENT_ID);
-  assert.equal(url.searchParams.get("scope"), "openid name email");
-  assert.equal(url.searchParams.get("code_challenge"), challenge);
-  assert.equal(url.searchParams.get("code_challenge_method"), "S256");
+  assert.equal(url.searchParams.get("scope"), "name email");
+  assert.equal(url.searchParams.has("code_challenge"), false);
+  assert.equal(url.searchParams.has("code_challenge_method"), false);
   assert.equal(url.searchParams.get("state"), body.data.state);
   assert.equal(db.states[0]?.provider, "apple");
 
@@ -417,8 +450,8 @@ test("apple callback failures stay closed", async () => {
     headers: { "content-type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({ code: "auth-code", state: start.data.state }),
   }), env(), { query: db.query, now: () => NOW, fetch: keysDownFetch });
-  assert.equal(failedKeys.status, 502);
-  assert.equal((await errOf(failedKeys)).error.message, "apple jwks fetch failed");
+  assert.equal(failedKeys.status, 302);
+  assert.equal(failedKeys.headers.get("location"), `push://auth/callback?error=PROVIDER_ERROR&state=${start.data.state}`);
   assert.equal(db.codes.length, 0);
 });
 
@@ -473,4 +506,83 @@ test("account deletion revokes the apple grant with the bundle id", async () => 
   assert.deepEqual(botCalls, [`token:${BUNDLE_ID}`, "token:app.push.bot", "revoke:app.push.bot"]);
 
   await assert.rejects(revokeAppleGrant({ ...ctx, env: env({ APPLE_PRIVATE_KEY:"" }) }, "auth-code"), /not configured/);
+});
+
+test("an identity token is accepted only when signed RS256 with Apple's key", async () => {
+  const unsigned = signedBy({ alg: "none", kid: KEY_ID }, claims(), () => Buffer.from("x"));
+  const es256 = signedBy({ alg: "ES256", kid: KEY_ID }, claims(), (input) => sign("sha256", Buffer.from(input), { key: ownKey, dsaEncoding: "ieee-p1363" }));
+  const publicPem = publicKey.export({ type: "spki", format: "pem" });
+  const hs256 = signedBy({ alg: "HS256", kid: KEY_ID }, claims(), (input) => createHmac("sha256", publicPem).update(input).digest());
+  const stranger = signJwt(claims(), generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey);
+  for (const token of [es256, unsigned, hs256, stranger]) {
+    prepare();
+    const db = createDb();
+    assert.equal((await native(db, token)).status, 401);
+    assert.equal(db.users.length, 0);
+  }
+  for (const wrong of [{ ...APPLE_JWK, alg: "RS512" }, { ...APPLE_JWK, kty: "EC" }]) {
+    prepare();
+    const db = createDb();
+    db.keyList.splice(0, 1, wrong);
+    assert.equal((await native(db, signJwt(claims()))).status, 401);
+  }
+});
+
+test("an unknown key id loads the key list again, at most once a minute", async () => {
+  prepare();
+  const db = createDb();
+  assert.equal((await native(db, signJwt(claims()))).status, 200);
+  db.keyList.push({ ...APPLE_JWK, kid: "next-key" });
+  resetLimits();
+  assert.equal((await native(db, signJwt(claims(), privateKey, "next-key"))).status, 200);
+  assert.equal(db.keyLoads.length, 2);
+  resetLimits();
+  assert.equal((await native(db, signJwt(claims(), privateKey, "no-such-key"), later(30))).status, 401);
+  assert.equal(db.keyLoads.length, 2);
+  resetLimits();
+  assert.equal((await native(db, signJwt(claims(), privateKey, "no-such-key"), later(61))).status, 401);
+  assert.equal(db.keyLoads.length, 3);
+});
+
+test("once the state is known, the web callback always returns to the client", async (t) => {
+  const logged: Array<string> = [];
+  t.mock.method(console, "error", (line: string) => { logged.push(line); });
+  const ends = async (fields: Record<string, string>, expected: string, arrange: (db: ReturnType<typeof createDb>) => void = () => {}) => {
+    prepare();
+    const db = createDb();
+    arrange(db);
+    const { res, state } = await webCallback(db, fields);
+    assert.equal(res.status, 302);
+    assert.equal(res.headers.get("location"), `push://auth/callback?error=${expected}&state=${state}`);
+    assert.equal(db.states.length, 0);
+    assert.equal(db.codes.length, 0);
+  };
+  await ends({ error: "user_cancelled_authorize" }, "SIGN_IN_CANCELLED");
+  await ends({ error: "something_else" }, "PROVIDER_ERROR");
+  await ends({}, "PROVIDER_ERROR");
+  await ends({ code: "c" }, "PROVIDER_ERROR", (db) => { db.refuse("invalid_client"); });
+  await ends({ code: "c" }, "PROVIDER_ERROR", (db) => { db.refuse("a secret thing"); });
+  await ends({ code: "c" }, "PROVIDER_ERROR", (db) => { db.setToken(signJwt(claims({ aud: "com.other.app" }))); });
+  assert.ok(logged.includes("oauth apple token exchange failed: 400 invalid_client"));
+  assert.ok(logged.includes("oauth apple token exchange failed: 400"));
+  assert.equal(logged.some((line) => line.includes("secret thing") || line.includes("private words")), false);
+
+  prepare();
+  const unknown = await handle(new Request("https://core.example/api/v1/auth/apple/callback", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ state: "nobody", error: "user_cancelled_authorize" }),
+  }), env(), deps(createDb()));
+  assert.equal(unknown.status, 401);
+});
+
+test("a web sign-in without a name keeps the placeholder name, and a success carries the state", async () => {
+  prepare();
+  const db = createDb();
+  db.setToken(signJwt(claims({ aud: CLIENT_ID, nonce: undefined })));
+  const { res, state } = await webCallback(db, { code: "c" });
+  const location = new URL(res.headers.get("location") ?? "");
+  assert.equal(location.searchParams.get("state"), state);
+  assert.ok(location.searchParams.get("code"));
+  assert.equal(db.codes[0]?.display_name, "user");
 });

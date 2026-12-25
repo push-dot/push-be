@@ -2,8 +2,9 @@ import { HttpError, sha256Hex, withTrace } from "../http.ts";
 import { one, query } from "../db.ts";
 import type { JsonObject } from "../json.ts";
 import type { Ctx } from "../types.ts";
+import { errorForLog } from "../error-log.ts";
 import { appleBundles } from "../billing/stores.ts";
-import { completePersonalSocial } from "./auth.ts";
+import { backToClient, completePersonalSocial } from "./auth.ts";
 import { PLACEHOLDER_NAME, personName } from "./provider-profile.ts";
 import { readObject } from "./recruiting-shared.ts";
 
@@ -27,9 +28,11 @@ const parseObject = (text: string): JsonObject => {
 };
 
 let jwksCache: { at: number; keys: Array<Jwk> } | null = null;
+let jwksReloadedAt: number | null = null;
 
 export const resetAppleJwks = (): void => {
   jwksCache = null;
+  jwksReloadedAt = null;
 };
 
 const copyBytes = (bytes: Uint8Array): ArrayBuffer => {
@@ -86,8 +89,7 @@ const appleEnv = (ctx: Ctx) => {
   return { clientId, teamId, keyId, privateKey };
 };
 
-const loadJwks = async (ctx: Ctx): Promise<Array<Jwk>> => {
-  if (jwksCache && ctx.now.getTime() - jwksCache.at < 3_600_000) {return jwksCache.keys;}
+const fetchJwks = async (ctx: Ctx): Promise<Array<Jwk>> => {
   const fetchImpl = withTrace(ctx.traceId ?? ctx.rid, ctx.deps.fetch ?? fetch);
   let body: JsonObject;
   try {
@@ -107,6 +109,15 @@ const loadJwks = async (ctx: Ctx): Promise<Array<Jwk>> => {
   return keys;
 };
 
+// Apple changes its keys: a key id the kept list does not have loads the list again, at most once a minute.
+const appleKey = async (ctx: Ctx, kid: unknown): Promise<Jwk | undefined> => {
+  const kept = jwksCache && ctx.now.getTime() - jwksCache.at < 3_600_000 ? jwksCache.keys : null;
+  const found = (kept ?? await fetchJwks(ctx)).find((key) => key.kid === kid);
+  if (found || !kept || (jwksReloadedAt !== null && ctx.now.getTime() - jwksReloadedAt < 60_000)) {return found;}
+  jwksReloadedAt = ctx.now.getTime();
+  return (await fetchJwks(ctx)).find((key) => key.kid === kid);
+};
+
 const verifyIdentity = async (
   ctx: Ctx,
   token: string,
@@ -123,14 +134,14 @@ const verifyIdentity = async (
   } catch {
     throw new HttpError(401, "UNAUTHENTICATED", "invalid identity token");
   }
-  if (header.alg !== "ES256" || !header.kid) {throw new HttpError(401, "UNAUTHENTICATED", "invalid identity token");}
-  const jwk = (await loadJwks(ctx)).find((key) => key.kid === header.kid);
-  if (!jwk) {throw new HttpError(401, "UNAUTHENTICATED", "invalid identity token");}
+  if (header.alg !== "RS256" || !header.kid) {throw new HttpError(401, "UNAUTHENTICATED", "invalid identity token");}
+  const jwk = await appleKey(ctx, header.kid);
+  if (!jwk || jwk.kty !== "RSA" || jwk.alg !== "RS256") {throw new HttpError(401, "UNAUTHENTICATED", "invalid identity token");}
   let ok: boolean;
   try {
-    const key = await crypto.subtle.importKey("jwk", jwk, { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
+    const key = await crypto.subtle.importKey("jwk", jwk, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["verify"]);
     ok = await crypto.subtle.verify(
-      { name: "ECDSA", hash: "SHA-256" },
+      "RSASSA-PKCS1-v1_5",
       key,
       copyBytes(b64urlToBytes(parts[2])),
       new TextEncoder().encode(`${parts[0]}.${parts[1]}`),
@@ -191,53 +202,60 @@ const clientSecret = async (ctx: Ctx, cfg: ReturnType<typeof appleEnv>): Promise
   }
 };
 
+// The words RFC 6749 gives a refused token request; anything else in the answer stays out of the log.
+const TOKEN_ERRORS = new Set(["invalid_request", "invalid_client", "invalid_grant", "unauthorized_client", "unsupported_grant_type", "invalid_scope"]);
+
 export const appleCallback = async (ctx: Ctx): Promise<Response> => {
   const cfg = appleEnv(ctx);
   const form = new URLSearchParams(await ctx.request.text());
   const code = form.get("code") || "";
   const state = form.get("state") || "";
-  if (!code || !state) {throw new HttpError(401, "UNAUTHENTICATED", "invalid state");}
+  if (!state) {throw new HttpError(401, "UNAUTHENTICATED", "invalid state");}
   const rec = await one(ctx.deps.query,
     "DELETE FROM oauth_states WHERE state = $1 RETURNING state, provider, code_challenge, redirect_uri, final_uri, expires_at, account_type",
     [state]);
   if (!rec || String(rec.provider) !== "apple") {throw new HttpError(401, "UNAUTHENTICATED", "invalid state");}
   if (ctx.now.getTime() > Date.parse(String(rec.expires_at))) {throw new HttpError(401, "UNAUTHENTICATED", "state expired");}
-  const secret = await clientSecret(ctx, cfg);
-  const fetchImpl = withTrace(ctx.traceId ?? ctx.rid, ctx.deps.fetch ?? fetch);
-  let idToken: string;
+  // The browser stands on this page, so from here on every end goes back to the client, never as JSON.
+  const back = backToClient(ctx, rec);
+  const denied = form.get("error");
+  if (denied || !code) {return back("error", denied === "user_cancelled_authorize" ? "SIGN_IN_CANCELLED" : "PROVIDER_ERROR");}
+  let step = "token exchange";
   try {
     const body = new URLSearchParams({
       client_id: cfg.clientId,
-      client_secret: secret,
+      client_secret: await clientSecret(ctx, cfg),
       code,
       grant_type: "authorization_code",
       redirect_uri: String(rec.redirect_uri),
     });
-    const tokenRes = await fetchImpl(APPLE_TOKEN, {
+    const tokenRes = await withTrace(ctx.traceId ?? ctx.rid, ctx.deps.fetch ?? fetch)(APPLE_TOKEN, {
       method: "POST",
       headers: { accept: "application/json", "content-type": "application/x-www-form-urlencoded" },
       body,
     });
-    const tokenBody: unknown = await tokenRes.json();
-    const token = isJsonObject(tokenBody) ? tokenBody.id_token : undefined;
-    if (!tokenRes.ok || typeof token !== "string" || !token) {throw new Error("token");}
-    idToken = token;
+    const parsed: unknown = await tokenRes.json();
+    const answer = isJsonObject(parsed) ? parsed : {};
+    const idToken = answer.id_token;
+    if (!tokenRes.ok || typeof idToken !== "string" || !idToken) {
+      const word = typeof answer.error === "string" && TOKEN_ERRORS.has(answer.error) ? ` ${answer.error}` : "";
+      console.error(`oauth apple token exchange failed: ${tokenRes.status}${word}`);
+      return back("error", "PROVIDER_ERROR");
+    }
+    step = "identity check";
+    const identity = await verifyIdentity(ctx, idToken, [cfg.clientId], null);
+    step = "sign-in";
+    const display = nameFrom(form.get("user")) || PLACEHOLDER_NAME;
+    const codeValue = crypto.randomUUID().replaceAll('-', "") + crypto.randomUUID().replaceAll('-', "");
+    const expires = new Date(ctx.now.getTime() + 60_000).toISOString();
+    await query(ctx.deps.query,
+      "INSERT INTO exchange_codes (code, user_id, code_challenge, expires_at, used_at, created_at, provider, provider_subject, email, email_verified, display_name, account_type) VALUES ($1,$2,$3,$4,NULL,$5,$6,$7,$8,$9,$10,$11)",
+      [codeValue, null, String(rec.code_challenge), expires, ctx.now.toISOString(), "apple", identity.sub, identity.email, identity.emailVerified, display, "PERSONAL"]);
+    return back("code", codeValue);
   } catch (error) {
-    if (error instanceof HttpError) {throw error;}
-    throw new HttpError(502, "PROVIDER_ERROR", "provider token exchange failed");
+    console.error(`oauth apple ${step} failed: ${errorForLog(error)}`);
+    return back("error", "PROVIDER_ERROR");
   }
-  const identity = await verifyIdentity(ctx, idToken, [cfg.clientId], null);
-  const display = nameFrom(form.get("user")) || identity.email || "user";
-  const codeValue = crypto.randomUUID().replaceAll('-', "") + crypto.randomUUID().replaceAll('-', "");
-  const expires = new Date(ctx.now.getTime() + 60_000).toISOString();
-  await query(ctx.deps.query,
-    "INSERT INTO exchange_codes (code, user_id, code_challenge, expires_at, used_at, created_at, provider, provider_subject, email, email_verified, display_name, account_type) VALUES ($1,$2,$3,$4,NULL,$5,$6,$7,$8,$9,$10,$11)",
-    [codeValue, null, String(rec.code_challenge), expires, ctx.now.toISOString(), "apple", identity.sub, identity.email, identity.emailVerified, display, "PERSONAL"]);
-  const finalUri = String(rec.final_uri || "push://auth/callback");
-  return new Response(null, {
-    status: 302,
-    headers: { location: finalUri + "?code=" + encodeURIComponent(codeValue), "x-request-id": ctx.rid },
-  });
 };
 
 export const appleNative = async (ctx: Ctx): Promise<Response> => {

@@ -20,7 +20,7 @@ test("callbackOrigin falls back to the request origin and trims a configured HTT
   assert.equal(callbackOrigin(ctx, "google"), "https://core.example");
 });
 
-const SERVICES = ["google", "notion", "github_app", "github_login"] as const;
+const SERVICES = ["google", "notion", "github_app", "github_login", "apple"] as const;
 
 test("only a listed service uses the configured origin, and unset means google", () => {
   const { query } = recorder();
