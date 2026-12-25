@@ -1143,7 +1143,7 @@ async def test_no_retry_outside_always_ask_or_for_other_questions(mode, text):
 def test_a_confirm_question_is_found_through_markdown_emoji_and_a_closing_line(text):
     from langchain_core.messages import AIMessage
 
-    from app.harness.graph import _asks_in_text
+    from app.harness.model_call import _asks_in_text
 
     assert _asks_in_text({"access_mode": "ALWAYS_ASK"}, AIMessage(content=text))
 
@@ -1161,7 +1161,7 @@ def test_a_confirm_question_is_found_through_markdown_emoji_and_a_closing_line(t
 def test_no_confirm_question_unless_it_is_the_final_sentence(text):
     from langchain_core.messages import AIMessage
 
-    from app.harness.graph import _asks_in_text
+    from app.harness.model_call import _asks_in_text
 
     assert not _asks_in_text({"access_mode": "ALWAYS_ASK"}, AIMessage(content=text))
 

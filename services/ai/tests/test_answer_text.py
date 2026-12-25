@@ -10,9 +10,9 @@ from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage
 
 from app.framework.models import chat_model
 from app.framework.permit import AiPermit
-from app.harness import graph as graph_module
+from app.harness import model_call
 from app.harness.answer_text import AnswerPart
-from app.harness.graph import _complete
+from app.harness.model_call import _complete
 from app.harness.turn_notes import CONTINUATION_NOTE, LENGTH_NOTICE
 from tests.harness_fakes import USER
 
@@ -100,7 +100,7 @@ class _Chat:
 @pytest.fixture
 def said(monkeypatch):
     events: list[dict] = []
-    monkeypatch.setattr(graph_module, "emit", events.append)
+    monkeypatch.setattr(model_call, "emit", events.append)
     return events
 
 
