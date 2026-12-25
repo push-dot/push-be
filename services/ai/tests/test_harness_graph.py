@@ -12,17 +12,12 @@ from pydantic import BaseModel
 from app.framework.untrusted import as_data
 from app.harness import memory, rejection
 from app.harness.core_client import CoreError
-from app.harness.graph import (
-    _child_resume,
-    _turn_guide_tools,
-    astream_harness,
-    build_harness_graph,
-    tool_bundle,
-)
+from app.harness.graph import _child_resume, astream_harness, build_harness_graph
 from app.harness.memory import estimate_tokens, message_text
 from app.harness.policy import Tier
 from app.harness.reply_lang import english_note, turn_lang
 from app.harness.tools import HarnessSpec, ToolContext, ToolSpec
+from app.harness.turn_context import _turn_guide_tools, tool_bundle
 from app.harness.turn_notes import _EMPTY_NOTE, _OVER_NOTE
 from tests.fakes import ScriptedChat, data_json
 
