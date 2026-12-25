@@ -43,7 +43,9 @@ from app.harness.memory import (
 )
 from app.harness.message_order import provider_order
 from app.harness.model_call import _asks_in_text, _complete
+from app.harness.personal.google_tools import now_note
 from app.harness.personal.prompt import fixed_system_message
+from app.harness.personal.tool_core import CARD_LABEL
 from app.harness.policy import (
     FLOW_STARTS,
     WAITING_TOOLS,
@@ -206,14 +208,9 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
     write_names = frozenset(
         name for name, tool in tools_by_name.items()
         if tool.tier in (Tier.SAFE_WRITE, Tier.RISKY_WRITE))
-    labels: dict[str, str] = {}
-    if spec.id == "personal":
-        from app.harness.personal.tool_core import CARD_LABEL as labels
+    labels: dict[str, str] = CARD_LABEL if spec.id == "personal" else {}
 
     async def agent(state: dict) -> dict:
-        # personal.tools imports this module, so the import stays lazy.
-        from app.harness.personal.google_tools import now_note
-
         messages = list(state.get("messages") or [])
         answered = 0
         while answered < len(messages) and isinstance(messages[-1 - answered], ToolMessage):
