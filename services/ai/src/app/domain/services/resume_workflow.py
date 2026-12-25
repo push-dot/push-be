@@ -101,7 +101,7 @@ class ResumeWorkflowService:
                 }),
             created_at=now, updated_at=now)
 
-        async def work():
+        async def work() -> None:
             await self.ops.create(op)
 
         await self.db.run(work)

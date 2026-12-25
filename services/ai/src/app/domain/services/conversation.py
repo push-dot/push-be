@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 from app.clock import utcnow
@@ -25,6 +26,12 @@ from app.infrastructure.store_evidence import EvidenceStore
 from app.infrastructure.store_operations import OperationStore
 from app.jobs import Scheduler, get_job_scheduler, set_job_scheduler
 from app.rag.store import RagNodeStore
+
+if TYPE_CHECKING:
+    from app.domain.services.application import ApplicationService
+    from app.domain.services.document import DocumentService
+    from app.domain.services.job import JobService
+    from app.harness.runtime import HarnessRuntime
 
 _LIVE_EVENT_TYPES = frozenset(
     {
@@ -50,7 +57,7 @@ _LIVE_EVENT_TYPES = frozenset(
 )
 
 
-def done_payload(chunk: dict) -> dict:
+def done_payload(chunk: dict[str, Any]) -> dict[str, Any]:
     """The done row of a finished turn: its operation, and the materials it read when there are any."""
     from app.jsonutil import to_jsonable
 
@@ -58,7 +65,7 @@ def done_payload(chunk: dict) -> dict:
     return {"operation": to_jsonable(chunk["operation"]), **({"sources": sources} if sources else {})}
 
 
-def _live_event(chunk: dict, job_id):
+def _live_event(chunk: dict[str, Any], job_id: UUID | str) -> tuple[str, dict[str, Any]] | None:
     kind = chunk.get("type")
     if kind not in _LIVE_EVENT_TYPES:
         return None
@@ -78,7 +85,7 @@ def _live_event(chunk: dict, job_id):
     return kind, payload
 
 
-async def store_failed_reply(svc, job, text: str | None = None) -> None:
+async def store_failed_reply(svc: object, job: dict[str, Any], text: str | None = None) -> None:
     """Leave the reply of a failed turn (fallback, or what was read before a cut), once per job."""
     # Twice: the person would otherwise see no answer at all.
     for last in (False, True):
@@ -139,10 +146,10 @@ class ConversationService:
         self,
         db: DB,
         ai: AIGate,
-        checkpointer=None,
-        document_svc=None,
-        job_svc=None,
-        application_svc=None,
+        checkpointer: Any = None,
+        document_svc: DocumentService | None = None,
+        job_svc: JobService | None = None,
+        application_svc: ApplicationService | None = None,
     ):
         self.db = db
         self.conversations = ConversationStore(db)
@@ -159,15 +166,15 @@ class ConversationService:
         self.application_svc = application_svc
         self.interviews = InterviewService(db, ai)
         self._sem = asyncio.Semaphore(MAX_INFLIGHT_JOBS)
-        self._worker_task: asyncio.Task | None = None
-        self._inflight: set[asyncio.Task] = set()
+        self._worker_task: asyncio.Task[None] | None = None
+        self._inflight: set[asyncio.Task[None]] = set()
         self._wake = asyncio.Event()
         self._scheduler_installed = False
         self._prev_scheduler: Scheduler | None = None
         self._checkpointer = checkpointer
 
     @property
-    def graph(self):
+    def graph(self) -> HarnessRuntime:
         # LangGraph compile is the heavy import. Health and auth requests
         # never touch it; the first local chat message in an isolate does.
         from app.harness.runtime import HarnessRuntime
@@ -195,7 +202,7 @@ class ConversationService:
             self._wake = asyncio.Event()
         self._prev_scheduler = get_job_scheduler()
 
-        async def _schedule(job_id, claim="") -> None:
+        async def _schedule(job_id: str, claim: str = "") -> None:
             self.wake()
 
         set_job_scheduler(_schedule)
@@ -266,13 +273,13 @@ class ConversationService:
             self._inflight.add(t)
             t.add_done_callback(self._inflight.discard)
 
-    async def _run_claimed(self, job: dict) -> None:
+    async def _run_claimed(self, job: dict[str, Any]) -> None:
         try:
             await self._run_job(job)
         finally:
             self._sem.release()
 
-    async def _notify_ai_done(self, job, result, outcome: str | None = None) -> None:
+    async def _notify_ai_done(self, job: dict[str, Any], result: dict[str, Any] | None, outcome: str | None = None) -> None:
         try:
             from app.queue.done_notices import core_from_env, notify_turn_done
 
@@ -285,10 +292,10 @@ class ConversationService:
         except Exception:
             logging.getLogger(__name__).exception("AI_DONE insert failed")
 
-    async def _store_failed_reply(self, job) -> None:
+    async def _store_failed_reply(self, job: dict[str, Any]) -> None:
         await store_failed_reply(self, job)
 
-    async def _run_job(self, job: dict) -> None:
+    async def _run_job(self, job: dict[str, Any]) -> None:
         log = logging.getLogger(__name__)
         job_id = job["id"]
         p = job["payload"]

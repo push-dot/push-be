@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import cast
 from uuid import UUID, uuid4
 
@@ -22,7 +23,7 @@ from app.infrastructure.store_operations import OperationStore
 
 async def record_usage(usage: AiUsageStore, user_id: UUID, op_id: UUID,
                        ai: ent.AiOptions, c: ent.AICompletion,
-                       usage_ids=(), job_id=None) -> None:
+                       usage_ids: Iterable[UUID] = (), job_id: UUID | str | None = None) -> None:
     await usage.attach_operations(op_id, list(usage_ids))
 
 
@@ -49,7 +50,7 @@ class AIService:
         c = await self.gate.complete(user_id, ai, "", prompt)
         op = None
 
-        async def work():
+        async def work() -> None:
             nonlocal op
             now = utcnow()
             op_id = uuid4()

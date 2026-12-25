@@ -4,7 +4,7 @@ import copy
 import json
 from builtins import list as List
 from dataclasses import dataclass
-from typing import cast
+from typing import Any, cast
 from uuid import UUID, uuid4
 
 from app.clock import utcnow
@@ -22,6 +22,7 @@ from app.domain.errors import (
     unsupported_claim,
     validation_field,
 )
+from app.domain.pagination import Page, PageRequest
 from app.domain.services.ai import AIGate
 from app.domain.services.approval import ApprovalService, hash_json
 from app.domain.services.evidence import request_ingest
@@ -86,7 +87,7 @@ class DocumentService:
         self.core = None
 
     async def list(self, user_id: UUID, application_id: UUID | None,
-                   kind: str | None, page):
+                   kind: str | None, page: PageRequest) -> Page[ent.Document]:
         try:
             return await self.documents.list(user_id, application_id, kind, page)
         except Exception as err:
@@ -130,7 +131,7 @@ class DocumentService:
         template = ent.stored_document_template(template)
         out = None
 
-        async def work():
+        async def work() -> None:
             nonlocal out
             d = await self._get_mutable(user_id, doc_id)
             if d.revision != expected:
@@ -160,8 +161,8 @@ class DocumentService:
         return d
 
     async def _verify_blocks(self, user_id: UUID, application_id: UUID | None,
-                             blocks: List[ent.Block]) -> dict:
-        loaded: dict = {}
+                             blocks: List[ent.Block]) -> dict[UUID, ent.CareerEvidence]:
+        loaded: dict[UUID, ent.CareerEvidence] = {}
         for b in blocks:
             if not b.evidence_refs:
                 b.claim_status = ent.CLAIM_UNSUPPORTED
@@ -190,11 +191,11 @@ class DocumentService:
         return loaded
 
     async def create_version(self, user_id: UUID, doc_id: UUID, expected: int,
-                             content: dict, blocks: List[ent.Block],
+                             content: dict[str, Any], blocks: List[ent.Block],
                              change_note: str) -> tuple[ent.Document, ent.DocumentVersion]:
         out_doc = out_ver = None
 
-        async def work():
+        async def work() -> None:
             nonlocal out_doc, out_ver
             d = await self._get_mutable(user_id, doc_id)
             if d.revision != expected:
@@ -244,7 +245,7 @@ class DocumentService:
         await self.ai.check(user_id, ai)
         op = None
 
-        async def work():
+        async def work() -> None:
             nonlocal op
             d = await self._get_mutable(user_id, doc_id)
             if d.revision != expected:
@@ -266,7 +267,7 @@ class DocumentService:
                     user_id, d.application_id, eid)
                 text = e.source_text
                 if code_point_len(text) > 500:
-                    text = code_point_slice(text, 0, 500)
+                    text = cast("str", code_point_slice(text, 0, 500))
                 entries.append(ExcerptEntry(
                     evidence_id=eid, text=text, start=0, end=code_point_len(text)))
             if language is not None:
@@ -317,7 +318,7 @@ class DocumentService:
                 "selection", "requires from < to and matching text")
         op = None
 
-        async def work():
+        async def work() -> None:
             nonlocal op
             d = await self._get_mutable(user_id, doc_id)
             if d.revision != expected:
@@ -359,7 +360,7 @@ class DocumentService:
                        version_id: UUID, approval_id: UUID) -> ent.Document:
         out = None
 
-        async def work():
+        async def work() -> None:
             nonlocal out
             d = await self._get_mutable(user_id, doc_id)
             if d.revision != expected:
@@ -410,7 +411,7 @@ class DocumentService:
             raise validation_field("rendererVersion", "required")
         out = None
 
-        async def work():
+        async def work() -> None:
             nonlocal out
             try:
                 d = await self.documents.get(user_id, doc_id)

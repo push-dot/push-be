@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+from typing import Any
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -21,7 +22,7 @@ class IntegrationCode(BaseModel):
     code: str
     user_id: UUID
     code_challenge: str
-    payload: dict
+    payload: dict[str, Any]
     expires_at: datetime
     used_at: datetime | None = None
     created_at: datetime

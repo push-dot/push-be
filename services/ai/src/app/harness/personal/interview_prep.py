@@ -7,7 +7,7 @@ from __future__ import annotations
 import contextvars
 import logging
 from collections.abc import Iterator
-from typing import Any
+from typing import Any, cast
 
 from app.domain.content import code_point_slice
 from app.domain.validators import code_point_len
@@ -61,7 +61,7 @@ def _question(requirement: str) -> str:
 
 
 def _cap(text: str) -> str:
-    return code_point_slice(text, 0, _CLAIM_LIMIT) if code_point_len(text) > _CLAIM_LIMIT else text
+    return cast("str", code_point_slice(text, 0, _CLAIM_LIMIT)) if code_point_len(text) > _CLAIM_LIMIT else text
 
 
 async def _read(model, name: str, summary: str, system: str, brief: dict) -> dict:

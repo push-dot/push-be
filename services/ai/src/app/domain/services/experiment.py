@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+from typing import Any
 from uuid import UUID, uuid4
 
 from app.clock import utcnow
@@ -20,7 +21,7 @@ class ExperimentService:
         self.db = db
         self.experiments = ExperimentStore(db)
 
-    async def seed(self, specs: list[dict]) -> None:
+    async def seed(self, specs: list[dict[str, Any]]) -> None:
         now = utcnow()
         for spec in specs:
             key = spec.get("key") or ""
@@ -84,7 +85,7 @@ class ExperimentService:
         except Exception as err:
             raise internal() from err
 
-    async def results(self, key: str) -> dict:
+    async def results(self, key: str) -> dict[str, Any]:
         exp = await self._get(key)
         try:
             counts = await self.experiments.result_counts(key)

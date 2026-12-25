@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import ClassVar
+from typing import Any, ClassVar
 from uuid import UUID
 
 from pydantic import Field
@@ -59,7 +59,7 @@ def stage_after_applied(s: str) -> bool:
 
 
 class Application(OmitModel):
-    _omit_none: ClassVar[frozenset] = frozenset({"fit_score"})
+    _omit_none: ClassVar[frozenset[str]] = frozenset({"fit_score"})
     id: UUID
     user_id: UUID = Field(exclude=True)
     revision: int = 1
@@ -81,7 +81,7 @@ class ApplicationEvent(Model):
     user_id: UUID = Field(exclude=True)
     application_id: UUID
     type: str
-    payload: dict = {}
+    payload: dict[str, Any] = {}
     created_at: datetime
 
 

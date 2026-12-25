@@ -106,3 +106,10 @@ warn_return_any = false
 warn_unreachable = true
 # Most third-party packages here ship no stubs.
 ignore_missing_imports = true
+
+# These folders have all their hints.
+[[tool.mypy.overrides]]
+module = ["app.domain.*"]
+disallow_untyped_defs = true
+disallow_incomplete_defs = true
+disallow_any_generics = true

@@ -35,7 +35,7 @@ def _scrub(text: str) -> str:
     return _COMPANY.sub(" ", masked)
 
 
-def features_of(text: str) -> dict:
+def features_of(text: str) -> dict[str, Any]:
     scrubbed = _scrub(text)
     count = len(_METRIC.findall(scrubbed))
     depth = "concrete" if (
@@ -67,7 +67,7 @@ def _tenure_span(window: str) -> int | None:
     return None
 
 
-def _in_tenure(value, anchor, window: str) -> bool:
+def _in_tenure(value: Any, anchor: Any, window: str) -> bool:
     if window == "all":
         return True
     span = _tenure_span(window)
@@ -76,7 +76,7 @@ def _in_tenure(value, anchor, window: str) -> bool:
     return abs(int(value) - int(anchor)) <= span
 
 
-def _in_score(band, score, window: str) -> bool:
+def _in_score(band: Any, score: Any, window: str) -> bool:
     if window == "all":
         return True
     if score is None or band is None:
@@ -92,7 +92,7 @@ def _in_score(band, score, window: str) -> bool:
     return False
 
 
-def prompt_samples(samples, category, tenure, score, tenure_window, score_window):
+def prompt_samples(samples: list[dict[str, Any]], category: str | None, tenure: int | None, score: int | None, tenure_window: str, score_window: str) -> list[dict[str, Any]]:
     if category is None or tenure is None:
         return []
     if score is None and score_window != "all":
@@ -109,7 +109,7 @@ def prompt_samples(samples, category, tenure, score, tenure_window, score_window
     return eligible(kept)
 
 
-def _bucket(sample: dict):
+def _bucket(sample: dict[str, Any]) -> tuple[Any, Any, Any] | None:
     category = sample.get("job_category")
     tenure = sample.get("tenure_years")
     band = sample.get("score_band")
@@ -118,7 +118,7 @@ def _bucket(sample: dict):
     return (category, tenure, band)
 
 
-def eligible(samples: list[dict], minimum: int = 30) -> list[dict]:
+def eligible(samples: list[dict[str, Any]], minimum: int = 30) -> list[dict[str, Any]]:
     """The samples of every bucket that at least `minimum` different people are in."""
     people: dict[Any, set[Any]] = {}
     for sample in samples:
@@ -128,9 +128,9 @@ def eligible(samples: list[dict], minimum: int = 30) -> list[dict]:
     return [sample for sample in samples if len(people.get(_bucket(sample), ())) >= minimum]
 
 
-def prompt_lines(samples: list[dict]) -> list[str]:
+def prompt_lines(samples: list[dict[str, Any]]) -> list[str]:
     groups: dict[Any, Any] = {}
-    order = []
+    order: list[Any] = []
     for sample in eligible(samples):
         key = _bucket(sample)
         if key not in groups:

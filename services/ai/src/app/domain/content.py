@@ -1,10 +1,13 @@
 from __future__ import annotations
 
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import urlparse
 
 from app.domain.entities import Block
 from app.domain.errors import validation, validation_field
+
+if TYPE_CHECKING:
+    from app.domain.services.document import ExcerptEntry
 
 ALLOWED_NODE_TYPES = {"doc", "paragraph", "heading", "bulletList", "orderedList",
                       "listItem", "text"}
@@ -21,14 +24,14 @@ def _validate_url(raw: str) -> None:
         raise validation("url must have a host")
 
 
-def node_text(n: dict) -> str:
+def node_text(n: dict[str, Any]) -> str:
     out = [n.get("text") or ""]
     for c in n.get("content") or []:
         out.append(node_text(c))
     return "".join(out)
 
 
-def _walk(n: dict, extracted: dict, order: list) -> None:
+def _walk(n: dict[str, Any], extracted: dict[str, str], order: list[str]) -> None:
     t = n.get("type")
     if t not in ALLOWED_NODE_TYPES:
         raise validation_field("content", "unsupported node type " + str(t))
@@ -53,15 +56,15 @@ def _walk(n: dict, extracted: dict, order: list) -> None:
         _walk(c, extracted, order)
 
 
-def validate_document_content(content, blocks: list[Block]) -> None:
+def validate_document_content(content: Any, blocks: list[Block]) -> None:
     if not isinstance(content, dict):
         raise validation("content must be valid TipTap JSON")
     if content.get("type") != "doc":
         raise validation_field("content", "root node must be doc")
-    extracted: dict = {}
-    order: list = []
+    extracted: dict[str, str] = {}
+    order: list[str] = []
     _walk(content, extracted, order)
-    seen: set = set()
+    seen: set[str] = set()
     for b in blocks:
         if not b.id:
             raise validation_field("blocks", "block id is required")
@@ -80,7 +83,7 @@ def validate_document_content(content, blocks: list[Block]) -> None:
                 "content", "content node " + bid + " has no matching block")
 
 
-def code_point_slice(s: str, start: int, end: int):
+def code_point_slice(s: str, start: int, end: int) -> str | None:
     if start < 0 or end < 0 or start >= end:
         return None
     if end > len(s) or start >= len(s):
@@ -88,7 +91,7 @@ def code_point_slice(s: str, start: int, end: int):
     return s[start:end]
 
 
-def build_excerpt_content(entries: list) -> tuple[dict, list[Block]]:
+def build_excerpt_content(entries: list[ExcerptEntry]) -> tuple[dict[str, Any], list[Block]]:
     nodes, blocks = [], []
     for i, e in enumerate(entries, 1):
         bid = f"block-{i}"
