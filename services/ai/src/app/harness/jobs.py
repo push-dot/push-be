@@ -193,7 +193,9 @@ async def run_queue_turn(svc, ctx, cancelled) -> dict:
                             pending_at = monotonic()
                         pending.append(chunk["token"])
                         pending_chars += len(chunk["token"])
-                        if (pending_chars >= _TOKEN_FLUSH_CHARS
+                        # The first piece does not wait for a batch: the person sees it at once.
+                        if (not streamed and pending_chars
+                                or pending_chars >= _TOKEN_FLUSH_CHARS
                                 or monotonic() - pending_at >= _TOKEN_FLUSH_SECONDS):
                             await flush()
                     elif (live := _live_event(chunk, job["id"])) is not None:

@@ -176,6 +176,9 @@ class Provider:
             return  # no closing chunk: the connection is cut
         _, deltas, finish, usage = step
         for part in deltas:
+            if "pause" in part:
+                await asyncio.sleep(part["pause"])
+                continue
             await send(delta(part))
         await send(delta({}, finish, usage))
         await send("[DONE]")

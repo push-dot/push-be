@@ -6,13 +6,14 @@ import asyncio
 import json
 import logging
 import os
+from uuid import UUID
 
 import asyncpg
 import pytest
 
 from app.framework import turn_times
 from app.harness.personal import conversation_memory
-from tests.provider_turn import ANSWER, Provider, answer, chat, shorten, tool_call
+from tests.provider_turn import ANSWER, USAGE, Provider, answer, chat, shorten, tool_call
 
 pytestmark = pytest.mark.skipif(
     not os.environ.get("BILLING_PG_URL"), reason="BILLING_PG_URL not set"
@@ -155,3 +156,18 @@ async def test_the_search_for_past_talk_marks_the_embedding_on_its_own(pool, cap
         line = await _turn(person, caplog)
     steps = list(line["stepsMs"])
     assert steps[steps.index("memories") + 1 :][:2] == ["embedded", "recall"]
+
+
+async def test_the_first_piece_is_written_at_once_and_the_rest_together(pool, caplog):
+    pieces = [{"content": "하나 "}, {"pause": 0.4}, {"content": "둘 "}, {"content": "셋"}]
+    async with Provider(("stream", pieces, "stop", USAGE)) as provider:
+        person = await chat(pool, provider.url)
+        line = await _turn(person, caplog)
+    written = await pool.fetch(
+        "SELECT payload->>'text' AS text FROM chat_events "
+        "WHERE job_id = $1 AND type = 'token' ORDER BY id",
+        UUID(line["jobId"]),
+    )
+    assert [row["text"] for row in written] == ["하나 ", "둘 셋"]
+    # Batching would hold the first piece for 0.1 s or more while the model pauses.
+    assert line["stepsMs"]["first_word"] < 60

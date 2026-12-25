@@ -863,7 +863,8 @@ async def test_queue_turn_checks_cancellation_once_per_second_and_before_done(mo
     assert len(checks) == 2
     tokens = [payload["text"] for kind, payload in ctx.events if kind == "token"]
     assert "".join(tokens) == "".join(str(i) for i in range(50))
-    assert len(tokens) == 1, "tokens inside 100ms and under 200 characters are one row"
+    assert tokens[0] == "0" and len(tokens) == 2, (
+        "the first piece alone, then tokens inside 100ms and under 200 characters as one row")
     assert ctx.events[-1][0] == "done"
 
 
@@ -975,6 +976,7 @@ async def test_queue_turn_flushes_tokens_before_a_card_and_at_the_size_cap(monke
 
     class Graph:
         async def astream(self, *args, **kwargs):
+            yield "custom", {"token": "시"}
             yield "custom", {"token": "가" * 150}
             yield "custom", {"token": "나" * 60}
             yield "custom", {"token": "다"}
@@ -987,6 +989,7 @@ async def test_queue_turn_flushes_tokens_before_a_card_and_at_the_size_cap(monke
     ctx = _JobCtx()
     await jobs.run_queue_turn(SimpleNamespace(graph=Graph()), ctx, cancelled)
     assert [(kind, payload.get("text")) for kind, payload in ctx.events] == [
+        ("token", "시"),
         ("token", "가" * 150 + "나" * 60),
         ("token", "다"),
         ("status", "공고를 읽는 중"),
@@ -1976,7 +1979,7 @@ async def test_blank_after_a_lead_in_token_streams_and_stores_the_fallback(monke
         await jobs.run_queue_turn(SimpleNamespace(graph=runtime), ctx, _not_cancelled)
 
     assert [payload["text"] for kind, payload in ctx.events if kind == "token"] == [
-        "확인 중\n\n" + FAILED_REPLY]
+        "확인 중", "\n\n" + FAILED_REPLY]
     assert [(m.role, m.text) for m in svc.messages] == [
         ("USER", "안녕"), ("ASSISTANT", FAILED_REPLY)]
 
