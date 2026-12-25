@@ -5,6 +5,7 @@
  * gateway answers itself and forwards AI routes to AI_ORIGIN (push-bot) or AGENT_ORIGIN (push-agent).
  */
 
+import { storableUrl } from "../../../packages/contracts/src/storable.ts";
 import type { Deps, FrontEnv } from "./types.ts";
 import { errorResponse, fieldError, localizeError, parseUuid, preflight, requestIdOf, requestLang, withCors } from "./http.ts";
 import { maskResidentNumbersInBody } from "./middleware/resident-number.ts";
@@ -31,7 +32,7 @@ export async function handle(request: Request, env: FrontEnv, deps: Deps): Promi
   const rid = requestIdOf(request);
   let url: URL;
   try {
-    url = new URL(request.url);
+    url = storableUrl(new URL(request.url));
   } catch {
     return errorResponse(400, "VALIDATION_ERROR", "invalid url", rid);
   }

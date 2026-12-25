@@ -10,19 +10,14 @@ import type { Json, JsonObject } from "../json.ts";
 import { ts } from "../page.ts";
 import type { Ctx } from "../types.ts";
 import { rejectArchived } from "./documents.ts";
-import { isJsonObject } from "./recruiting-shared.ts";
+import { isJsonObject, parseObject } from "./recruiting-shared.ts";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-const readObject = async (request: Request): Promise<JsonObject> => {
+// The body may be left out.
+const readOptional = async (request: Request): Promise<JsonObject> => {
   const raw = await request.text();
-  if (!raw) {return {};}
-  let body: unknown;
-  try { body = JSON.parse(raw); } catch { throw new HttpError(400, "VALIDATION_ERROR", "invalid request body"); }
-  if (!isJsonObject(body)) {
-    throw new HttpError(400, "VALIDATION_ERROR", "invalid request body");
-  }
-  return body;
+  return raw ? parseObject(raw) : {};
 };
 
 const progressOf = (payload: DbValue): Json =>
@@ -94,7 +89,7 @@ export const getQueueJob = async (ctx: Ctx, idRaw: string): Promise<Response> =>
 
 export const enqueueFit = async (ctx: Ctx, postingIdRaw: string): Promise<Response> => {
   const postingId = requireUuid(postingIdRaw, "id");
-  const body = await readObject(ctx.request);
+  const body = await readOptional(ctx.request);
   const documentId = requireUuid(String(body.documentId ?? ""), "documentId");
   const owned = await one(
     ctx.deps.query,
@@ -109,7 +104,7 @@ export const enqueueFit = async (ctx: Ctx, postingIdRaw: string): Promise<Respon
 
 export const enqueueDocumentGenerate = async (ctx: Ctx, documentIdRaw: string): Promise<Response> => {
   const documentId = requireUuid(documentIdRaw, "id");
-  const body = await readObject(ctx.request);
+  const body = await readOptional(ctx.request);
   if (!Number.isInteger(body.expectedRevision)) {
     throw new HttpError(400, "VALIDATION_ERROR", "must be an integer", { field: "expectedRevision" });
   }

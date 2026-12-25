@@ -71,6 +71,7 @@ import { legalDocuments, termsValid } from "./terms-versions.ts";
 import type { CoreEnv, Ctx, Deps, UserRow } from "./types.ts";
 import { observabilityConfig, reportError } from "./observability.ts";
 import { giveRefreshCookie, takeRefreshCookie } from "./web-session.ts";
+import { storableCtx } from "./storable.ts";
 
 const SERVICE = "core-api";
 
@@ -333,7 +334,8 @@ function isPublic(method: string, path: string, authorization = ""): boolean {
   return authorization === "" && isGuestRead(method, path);
 }
 
-export async function dispatch(ctx: Ctx, path: string): Promise<Response> {
+export async function dispatch(received: Ctx, path: string): Promise<Response> {
+  const ctx = await storableCtx(received, path);
   const method = ctx.request.method;
   if (method === "GET" && path === LEGAL_PATH) {return data(200, legalDocuments(ctx.env, ctx.now), ctx.rid);}
   refuseSwitchedOff(ctx, method, path);

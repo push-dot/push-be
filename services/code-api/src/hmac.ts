@@ -7,6 +7,7 @@
  * ts, METHOD, path, query, audience, actAs, plan, idempotencyKey, nonce, bodySha256.
  */
 
+import { storableJson } from "../../../packages/contracts/src/storable.ts";
 import { timingSafeEqual } from "node:crypto";
 
 import { HttpError, errorResponse, isJsonObject, parseUuid } from "./http.ts";
@@ -172,7 +173,7 @@ export function readJson(raw: string): JsonObject {
   if (!raw.trim()) {return {};}
   let value: unknown;
   try {
-    value = JSON.parse(raw);
+    value = JSON.parse(storableJson(raw));
   } catch {
     throw new HttpError(400, "VALIDATION_ERROR", "invalid json");
   }

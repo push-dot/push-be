@@ -9,6 +9,7 @@ import socket
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
+from app.domain.storable import storable_json, storable_text
 from app.framework.turn_times import count_query
 
 logger = logging.getLogger(__name__)
@@ -89,7 +90,10 @@ def neon_pool_max_size() -> int:
 async def _init_conn(conn) -> None:
     for t in ("json", "jsonb"):
         await conn.set_type_codec(
-            t, encoder=json.dumps, decoder=json.loads, schema="pg_catalog")
+            t, encoder=storable_json, decoder=json.loads, schema="pg_catalog")
+    # What the workers read and the model writes reaches the database through here.
+    for t in ("text", "varchar"):
+        await conn.set_type_codec(t, encoder=storable_text, decoder=str, schema="pg_catalog")
     # Counts the round trips of a turn for its turn.first_word line.
     add_logger = getattr(conn, "add_query_logger", None)
     if add_logger is not None:
@@ -134,11 +138,16 @@ async def _checkpoints_ready(pool, steps: int) -> bool:
 async def open_chat_checkpointer(database_url: str):
     from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
     from psycopg.rows import dict_row
+    from psycopg.types.json import set_json_dumps
     from psycopg_pool import AsyncConnectionPool
 
     cfg = checkpointer_pool_config()
     kwargs = dict(cfg["kwargs"])
     kwargs["row_factory"] = dict_row
+
+    async def configure(conn) -> None:
+        set_json_dumps(storable_json, context=conn)
+
     pool = AsyncConnectionPool(
         database_url,
         min_size=cfg["min_size"],
@@ -146,6 +155,7 @@ async def open_chat_checkpointer(database_url: str):
         max_idle=cfg["max_idle"],
         open=False,
         kwargs=kwargs,
+        configure=configure,
     )
     await pool.open()
     try:

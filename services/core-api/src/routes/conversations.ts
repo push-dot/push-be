@@ -23,6 +23,7 @@ import type { Ctx } from "../types.ts";
 import { DOCUMENT_MAX_BYTES, assertCompanyStorageRoom, declaredTooLarge, isPdf } from "../upload-rules.ts";
 import { langOf } from "./agenda.ts";
 import { rejectArchived } from "./documents.ts";
+import { readObject } from "./recruiting-shared.ts";
 
 const AI_PROVIDERS = new Set(["OPENAI", "OPENROUTER", "CLAUDE", "GEMINI", "GROK"]);
 const EFFORTS = new Set(["LOW", "MEDIUM", "HIGH", "MAX"]);
@@ -80,17 +81,6 @@ function flag(value: string | undefined): boolean {
 }
 
 const isJsonObject = (value: unknown): value is JsonObject => typeof value === "object" && value !== null && !Array.isArray(value);
-
-async function readObject(request: Request): Promise<JsonObject> {
-  const raw = await request.text();
-  if (!raw) {throw new HttpError(400, "VALIDATION_ERROR", "request body required");}
-  let body: unknown;
-  try { body = JSON.parse(raw); } catch { throw new HttpError(400, "VALIDATION_ERROR", "invalid request body"); }
-  if (!isJsonObject(body)) {
-    throw new HttpError(400, "VALIDATION_ERROR", "invalid request body");
-  }
-  return body;
-}
 
 export function forbidExtra(body: JsonObject, allowed: Array<string>): void {
   for (const key of Object.keys(body)) {

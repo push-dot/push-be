@@ -462,3 +462,12 @@ test("get one needs a token and /internal stays hidden", async () => {
   }), env(), deps(getQuery([])));
   assert.equal(hidden.status, 404);
 });
+
+test("a search with a zero character reaches the database without it", async () => {
+  resetLimits();
+  const seen: Array<[string, Array<unknown>]> = [];
+  const res = await handle(new Request("https://push-be.example/api/v1/conversations?q=a%00b", { headers: { authorization: "Bearer secret-token" } }),
+    env(), deps(listQuery(seen)));
+  assert.equal(res.status, 200);
+  assert.equal(seen.some(([, params]) => params.includes("%ab%")), true);
+});

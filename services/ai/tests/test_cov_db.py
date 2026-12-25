@@ -35,7 +35,7 @@ class _CodecConn:
 async def test_init_conn_without_transport_only_sets_codecs():
     c = _CodecConn()
     await _init_conn(c)
-    assert c.codecs == [("json", "pg_catalog"), ("jsonb", "pg_catalog")]
+    assert c.codecs == [(name, "pg_catalog") for name in ("json", "jsonb", "text", "varchar")]
 
 
 async def test_init_conn_without_socket_returns():

@@ -727,3 +727,12 @@ async def test_private_navigation_route_blocks_non_public_addresses(monkeypatch)
     resolved_private = FakeRoute(FakeRequest("https://evil.example/"))
     await guard_private_navigation(resolved_private)
     assert resolved_private.aborted == "blockedbyclient"
+
+
+async def test_field_labels_are_stored_without_the_characters_postgres_refuses():
+    from app.browser.gateway import record_action
+
+    db = FakeDB()
+    await record_action(ctx_of(db), action="fill", session=session_for(), field_labels=["이\0름", "a\ud83d"])
+    stored = [params for sql, params in db.executed if "INSERT INTO browser_actions" in sql]
+    assert stored[0][-1] == ["이름", "a\ufffd"]
