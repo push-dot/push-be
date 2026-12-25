@@ -20,6 +20,7 @@ from typing import Any
 from urllib.parse import urlsplit
 from uuid import uuid4
 
+from app.domain.storable import storable_text
 from app.browser.site_session import (
     _MAX_LABEL,
     _SENSITIVE_LABELS,
@@ -566,7 +567,8 @@ async def record_action(
                 _uuid(approval_id),
                 (snapshot_id or "")[:80] or None,
                 form_hash if form_hash and re.fullmatch(r"[0-9a-f]{64}", form_hash) else None,
-                [str(label)[:_MAX_LABEL] for label in (field_labels or [])][:_MAX_FIELDS],
+                # An array goes past the connection's text codec.
+                [storable_text(str(label))[:_MAX_LABEL] for label in (field_labels or [])][:_MAX_FIELDS],
             )
         except Exception:
             return
@@ -631,7 +633,8 @@ async def record_intent(
         _uuid(approval_id),
         (snapshot_id or "")[:80] or None,
         form_hash if form_hash and re.fullmatch(r"[0-9a-f]{64}", form_hash) else None,
-        [str(label)[:_MAX_LABEL] for label in (field_labels or [])][:_MAX_FIELDS],
+        # An array goes past the connection's text codec.
+                [storable_text(str(label))[:_MAX_LABEL] for label in (field_labels or [])][:_MAX_FIELDS],
     )
     await record_audit_event(
         db,

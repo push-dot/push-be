@@ -48,7 +48,9 @@ _USAGE_JOB_SQL = (
         "job_id = COALESCE(ai_usage.job_id, EXCLUDED.job_id) WHERE",
         1)
     + " RETURNING reservation_gen) "
-    "SELECT EXISTS (SELECT 1 FROM open_job), (SELECT reservation_gen FROM ins)"
+    # A SETTLED row is not reserved again; the next try writes over it under its generation.
+    "SELECT EXISTS (SELECT 1 FROM open_job), COALESCE((SELECT reservation_gen FROM ins), "
+    "(SELECT reservation_gen FROM ai_usage WHERE id = $1))"
 )
 _SETTLE_SQL = (
     f"WITH open_job AS ({_OPEN_JOB.replace('{}', '(SELECT job_id FROM ai_usage WHERE id = $1)')}), upd AS ("

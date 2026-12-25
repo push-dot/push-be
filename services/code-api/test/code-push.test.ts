@@ -239,7 +239,8 @@ test("failed, thrown and stopped runs push failed or stopped", async () => {
 
 test("a run its own user stopped pushes nothing", async () => {
   const { sent, id, store } = await run("[[gate]]", { cancel: true });
-  assert.deepEqual(sent, []);
+  // Core hears of the stop; the phone gets nothing.
+  assert.deepEqual(sent.map((item) => item.path), ["/api/v1/internal/code-runs/lost"]);
   const events = await store.eventsAfter(id, 0);
   assert.deepEqual(events.filter((event) => event.kind === "cancelled").map((event) => event.payload), [{ reason: "client" }]);
   const session = await store.getSession(id);
@@ -251,13 +252,15 @@ test("a user stop of a lost run pushes nothing", async () => {
   const { sent, status, session } = await lost("cancel");
   assert.equal(status, 202);
   assert.equal(session?.outcome, "cancelled");
-  assert.deepEqual(sent, []);
+  // Core hears of the stop; the phone gets nothing.
+  assert.deepEqual(sent.map((item) => [item.path, item.body.stopped]), [["/api/v1/internal/code-runs/lost", true]]);
 });
 
-test("a lost run found by GET /active still pushes stopped", async () => {
-  const { sent, status } = await lost("active");
+test("a lost run found by GET /active pushes failed", async () => {
+  const { sent, status, session } = await lost("active");
   assert.equal(status, 409);
-  assert.deepEqual(bodies(sent).map((body) => body.outcome), ["stopped"]);
+  assert.equal(session?.status, "failed");
+  assert.deepEqual(bodies(sent).map((body) => body.outcome).filter(Boolean), ["failed"]);
 });
 
 test("a pending action pushes with its id and type", async () => {

@@ -1,6 +1,7 @@
 # Routes of staging-front. The longer rule wins under Traefik's default priority (rule length),
 # so /sms-api/ goes to staging-sms-api and everything else to the dispatcher.
 # infra/vps/test/routes.sh checks this with the real Traefik image.
+# With ENTRANCE_KEY set, /api/v1/ and /health go to the test server's gateway (ENTRANCE_ORIGIN).
 http:
   routers:
     sms-api:
@@ -11,6 +12,14 @@ http:
       rule: 'PathPrefix(`/`)'
       entryPoints: [web]
       service: dispatch
+{{- if env "ENTRANCE_KEY" }}
+    entrance:
+      rule: 'PathPrefix(`/api/v1/`) || Path(`/health`)'
+      entryPoints: [web]
+      service: entrance
+      priority: 1000
+      middlewares: [entrance-limit, entrance-open, entrance-headers]
+{{- end }}
 
   services:
     sms-api:
@@ -21,3 +30,38 @@ http:
       loadBalancer:
         servers:
           - url: http://staging-dispatcher-app:8091
+{{- if env "ENTRANCE_KEY" }}
+    entrance:
+      loadBalancer:
+        passHostHeader: false
+        servers:
+          - url: '{{ env "ENTRANCE_ORIGIN" }}'
+
+  middlewares:
+    # Both limits count everyone together on purpose: every request comes from the production proxy.
+    entrance-limit:
+      rateLimit:
+        average: 30
+        period: 1s
+        burst: 60
+        sourceCriterion:
+          ipStrategy:
+            depth: 0
+    entrance-open:
+      inFlightReq:
+        amount: 60
+        sourceCriterion:
+          ipStrategy:
+            depth: 0
+    # A set value replaces the caller's header and an empty one deletes it.
+    entrance-headers:
+      headers:
+        customRequestHeaders:
+          x-push-entrance-key: '{{ env "ENTRANCE_KEY" }}'
+          cf-connecting-ip: ''
+          x-real-ip: ''
+          x-push-internal-ts: ''
+          x-push-internal-sig: ''
+          x-push-body-sha256: ''
+          x-push-ai-secret: ''
+{{- end }}

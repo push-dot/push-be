@@ -122,6 +122,7 @@
   "RUN_ALREADY_RESERVED": {"status":[409],"ko":"이미 예약된 실행이에요. 기존 예약을 확인해 주세요.","en":"This run is already reserved. Check the existing reservation."},
   "RUN_IN_PROGRESS": {"status":[409],"ko":"지금 실행 중이에요. 끝난 뒤에 다시 해 주세요.","en":"A run is in progress. Try again when it finishes."},
   "RUN_KEY_ISSUED": {"status":[409],"ko":"이미 실행 준비가 끝났어요. 이어서 진행해 주세요.","en":"The run key was already issued. Continue with the key you received."},
+  "RUN_LOST": {"status":[500],"ko":"작업이 저희 쪽 문제로 끊겼어요. 크레딧은 쓰지 않았어요.","en":"The run was cut off by a problem on our side. No credits were used.","reasons":{"CHARGED":{"ko":"작업이 저희 쪽 문제로 끊겼어요.","en":"The run was cut off by a problem on our side."},"CHANGES":{"ko":"작업이 저희 쪽 문제로 멈췄어요. 바뀐 내용은 확인할 수 있게 남겨 두었어요.","en":"The run stopped because of a problem on our side. Its changes are ready for you to look at."}}},
   "RUN_NOT_RESERVED": {"status":[409],"ko":"예약된 실행이 없어요. 먼저 예약한 뒤 다시 해 주세요.","en":"No run is reserved. Reserve one first."},
   "RUN_START_FAILED": {"status":[502],"ko":"실행을 시작하지 못했어요. 조금 뒤에 다시 해 주세요.","en":"The run couldn't start. Please try again later."},
   "SAMPLE_POSTING": {"status":[409],"ko":"예시 공고라서 지원할 수 없어요.","en":"This is a sample posting, so you can't apply."},

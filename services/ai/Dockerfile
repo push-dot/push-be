@@ -6,7 +6,7 @@
 # Base images are pinned by digest; Dependabot (.github/dependabot.yml) proposes bumps.
 FROM python:3.15.3-slim-trixie@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d AS deps
 
-COPY --from=ghcr.io/astral-sh/uv:0.13.5@sha256:32a7bb39b496babbd997b0a39a4d66c126bdaf5661b302bf6f06abda8deca6ff \
+COPY --from=ghcr.io/astral-sh/uv:0.13.17@sha256:8378047194bd6f361220fb1a9af9cebb3f348ae967f2c7d5997d47fc3dd64fe9 \
     /uv /usr/local/bin/uv
 
 ENV PYTHONDONTWRITEBYTECODE=1 \

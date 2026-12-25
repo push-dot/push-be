@@ -734,3 +734,13 @@ test("a body that is not a JSON object is a 400, and no session is made", async 
   const listed = await api.call(await signedRequest("GET", "/api/v1/code/sessions", ""));
   assert.deepEqual((await read<{ data: Array<unknown> }>(listed)).data, []);
 });
+
+test("a zero character and half an emoji are cleaned after the signature is checked", async () => {
+  const mock = new MockRunner();
+  const api = app(mock);
+  const created = await api.call(await signedRequest("POST", "/api/v1/code/sessions", JSON.stringify({ title: "Odd\0" })));
+  const made = (await read<{ data: { id: string; title: string } }>(created)).data;
+  assert.equal(made.title, "Odd");
+  await text(await api.call(await signedRequest("POST", `/api/v1/code/sessions/${made.id}/messages/stream`, JSON.stringify({ text: "a\0b \ud83d 😀" }))));
+  assert.equal(mock.seen[0]?.prompt, "ab \ufffd 😀");
+});

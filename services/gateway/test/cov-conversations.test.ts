@@ -676,7 +676,7 @@ test("a full page of events is read again at once, from the last id", async () =
     },
   }), async (ms) => { sleeps.push(ms); }));
   assert.equal(framesOf(await res.text()).length, 201);
-  assert.match(reads[0][0], /ORDER BY id LIMIT 200$/);
+  assert.match(reads[0][0], /FROM chat_events_wait\(\$1::uuid, \$2, 2000, 200\)$/);
   assert.deepEqual(reads.map(([, params]) => params), [[JOB, 0], [JOB, 200]]);
   assert.deepEqual(sleeps, []);
 });

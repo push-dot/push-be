@@ -228,3 +228,33 @@ test("a job its user stopped sends no notice; a done or failed job still does", 
   assert.equal(Number(routine.rows[0].consecutive_failures), 0);
   assert.equal((await db.call(user, "DELETE", `/bots/${botId}`)).status, 204);
 });
+
+test("the list names the conversation of a finished job, page by page, until the conversation is deleted", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const user = await db.person("FREE");
+  const thread = crypto.randomUUID();
+  await db.pg.query("INSERT INTO conversations (id, user_id, title) VALUES ($1::uuid, $2::uuid, '웹')", [thread, user.id]);
+  const stored: Array<[string, string | null, string]> = [["job", thread, "2026-11-03"], ["job", null, "2026-11-02"], ["document", thread, "2026-11-01"]];
+  for (const [kind, conversation, day] of stored) {
+    await db.pg.query(
+      "INSERT INTO notifications (id, user_id, type, title, body, target, conversation_id, created_at) VALUES (gen_random_uuid(), $1::uuid, 'AI_DONE', 't', '', $2::jsonb, $3::uuid, $4::timestamptz)",
+      [user.id, JSON.stringify({ kind, id: "x1" }), conversation, day]);
+  }
+  const targets: Array<unknown> = [];
+  let cursor = "";
+  for (let page = 0; page < stored.length; page += 1) {
+    const res = await db.call(user, "GET", `/me/notifications?limit=1${cursor}`);
+    assert.equal(res.status, 200);
+    const listed = parseJson<{ data: Array<{ target: unknown }>; page: { nextCursor: string | null } }>(JSON.stringify(res.body));
+    targets.push(listed.data[0]?.target);
+    cursor = `&cursor=${listed.page.nextCursor}`;
+  }
+  assert.deepEqual(targets, [{ kind: "conversation", id: thread }, { kind: "job", id: "x1" }, { kind: "document", id: "x1" }]);
+  const kept = await db.pg.query("SELECT target FROM notifications WHERE user_id = $1::uuid AND conversation_id = $2::uuid AND target->>'kind' = 'job'", [user.id, thread]);
+  assert.equal(kept.rows.length, 1, "the stored row is not changed");
+  await db.pg.query("DELETE FROM conversations WHERE id = $1::uuid", [thread]);
+  const after = await db.call(user, "GET", "/me/notifications");
+  assert.equal(after.status, 200);
+  const left = parseJson<{ data: Array<{ target: unknown }> }>(JSON.stringify(after.body));
+  assert.deepEqual(left.data.map((item) => item.target), [{ kind: "job", id: "x1" }]);
+});

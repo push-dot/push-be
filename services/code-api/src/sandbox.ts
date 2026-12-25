@@ -131,6 +131,8 @@ export interface Sandbox {
   /** True when the container has no internet except through the EgressGate (CODE_EGRESS_ALLOWLIST=1). */
   readonly allowlist?: boolean;
   exec(argv: Array<string>, options?: ExecOptions): Promise<SandboxProcess>;
+  /** False when the container is gone: it stopped, or runs no command any more. */
+  alive?(): Promise<boolean>;
 }
 
 /** The image name in wrangler.jsonc containers[].images. */
@@ -138,6 +140,7 @@ export const AGENT_IMAGE = "agent";
 /** Commands run as this user (container/Dockerfile), not root. */
 export const AGENT_USER = "agent";
 const READY_TIMEOUT_MS = 120_000;
+const PROBE_TIMEOUT_MS = 10_000;
 /** A line longer than this is cut. The agent prints one JSON event per line, far below it. */
 const MAX_LINE = 1_000_000;
 
@@ -307,5 +310,14 @@ export function containerSandbox(
       }
     },
     exec: run,
+    async alive() {
+      if (!container.running) {return false;}
+      try {
+        const probe = await container.exec(["true"], { stdout: "ignore", stderr: "ignore", signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) });
+        return await probe.exitCode === 0;
+      } catch {
+        return false;
+      }
+    },
   };
 }

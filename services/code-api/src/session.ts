@@ -22,7 +22,9 @@ import { resolveEnabled } from "./plugins.ts";
 import type { ResolvedPlugin } from "./plugins.ts";
 import { callPushAppTool } from "./push-app.ts";
 import type { AgentRunner, Proposal, PublishResult, RunInput, RunOutcome } from "./runner.ts";
-import { notifyCode, notifyPublished } from "./core-runs.ts";
+import { coreRuns, notifyCode, notifyPublished } from "./core-runs.ts";
+import { runLost } from "./run-lost.ts";
+import type { LostReason } from "./run-lost.ts";
 import type { CodePush } from "./core-runs.ts";
 import type { CodeEvent, EventKind, Session, SessionStore } from "./types.ts";
 
@@ -484,6 +486,7 @@ export class SessionRuntime {
       if (publish.status !== "PENDING" && publish.status !== "FAILED") {throw new HttpError(409, "PUBLISH_NOT_PENDING", "this publish was already decided");}
       if (session.status === "running") {throw new HttpError(409, "SESSION_BUSY", "session is already running");}
       const object = publish.objectKey && this.bucket ? await this.bucket.get(publish.objectKey) : null;
+      if (!object && this.bucket) {await this.undeliverable(userId, publish.runId);}
       if (!object || !this.runner.publish) {throw new HttpError(503, "PUBLISH_UNAVAILABLE", "publishing is not available here");}
       const bundle = new Uint8Array(await object.arrayBuffer());
       let result: PublishResult;
@@ -493,6 +496,7 @@ export class SessionRuntime {
         // Not connected, or the app cannot reach the repository: nothing was tried, the publish stays as it was.
         if (error instanceof HttpError && error.status < 500 && error.code !== "NOT_FOUND") {throw error;}
         const failure = failureOf(error);
+        if (failure.code === "PUBLISH_STALE" || failure.code === "PROTECTED_BRANCH") {await this.undeliverable(userId, publish.runId);}
         await this.store.updatePublish({ ...publish, status: "FAILED", error: failure }, ["PENDING", "FAILED"]);
         throw new HttpError(502, "GITHUB_PUSH_FAILED", failure.message, failure);
       }
@@ -668,8 +672,35 @@ export class SessionRuntime {
     this.waitUntil?.(task);
   }
 
-  private async settleLost(sessionId: string, stoppedByUser = false): Promise<void> {
-    await this.markCancelled(sessionId, "lost", stoppedByUser);
+  /** Nobody runs the session's run any more. The person either stopped it now, or reads that it was lost. */
+  private async settleLost(sessionId: string, userId: string, stoppedByUser = false): Promise<void> {
+    const core = coreRuns(this.tools, userId);
+    if (stoppedByUser) {
+      await core.lost(sessionId, true).catch(() => { console.error(`code session ${sessionId} stop not reported`); });
+      await this.markCancelled(sessionId, "lost", true);
+      return;
+    }
+    let reason: LostReason = "CHARGED";
+    try {
+      // Changes that were saved but cannot be opened do not count; core heard of them when they were saved.
+      const publish = await this.store.getPublish(sessionId);
+      if (publish && (publish.status === "PENDING" || publish.status === "FAILED")) {
+        await core.changes(publish.runId, Boolean(publish.objectKey && this.bucket && await this.bucket.get(publish.objectKey)));
+      }
+      const answer = await core.lost(sessionId, false);
+      reason = answer.changes ? "CHANGES" : answer.free ? "FREE" : "CHARGED";
+    } catch (error) {
+      console.error(`code session ${sessionId} lost run not reported: ${error instanceof HttpError ? error.code : "error"}`);
+    }
+    const prompt = (await this.store.listMessages(sessionId)).filter((message) => message.role === "user").at(-1)?.body ?? "";
+    await this.persist(sessionId, "error", runLost(prompt, reason));
+    this.ended.set(sessionId, "failed");
+    await this.store.setStatus(sessionId, "failed", this.now().toISOString(), "failed");
+  }
+
+  /** A publish that fails a check of our own cannot be delivered, so a lost run that made it is not charged for it. */
+  private async undeliverable(userId: string, runId: string): Promise<void> {
+    await coreRuns(this.tools, userId).changes(runId, false).catch(() => { console.error(`code run ${runId} could not report its lost changes`); });
   }
 
   private async active(sessionId: string, userId: string, after: number, rid: string, signal?: AbortSignal): Promise<Response> {
@@ -677,7 +708,7 @@ export class SessionRuntime {
       const session = await this.owned(sessionId, userId);
       if (session.status !== "running") {throw new HttpError(409, "NO_ACTIVE_STREAM", "no active stream");}
       if (!this.aborts.has(sessionId)) {
-        await this.settleLost(sessionId);
+        await this.settleLost(sessionId, userId);
         throw new HttpError(409, "NO_ACTIVE_STREAM", "no active stream");
       }
     });
@@ -693,12 +724,14 @@ export class SessionRuntime {
       if (end === "done" || end === "failed" || end === "waiting_input") {return;}
       const ac = this.aborts.get(sessionId);
       if (!ac) {
-        await this.settleLost(sessionId, true);
+        await this.settleLost(sessionId, userId, true);
         live = true;
         return;
       }
       if (this.ended.get(sessionId) === "cancelled") {return;}
       ac.abort();
+      // Core must know of the stop even when this runner is gone before it settles.
+      this.waitUntil?.(coreRuns(this.tools, userId).lost(sessionId, true).catch(() => { console.error(`code session ${sessionId} stop not reported`); }));
       await this.markCancelled(sessionId, "client", true);
       live = true;
     });

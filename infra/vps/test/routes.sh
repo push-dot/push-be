@@ -34,8 +34,12 @@ backend sms-api 8092
 backend dispatcher 8091
 backend staging-sms-api 8092
 backend staging-dispatcher-app 8091
+backend staging-gateway 8090
+mkdir -p "$work/staging-gateway/api/v1"
+echo staging-gateway >"$work/staging-gateway/api/v1/healthz"
 
 docker run -d --label "$run_id" --network "$run_id" --network-alias staging-dispatcher \
+  -e ENTRANCE_KEY=k -e ENTRANCE_ORIGIN=http://staging-gateway:8090 \
   -v "$PWD/traefik/staging-front.yml:/etc/traefik/staging-front.yml:ro" \
   -v "$PWD/traefik/staging-front-routes.yml:/etc/traefik/staging-front-routes.yml:ro" \
   "$traefik_image" --configFile=/etc/traefik/staging-front.yml >/dev/null
@@ -84,5 +88,8 @@ expect dispatch.example /sms-apix/healthz dispatcher
 expect dispatch-staging.example /sms-api/healthz staging-sms-api
 expect dispatch-staging.example /healthz staging-dispatcher-app
 expect dispatch-staging.example /sms-apix/healthz staging-dispatcher-app
+expect dispatch-staging.example /api/v1/healthz staging-gateway
+# Production has no entrance: its dispatcher answers, with no such file.
+[ "$(get dispatch.example /api/v1/healthz)" != staging-gateway ] || { echo "routes: production reached the test gateway" >&2; fail=1; }
 [ "$fail" = 0 ] || { docker logs "$proxy" 2>&1 | tail -20 >&2; exit 1; }
 echo "infra/vps routes passed"

@@ -106,9 +106,12 @@ export const botsPg = async (url: string) => {
   };
 
   const close = async (): Promise<void> => {
-    await pg.query("DELETE FROM users WHERE id = ANY($1::uuid[])", [people]);
-    await pg.query("DELETE FROM companies WHERE id = ANY($1::uuid[])", [companies]);
-    await pg.close();
+    try {
+      await pg.query("DELETE FROM users WHERE id = ANY($1::uuid[])", [people]);
+      await pg.query("DELETE FROM companies WHERE id = ANY($1::uuid[])", [companies]);
+    } finally {
+      await pg.close();
+    }
   };
 
   return { pg, person, employer, posting, call, close };

@@ -32,6 +32,16 @@ const MISSING_AFTER_MS = 10 * 60_000;
 const UNKNOWN_AFTER_MS = 24 * 60 * 60_000;
 const JOB_BATCH = 50;
 
+const KST_OFFSET_MS = 9 * 60 * 60 * 1000;
+/** Lost Code runs that are free per KST day and account. Further ones are charged like any run. */
+export const LOST_FREE_PER_DAY = 2;
+const NO_TOKENS: RunTokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+
+export const kstDayStart = (now: Date): Date => {
+  const kst = new Date(now.getTime() + KST_OFFSET_MS);
+  return new Date(Date.UTC(kst.getUTCFullYear(), kst.getUTCMonth(), kst.getUTCDate()) - KST_OFFSET_MS);
+};
+
 const nowOf = (ctx: KeyCtx): Date => ctx.deps.now?.() ?? new Date();
 const pause = (ctx: KeyCtx, ms: number): Promise<void> =>
   ctx.deps.sleep ? ctx.deps.sleep(ms) : new Promise((resolve) => { setTimeout(resolve, ms); });
@@ -76,7 +86,7 @@ export const chargeRun = async (q: Query, kind: RunKind, runId: string, cost: Ru
   await q(
     `INSERT INTO ai_usage (id, user_id, provider, model, managed, input_tokens, output_tokens, cost_micro_credits, status, created_at, source, cache_read_tokens)
      VALUES ($1, $2, COALESCE($10, 'OPENROUTER'), $3, true, $4, $5, $6, 'SETTLED', $7, $8, $9)`,
-    [crypto.randomUUID(), userId, row.model, row.input_tokens ?? 0, row.output_tokens ?? 0, charged.toString(), now, kind, row.cache_read_tokens ?? 0, row.own_key]);
+    [runId, userId, row.model, row.input_tokens ?? 0, row.output_tokens ?? 0, charged.toString(), now, kind, row.cache_read_tokens ?? 0, row.own_key]);
   return charged;
 };
 
@@ -90,8 +100,88 @@ export const dropRunKey = async (ctx: KeyCtx, kind: RunKind, runId: string, hash
 const spendOf = async (ctx: KeyCtx, hash: string): Promise<bigint | null> =>
   await disableRunKey(ctx, hash) ? runKeyUsageMicro(ctx, hash).catch(() => null) : null;
 
+type CodeRun = { id: string; userId: string };
+export type LostKind = "runner_gone" | "container_gone";
+
+const lostFreeToday = async (q: Query, userId: string, now: Date): Promise<number> => {
+  const row = await one(q, "SELECT count(*)::int AS n FROM code_run_credits WHERE user_id = $1 AND lost_free AND lost_at >= $2",
+    [userId, kstDayStart(now).toISOString()]);
+  return Number(row?.n ?? 0);
+};
+
+/** Makes the run cost nothing, also when it was charged already. Its token counts stay. */
+const chargeNothing = async (ctx: KeyCtx, q: Query, run: CodeRun, usage: RunTokens): Promise<void> => {
+  await endRun({ env: ctx.env, deps: { ...ctx.deps, query: q } }, "code_run", run, usage, { table: 0n, container: 0n });
+  if (await chargeRun(q, "code_run", run.id, { model: 0n, container: 0n }, nowOf(ctx)) !== null) {return;}
+  await q("UPDATE code_run_credits SET settled_micro = 0, updated_at = $2 WHERE run_id = $1", [run.id, nowOf(ctx).toISOString()]);
+  await q("UPDATE ai_usage SET cost_micro_credits = 0 WHERE id = $1 AND user_id = $2", [run.id, run.userId]);
+};
+
+/** Our own cost of a free lost run, in one log line; its key is read a last time and deleted. */
+const closeLostRun = async (ctx: KeyCtx, run: CodeRun, kind: LostKind, ordinal: number, hash: string, containerMicro: bigint): Promise<void> => {
+  const spent = hash ? await spendOf(ctx, hash) : 0n;
+  console.info(JSON.stringify({ event: "code_run_lost", runId: run.id, kind, ordinalToday: ordinal, spentMicro: spent === null ? null : String(spent), containerMicro: String(containerMicro) }));
+  if (hash) {await dropRunKey(ctx, "code_run", run.id, hash);}
+};
+
+/**
+ * Decides once what a Code run lost through our fault costs, and charges nothing when it is free; true then.
+ * Not free: a run that left changes to deliver, one the person stopped, and any past the day's limit.
+ */
+export const freeLostRun = async (ctx: KeyCtx, run: CodeRun, kind: LostKind, usage: RunTokens = NO_TOKENS, containerMicro = 0n): Promise<boolean> => {
+  const made = await inTransaction(ctx, async (q) => {
+    await lockOwner(q, "PERSONAL", run.userId);
+    const row = await one(q,
+      "SELECT status, ended_at, delivers, stopped, lost_free, managed_key_hash FROM code_run_credits WHERE run_id = $1 AND user_id = $2 FOR UPDATE",
+      [run.id, run.userId]);
+    // Asked again, as after an answer that got lost.
+    if (row?.lost_free === true) {return { free: true, ordinal: 0, hash: "" };}
+    if (!row || row.status !== "RESERVED" || row.ended_at || row.stopped === true || row.lost_free === false) {return { free: false, ordinal: 0, hash: "" };}
+    const now = nowOf(ctx);
+    if (row.delivers === true) {
+      // Kept, so that changes that cannot be opened after all still make the run free (setDelivers).
+      await q("UPDATE code_run_credits SET lost_at = COALESCE(lost_at, $2) WHERE run_id = $1", [run.id, now.toISOString()]);
+      return { free: false, ordinal: 0, hash: "" };
+    }
+    const ordinal = await lostFreeToday(q, run.userId, now) + 1;
+    const free = ordinal <= LOST_FREE_PER_DAY;
+    await q("UPDATE code_run_credits SET lost_at = $2, lost_free = $3 WHERE run_id = $1", [run.id, now.toISOString(), free]);
+    if (free) {await chargeNothing(ctx, q, run, usage);}
+    return { free, ordinal, hash: free ? String(row.managed_key_hash ?? "") : "" };
+  });
+  if (made.ordinal && made.free) {await closeLostRun(ctx, run, kind, made.ordinal, made.hash, containerMicro);}
+  return made.free;
+};
+
+/**
+ * Whether the run has changes the person can open and approve. Saying so again changes nothing. When a lost run's
+ * changes turn out not to open, it is as free as a lost run without them.
+ */
+export const setDelivers = async (ctx: KeyCtx, run: CodeRun, delivers: boolean): Promise<void> => {
+  if (delivers) {
+    await query(ctx.deps.query, "UPDATE code_run_credits SET delivers = true WHERE run_id = $1 AND user_id = $2", [run.id, run.userId]);
+    return;
+  }
+  const made = await inTransaction(ctx, async (q) => {
+    await lockOwner(q, "PERSONAL", run.userId);
+    const row = await one(q,
+      "UPDATE code_run_credits SET delivers = false WHERE run_id = $1 AND user_id = $2 AND delivers RETURNING lost_at, lost_free, stopped, managed_key_hash, container_micro",
+      [run.id, run.userId]);
+    if (!row?.lost_at || row.lost_free === true || row.stopped === true) {return null;}
+    const now = nowOf(ctx);
+    const ordinal = await lostFreeToday(q, run.userId, now) + 1;
+    if (ordinal > LOST_FREE_PER_DAY) {return null;}
+    await q("UPDATE code_run_credits SET lost_at = $2, lost_free = true WHERE run_id = $1", [run.id, now.toISOString()]);
+    await chargeNothing(ctx, q, run, NO_TOKENS);
+    return { ordinal, hash: String(row.managed_key_hash ?? ""), container: micro(row.container_micro) };
+  });
+  if (made) {await closeLostRun(ctx, run, "runner_gone", made.ordinal, made.hash, made.container);}
+};
+
 const settleRow = async (ctx: KeyCtx, kind: RunKind, row: Row): Promise<void> => {
   const runId = String(row.run_id);
+  // A Code run that never reported its end was lost with its runner.
+  if (kind === "code_run" && !row.ended_at && await freeLostRun(ctx, { id: runId, userId: String(row.user_id) }, "runner_gone")) {return;}
   const hash = String(row.managed_key_hash ?? "");
   const table = micro(row.table_micro);
   let cost = hash ? await spendOf(ctx, hash) : 0n;

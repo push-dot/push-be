@@ -198,7 +198,12 @@ test("two quick move submits move once and keep the other account marked for del
     await both;
     return db!.pg.transaction!(work);
   };
-  const answers = await Promise.all([1, 2].map(() => db!.call(user, "POST", "/me/contact/phone", body, { transaction })));
+  const calls = [1, 2].map(() => db!.call(user, "POST", "/me/contact/phone", body, { transaction }));
+  await Promise.race([both, ...calls.map((call) => call.then((res) => {
+    release?.();
+    assert.fail(`a request ended before both reached the transaction: ${res.status} ${res.error?.code}`);
+  }))]);
+  const answers = await Promise.all(calls);
   assert.deepEqual(answers.map((res) => res.status).sort((a, b) => a - b), [200, 400]);
   const row = (await db!.pg.query("SELECT deletion_requested_at FROM users WHERE id = $1", [owner.id])).rows[0];
   assert.notEqual(row.deletion_requested_at, null);

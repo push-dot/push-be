@@ -1,17 +1,18 @@
 declare module "ws" {
+  import type { Server } from "node:http";
   export class WebSocket {
     static readonly OPEN: number;
     readonly readyState: number;
     send(data: Uint8Array): void;
     close(): void;
+    terminate(): void;
     on(event: "message", listener: (data: Uint8Array) => void): this;
     on(event: "close", listener: () => void): this;
   }
   export class WebSocketServer {
-    constructor(options: { port: number });
+    constructor(options: { server: Server });
+    readonly clients: Set<WebSocket>;
     on(event: "connection", listener: (socket: WebSocket) => void): this;
-    on(event: "listening", listener: () => void): this;
-    address(): string | { port: number; address: string; family: string } | null;
-    close(callback: () => void): void;
+    close(): void;
   }
 }

@@ -443,3 +443,11 @@ test("a second accept that loses the race gets 409 instead of overwriting the de
 });
 }
 
+
+const storedNote = (kind: string, conversation: string | null) => ({ id: crypto.randomUUID(), target: JSON.stringify({ kind, id: "x1" }), conversation_id: conversation, created_at: "2026-10-02T00:00:00Z" });
+
+test("notifications: a job target with a conversation names the conversation", async () => {
+  const w = world((sql) => (sql.includes("FROM notifications WHERE user_id = $1") ? [storedNote("job", "c1"), storedNote("job", null), storedNote("document", "c1")] : undefined));
+  const list = await w.call("GET", "/api/v1/me/notifications");
+  assert.deepEqual(list.body.data.map((item: Row) => item.target), [{ kind: "conversation", id: "c1" }, { kind: "job", id: "x1" }, { kind: "document", id: "x1" }]);
+});

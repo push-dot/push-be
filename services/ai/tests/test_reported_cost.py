@@ -197,7 +197,7 @@ async def test_a_cut_request_is_charged_from_the_record_openrouter_keeps(monkeyp
     service, rows, asked, transport = _service(
         {"total_cost": 0.000186, "native_tokens_prompt": 8, "native_tokens_completion": 153, "native_tokens_cached": 0})
 
-    async def keep(_conn, _store, row, job_id):
+    async def keep(_conn, _store, row, job_id, **_tried):
         rows.append((row, job_id))
 
     monkeypatch.setattr(ai_service, "_RECORD_DELAYS_S", (0, 0))

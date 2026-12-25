@@ -382,6 +382,15 @@ const refuseOpenPosting = (ctx: Ctx): void => {
     ? "Publishing job postings isn't available yet. You can save a draft." : "공고 등록은 준비 중이에요. 지금은 초안으로 저장할 수 있어요.");
 };
 
+/** A deadline day before today in Korea is refused. */
+const refusePastDeadline = (ctx: Ctx, day: string | null): void => {
+  if (day && day < new Date(ctx.now.getTime() + 9 * 60 * 60_000).toISOString().slice(0, 10)) {
+    throw unprocessable("deadline", "must not be in the past");
+  }
+};
+
+const dayOf = (deadline: unknown): string | null => deadline ? String(deadline).slice(0, 10) : null;
+
 async function createPosting(ctx: Ctx): Promise<Response> {
   const body = await readObject(ctx.request);
   rejectFields(body, ["userId", "createdAt", "updatedAt", "revision", "id", "companyUserId"]);
@@ -425,6 +434,7 @@ async function createPosting(ctx: Ctx): Promise<Response> {
   const draftSource = body.draftSource === null || body.draftSource === undefined ? null : String(body.draftSource);
   const account = await verifiedCompany(ctx);
   if (postingStatus === "OPEN") {refuseOpenPosting(ctx);}
+  refusePastDeadline(ctx, deadline);
   const company = body.company === null || body.company === undefined ? account.name : textOf(body.company, "company", 1, 200).trim();
   if (!company) {throw fieldError("company", "company must be 1-200 characters");}
   const fields = searchFields(`${title} ${company}`);
@@ -770,6 +780,10 @@ const patchPosting = async (ctx: Ctx, idRaw: string): Promise<Response> => {
   if ("deadline" in body) {next.deadline = dateOf(body.deadline, "deadline");}
   if ("status" in body) {next.status = body.status;}
   if (!current.closed_at && (next.status ?? "OPEN") === "OPEN") {refuseOpenPosting(ctx);}
+  // The web sends every field each time: the stored day sent again is no change. Publishing a draft checks it anyway.
+  if (dayOf(next.deadline) !== dayOf(current.deadline) || (current.status === "DRAFT" && next.status === "OPEN")) {
+    refusePastDeadline(ctx, dayOf(next.deadline));
+  }
   const fields = searchFields(`${String(next.title ?? "")} ${String(next.company ?? "")}`);
   const updated = await one(ctx.deps.query,
     `UPDATE job_postings SET company = $3, title = $4, job_category = $5, career_min = $6, career_max = $7, location = $8, employment_type = $9, description = $10, requirements = $11::jsonb, work_conditions = $12::jsonb, skills = $13::jsonb, preferred = $14::jsonb, image_key = $15, source_url = $16, deadline = $17, search_text = $18, search_choseong = $19, search_jamo = $20, status = $22, revision = revision + 1

@@ -152,7 +152,7 @@ test("document generate rejects a missing expectedRevision with 400", async () =
   assert.equal(res.status, 400);
 });
 
-test("queue over threshold delays the job instead of rejecting it", async () => {
+test("a fit job over the queue threshold is queued at once and says how many are ahead", async () => {
   resetLimits();
   const sqls: Array<string> = [];
   const res = await handle(request("POST", `/api/v1/postings/${POSTING}/fit`, { documentId: DOC }), env, scripted((sql, p) => {
@@ -167,7 +167,7 @@ test("queue over threshold delays the job instead of rejecting it", async () => 
   assert.equal(body.data.ahead, 10_000);
   assert.equal(typeof body.data.retryAfterSec, "number");
   const insert = sqls.find((sql) => sql.includes("INSERT INTO ai_jobs")) || "";
-  assert.match(insert, /run_after/);
+  assert.doesNotMatch(insert, /run_after/);
 });
 
 test("job outcome maps each status and a waiting result", () => {

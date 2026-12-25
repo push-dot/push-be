@@ -13,6 +13,7 @@ import { ts } from "../page.ts";
 import type { Ctx } from "../types.ts";
 import { resolveLang } from "../reply-lang.ts";
 import { resolveBot } from "./bots.ts";
+import { stepTimer } from "../send-steps.ts";
 import {
   CANONICAL_ACCESS, PERSONAL_INTENTS, SAVED_ACCESS_MODE, aiDto, allowChat, effortFor, enqueueChatMessage, forbidExtra,
   resolveApproval,
@@ -95,6 +96,8 @@ const threadOf = async (ctx: Ctx, botId: string): Promise<string | null> => {
 // The unique index on bot_id (migration 0053) makes two first sends meet on one row.
 // The title is the bot's name, so the AI service never renames the thread from a placeholder.
 export const ensureThread = async (ctx: Ctx, botId: string): Promise<string> => {
+  const present = await threadOf(ctx, botId);
+  if (present) {return present;}
   await query(ctx.deps.query,
     `INSERT INTO conversations (id, user_id, revision, title, pinned, archived, created_at, updated_at, bot_id, posting_id)
      SELECT $1, b.user_id, 1, b.display_name, false, false, $2, $2, b.id, b.posting_id FROM bots b WHERE b.id = $3 AND b.user_id = $4
@@ -117,7 +120,7 @@ const accessModeOf = async (ctx: Ctx, raw: unknown): Promise<string> => {
 type BotSend = { text: string; materials: Array<Material>; intent: string | null; ai: JsonObject | null; accessMode: string };
 
 /** One message into the bot's thread, as the app sends it. The caller checked consent. */
-export const sendToBot = async (ctx: Ctx, botId: string, { text, materials, intent, ai, accessMode }: BotSend): Promise<Response> => {
+export const sendToBot = async (ctx: Ctx, botId: string, { text, materials, intent, ai, accessMode }: BotSend, steps = stepTimer()): Promise<Response> => {
   await allowChat(ctx, ai);
   if (ai) {ai.effort = effortFor("PERSONAL", ctx.user.plan);}
   const payload = {
@@ -125,8 +128,8 @@ export const sendToBot = async (ctx: Ctx, botId: string, { text, materials, inte
     lang: langOf(ctx.request.headers.get("accept-language"), ctx.user.locale),
   };
   try {
-    const thread = await ensureThread(ctx, botId);
-    return await enqueueChatMessage(ctx, thread, payload, text, materials.map(({ kind, id, title }) => ({ kind, id, title })));
+    const thread = await steps.time("thread", ensureThread(ctx, botId));
+    return await enqueueChatMessage(ctx, thread, payload, text, materials.map(({ kind, id, title }) => ({ kind, id, title })), false, steps);
   } catch (error) {
     // The bot was deleted while this send was under way. Its thread took every row of the send with it.
     if (typeof error === "object" && error !== null && "code" in error && error.code === FOREIGN_KEY_VIOLATION) {throw notFound();}
@@ -134,9 +137,17 @@ export const sendToBot = async (ctx: Ctx, botId: string, { text, materials, inte
   }
 };
 
-const postBotMessage = async (ctx: Ctx, idRaw: string): Promise<Response> => {
-  const bot = await resolveBot(ctx, idRaw);
-  await requireAgentConsent(ctx);
+/**
+ * Checks that run together. All of them finish, so none is left running behind the answer, and then the first
+ * failure in the order given is thrown: the error the person got when they ran one by one.
+ */
+const inOrder = async <T extends Array<Promise<unknown>>>(...checks: T) => {
+  const failed = (await Promise.allSettled(checks)).find((check) => check.status === "rejected");
+  if (failed) {throw failed.reason;}
+  return Promise.all(checks);
+};
+
+const botMessageOf = async (ctx: Ctx) => {
   const body = await readObject(ctx.request);
   forbidExtra(body, ["text", "attachments", "intent", "accessMode", "ai"]);
   const text = textOf(body.text, "text", 1, 20_000);
@@ -144,10 +155,20 @@ const postBotMessage = async (ctx: Ctx, idRaw: string): Promise<Response> => {
   if (body.intent !== null && body.intent !== undefined && (typeof body.intent !== "string" || !PERSONAL_INTENTS.has(body.intent))) {
     throw fieldError("intent", "unsupported intent");
   }
-  const ai = aiDto(body.ai);
-  const accessMode = await accessModeOf(ctx, body.accessMode);
+  return { text, refs, intent: typeof body.intent === "string" ? body.intent : null, ai: aiDto(body.ai), accessMode: body.accessMode };
+};
+
+const postBotMessage = async (ctx: Ctx, idRaw: string): Promise<Response> => {
+  const steps = stepTimer();
+  const message = botMessageOf(ctx);
+  const [bot, , { text, refs, intent, ai }, accessMode] = await inOrder(
+    steps.time("bot", resolveBot(ctx, idRaw)),
+    steps.time("consent", requireAgentConsent(ctx)),
+    message,
+    message.then((sent) => accessModeOf(ctx, sent.accessMode)),
+  );
   const materials = await resolveAttachments(ctx, refs);
-  return sendToBot(ctx, String(bot.id), { text, materials, intent: typeof body.intent === "string" ? body.intent : null, ai, accessMode });
+  return sendToBot(ctx, String(bot.id), { text, materials, intent, ai, accessMode }, steps);
 };
 
 export const hasDataRow = (value: unknown): value is { data: Row } =>
