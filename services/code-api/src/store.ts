@@ -76,6 +76,13 @@ export class MemoryStore implements SessionStore {
     return Promise.resolve(session ? { ...session } : null);
   }
 
+  /** Sessions with a run on the person's own key. The runs table is Core's, so a test fills this. */
+  readonly ownKeySessions = new Set<string>();
+
+  usedOwnKey(id: string): Promise<boolean> {
+    return Promise.resolve(this.ownKeySessions.has(id));
+  }
+
   deleteSession(id: string): Promise<void> {
     this.sessions.delete(id);
     const publish = this.publishes.get(id);

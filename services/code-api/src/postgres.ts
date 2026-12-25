@@ -299,6 +299,10 @@ export function postgresStore(sql: Sql): SessionStore {
       );
       return rows[0] ? sessionOf(rows[0]) : null;
     },
+    async usedOwnKey(id: string): Promise<boolean> {
+      const rows = await q(`SELECT 1 FROM code_run_credits WHERE session_id = $1 AND own_key IS NOT NULL LIMIT 1`, [id]);
+      return rows.length > 0;
+    },
     async deleteSession(id: string): Promise<void> {
       await q(`DELETE FROM code.code_sessions WHERE id = $1`, [id]);
     },

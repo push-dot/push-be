@@ -7904,6 +7904,8 @@ export interface components {
             title: string;
             /** Format: date-time */
             updatedAt: string;
+            /** @description true when a run of this session used the caller's own API key. Publishing such a session creates no career card. */
+            usedOwnKey: boolean;
         };
         Comment: {
             author: {

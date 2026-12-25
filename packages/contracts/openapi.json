@@ -6242,6 +6242,10 @@
           "updatedAt": {
             "format": "date-time",
             "type": "string"
+          },
+          "usedOwnKey": {
+            "description": "true when a run of this session used the caller's own API key. Publishing such a session creates no career card.",
+            "type": "boolean"
           }
         },
         "required": [
@@ -6259,6 +6263,7 @@
           "path",
           "createdAt",
           "updatedAt",
+          "usedOwnKey",
           "messages",
           "events"
         ],

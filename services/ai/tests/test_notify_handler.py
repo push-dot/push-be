@@ -7,6 +7,7 @@ import httpx
 import pytest
 from fakeredis.aioredis import FakeRedis
 
+from app.framework.trace import bind_trace_id
 from app.queue.streams import StreamQueue
 from app.workers.handlers.notify import (
     EXPO_PUSH,
@@ -20,6 +21,7 @@ from app.workers.handlers.notify import (
     expo_push,
     make_notify,
     navigate_of,
+    remember_tickets,
 )
 from tests.test_queue_worker import FIRST, SECOND, USER, MemoryJobs, queued, worker
 
@@ -207,7 +209,7 @@ async def test_expo_push_saves_ok_tickets_for_the_receipt_check():
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
         await expo_push("expo-secret", client, None, remember)([{"app": "push", "to": "a"}, {"app": "push", "to": "b"}])
-    assert saved == [("r1", "a")]
+    assert saved == [("r1", "a", "push")]
 
 
 @pytest.mark.asyncio
@@ -308,13 +310,11 @@ async def test_a_ticket_without_a_receipt_is_dropped_a_day_after_its_send():
 
 @pytest.mark.asyncio
 async def test_remember_keeps_the_send_time_in_the_member():
-    from app.workers.handlers.notify import remember_tickets
-
     redis = FakeRedis(decode_responses=True)
-    await remember_tickets(redis)([("t1", "ExponentPushToken[x]")])
+    await remember_tickets(redis)([("t1", "ExponentPushToken[x]", "push")])
     [(member, score)] = await redis.zrange(RECEIPTS_KEY, 0, -1, withscores=True)
-    ticket, sent, to = member.split("|", 2)
-    assert (ticket, to) == ("t1", "ExponentPushToken[x]") and float(sent) == score
+    ticket, sent, to, app = member.split("|")
+    assert (ticket, to, app) == ("t1", "ExponentPushToken[x]", "push") and float(sent) == score
 
 
 class RecordingQuery(NotifyQuery):
@@ -459,3 +459,99 @@ async def test_a_device_of_an_unknown_app_is_skipped_and_logged_without_its_toke
     assert refused == {"unknown_app": 2}
     assert "2 devices skipped, their app is unknown" in caplog.text
     assert "secret-token" not in caplog.text
+
+
+def refusal_lines(caplog):
+    return [json.loads(record.getMessage()) for record in caplog.records
+            if record.getMessage().startswith('{"event":"push.')]
+
+
+def refusal(code, app, event="push.refused"):
+    return {"event": event, "level": "warning", "code": code, "app": app}
+
+
+def error(code, token):
+    return {"status": "error", "message": f"{token} was refused", "details": {"error": code}}
+
+
+@pytest.mark.asyncio
+async def test_a_refused_ticket_logs_its_code_and_app_only(caplog):
+    first, second = "ExponentPushToken[secret-a]", "ExponentPushToken[secret-b]"
+    _, handler = by_project({
+        first: httpx.Response(200, json={"data": [error("InvalidCredentials", first)]}),
+        second: httpx.Response(200, json={"data": [error("MessageRateExceeded", second)]}),
+    })
+    caplog.set_level("INFO")
+    with bind_trace_id("trace-of-the-job"):
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            await expo_push("", client)(
+                [{"app": "push", "to": first}, {"app": "push-bot", "to": second}])
+    assert refusal_lines(caplog) == [
+        refusal("InvalidCredentials", "push"), refusal("MessageRateExceeded", "push-bot")]
+    assert not any(part in caplog.text for part in ("secret-a", "secret-b", "ExponentPushToken"))
+
+
+@pytest.mark.asyncio
+async def test_a_failed_delivery_logs_the_app_of_its_ticket(caplog):
+    redis = FakeRedis(decode_responses=True)
+    token = "ExponentPushToken[secret-a]"
+
+    def handler(request):
+        if str(request.url) == EXPO_PUSH:
+            return ok("t1")
+        return httpx.Response(200, json={"data": {"t1": error("InvalidCredentials", token),
+                                                  "not-asked": error("InvalidCredentials", token)}})
+
+    caplog.set_level("INFO")
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        await expo_push("", client, None, remember_tickets(redis))([{"app": "push", "to": token}])
+        [(_, sent)] = await redis.zrange(RECEIPTS_KEY, 0, -1, withscores=True)
+        await check_receipts("", client, redis, lambda _t: None, now=sent + RECEIPT_AFTER)
+    assert refusal_lines(caplog) == [refusal("InvalidCredentials", "push", "push.undelivered")]
+    assert "secret-a" not in caplog.text and "ExponentPushToken" not in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("member,app", [
+    ("r1|tok", "unknown"), ("r1|0|tok", "unknown"), ("r1|0|tok|push", "push")])
+async def test_every_member_shape_prunes_the_plain_token(caplog, member, app):
+    redis = FakeRedis(decode_responses=True)
+    await redis.zadd(RECEIPTS_KEY, {member: 0})
+    pruned = []
+
+    async def prune(tokens):
+        pruned.extend(tokens)
+
+    answer = httpx.Response(200, json={"data": {"r1": error("DeviceNotRegistered", "tok")}})
+    async with httpx.AsyncClient(transport=httpx.MockTransport(lambda _r: answer)) as client:
+        assert await check_receipts("", client, redis, prune, now=RECEIPT_AFTER) == 1
+    assert pruned == ["tok"]
+    assert refusal_lines(caplog) == [refusal("DeviceNotRegistered", app, "push.undelivered")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("member,kept", [
+    ("r1|0.0|tok|push-bot", "r1|0.0|tok|push-bot"), ("r1|tok", "r1|0.0|tok")])
+async def test_a_waiting_ticket_keeps_its_app_and_token(member, kept):
+    redis = FakeRedis(decode_responses=True)
+    await redis.zadd(RECEIPTS_KEY, {member: 0})
+    silent = httpx.MockTransport(lambda _r: httpx.Response(200, json={"data": {}}))
+    async with httpx.AsyncClient(transport=silent) as client:
+        await check_receipts("", client, redis, lambda _t: None, now=RECEIPT_AFTER)
+    assert await redis.zrange(RECEIPTS_KEY, 0, -1) == [kept]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("answer,code", [
+    (httpx.Response(400, json={}), "http_400"),
+    (httpx.Response(503, json={}), "unavailable"),
+    (httpx.Response(200, text="<html>"), "unreadable_answer"),
+])
+async def test_a_refused_request_logs_one_line_per_message_with_its_app(caplog, answer, code):
+    def handler(request):
+        return answer if json.loads(request.content)[0]["to"].startswith("bot") else ok("t")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        await expo_push("", client)([{"app": "push", "to": "a"}, {"app": "push-bot", "to": "bot-1"},
+                                     {"app": "push-bot", "to": "bot-2"}])
+    assert refusal_lines(caplog) == [refusal(code, "push-bot")] * 2

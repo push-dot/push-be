@@ -4,13 +4,14 @@ import logging
 import re
 import time
 from collections import Counter
-from collections.abc import Awaitable, Callable, ValuesView
+from collections.abc import Awaitable, Callable
 from datetime import datetime
 from urllib.parse import quote
 from uuid import UUID
 
 import httpx
 
+from app.framework.log_event import PUSH_REFUSED, PUSH_UNDELIVERED, log_event
 from app.framework.trace import current_trace_id, trace_headers
 
 EXPO_PUSH = "https://exp.host/--/api/v2/push/send"
@@ -44,37 +45,51 @@ def dead_tokens(messages: list[dict], tickets: object) -> list[str]:
 def refusal_codes(tickets: object) -> Counter[str]:
     """How many tickets or receipts Expo refused, by its error code. Never its message: that names the token."""
     codes: Counter[str] = Counter()
-    for ticket in tickets if isinstance(tickets, (list, ValuesView)) else ():
+    for ticket in tickets if isinstance(tickets, list) else ():
         if isinstance(ticket, dict) and ticket.get("status") == "error":
             code = (ticket.get("details") or {}).get("error")
             codes[code if isinstance(code, str) and re.fullmatch(r"[A-Za-z]{1,40}", code) else "unknown"] += 1
     return codes
 
 
-def ticket_ids(messages: list[dict], tickets: object) -> list[tuple[str, str]]:
+def _log_refused(event: str, app: str, codes: Counter[str]) -> None:
+    for code in codes.elements():
+        # trace_id=None keeps the trace id out: log_event drops a None field and adds none itself.
+        log_event(event, level=logging.WARNING, logger=logger, code=code, app=app, trace_id=None)
+
+
+def ticket_ids(messages: list[dict], tickets: object, app: str) -> list[tuple[str, str, str]]:
     if not isinstance(tickets, list):
         return []
     return [
-        (ticket["id"], message["to"]) for message, ticket in zip(messages, tickets, strict=False)
+        (ticket["id"], message["to"], app)
+        for message, ticket in zip(messages, tickets, strict=False)
         if isinstance(ticket, dict) and ticket.get("status") == "ok" and isinstance(ticket.get("id"), str)]
 
 
 def remember_tickets(redis):
-    async def remember(pairs: list[tuple[str, str]]) -> None:
+    async def remember(tickets: list[tuple[str, str, str]]) -> None:
         now = time.time()
-        await redis.zadd(RECEIPTS_KEY, {f"{ticket}|{now}|{to}": now for ticket, to in pairs})
+        await redis.zadd(RECEIPTS_KEY, {
+            f"{ticket}|{now}|{to}|{app}": now for ticket, to, app in tickets})
     return remember
 
 
-def _ticket(member: str, score: float) -> tuple[str, float, str]:
-    """(ticket id, send time, token). The score is when the ticket is next due; the send time is in the member.
+def _ticket(member: str, score: float) -> tuple[str, float, str, str]:
+    """(ticket id, send time, token, app).
+    The score is when the ticket is next due; the send time is in the member.
     A member from before the send time was kept there ("ticket|token") was scored by its send time."""
     ticket, _, rest = member.partition("|")
+    head, _, app = rest.rpartition("|")
+    if head and app in APPS:
+        rest = head
+    else:
+        app = "unknown"
     sent, _, to = rest.partition("|")
     try:
-        return ticket, float(sent), to
+        return ticket, float(sent), to, app
     except ValueError:
-        return ticket, score, rest
+        return ticket, score, rest, app
 
 
 def _auth(token: str) -> dict[str, str]:
@@ -89,13 +104,14 @@ async def check_receipts(token: str, client: httpx.AsyncClient, redis,
     rows = await redis.zrangebyscore(
         RECEIPTS_KEY, "-inf", now - RECEIPT_AFTER, start=0, num=RECEIPT_BATCH, withscores=True)
     due = {member: _ticket(member, score) for member, score in rows}
-    expired = [member for member, (_, sent, _) in due.items() if sent < now - RECEIPT_KEEP]
+    expired = [member for member, (_, sent, _, _) in due.items() if sent < now - RECEIPT_KEEP]
     if expired:
         await redis.zrem(RECEIPTS_KEY, *expired)
     due = {member: parts for member, parts in due.items() if member not in expired}
     if not due:
         return 0
-    tokens = {ticket: to for ticket, _, to in due.values()}
+    tokens = {ticket: to for ticket, _, to, _ in due.values()}
+    apps = {ticket: app for ticket, _, _, app in due.values()}
     try:
         res = await client.post(EXPO_RECEIPTS, json={"ids": list(tokens)}, headers={
             **_auth(token), "accept": "application/json", **trace_headers()})
@@ -109,14 +125,16 @@ async def check_receipts(token: str, client: httpx.AsyncClient, redis,
         tokens[ticket] for ticket, receipt in receipts.items()
         if ticket in tokens and isinstance(receipt, dict) and receipt.get("status") == "error"
         and (receipt.get("details") or {}).get("error") == "DeviceNotRegistered"})
-    if refused := refusal_codes(receipts.values()):
-        logger.warning("expo receipts refused: %s", dict(refused))
+    for ticket, receipt in receipts.items():
+        if ticket in apps:
+            _log_refused(PUSH_UNDELIVERED, apps[ticket], refusal_codes([receipt]))
     if dead:
         await prune(dead)
     await redis.zrem(RECEIPTS_KEY, *due)
     # A ticket Expo has no receipt for yet goes to the back, due again in 15 minutes, so a backlog of them cannot
     # hold newer tickets out of the batch. It is dropped once its send time is a day old.
-    waiting = {f"{ticket}|{sent}|{to}": now for ticket, sent, to in due.values() if ticket not in receipts}
+    waiting = {f"{ticket}|{sent}|{to}" + (f"|{app}" if app in APPS else ""): now
+               for ticket, sent, to, app in due.values() if ticket not in receipts}
     if waiting:
         await redis.zadd(RECEIPTS_KEY, waiting)
     return len(dead)
@@ -133,7 +151,7 @@ async def receipt_loop(token: str, client: httpx.AsyncClient, redis, prune, ever
 
 def expo_push(token: str, client: httpx.AsyncClient,
               prune: Callable[[list[str]], Awaitable[object]] | None = None,
-              remember: Callable[[list[tuple[str, str]]], Awaitable[object]] | None = None):
+              remember: Callable[[list[tuple[str, str, str]]], Awaitable[object]] | None = None):
     async def push(messages: list[dict], refused: Counter[str] | None = None) -> int:
         """Returns how many Expo took; adds the error codes of the others to `refused`. `app` of a message says which
         app the device has: Expo refuses a whole request that mixes projects, so each app gets its own request."""
@@ -148,22 +166,22 @@ def expo_push(token: str, client: httpx.AsyncClient,
         if unknown := refused["unknown_app"]:
             logger.warning("expo push: %d devices skipped, their app is unknown", unknown)
         taken = 0
-        down: list[tuple[int, ExpoUnavailable]] = []
-        groups = [group for group in by_app.values() if group]
-        for group in groups:
+        down: list[tuple[str, int, ExpoUnavailable]] = []
+        groups = {app: group for app, group in by_app.items() if group}
+        for app, group in groups.items():
             try:
-                taken += await send(group, refused)
+                taken += await send(group, refused, app)
             except ExpoUnavailable as err:
-                down.append((len(group), err))
+                down.append((app, len(group), err))
         if down and len(down) == len(groups):
-            raise down[0][1]
+            raise down[0][2]
         # The other app has its push, and a retry of the job would send that one again.
-        for count, err in down:
+        for app, count, _ in down:
             refused["unavailable"] += count
-            logger.warning("expo push: %d not sent, Expo unavailable for one app: %s", count, err)
+            _log_refused(PUSH_REFUSED, app, Counter(unavailable=count))
         return taken
 
-    async def send(messages: list[dict], refused: Counter[str]) -> int:
+    async def send(messages: list[dict], refused: Counter[str], app: str) -> int:
         trace_id = current_trace_id()
         if trace_id:
             logger.info(json.dumps(
@@ -185,12 +203,14 @@ def expo_push(token: str, client: httpx.AsyncClient,
             raise ExpoUnavailable(type(err).__name__) from err
         except (ValueError, AttributeError):
             refused["unreadable_answer"] += len(messages)
+            _log_refused(PUSH_REFUSED, app, Counter(unreadable_answer=len(messages)))
             return 0
         if res.status_code == 429 or res.status_code >= 500:
             raise ExpoUnavailable(str(res.status_code))
         if res.status_code != 200:
-            logger.warning("expo push rejected: %s", res.status_code, extra={"trace_id": trace_id})
-            refused[f"http_{res.status_code}"] += len(messages)
+            code = f"http_{res.status_code}"
+            refused[code] += len(messages)
+            _log_refused(PUSH_REFUSED, app, Counter({code: len(messages)}))
             return 0
         dead = dead_tokens(messages, tickets)
         if dead and prune is not None:
@@ -198,7 +218,7 @@ def expo_push(token: str, client: httpx.AsyncClient,
                 await prune(dead)
             except Exception:
                 logger.exception("dead push token cleanup failed")
-        pending = ticket_ids(messages, tickets)
+        pending = ticket_ids(messages, tickets, app)
         if pending and remember is not None:
             try:
                 await remember(pending)
@@ -208,8 +228,7 @@ def expo_push(token: str, client: httpx.AsyncClient,
         failed = codes.total()
         if failed:
             refused.update(codes)
-            logger.warning("expo push: %d of %d tickets failed: %s", failed, len(messages), dict(codes),
-                           extra={"trace_id": trace_id})
+            _log_refused(PUSH_REFUSED, app, codes)
         return len(messages) - failed
     return push
 
