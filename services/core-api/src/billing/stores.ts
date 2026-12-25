@@ -5,7 +5,7 @@ import type { CoreEnv } from "../types.ts";
 import { APPLE_ROOT_G3_PEM } from "./apple-root-g3.ts";
 
 export interface StoreReceipts {
-  verifyApple(signedTransaction: string): Promise<{ productId: string; originalTransactionId: string; bundleId?: string; expiresAt: string | null; consumable: boolean; sandbox?: boolean; superseded?: boolean }>;
+  verifyApple(signedTransaction: string): Promise<{ productId: string; originalTransactionId: string; bundleId?: string; expiresAt: string | null; consumable: boolean; sandbox?: boolean; superseded?: boolean; accountToken?: string }>;
   verifyGoogle(purchaseToken: string, productId: string, subscription: boolean, signal?: AbortSignal): Promise<{ productId: string; originalTransactionId: string; bundleId?: string; expiresAt: string | null; consumable: boolean; sandbox?: boolean; linkedPurchaseToken?: string; deferredProductId?: string; grace?: boolean }>;
   googleLinkedToken(purchaseToken: string): Promise<string | undefined>;
   decodeAppleNotification(body: string): Promise<{ notificationType: string; originalTransactionId: string; productId: string; bundleId?: string; expiresAt: string | null; sandbox?: boolean }>;
@@ -222,6 +222,10 @@ const appleVerified = async (token: string, rootPem: string | undefined, now: Da
   if (!extensionIds(certs[0]).has(APPLE_LEAF_OID) || !extensionIds(certs[1]).has(APPLE_INTERMEDIATE_OID)) {throw invalidSignature();}
   return { payload, leaf };
 };
+
+/** The account the app wrote into the purchase. Anything but a UUID counts as none. */
+const accountTokenOf = (value: unknown): string | undefined =>
+  typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value) ? value.toLowerCase() : undefined;
 
 const bearerToken = (authorization: string | null): string => {
   const match = /^Bearer\s+(\S+)/i.exec((authorization ?? "").trim());
@@ -570,6 +574,7 @@ export const createStoreReceipts = (env: CoreEnv, fetchImpl: typeof fetch, now: 
       consumable: confirmed.type === "Consumable",
       sandbox: confirmed.environment === "Sandbox",
       superseded: confirmed.isUpgraded === true,
+      accountToken: accountTokenOf(confirmed.appAccountToken),
     };
   },
   verifyGoogle: async (purchaseToken, productId, subscription, signal) => {

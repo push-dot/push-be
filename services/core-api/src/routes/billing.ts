@@ -3,7 +3,7 @@ import { availableMicro, reservedMicro } from "../jobs/credits.ts";
 import { createStoreReceipts, googlePlayPubsub } from '../billing/stores.ts';
 import type { StoreReceipts } from '../billing/stores.ts';
 import { isLockTimeout, isMissingRelation, one, query } from '../db.ts';
-import type { Transaction } from '../db.ts';
+import type { Query, Transaction } from '../db.ts';
 import { HttpError, data, pageBody, withTrace } from "../http.ts";
 import { errorForLog } from "../error-log.ts";
 import { pageOf, pageResult, ts } from "../page.ts";
@@ -333,11 +333,44 @@ const claimPurchase = async (
   platform: "APP_STORE" | "GOOGLE_PLAY",
   receipt: { productId: string; originalTransactionId: string; bundleId?: string; expiresAt: string | null; sandbox?: boolean },
   status: "ACTIVE" | "CONSUMED",
+  named: boolean,
 ): Promise<void> => {
   const row = await one(ctx.deps.query, CLAIM_PURCHASE,
     [crypto.randomUUID(), ctx.user.id, platform, receipt.originalTransactionId, receipt.productId, receipt.expiresAt, status, receipt.sandbox === true, receipt.bundleId ?? null]);
-  if (!row) {throw new HttpError(409, "CONFLICT", "purchase belongs to another account");}
+  if (!row) {throw named ? otherAccount() : new HttpError(409, "CONFLICT", "purchase belongs to another account");}
   if (row.status === "REPLACED") {throw new HttpError(400, "VALIDATION_ERROR", "purchase is not valid");}
+};
+
+const otherAccount = (): HttpError => new HttpError(409, "PURCHASE_OTHER_ACCOUNT", "purchase was made by another account");
+
+/** An account that can still use what it bought: it exists and no deletion was asked for. */
+const liveAccount = async (q: Query, userId: string): Promise<boolean> =>
+  Boolean(await one(q, "SELECT 1 FROM users WHERE id = $1 AND deletion_requested_at IS NULL", [userId]));
+
+const PURCHASE_ROW = "SELECT user_id, expires_at FROM iap_subscriptions WHERE original_transaction_id = $1";
+const MOVE_PURCHASE = "UPDATE iap_subscriptions SET user_id = $2, detached_at = NULL WHERE original_transaction_id = $1";
+const END_PLAN = "UPDATE users SET plan = 'FREE', subscription_status = 'CANCELED' WHERE id = $1 AND " + STRIPE_LAPSED;
+
+/**
+ * Locks the caller and every account the purchase touches, by id so two calls cannot block each other. A purchase naming an
+ * account that is gone moves to the caller, unless a live account holds it. True when the moved period was already paid.
+ */
+const claimNamed = async (ctx: Ctx, receipt: { originalTransactionId: string; expiresAt: string | null }, named: string | null, pack: boolean): Promise<boolean> => {
+  const q = ctx.deps.query;
+  const holder = named ? (await one(q, PURCHASE_ROW, [receipt.originalTransactionId]))?.user_id : null;
+  const accounts = new Set([ctx.user.id, named, holder ? String(holder) : null].filter((id): id is string => Boolean(id)));
+  for (const id of [...accounts].sort((a, b) => a.localeCompare(b))) {await lockOwner(q, "PERSONAL", id);}
+  if (!named) {return false;}
+  if (await liveAccount(q, named) || pack) {throw otherAccount();}
+  const row = await one(q, PURCHASE_ROW + " FOR UPDATE", [receipt.originalTransactionId]);
+  if (!row) {return false;}
+  const owner = (row.user_id === null || row.user_id === undefined) ? null : String(row.user_id);
+  if (owner === ctx.user.id) {return false;}
+  if (owner && await liveAccount(q, owner)) {throw otherAccount();}
+  await query(q, MOVE_PURCHASE, [receipt.originalTransactionId, ctx.user.id]);
+  if (owner && (await currentStore(q, owner, ctx.now))?.live !== true) {await query(q, END_PLAN, [owner, storeCutoff(ctx.now)]);}
+  const paidUntil = storeExpiry(row.expires_at);
+  return paidUntil !== null && receipt.expiresAt !== null && Date.parse(paidUntil) >= Date.parse(receipt.expiresAt);
 };
 
 const requireKind = (env: CoreEnv, productId: string, apps: Array<IapApp>): IapKind => {
@@ -381,13 +414,16 @@ export const verifyIap = async (ctx: Ctx): Promise<Response> => {
     throw new HttpError(400, "VALIDATION_ERROR", "invalid request body", { field: "purchaseToken" });
   }
   const stores = storePort(ctx);
-  const receipt: Awaited<ReturnType<StoreReceipts["verifyGoogle"]>> & { superseded?: boolean } = platform === "APP_STORE"
+  const receipt: Awaited<ReturnType<StoreReceipts["verifyGoogle"]>> & { superseded?: boolean; accountToken?: string } = platform === "APP_STORE"
     ? await stores.verifyApple(String(body.signedTransaction))
     : await stores.verifyGoogle(String(body.purchaseToken), body.productId, kind !== "TOPUP");
   if (receipt.sandbox === true && !sandboxAllowed(ctx, ctx.user.id)) {
     throw new HttpError(400, "VALIDATION_ERROR", "purchase is not valid");
   }
+  // Only an App Store receipt carries the account it was bought for.
+  const named = receipt.accountToken && receipt.accountToken !== ctx.user.id ? receipt.accountToken : null;
   if (receipt.superseded === true) {
+    if (named && await liveAccount(ctx.deps.query, named)) {throw otherAccount();}
     return data(200, { plan: ctx.user.plan || null, periodEndsAt: ts(ctx.user.periodEndsAt) }, ctx.rid);
   }
   const current = requireKind(ctx.env, receipt.productId, appOf(ctx.env, receipt.bundleId));
@@ -402,9 +438,9 @@ export const verifyIap = async (ctx: Ctx): Promise<Response> => {
     : null;
   await inTransactionOf(ctx)(async (q) => {
     const tx: Ctx = { ...ctx, deps: { ...ctx.deps, query: q } };
-    await lockOwner(q, "PERSONAL", ctx.user.id);
+    const paidBefore = await claimNamed(tx, receipt, named, kind === "TOPUP");
     const known = await one(q, "SELECT 1 FROM iap_subscriptions WHERE original_transaction_id = $1", [receipt.originalTransactionId]);
-    await claimPurchase(tx, platform, receipt, kind === "TOPUP" ? "CONSUMED" : "ACTIVE");
+    await claimPurchase(tx, platform, receipt, kind === "TOPUP" ? "CONSUMED" : "ACTIVE", named !== null);
     if (kind === "TOPUP") {
       await userLedger(tx, ctx.user.id, topupMicro(receipt.productId), receipt.originalTransactionId);
       return;
@@ -423,7 +459,7 @@ export const verifyIap = async (ctx: Ctx): Promise<Response> => {
     const replacement = Boolean(receipt.linkedPurchaseToken) && !lapsed && !known;
     await grantStorePeriod(q, {
       userId: ctx.user.id, token: receipt.originalTransactionId, expiresAt: receipt.expiresAt,
-      amount: replacement || receipt.grace === true ? 0 : grantMicro("PERSONAL", current), now: ctx.now, fresh: !known, sandbox: receipt.sandbox === true,
+      amount: replacement || paidBefore || receipt.grace === true ? 0 : grantMicro("PERSONAL", current), now: ctx.now, fresh: !known, sandbox: receipt.sandbox === true,
       receipt: receipt.grace === true ? "grace" : "paid",
     });
   });
