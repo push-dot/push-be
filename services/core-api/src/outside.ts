@@ -10,9 +10,11 @@ export const LIMIT_MS = {
   // One batched light-model call.
   classify: 30_000,
   github: 10_000,
+  // Google's token, Gmail, Calendar and Drive metadata endpoints.
+  google: 10_000,
   mail: 10_000,
   modelKey: 10_000,
-  // A run's usage file.
+  // A file's content: a run's usage file or a Drive file.
   download: 30_000,
 };
 
