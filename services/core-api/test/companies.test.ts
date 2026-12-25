@@ -1145,7 +1145,7 @@ test("POST invite resends a pending invite and records the inviter on insert", a
   const mailer = { send: async (mail: Mail) => { sent.push(mail); } };
   const query = gate(seen, employer(), async (sql) => {
     if (sql.startsWith("UPDATE company_invites")) {
-      assert.equal(sent.length, 1);
+      assert.equal(sent.length, 0, "the new link is stored before it is mailed");
       return { rows: [], rowCount: 1 };
     }
     if (sql.startsWith("INSERT INTO company_invites")) {return { rows: [], rowCount: 1 };}
@@ -1192,7 +1192,9 @@ test("POST invite resends a pending invite and records the inviter on insert", a
   );
   assert.equal(failed.status, 502);
   assert.equal((await readJson<Err>(failed)).error.code, "PROVIDER_ERROR");
-  assert.equal(failSeen.some((call) => call.sql.startsWith("UPDATE company_invites") || call.sql.startsWith("DELETE FROM company_invites")), false);
+  // Stored, then put back as it was.
+  assert.equal(failSeen.filter((call) => call.sql.startsWith("UPDATE company_invites")).length, 2);
+  assert.equal(failSeen.some((call) => call.sql.startsWith("DELETE FROM company_invites")), false);
 
   resetLimits();
   const insertSeen: Array<Call> = [];

@@ -21,14 +21,14 @@ const SETTINGS: Partial<CoreEnv> = {
 };
 
 // What Google was asked: a watch with its address and channel, or a stop with the channel.
-const google = (failFor = new Set<string>(), status = 500) => {
+const google = (failFor = new Set<string>(), status = 500, answer = "no") => {
   const asked: Array<string> = [];
   const fetchImpl: typeof fetch = async (input, init) => {
     const url = String(input);
     const token = new Headers(init?.headers).get("authorization")?.slice(7) ?? "";
     if (url.endsWith("/events/watch")) {
       const sent: { id: string; address: string } = JSON.parse(String(init?.body));
-      if (failFor.has(token)) {return new Response("no", { status });}
+      if (failFor.has(token)) {return new Response(answer, { status });}
       asked.push(`watch ${token} ${sent.address}`);
       return Response.json({ resourceId: "r-" + sent.id, expiration: String(Date.now() + 7 * DAY) });
     }
@@ -239,3 +239,39 @@ void test("no line of the log and nothing of the state holds anything of an even
   const said = lines.join("\n") + JSON.stringify(answer);
   for (const part of ["quarterly secret review", eventId, "2031-05-05"]) {assert.ok(!said.includes(part), part);}
 });
+
+const LIMIT_ANSWERS: Array<[string, object]> = [
+  ["rateLimitExceeded", { errors: [{ reason: "rateLimitExceeded" }] }],
+  ["userRateLimitExceeded", { errors: [{ reason: "userRateLimitExceeded" }] }],
+  ["quotaExceeded", { errors: [{ reason: "quotaExceeded" }] }],
+  ["dailyLimitExceeded", { errors: [{ reason: "dailyLimitExceeded" }] }],
+  ["a reason in details", { details: [{ reason: "rateLimitExceeded" }] }],
+  ["RESOURCE_EXHAUSTED", { status: "RESOURCE_EXHAUSTED" }],
+];
+for (const [name, error] of LIMIT_ANSWERS) {
+  void test(`a 403 for a limit (${name}) keeps the channel and is tried again, with nothing of it in the log`, { skip: !url }, async (t) => {
+    await db!.pg.query("DELETE FROM google_calendar_channels", []);
+    const user = await connected();
+    await channel(user.id, DAY / 2);
+    const lines: Array<string> = [];
+    for (const level of ["log", "info", "warn", "error"] as const) {
+      t.mock.method(console, level, (...args: Array<unknown>) => { lines.push(args.map(String).join(" ")); });
+    }
+    const g = google(new Set(["at-" + user.id]), 403, JSON.stringify({ error: { ...error, message: "body-only-words" } }));
+    for (let run = 0; run < 2; run += 1) {
+      assert.partialDeepStrictEqual(await (await renew(g.fetch)).json(), { data: { failed: 1 } });
+    }
+    assert.equal(await notice(user), "ON");
+    assert.ok(!lines.join("\n").includes("body-only-words"), lines.join("\n"));
+  });
+}
+
+for (const answer of ['{"error":{"errors":[{"reason":"forbidden"}]}}', "", "not json", "null"]) {
+  void test(`a 403 without a limit reason ends the channel: ${answer || "no body"}`, { skip: !url }, async () => {
+    await db!.pg.query("DELETE FROM google_calendar_channels", []);
+    const user = await connected();
+    await channel(user.id, DAY / 2);
+    await renew(google(new Set(["at-" + user.id]), 403, answer).fetch);
+    assert.equal(await notice(user), "ENDED");
+  });
+}

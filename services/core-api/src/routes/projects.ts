@@ -294,7 +294,7 @@ export const startRun = async (ctx: Ctx, projectRaw: string, runRaw: string): Pr
   const done = await one(ctx.deps.query,
     `WITH ap AS (UPDATE approvals SET revision = revision + 1, status = 'CONSUMED', consumed_at = $3, updated_at = $3
        WHERE id = $1 AND user_id = $2 AND revision = $4
-         AND EXISTS (SELECT 1 FROM cli_runs WHERE id = $5 AND user_id = $2 AND revision = $6) RETURNING id),
+         AND EXISTS (SELECT 1 FROM cli_runs WHERE id = $5 AND user_id = $2 AND revision = $6 FOR NO KEY UPDATE) RETURNING id),
      run AS (UPDATE cli_runs SET revision = revision + 1, state = 'RUNNING', approval_id = ap.id, device_id = $7, detected_version = $8, started_at = $3, updated_at = $3
        FROM ap WHERE cli_runs.id = $5 AND cli_runs.user_id = $2 AND cli_runs.revision = $6 RETURNING cli_runs.id)
      SELECT id FROM run`,
@@ -720,7 +720,7 @@ export const startActionRun = async (ctx: Ctx, runRaw: string): Promise<Response
   const done = await one(ctx.deps.query,
     `WITH ap AS (UPDATE approvals SET revision = revision + 1, status = 'CONSUMED', consumed_at = $3, updated_at = $3
        WHERE id = $1 AND user_id = $2 AND revision = $4 AND kind = 'PROJECT_RUN' AND target_id = $5 AND status = 'APPROVED'
-         AND EXISTS (SELECT 1 FROM cli_runs WHERE id = $5 AND user_id = $2 AND revision = $6 AND state = 'APPROVAL_REQUIRED') RETURNING id),
+         AND EXISTS (SELECT 1 FROM cli_runs WHERE id = $5 AND user_id = $2 AND revision = $6 AND state = 'APPROVAL_REQUIRED' FOR NO KEY UPDATE) RETURNING id),
      run AS (UPDATE cli_runs SET revision = revision + 1, state = 'RUNNING', approval_id = ap.id, started_at = $3, updated_at = $3
        FROM ap WHERE cli_runs.id = $5 AND cli_runs.user_id = $2 AND cli_runs.revision = $6 RETURNING cli_runs.id)
      SELECT id FROM run`,

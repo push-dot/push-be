@@ -6,6 +6,9 @@ import contextvars
 import re
 
 turn_lang: contextvars.ContextVar[str] = contextvars.ContextVar("turn_lang", default="ko")
+# The language of the app that sent the job. Its own lines (waiting, thinking, a tool's line)
+# follow it, whatever the message and the answer are written in.
+app_lang: contextvars.ContextVar[str] = contextvars.ContextVar("app_lang", default="ko")
 
 _SKIP = re.compile(r"https?://\S+|\S+@\S+|`[^`]*`")
 _HANGUL = re.compile(r"[가-힣]")

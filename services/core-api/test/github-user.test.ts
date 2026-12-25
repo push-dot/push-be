@@ -279,9 +279,8 @@ test("the user token is used while live, refreshed when about to expire, and dro
   assert.equal(expiring.token, FRESH);
   const refresh = expiring.fetched.find((item) => item.url === "https://github.com/login/oauth/access_token");
   assert.deepEqual(JSON.parse(refresh?.body ?? "{}"), { client_id: "Iv1.client", client_secret: CLIENT_SECRET, grant_type: "refresh_token", refresh_token: REFRESH });
-  const saved = expiring.calls.find((call) => call.sql.startsWith("INSERT INTO github_user_tokens"));
-  assert.equal(await opened(saved?.params[2], saved?.params[3]), FRESH);
-  assert.equal(saved?.params[1], null);
+  const saved = expiring.calls.find((call) => call.sql.startsWith("UPDATE github_user_tokens"));
+  assert.equal(await opened(saved?.params[1], saved?.params[2]), FRESH);
 
   const refused = await tokenFor({ token: await tokenRow({ accessExpiresAt: "2026-12-06T00:00:00Z" }), refresh: Response.json({ error: "bad_refresh_token" }) });
   assert.equal(refused.token, null);

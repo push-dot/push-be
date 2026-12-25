@@ -318,7 +318,8 @@ const APPLICATION_CHIPS_SQL = `SELECT a.id, u.display_name,
  JOIN job_postings p ON p.id = j.source_posting_id
  JOIN conversations c ON c.id = $1::uuid AND c.company_id IS NOT NULL AND c.company_id = p.company_id
  JOIN users u ON u.id = a.user_id
- WHERE a.id = ANY($2::uuid[])`;
+ WHERE a.id = ANY($2::uuid[])
+  AND EXISTS (SELECT 1 FROM application_events ae WHERE ae.application_id = a.id AND ae.type = 'APPLIED')`;
 
 function chipTitles(value: unknown): Array<string> {
   let raw = value;
