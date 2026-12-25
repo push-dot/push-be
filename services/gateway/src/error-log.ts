@@ -36,7 +36,7 @@ export const codeOf = (error: unknown): string => {
 };
 
 /** The places of a stack. Its text comes before the frames and is cut off first, so a value that looks like a frame stays out. */
-const placesOf = (stack: string, text = ""): Array<string> => {
+export const placesOf = (stack: string, text = ""): Array<string> => {
   const start = text ? stack.indexOf(text) : -1;
   return stack.slice(start < 0 ? 0 : start + text.length).split("\n")
     .flatMap((line) => {

@@ -1,9 +1,9 @@
 /** Credits charged per micro-USD of cost. services/ai ai_usage.py has the same three values. */
-const CREDIT_MULTIPLIER = 2.5;
+export const CREDIT_MULTIPLIER = 2.5;
 /** The model cost of a Code or project run. */
-const RUN_MODEL_MULTIPLIER = 3;
+export const RUN_MODEL_MULTIPLIER = 3;
 /** The container time of a Code run. */
-const RUN_CONTAINER_MULTIPLIER = 1;
+export const RUN_CONTAINER_MULTIPLIER = 1;
 
 const tenths = (multiplier: number): bigint => BigInt(multiplier * 10);
 const TENTHS = tenths(CREDIT_MULTIPLIER);
