@@ -72,6 +72,8 @@ export interface CoreEnv {
   APPLE_KEY_ID?: string;
   APPLE_CLIENT_ID?: string;
   APPLE_PRIVATE_KEY?: string;
+  /** "true" keeps the token of a web Apple sign-in, to end the permission when the account is purged. */
+  APPLE_TOKEN_KEEP?: string;
   TOSS_SECRET_KEY?: string;
   MAIL_FROM?: string;
   RESEND_API_KEY?: string;

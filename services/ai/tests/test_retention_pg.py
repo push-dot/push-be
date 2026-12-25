@@ -821,6 +821,8 @@ async def test_content_reports_go_after_three_years_and_new_unhandled_ones_are_c
 KEPT_WITHOUT_THE_USER = {
     "billing_ledger": "n", "bot_invite_uses": "n", "browser_actions": "n",
     "iap_subscriptions": "n", "ops_alerts": "n", "oauth_states": "",
+    # The grant of a purged account waits here until the provider has ended it.
+    "oauth_revocations": "",
 }
 
 
@@ -939,3 +941,39 @@ async def test_a_purge_cut_off_midway_finishes_on_the_next_runs_and_two_at_once_
             await one.execute(f"DELETE FROM {table} WHERE object_key = ANY($1::text[])", keys + other_keys)
         await one.close()
         await two.close()
+
+
+async def test_a_purged_account_leaves_its_apple_grant_to_be_revoked_and_a_kept_one_does_not(db):
+    async def account(days: int | None) -> uuid.UUID:
+        user = await _user(db)
+        await db.execute(
+            "UPDATE users SET deletion_requested_at = now() - make_interval(days => $2) "
+            "WHERE id = $1",
+            user, days)
+        await db.execute(
+            "INSERT INTO apple_sign_in_tokens (user_id, token_ciphertext, token_nonce) "
+            "VALUES ($1, 'sealed', 'nonce')", user)
+        return user
+
+    # None: the person came back within the 30 days.
+    gone, young, back = await account(31), await account(29), await account(None)
+    users = [gone, young, back]
+    # A grant of another provider that still waits: it does not outlive the account.
+    await db.execute(
+        "INSERT INTO oauth_revocations (id, user_id, provider, token_ciphertext, token_nonce, "
+        "next_attempt_at) VALUES (gen_random_uuid(), $1, 'google', 'g', 'n', now())", gone)
+
+    # As the servers sign in: the trigger on users runs with the rights of the one who deletes.
+    await db.execute("SET LOCAL ROLE push_server")
+    await purge_deleted(db, None)
+    await db.execute("RESET ROLE")
+
+    tokens = await db.fetch(
+        "SELECT user_id FROM apple_sign_in_tokens WHERE user_id = ANY($1::uuid[])", users)
+    assert {row["user_id"] for row in tokens} == {young, back}
+    waiting = await db.fetch(
+        "SELECT user_id, provider, token_ciphertext, token_nonce, attempts, "
+        "next_attempt_at <= now() AS due FROM oauth_revocations WHERE user_id = ANY($1::uuid[])",
+        users)
+    assert [tuple(row) for row in waiting] == [(gone, "apple", b"sealed", b"nonce", 0, True)]
+    await db.execute("DELETE FROM oauth_revocations WHERE user_id = $1", gone)

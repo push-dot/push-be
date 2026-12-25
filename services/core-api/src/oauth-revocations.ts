@@ -3,6 +3,7 @@ import { one, query } from "./db.ts";
 import type { Row } from "./db.ts";
 import { GITHUB_USER_PURPOSE, revokeGithubGrant } from "./github-user.ts";
 import { ts } from "./page.ts";
+import { retryAppleRevoke } from "./routes/apple-auth.ts";
 import { open, seal } from "./token-seal.ts";
 import type { CoreEnv, Deps } from "./types.ts";
 
@@ -73,6 +74,7 @@ const revoke = async (deps: Deps, env: CoreEnv, now: Date, key: CryptoKey, row: 
   const userId = String(row.user_id);
   const purpose = provider === "github" ? GITHUB_USER_PURPOSE : provider;
   const token = await open(key, row.token_ciphertext, row.token_nonce, userId, purpose);
+  if (provider === "apple") {return retryAppleRevoke({ deps, env, now }, token);}
   if (provider === "github") {
     return revokeGithubGrant({ deps, env, now }, token, async (refreshToken) => {
       const next = await seal(key, refreshToken, userId, purpose);
@@ -105,7 +107,14 @@ const retryOne = async (deps: Deps, env: CoreEnv, now: Date, key: CryptoKey | nu
   const id = String(row.id);
   const userId = String(row.user_id);
   const provider = String(row.provider);
-  if (provider === "notion" || provider === "github") {
+  if (provider === "apple") {
+    // Restored: the person kept the account, so the grant stays.
+    const kept = await one(deps.query, "SELECT 1 AS kept FROM users WHERE id = $1 AND deletion_requested_at IS NULL", [userId]);
+    if (kept) {
+      await query(deps.query, "DELETE FROM oauth_revocations WHERE id = $1", [id]);
+      return;
+    }
+  } else if (provider === "notion" || provider === "github") {
     // Connected again: ending the old grant would end the new one too.
     const connected = await one(deps.query,
       `SELECT 1 AS connected FROM ${provider === "notion" ? "notion_connections" : "github_user_tokens"} WHERE user_id = $1`, [userId]);

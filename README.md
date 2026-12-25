@@ -61,6 +61,10 @@ infra/               로컬 compose, VPS 운영 구성
 
 CI는 `.github/workflows/ci.yml`이 맡아요. 바뀐 경로의 테스트만 돌리고, DB 검사와 VPS compose 검사도 함께 해요.
 
+`health` 검사는 500줄 넘는 파일, 꺼 둔 린트, 빈 catch 같은 수를 세고 `health.json`보다 나빠지면 실패해요.
+수가 줄었으면 `python3 scripts/health.py --write`로 `health.json`을 낮춰서 함께 커밋하세요.
+`python3 scripts/health.py --list <rule>`로 해당하는 줄을 모두 볼 수 있어요.
+
 ## 관련 링크
 
 - [스테이징 API](https://push-be-staging.youngjoon568.workers.dev/api/v1/healthz)

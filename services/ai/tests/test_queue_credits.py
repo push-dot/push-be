@@ -245,14 +245,14 @@ async def test_redis_reserve_records_usage_without_a_second_hold(monkeypatch):
 @pytest.mark.asyncio
 async def test_pg_settle_and_release_round_trip():
     asyncpg = pytest.importorskip("asyncpg")
+    url = os.environ.get("BILLING_PG_URL")
+    if not url:
+        pytest.skip("BILLING_PG_URL is not set")
     name = f"push_credits_{os.getpid()}"
-    try:
-        maint = await asyncpg.connect(user="cyjoon", database="postgres", host="/tmp")
-    except Exception as err:
-        pytest.skip(f"local postgres unavailable: {err}")
+    maint = await asyncpg.connect(url)
     await maint.execute(f'DROP DATABASE IF EXISTS "{name}"')
     await maint.execute(f'CREATE DATABASE "{name}"')
-    conn = await asyncpg.connect(user="cyjoon", database=name, host="/tmp")
+    conn = await asyncpg.connect(url, database=name)
     try:
         # settle_job takes the owner row lock first.
         await conn.execute("CREATE TABLE users (id uuid PRIMARY KEY)")
