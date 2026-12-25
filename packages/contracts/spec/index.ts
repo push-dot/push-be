@@ -18,6 +18,8 @@ import { routes as botsRoutes, schemas as botsSchemas } from "./bots.ts";
 import { routes as botApprovalsRoutes, schemas as botApprovalsSchemas } from "./bot-approvals.ts";
 import { routes as botChatRoutes, schemas as botChatSchemas } from "./bot-chat.ts";
 import { routes as botTranscriptRoutes, schemas as botTranscriptSchemas } from "./bot-transcript.ts";
+import { routes as sourcesRoutes, schemas as sourcesSchemas } from "./sources.ts";
+import { routes as calendarRoutes, schemas as calendarSchemas } from "./calendar.ts";
 import { routes as materialsRoutes, schemas as materialsSchemas } from "./materials.ts";
 import { routes as memoriesRoutes, schemas as memoriesSchemas } from "./memories.ts";
 import { routes as vaultRoutes, schemas as vaultSchemas } from "./vault.ts";
@@ -39,6 +41,8 @@ const areas = [
   { routes: codeRoutes, schemas: codeSchemas },
   { routes: conversationsRoutes, schemas: conversationsSchemas },
   { routes: documentsRoutes, schemas: documentsSchemas },
+  { routes: sourcesRoutes, schemas: sourcesSchemas },
+  { routes: calendarRoutes, schemas: calendarSchemas },
   { routes: materialsRoutes, schemas: materialsSchemas },
   { routes: memoriesRoutes, schemas: memoriesSchemas },
   { routes: postingsRoutes, schemas: postingsSchemas },
