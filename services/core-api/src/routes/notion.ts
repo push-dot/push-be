@@ -8,7 +8,6 @@ import { asJsonObject } from "../json.ts";
 import type { JsonObject } from "../json.ts";
 import { deleteImportedSources, storeImportedSource } from "../imported-sources.ts";
 import { enqueueIngest } from "../jobs/ingest.ts";
-import { callbackOrigin } from "../oauth-origin.ts";
 import { revokeNotion } from "../oauth-revocations.ts";
 import { pageOf, ts } from "../page.ts";
 import { formatJsonTimestamp } from "../time.ts";
@@ -243,7 +242,7 @@ export const notionConnect = async (ctx: Ctx): Promise<Response> => {
   await cipher(ctx);
   await requireConnectionConsent(ctx, "notion");
   const state = randomToken();
-  const callbackUrl = callbackOrigin(ctx) + CALLBACK_PATH;
+  const callbackUrl = ctx.url.origin + CALLBACK_PATH;
   const expiresAt = addMs(ctx, STATE_TTL_MS);
   await query(ctx.deps.query,
     "INSERT INTO oauth_states (state, provider, code_challenge, redirect_uri, final_uri, expires_at, created_at, user_id, purpose) VALUES ($1,'notion','',$2,'',$3,$4,$5,'NOTION')",
