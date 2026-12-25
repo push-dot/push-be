@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 
 _CALLBACK = None
@@ -127,8 +128,12 @@ def _callback_type():
 
     class _AiUsageCallback(AsyncCallbackHandler):
         def __init__(self, store, user_id, job_id, reservation_id, generation=None,
-                     release_on_error=True, *, model):
+                     release_on_error=True, *, model, turn=None, late=None):
             super().__init__()
+            # A turn's calls all write its one row; `turn` holds what they used so far in this try.
+            self.turn = turn
+            # Books one call of a turn whose job closed before the call ended.
+            self.late = late
             self.model = model
             self.store = store
             self.user_id = user_id
@@ -183,16 +188,12 @@ def _callback_type():
                 return
             usage = _call_usage(response)
             try:
-                await self.store.settle(
-                    self.reservation_id,
-                    usage["input_tokens"],
-                    usage["output_tokens"],
-                    credits_for(model_cost_micro(self.model, usage)),
-                    self.generation,
-                )
+                await self._book(usage)
             except LostClaim:
                 # Released here because the fit judge never settles after the call; gate paths still raise from their own settle.
                 await self._release()
+                if self.late is not None:
+                    await self._book_late(response, usage, run_id)
                 return
             except Exception as exc:
                 from app.db import is_pool_closed_error
@@ -207,6 +208,36 @@ def _callback_type():
                 logging.getLogger(__name__).exception(
                     "usage settle failed id=%s", self.reservation_id
                 )
+
+        async def _book(self, usage: dict) -> None:
+            cost = model_cost_micro(self.model, usage)
+            if self.turn is None:
+                await self.store.settle(
+                    self.reservation_id, usage["input_tokens"], usage["output_tokens"],
+                    credits_for(cost), self.generation)
+                return
+            # Calls side by side: each adds and writes before the next, so the last write has them all.
+            async with self.turn.setdefault("write_lock", asyncio.Lock()):
+                booked = self.turn.setdefault("booked", {"input_tokens": 0, "output_tokens": 0, "cost": 0})
+                booked["input_tokens"] += usage["input_tokens"]
+                booked["output_tokens"] += usage["output_tokens"]
+                booked["cost"] += cost
+                await self.store.settle(
+                    self.reservation_id, booked["input_tokens"], booked["output_tokens"],
+                    credits_for(booked["cost"]), self.generation)
+
+        async def _book_late(self, response, usage: dict, run_id) -> None:
+            ids = [
+                request_id
+                for batch in getattr(response, "generations", None) or []
+                for gen in batch or []
+                for request_id in (getattr(getattr(gen, "message", None), "response_metadata", None) or {}).get(
+                    "request_ids", [])
+            ]
+            try:
+                await self.late(str(ids[0] if ids else run_id), self.model, usage)
+            except Exception:
+                logging.getLogger(__name__).exception("late usage not booked id=%s", self.reservation_id)
 
         async def on_llm_error(self, error, *, run_id, **kwargs):
             if not await self._finish(run_id, "failed") or not self.release_on_error:
@@ -223,6 +254,7 @@ def _callback_type():
 
 class AiUsageCallback:
     def __new__(cls, store, user_id, job_id, reservation_id, generation=None,
-                release_on_error=True, *, model):
+                release_on_error=True, *, model, turn=None, late=None):
         return _callback_type()(
-            store, user_id, job_id, reservation_id, generation, release_on_error, model=model)
+            store, user_id, job_id, reservation_id, generation, release_on_error, model=model,
+            turn=turn, late=late)

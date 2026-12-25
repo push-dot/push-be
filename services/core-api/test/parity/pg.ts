@@ -1,3 +1,4 @@
+import { createServer } from "node:http";
 import { createConnection } from "node:net";
 
 import { Pool, neonConfig, types } from "@neondatabase/serverless";
@@ -20,9 +21,12 @@ const rowsOf = (raw: Raw | Array<Raw>) => {
   return { rows: result.rows, rowCount: result.rowCount ?? result.rows.length };
 };
 
+const END_TIMEOUT_MS = 5000;
+
 export const livePg = async (url: string, max = 10): Promise<LivePg> => {
   const target = new URL(url);
-  const server = new WebSocketServer({ port: 0 });
+  const listener = createServer();
+  const server = new WebSocketServer({ server: listener });
   server.on("connection", (socket) => {
     const tcp = createConnection(Number(target.port || 5432), target.hostname);
     socket.on("message", (chunk) => tcp.write(chunk));
@@ -31,9 +35,19 @@ export const livePg = async (url: string, max = 10): Promise<LivePg> => {
     tcp.on("close", () => socket.close());
     tcp.on("error", () => socket.close());
   });
-  await new Promise<void>((resolve) => { server.on("listening", () => { resolve(); }); });
-  const address = server.address();
-  if (address === null || typeof address === "string") {throw new Error("ws server has no port");}
+  await new Promise<void>((resolve) => { listener.listen(0, () => { resolve(); }); });
+  // A test file that fails before its close still ends: the listener alone does not keep the process alive.
+  listener.unref();
+  const stop = async (): Promise<void> => {
+    for (const socket of server.clients) {socket.terminate();}
+    server.close();
+    await new Promise<void>((resolve) => { listener.close(() => { resolve(); }); });
+  };
+  const address = listener.address();
+  if (address === null || typeof address === "string") {
+    await stop();
+    throw new Error("ws server has no port");
+  }
   const { port } = address;
   neonConfig.webSocketConstructor = globalThis.WebSocket;
   neonConfig.wsProxy = () => `localhost:${port}/v1`;
@@ -52,8 +66,13 @@ export const livePg = async (url: string, max = 10): Promise<LivePg> => {
       }
     },
     close: async () => {
-      await pool.end();
-      await new Promise<void>((resolve) => { server.close(() => { resolve(); }); });
+      let timer: NodeJS.Timeout | undefined;
+      try {
+        await Promise.race([pool.end(), new Promise<void>((resolve) => { timer = setTimeout(resolve, END_TIMEOUT_MS); })]);
+      } finally {
+        clearTimeout(timer);
+        await stop();
+      }
     },
   };
 };

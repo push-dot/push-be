@@ -107,6 +107,9 @@ export const sniffDocument = (b: Uint8Array, declared: string): string | null =>
   return null;
 };
 
+export const claimsPdfOrWord = (fileName: string, declared: string): boolean =>
+  /\.(?:pdf|docx?)$/i.test(fileName) || ["application/pdf", "application/msword", DOCX].includes(declared);
+
 const MIN_TEXT_CHARS = 20;
 
 /** The same rule as services/ai/src/app/ingest/text_quality.py: enough characters, hardly any that show nothing. */

@@ -4,6 +4,7 @@ import hmac
 import json
 import logging
 import os
+import time
 from dataclasses import dataclass, replace
 from datetime import timedelta
 from uuid import UUID
@@ -13,6 +14,7 @@ from fastapi.responses import JSONResponse
 
 from app.account_purge import purge_deleted
 from app.clock import utcnow
+from app.db import POOL_IDLE_S
 from app.framework.tasks import spawn
 from app.queue.admin import AdminJobs
 from app.queue.credits import close_each
@@ -24,7 +26,19 @@ from app.queue.alerts import (
     record_server_error,
     redis_conditions,
 )
-from app.queue.config import ALERT_S, BALANCE_S, IDLE_OUTBOX_S, PROMOTE_S, QUEUE_GROUPS, SWEEP_S, heartbeat_limits, visibility_limits
+from app.queue.config import (
+    ALERT_S,
+    BALANCE_S,
+    IDLE_OUTBOX_S,
+    KICK_DB_TIMEOUT_S,
+    PROMOTE_S,
+    QUEUE_GROUPS,
+    RELEASE_S,
+    SWEEP_S,
+    heartbeat_limits,
+    visibility_limits,
+)
+from app.queue.requeue import emptying_usage_rows
 from app.queue.notices import send_due_notices as send_due_notice_rows
 from app.queue.streams import StreamQueue
 
@@ -72,14 +86,16 @@ class PgJobs(AdminJobs):
         `beats` maps each id to the heartbeat the caller read: a job that beat since is alive and stays."""
         ids = list(ids)
         seen = [(beats or {}).get(job_id) for job_id in ids]
+        # A job that ends DEAD here is emptied too, before close_each books what the rows still hold.
         rows = await self.conn.fetch(
-            "UPDATE ai_jobs SET attempts = attempts + 1, run_after = $1, updated_at = $1, "
-            "status = CASE WHEN attempts + 1 >= max_attempts THEN 'DEAD' ELSE 'RETRY' END "
-            "FROM unnest($2::uuid[], $3::timestamptz[]) AS seen(id, beat) "
-            "WHERE ai_jobs.id = seen.id AND ai_jobs.status = 'RUNNING' "
-            "AND (seen.beat IS NULL OR ai_jobs.heartbeat_at IS NOT DISTINCT FROM seen.beat) "
-            "RETURNING ai_jobs.id, ai_jobs.id AS job_id, ai_jobs.user_id, ai_jobs.company_id, "
-            "ai_jobs.queue, ai_jobs.status",
+            emptying_usage_rows(
+                "UPDATE ai_jobs SET attempts = attempts + 1, run_after = $1, updated_at = $1, "
+                "status = CASE WHEN attempts + 1 >= max_attempts THEN 'DEAD' ELSE 'RETRY' END "
+                "FROM unnest($2::uuid[], $3::timestamptz[]) AS seen(id, beat) "
+                "WHERE ai_jobs.id = seen.id AND ai_jobs.status = 'RUNNING' "
+                "AND (seen.beat IS NULL OR ai_jobs.heartbeat_at IS NOT DISTINCT FROM seen.beat) "
+                "RETURNING ai_jobs.id, ai_jobs.id AS job_id, ai_jobs.user_id, ai_jobs.company_id, "
+                "ai_jobs.queue, ai_jobs.status"),
             now, ids, seen)
         await close_each(self.conn, [row for row in rows if row["status"] == "DEAD"], now)
         return [_row(row, "id", "queue", "status") for row in rows]
@@ -135,16 +151,69 @@ class Dispatcher:
         self.provider_conditions: dict = {}
         # Requeues since the last maintenance pass: the light pass does most of them, and the alert reads the sum.
         self._requeued = 0
-        # The kick endpoint and the periodic sweep must not dispatch concurrently.
         self._pass = asyncio.Lock()
+        # A kick does not wait for a whole pass, only for its outbox step: two readers would add a job twice.
+        self._outbox = asyncio.Lock()
+        # The kick pass that has not started reading yet: kicks that arrive until then share it.
+        self._next_kick = None
+        self._kick_db = None
+        self._kick_idle = None
         # The fast tick runs the full Postgres pass only while jobs are in flight; idle, it reads just the outbox.
         # True at start: kicks sent while the dispatcher was down are found on the first tick.
         self._busy = True
+        # Counts the jobs release_due started and the kicks, so a pass that ran meanwhile does not call itself idle.
+        self._woken = 0
         self._outbox_read_at = None
 
     async def run_once(self, now, *, maintain: bool = False) -> DispatchStats:
         async with self._pass:
             return await self._run_once(now, maintain)
+
+    async def kick(self) -> None:
+        """Core wrote to the outbox: move it to the streams. The rest of the pass is left to the tick."""
+        if self._next_kick is None:
+            self._next_kick = spawn(self._kick_pass(), name="dispatcher.kick")
+        await asyncio.shield(self._next_kick)
+
+    async def _kick_pass(self) -> None:
+        started = time.perf_counter()
+        async with self._outbox:
+            self._next_kick = None
+            if self._kick_idle is not None:
+                self._kick_idle.cancel()
+            moved = await self._kick_outbox(self.now())
+            self._woken += 1
+            self._busy = True
+            self._kick_idle = asyncio.get_running_loop().call_later(
+                POOL_IDLE_S, lambda: spawn(self.close_kick_db(), name="dispatcher.kick_idle"))
+        logger.info(json.dumps({"event": "kick", "jobs": moved, "ms": int((time.perf_counter() - started) * 1000)}))
+
+    async def _kick_outbox(self, now) -> int:
+        if self._kick_db is not None:
+            try:
+                return await asyncio.wait_for(self._move_outbox(self._kick_db, now), KICK_DB_TIMEOUT_S)
+            except Exception:
+                logger.warning("kept kick connection failed; opening a new one", exc_info=True)
+                await self._drop_kick_db()
+        self._kick_db = await self.open_db()
+        try:
+            return await self._move_outbox(self._kick_db, now)
+        except Exception:
+            await self._drop_kick_db()
+            raise
+
+    async def _drop_kick_db(self) -> None:
+        db, self._kick_db = self._kick_db, None
+        if db is None:
+            return
+        try:
+            await asyncio.wait_for(db.close(), KICK_DB_TIMEOUT_S)
+        except Exception:
+            logger.warning("kick connection did not close cleanly", exc_info=True)
+
+    async def close_kick_db(self) -> None:
+        async with self._outbox:
+            await self._drop_kick_db()
 
     async def sweep_if_due(self, now) -> bool:
         if not await self.queue.redis.set(SWEEP_KEY, now.isoformat(), nx=True, px=int(SWEEP_S * 1000)):
@@ -176,6 +245,12 @@ class Dispatcher:
             elif self._outbox_read_at is None or (now - self._outbox_read_at).total_seconds() >= IDLE_OUTBOX_S:
                 await self._poll_outbox(now)
 
+    async def release_due(self, now) -> None:
+        """Start the parked jobs whose time has come. No lock: a pass waiting on Postgres must not hold them back."""
+        if moved := await self.queue.promote_due(now):
+            self._woken += moved
+            self._busy = True
+
     async def _poll_outbox(self, now) -> None:
         self._outbox_read_at = now
         db = await self.open_db()
@@ -187,6 +262,7 @@ class Dispatcher:
             await db.close()
 
     async def _run_once(self, now, maintain: bool) -> DispatchStats:
+        woken = self._woken
         db = await self.open_db()
         try:
             running = await db.running_jobs()
@@ -199,7 +275,7 @@ class Dispatcher:
             rehydrated = await self._rehydrate(pending, now)
             await self._send_due(db, now)
             stats = DispatchStats(dispatched, promoted, requeued, rehydrated)
-            self._busy = bool(running or pending or promoted or dispatched)
+            self._busy = bool(running or pending or promoted or dispatched or self._woken != woken)
             if maintain:
                 await db.reconcile_credits(now)
                 await db.compact_finished(now)
@@ -253,6 +329,7 @@ class Dispatcher:
                 task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await task
+            await self.close_kick_db()
 
     def start_periodic(self, stop: asyncio.Event) -> list[asyncio.Task]:
         async def every(seconds: float, fn) -> None:
@@ -270,6 +347,7 @@ class Dispatcher:
             spawn(every(ALERT_S, self.check_alerts), name="dispatcher.alerts"),
             spawn(every(BALANCE_S, self.check_provider), name="dispatcher.provider"),
             spawn(every(PROMOTE_S, self.tick), name="dispatcher.promote"),
+            spawn(every(RELEASE_S, self.release_due), name="dispatcher.release"),
         ]
 
     async def _requeue_stale(self, db, running, now) -> int:
@@ -296,6 +374,10 @@ class Dispatcher:
         return len(ids)
 
     async def _dispatch_outbox(self, db, now) -> int:
+        async with self._outbox:
+            return await self._move_outbox(db, now)
+
+    async def _move_outbox(self, db, now) -> int:
         rows = await db.pending_outbox()
         for row in rows:
             job_id = UUID(str(row["job_id"]))
@@ -350,7 +432,7 @@ def kick_app(dispatcher: Dispatcher) -> FastAPI:
         header = request.headers.get("x-push-dispatch-secret") or ""
         if not _secret_ok(header, dispatcher.secret):
             return JSONResponse(status_code=401, content={"error": {"code": "UNAUTHORIZED"}})
-        await dispatcher.run_once(dispatcher.now())
+        await dispatcher.kick()
         return JSONResponse(status_code=200, content={"data": {"ok": True}})
 
     @app.post("/internal/server-error")

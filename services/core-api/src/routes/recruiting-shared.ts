@@ -32,17 +32,17 @@ export function notFound(): HttpError {
 // JSON.parse output is plain JSON, so a non-array object is a JsonObject.
 export const isJsonObject = (value: unknown): value is JsonObject => typeof value === "object" && value !== null && !Array.isArray(value);
 
+export function parseObject(raw: string): JsonObject {
+  let body: unknown;
+  try { body = JSON.parse(raw); } catch { throw new HttpError(400, "VALIDATION_ERROR", "invalid request body"); }
+  if (!isJsonObject(body)) {throw new HttpError(400, "VALIDATION_ERROR", "invalid request body");}
+  return body;
+}
+
 export async function readObject(request: Request): Promise<JsonObject> {
   const raw = await request.text();
   if (!raw) {throw new HttpError(400, "VALIDATION_ERROR", "request body required");}
-  try {
-    const body: unknown = JSON.parse(raw);
-    if (!isJsonObject(body)) {throw new Error("shape");}
-    return body;
-  } catch (error) {
-    if (error instanceof HttpError) {throw error;}
-    throw new HttpError(400, "VALIDATION_ERROR", "invalid request body");
-  }
+  return parseObject(raw);
 }
 
 export function rejectFields(body: JsonObject, fields: Array<string>): void {

@@ -3,11 +3,13 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from functools import partial
 from typing import Any, Final
 
 from langchain_core.messages import AIMessage
 from langchain_core.tools import StructuredTool
 
+from app.claimctx import LostClaim
 from app.domain import entities as ent
 from app.domain.errors import INSUFFICIENT_CREDITS, DomainError, provider_error
 from app.domain.plan_levers import PlanLevers, provider_for
@@ -168,8 +170,16 @@ class GateModel:
             if "usage_id" not in self.turn:
                 text = "".join(str(getattr(message, "content", "")) for message in messages)
                 hold = await self.gate._reserve(self.user_id, ai, "", text, self.job_id)
+                self.turn["job_id"] = self.job_id
                 self.turn["usage_id"] = getattr(hold, "id", hold)
                 self.turn["usage_generation"] = getattr(hold, "generation", None)
+
+    def _late(self) -> Any:
+        charge = getattr(self.gate, "_charge_late", None)
+        if charge is None:
+            return None
+        return partial(charge, self.user_id, self.job_id, usage_id=self.turn.get("usage_id"),
+                       generation=self.turn.get("usage_generation"))
 
     def _config(self) -> Any:
         if hasattr(self.gate, "_factory_config"):
@@ -212,7 +222,7 @@ class GateModel:
             callback = AiUsageCallback(
                 store, self.user_id, self.job_id,
                 self.turn["usage_id"], self.turn.get("usage_generation"), release_on_error=False,
-                model=model)
+                model=model, turn=self.turn, late=self._late())
         bind = tools and self.tools
         runnable = lc.bind_tools([_for_model(tool) for tool in self.tools]) if bind else lc
         invoke = {"config": {"callbacks": [callback]}} if callback is not None else {}
@@ -325,8 +335,12 @@ async def settle_turn(gate, turn: dict, ok: bool) -> None:
     generation = turn.get("usage_generation")
     # Tokens already spent are billed even when the turn fails; otherwise failures are free runs.
     if ok or turn.get("input_tokens", 0) or turn.get("output_tokens", 0):
-        await gate._settle(usage_id, turn.get("model") or "",
-                           turn.get("input_tokens", 0), turn.get("output_tokens", 0),
-                           generation, cost=turn.get("spent", 0))
+        try:
+            await gate._settle(usage_id, turn.get("model") or "",
+                               turn.get("input_tokens", 0), turn.get("output_tokens", 0),
+                               generation, cost=turn.get("spent", 0))
+        except LostClaim:
+            # Normal after a stop: each call that ended is in the row already.
+            logging.getLogger(__name__).info("turn not settled, job closed: job %s", turn.get("job_id"))
     else:
         await gate._release(usage_id, generation)

@@ -10,19 +10,14 @@ import type { Json, JsonObject } from "../json.ts";
 import { ts } from "../page.ts";
 import type { Ctx } from "../types.ts";
 import { rejectArchived } from "./documents.ts";
-import { isJsonObject } from "./recruiting-shared.ts";
+import { isJsonObject, parseObject } from "./recruiting-shared.ts";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-const readObject = async (request: Request): Promise<JsonObject> => {
+// The body may be left out.
+const readOptional = async (request: Request): Promise<JsonObject> => {
   const raw = await request.text();
-  if (!raw) {return {};}
-  let body: unknown;
-  try { body = JSON.parse(raw); } catch { throw new HttpError(400, "VALIDATION_ERROR", "invalid request body"); }
-  if (!isJsonObject(body)) {
-    throw new HttpError(400, "VALIDATION_ERROR", "invalid request body");
-  }
-  return body;
+  return raw ? parseObject(raw) : {};
 };
 
 const progressOf = (payload: DbValue): Json =>
@@ -45,7 +40,8 @@ const acceptJob = async (ctx: Ctx, type: JobType, payload: JsonObject): Promise<
   const plan = planTier(ctx.user.plan);
   const queue = queueFor(type, plan, "PERSONAL");
   const pressure = await checkBackpressure(ctx.deps.query, queue, plan, { userId: ctx.user.id });
-  // O-76: a full queue delays the job instead of rejecting it.
+  // O-76: over the depth gate a job is not rejected and not held back either: it stands on the stream in its
+  // order and the answer says how many of the caller's jobs are ahead.
   const delayed = pressure.ok ? null : pressure;
   const key = (ctx.request.headers.get("idempotency-key") || "").trim();
   const { jobId } = await enqueueJob(ctx.deps.query, {
@@ -55,7 +51,6 @@ const acceptJob = async (ctx: Ctx, type: JobType, payload: JsonObject): Promise<
     plan,
     payload,
     idempotencyKey: key ? type + ":" + key : undefined,
-    runAfter: delayed ? new Date(ctx.now.getTime() + delayed.retryAfterSec * 1000) : undefined,
   }, ctx.deps.transaction);
   await withDispatcher(ctx.env, ctx.deps.fetch ?? fetch, () => kickDispatcher(queue), ctx.traceId ?? ctx.rid);
   const body = { jobId };
@@ -94,7 +89,7 @@ export const getQueueJob = async (ctx: Ctx, idRaw: string): Promise<Response> =>
 
 export const enqueueFit = async (ctx: Ctx, postingIdRaw: string): Promise<Response> => {
   const postingId = requireUuid(postingIdRaw, "id");
-  const body = await readObject(ctx.request);
+  const body = await readOptional(ctx.request);
   const documentId = requireUuid(String(body.documentId ?? ""), "documentId");
   const owned = await one(
     ctx.deps.query,
@@ -109,7 +104,7 @@ export const enqueueFit = async (ctx: Ctx, postingIdRaw: string): Promise<Respon
 
 export const enqueueDocumentGenerate = async (ctx: Ctx, documentIdRaw: string): Promise<Response> => {
   const documentId = requireUuid(documentIdRaw, "id");
-  const body = await readObject(ctx.request);
+  const body = await readOptional(ctx.request);
   if (!Number.isInteger(body.expectedRevision)) {
     throw new HttpError(400, "VALIDATION_ERROR", "must be an integer", { field: "expectedRevision" });
   }

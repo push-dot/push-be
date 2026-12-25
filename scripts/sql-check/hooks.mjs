@@ -13,7 +13,7 @@ const TARGETS = [
   {
     // gateway: routes call deps.query directly, so wrap it where requests enter
     suffix: "/services/gateway/src/handler.ts",
-    mark: "export async function handle(request: Request, env: FrontEnv, deps: Deps): Promise<Response> {",
+    mark: "export async function handle(received: Request, env: FrontEnv, deps: Deps): Promise<Response> {",
     inject: (mark) => mark + " { const inner = deps.query; deps = { ...deps, query: (async (text: string, params?: unknown[]) => { "
       + APPEND + " return inner(text, params); }) as Deps[\"query\"] }; }",
   },

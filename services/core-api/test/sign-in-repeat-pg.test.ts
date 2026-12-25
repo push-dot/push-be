@@ -187,7 +187,10 @@ for (const { path, status, prepare } of CALLS) {
       return commit(work);
     };
     const first = post(path, body, { key: used });
-    await inside.fired;
+    await Promise.race([inside.fired, first.then((res) => {
+      transaction = undefined;
+      assert.fail(`the first request ended before its transaction: ${res.status} ${res.code}`);
+    })]);
     const second = await post(path, body, { key: used });
     assert.deepEqual([second.status, second.code], [409, "IDEMPOTENCY_CONFLICT"]);
     gate.fire();
