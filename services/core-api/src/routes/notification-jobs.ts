@@ -10,7 +10,7 @@ import { plainLine } from "./bots.ts";
 import { isJsonObject, readObject } from "./recruiting-shared.ts";
 import { runEventTriggers } from "./event-wakeups.ts";
 import { routineJobOutcome } from "./routine-outcomes.ts";
-import { runProposedFollowups, runRoutines } from "./routines.ts";
+import { runProposedFollowups, runRoutines } from "./routine-runs.ts";
 import { switchedOff, termsSql } from "../switches.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;

@@ -24,9 +24,8 @@ from app.domain import entities as ent
 from app.domain.errors import FAILED_REPLY, DomainError
 from app.domain.ui_text import english_text
 from app.framework.provider_failure import ProviderHttpError
-from app.harness import jobs
+from app.harness import chat_turn, jobs, runtime_cards, runtime_state
 from app.harness import model as model_module
-from app.harness import runtime as runtime_module
 from app.harness.core_client import CoreClient
 from app.harness.graph import build_harness_graph
 from app.harness.model import GateModel, settle_turn
@@ -99,13 +98,12 @@ async def test_resume_flow_saves_state_and_text_answers_the_gate():
 
 
 async def test_resume_turn_prefetches_pages_and_keeps_attachments(monkeypatch):
-    from app.harness import runtime as runtime_module
     from tests.harness_fakes import Rows
 
     async def fake_fetch(url):
         return "백엔드 공고 본문"
 
-    monkeypatch.setattr(runtime_module, "fetch_page_text", fake_fetch)
+    monkeypatch.setattr(runtime_state, "fetch_page_text", fake_fetch)
     rows = Rows({"company_id": None, "resume_state": {"status": "active", "phase": "intake"}})
     evidence = "13131313-1313-4313-8313-131313131313"
     await run(HarnessRuntime(service(rows)), _payload(
@@ -116,7 +114,7 @@ async def test_resume_turn_prefetches_pages_and_keeps_attachments(monkeypatch):
 
 
 def test_gate_answer_forwards_option_ids():
-    from app.harness.runtime import _gate_answer
+    from app.harness.runtime_cards import _gate_answer
 
     assert _gate_answer({"optionId": "resume"}) == {"option_id": "resume"}
     assert _gate_answer({"optionId": "resume", "optionIds": ["portfolio", "resume"]}) == {
@@ -136,7 +134,7 @@ def _says_flow(monkeypatch):
     async def about(*_args):
         return True
 
-    monkeypatch.setattr(runtime_module, "about_flow", about)
+    monkeypatch.setattr(chat_turn, "about_flow", about)
 
 
 async def test_intake_text_followup_sends_the_choice_with_done(monkeypatch):
@@ -256,7 +254,7 @@ async def test_evidence_skip_resume_runs_no_turn(monkeypatch):
 
 
 async def test_loop_guard_retry_other_runs_a_system_note_turn():
-    from app.harness.runtime import LOOP_RETRY_NOTE
+    from app.harness.runtime_cards import LOOP_RETRY_NOTE
     from tests.harness_fakes import Rows
 
     approval_id = "11111111-1111-4111-8111-111111111111"
@@ -489,7 +487,7 @@ async def test_new_turn_heals_tool_calls_a_crashed_turn_left_open():
 
 
 async def test_runaway_tool_loop_becomes_a_clean_domain_error(monkeypatch):
-    monkeypatch.setattr(runtime_module, "RECURSION_LIMIT", 2)
+    monkeypatch.setattr(chat_turn, "RECURSION_LIMIT", 2)
     ScriptedLC.replies = [{"tool_calls": [_fit_call(f"f{i}")]} for i in range(5)]
     with pytest.raises(DomainError) as err:
         await run(HarnessRuntime(service(), model_cls=ScriptedLC), _payload("점수"))
@@ -498,12 +496,12 @@ async def test_runaway_tool_loop_becomes_a_clean_domain_error(monkeypatch):
 
 
 def test_user_turn_message_id_is_stable_across_retries():
-    from app.harness.runtime import _stable_ids
+    from app.harness.runtime_state import _stable_ids
     payload = _payload("안녕")
-    first = runtime_module._state(payload, {})["messages"][0]
-    again = runtime_module._state(payload, {})["messages"][0]
+    first = runtime_state._state(payload, {})["messages"][0]
+    again = runtime_state._state(payload, {})["messages"][0]
     assert first.id == again.id == str(_stable_ids(payload["job_id"])[0])
-    assert runtime_module._state({**payload, "job_id": "job-2"}, {})["messages"][0].id is None
+    assert runtime_state._state({**payload, "job_id": "job-2"}, {})["messages"][0].id is None
 
 
 async def test_turn_inputs_fetches_pages_concurrently_and_logs_failures(monkeypatch, caplog):
@@ -516,9 +514,9 @@ async def test_turn_inputs_fetches_pages_concurrently_and_logs_failures(monkeypa
         started.set()
         raise RuntimeError("down")
 
-    monkeypatch.setattr(runtime_module, "fetch_page_text", fetch)
+    monkeypatch.setattr(runtime_state, "fetch_page_text", fetch)
     async with asyncio.timeout(1):
-        inputs = await runtime_module._turn_inputs({"text": "https://a.example/1 https://b.example/2"})
+        inputs = await runtime_state._turn_inputs({"text": "https://a.example/1 https://b.example/2"})
     assert inputs["pages"] == {"https://a.example/1": "첫 공고", "https://b.example/2": ""}
     assert "page prefetch failed" in caplog.text
 
@@ -1065,8 +1063,8 @@ async def test_turn_inputs_keep_github_links_out_of_the_page_reads(monkeypatch):
         fetched.append(url)
         return "공고 본문"
 
-    monkeypatch.setattr(runtime_module, "fetch_page_text", fetch)
-    inputs = await runtime_module._turn_inputs({
+    monkeypatch.setattr(runtime_state, "fetch_page_text", fetch)
+    inputs = await runtime_state._turn_inputs({
         "text": "https://github.com/me https://a.example/1 https://b.example/2",
         "context": {"urls": ["https://github.com/me/repo"]},
     })
@@ -1078,8 +1076,8 @@ async def test_turn_inputs_keep_links_past_the_prefetch_for_open_page(monkeypatc
     async def fetch(url):
         return "본문"
 
-    monkeypatch.setattr(runtime_module, "fetch_page_text", fetch)
-    inputs = await runtime_module._turn_inputs(
+    monkeypatch.setattr(runtime_state, "fetch_page_text", fetch)
+    inputs = await runtime_state._turn_inputs(
         {"text": "https://a.example/1 https://b.example/2 https://c.example/3"})
     assert list(inputs["pages"]) == ["https://a.example/1", "https://b.example/2"]
     assert inputs["links"] == ["https://c.example/3"]
@@ -1103,7 +1101,7 @@ async def _plain_request(monkeypatch, intent):
     async def fetch(url):
         return "공고 본문"
 
-    monkeypatch.setattr(runtime_module, "fetch_page_text", fetch)
+    monkeypatch.setattr(runtime_state, "fetch_page_text", fetch)
     rows = Rows({"company_id": None, "resume_state": None})
     context = {"evidenceIds": ["e1", "e2", "e3"]}
     text = "공고 맞춤 이력서 만들어줘 https://jobs.example/1 https://github.com/me"
@@ -1147,8 +1145,8 @@ async def _steer_state(monkeypatch, *, resume, tasks=(), text="회사 기술 위
     monkeypatch.setattr(HarnessRuntime, "_stream_graph", stream)
     monkeypatch.setattr(HarnessRuntime, "_persist", persist)
     runtime = HarnessRuntime(service(Rows({"company_id": None, "resume_state": resume})))
-    _ = [item async for item in runtime._chat_turn(
-        FakeGraph(), _payload(text, ai=None), {"resume_state": resume}, {}, None, None, {},
+    _ = [item async for item in chat_turn.chat_turn(
+        runtime, FakeGraph(), _payload(text, ai=None), {"resume_state": resume}, {}, None, None, {},
         REGISTRY["personal"])]
     return sent[0]
 
@@ -1192,8 +1190,8 @@ class _IntentLLM:
 
 async def _gate_turn(monkeypatch, *, waiting, resume, text, answer=None, error=None, done=False,
                      retried=False):
-    from app.harness.graph import turn_model
-    from app.harness.runtime import _stable_ids
+    from app.harness.runtime_state import _stable_ids
+    from app.harness.turn import turn_model
     from tests.harness_fakes import Rows
 
     payload = _payload(text, ai=None)
@@ -1246,8 +1244,8 @@ async def _gate_turn(monkeypatch, *, waiting, resume, text, answer=None, error=N
     llm = _IntentLLM(answer, error)
     token = turn_model.set(llm)
     try:
-        _ = [item async for item in HarnessRuntime(svc)._chat_turn(
-            FakeGraph(), payload, {"resume_state": resume}, {}, None, None, {},
+        _ = [item async for item in chat_turn.chat_turn(
+            HarnessRuntime(svc), FakeGraph(), payload, {"resume_state": resume}, {}, None, None, {},
             REGISTRY["personal"])]
     finally:
         turn_model.reset(token)
@@ -1355,7 +1353,7 @@ async def test_label_text_answers_the_card_without_the_model(monkeypatch):
     async def fail(*args):
         raise AssertionError("about_flow called")
 
-    monkeypatch.setattr(runtime_module, "about_flow", fail)
+    monkeypatch.setattr(chat_turn, "about_flow", fail)
     state, _rows, _svc, _llm = await _gate_turn(
         monkeypatch,
         waiting=_TONE_GATE,
@@ -1613,9 +1611,9 @@ async def test_an_attached_file_that_cannot_be_opened_now_is_still_named(monkeyp
     async def broken(*_args):
         raise RuntimeError("storage")
 
-    monkeypatch.setattr(runtime_module, "read_source_text", broken)
+    monkeypatch.setattr(runtime_state, "read_source_text", broken)
     source_id = "13131313-1313-4313-8313-131313131313"
-    out = await runtime_module._evidence_text(object(), USER, [source_id])
+    out = await runtime_state._evidence_text(object(), USER, [source_id])
     assert source_id in out and "could not be read right now" in out
 
 
@@ -1677,7 +1675,7 @@ async def test_evidence_text_caps_each_document_and_marks_truncation():
 
     long_text = "가" * (SOURCE_TEXT_PER_DOCUMENT_CAP + 50)
     rows = _SourceRows({"company_id": None, "resume_state": None}, long_text)
-    out = await runtime_module._evidence_text(rows, USER, ["13131313-1313-4313-8313-131313131313"])
+    out = await runtime_state._evidence_text(rows, USER, ["13131313-1313-4313-8313-131313131313"])
     assert SOURCE_TEXT_TRUNCATED in out
     assert "가" * (SOURCE_TEXT_PER_DOCUMENT_CAP + 1) not in out
 
@@ -1688,7 +1686,7 @@ async def test_evidence_text_caps_the_total_and_marks_truncation():
     text = "가" * 6_000
     rows = _SourceRows({"company_id": None, "resume_state": None}, text)
     ids = [f"13131313-1313-4313-8313-{index:012d}" for index in range(4)]
-    out = await runtime_module._evidence_text(rows, USER, ids)
+    out = await runtime_state._evidence_text(rows, USER, ids)
     assert SOURCE_TEXT_TRUNCATED in out
     headings = sum(len(f"### resume.txt (document_id: {source_id})\n\n\n") for source_id in ids)
     assert len(out) <= SOURCE_TEXT_TOTAL_CAP + len(SOURCE_TEXT_TRUNCATED) * len(ids) + headings
@@ -1696,7 +1694,7 @@ async def test_evidence_text_caps_the_total_and_marks_truncation():
 
 async def test_evidence_text_reports_an_unreadable_source_instead_of_text():
     rows = _SourceRows({"company_id": None, "resume_state": None}, "짧음")
-    out = await runtime_module._evidence_text(
+    out = await runtime_state._evidence_text(
         rows, USER, ["13131313-1313-4313-8313-131313131313"]
     )
     assert "could not be read" in out and "one plain sentence" in out
@@ -1738,8 +1736,8 @@ async def _new_message_at_card(monkeypatch, text, gate="strategy"):
     monkeypatch.setattr(HarnessRuntime, "_stream_graph", stream)
     monkeypatch.setattr(HarnessRuntime, "_persist", persist)
     runtime = HarnessRuntime(service(rows))
-    _ = [item async for item in runtime._chat_turn(
-        FakeGraph(), _payload(text, ai=None), rows.conversation, {}, None, None, {},
+    _ = [item async for item in chat_turn.chat_turn(
+        runtime, FakeGraph(), _payload(text, ai=None), rows.conversation, {}, None, None, {},
         REGISTRY["personal"])]
     return sent[0], rows
 
@@ -1801,8 +1799,8 @@ async def test_option_tap_still_answers_the_strategy_card(monkeypatch):
     monkeypatch.setattr(HarnessRuntime, "_persist", persist)
     rows = Rows({"company_id": None, "resume_state": resume})
     runtime = HarnessRuntime(service(rows))
-    _ = [item async for item in runtime._chat_turn(
-        FakeGraph(),
+    _ = [item async for item in chat_turn.chat_turn(
+        runtime, FakeGraph(),
         _payload("", ai=None, resume={"approvalId": _CARD_ID, "optionId": "write"}),
         rows.conversation, {}, None, None, {}, REGISTRY["personal"])]
     assert isinstance(sent[0], Command) and sent[0].resume == {"option_id": "write"}
@@ -1880,7 +1878,7 @@ async def test_queue_turn_cancel_stores_no_fallback_reply():
 
 
 def test_decline_counters_reset_each_turn():
-    state = runtime_module._state(_payload(), {})
+    state = runtime_state._state(_payload(), {})
     assert state["declines"] == 0
     assert state["declined_tools"] == []
 
@@ -2054,10 +2052,10 @@ async def test_a_card_tap_after_a_routine_still_gets_the_fallback(monkeypatch):
     ctx.job["payload"].update(
         origin="routine", resume={"approvalId": str(UUID(int=7)), "optionId": "approve"})
 
-    async def stored_card(_approval_id):
+    async def stored_card(_db, _approval_id):
         return "EVIDENCE_DRAFT", {}
 
-    monkeypatch.setattr(runtime, "_stored_card", stored_card)
+    monkeypatch.setattr(runtime_cards, "_stored_card", stored_card)
     ctx.job["payload"]["resume"]["optionId"] = "add"
 
     with pytest.raises(JobFailed):

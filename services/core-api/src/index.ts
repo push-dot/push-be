@@ -17,7 +17,7 @@ import { sweepPaymentRecords } from "./billing/payment-retention.ts";
 import { purgeFiles, sweepOrphans } from "./files.ts";
 import { purgeEphemeral } from "./routes/vault.ts";
 import { purgeSignInRepeats } from "./sign-in-repeat.ts";
-import { purgeOldGoogleEvents } from "./routes/integrations.ts";
+import { purgeOldGoogleEvents } from "./routes/google-calendar.ts";
 import { retryRevocations } from "./oauth-revocations.ts";
 import { settleDueRuns } from "./run-settle.ts";
 import { errorForLog } from "./error-log.ts";

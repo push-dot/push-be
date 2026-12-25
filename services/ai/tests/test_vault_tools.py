@@ -7,7 +7,7 @@ from app.harness.core_client import CoreError
 from app.harness.personal import vault
 from app.harness.personal.tools import PERSONAL_TOOLS
 from app.harness.policy import TRUSTED_READS, WAITING_TOOLS, Tier
-from app.harness.runtime import _gate_answer
+from app.harness.runtime_cards import _gate_answer
 from app.harness.tools import ToolContext
 
 RID = "11111111-1111-4111-8111-111111111111"

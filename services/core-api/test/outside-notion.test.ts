@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { LIMIT_MS } from "../src/outside.ts";
-import { notionRead } from "../src/routes/notion.ts";
+import { notionRead } from "../src/routes/notion-client.ts";
 import { ctxWith } from "../test-support/ctx.ts";
 import { faulty } from "../test-support/faulty.ts";
 import type { Fault } from "../test-support/faulty.ts";

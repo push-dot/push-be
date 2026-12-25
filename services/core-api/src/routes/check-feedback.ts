@@ -2,7 +2,7 @@ import { one, query } from "../db.ts";
 import type { Query, Row } from "../db.ts";
 import { data, fieldError } from "../http.ts";
 import type { Ctx } from "../types.ts";
-import { forbidExtra } from "./conversations.ts";
+import { forbidExtra } from "./conversation-shared.ts";
 import { readObject, textOf } from "./recruiting-shared.ts";
 
 const ACTIONS = new Set(["hide", "not_useful"]);

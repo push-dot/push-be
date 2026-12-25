@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-import app.harness.graph as graph
+import app.harness.tools_node as tools_node
 from scripts.eval_loop import play
 
 CASES = Path(__file__).parent / "loop" / "cases" / "interview"
@@ -18,7 +18,7 @@ KEYS = {"questions", "starAnswers", "research"}
 def _run(name: str, monkeypatch):
     case = {**json.loads((CASES / name / "case.json").read_text(encoding="utf-8")), "name": name}
     raw = {}
-    call = graph.call_retrying
+    call = tools_node.call_retrying
 
     async def record(tool, args, ctx):
         result, ok, retried = await call(tool, args, ctx)
@@ -26,7 +26,7 @@ def _run(name: str, monkeypatch):
             raw.update(result)
         return result, ok, retried
 
-    monkeypatch.setattr(graph, "call_retrying", record)
+    monkeypatch.setattr(tools_node, "call_retrying", record)
     rows, status, log = play(case)
     (done,) = [event for row in rows for event in row["events"]
                if event.get("name") == "prepare_interview" and event.get("state") == "ok"]

@@ -6,8 +6,8 @@ from uuid import UUID, uuid4
 from langgraph.types import Command
 
 from app.graphs.resume_prompt import phase_prompt_for_harness
-from app.harness.graph import quick_start_resume
 from app.harness.personal.resume.drafts import drafts_from_chosen
+from app.harness.quick_start_resume import quick_start_resume
 from app.harness.runtime import HarnessRuntime
 from tests.fakes import data_json
 from tests.harness_fakes import CONV, Rows, run, service

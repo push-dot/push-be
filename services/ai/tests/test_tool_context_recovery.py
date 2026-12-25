@@ -16,12 +16,13 @@ from app.framework.provider_failure import (
 )
 from app.framework.untrusted import as_data, page_text, ungrounded_mentions
 from app.harness import memory
-from app.harness.graph import astream_harness, build_harness_graph, tool_bundle
+from app.harness.graph import astream_harness, build_harness_graph
 from app.harness.personal.document_tools import _get_document
 from app.harness.personal.reading_tools import _recall_result
 from app.harness.personal.tool_args import DocumentId, RecallResultArgs
 from app.harness.policy import Tier
 from app.harness.tools import HarnessSpec, ToolContext, ToolSpec
+from app.harness.turn_context import tool_bundle
 from tests.fakes import ScriptedChat
 
 

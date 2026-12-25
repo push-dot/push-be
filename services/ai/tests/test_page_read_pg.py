@@ -18,7 +18,8 @@ from langchain_core.messages import ToolMessage
 
 from app.harness.approval import site_page
 from app.harness.registry import REGISTRY
-from app.harness.runtime import HarnessRuntime, _pending
+from app.harness.runtime import HarnessRuntime
+from app.harness.runtime_cards import _pending
 from app.queue.admin import AdminJobs
 from tests.fakes import data_json
 from tests.harness_fakes import ScriptedLC, managed_ai, run, service
@@ -198,7 +199,7 @@ async def test_a_link_pasted_in_a_plain_message_is_read_without_a_card(db, peopl
 async def test_whether_the_user_gave_the_link_is_decided_once_per_page_read(
     db, people, monkeypatch
 ):
-    from app.harness import approval, graph
+    from app.harness import approval, tools_node
     from app.harness.personal import reading_tools
 
     asked = []
@@ -207,7 +208,7 @@ async def test_whether_the_user_gave_the_link_is_decided_once_per_page_read(
         asked.append(args[-1])
         return await approval.user_supplied(*args)
 
-    monkeypatch.setattr(graph, "user_supplied", counted)
+    monkeypatch.setattr(tools_node, "user_supplied", counted)
     monkeypatch.setattr(reading_tools, "user_supplied", counted)
     fetched = fake_web(monkeypatch, {POSTING: "공고 본문"})
     c = await chat(db, people)

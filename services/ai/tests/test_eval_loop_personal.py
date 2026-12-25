@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-import app.harness.graph as graph
+import app.harness.tools_node as tools_node
 from scripts.eval_loop import play
 
 CASES = Path(__file__).parent / "loop" / "cases" / "personal"
@@ -23,7 +23,7 @@ def _tools(rows: list[dict], name: str) -> list[dict]:
 def _raw_tool_result(monkeypatch, name: str) -> dict:
     """The tool's own result, recorded at the call boundary the client event no longer exposes."""
     raw = {}
-    call = graph.call_retrying
+    call = tools_node.call_retrying
 
     async def record(tool, args, ctx):
         result, ok, retried = await call(tool, args, ctx)
@@ -31,7 +31,7 @@ def _raw_tool_result(monkeypatch, name: str) -> dict:
             raw.update(result)
         return result, ok, retried
 
-    monkeypatch.setattr(graph, "call_retrying", record)
+    monkeypatch.setattr(tools_node, "call_retrying", record)
     return raw
 
 

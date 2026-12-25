@@ -1,14 +1,11 @@
 import type { Route, Schema } from "./shared.ts";
 import {
-  get, head, post, put, patch, del, ref, nullable, obj, closed, arr, str, int, bool, uuid, date, dateTime, any, enumOf,
-  body, ok, okPage, okList, noContent, redirect, raw, pathParam, query, pageParams,
+  get, head, post, put, del, ref, nullable, obj, closed, arr, str, int, bool, uuid, date, dateTime, any, enumOf,
+  body, ok, okList, noContent, raw, pathParam,
 } from "./shared.ts";
 
-const notModified: Schema = { description: "Not Modified (If-None-Match matched the ETag)" };
-const accountType = enumOf("PERSONAL", "EMPLOYER");
-const companyRole = enumOf("ADMIN", "MEMBER");
-const employerPlan = enumOf("BASIC", "PRO", "ULTRA");
-const accepted = ok(obj({ accepted: { type: "boolean", const: true } }), "Accepted");
+export const notModified: Schema = { description: "Not Modified (If-None-Match matched the ETag)" };
+export const accepted =ok(obj({ accepted: { type: "boolean", const: true } }), "Accepted");
 const messageReportBody = closed({
   messageId: uuid,
   botId: uuid,
@@ -31,33 +28,13 @@ const crashReportBody = closed({
   breadcrumbs: { type: "array", items: { type: "string", maxLength: 500 }, maxItems: 50 },
   occurredAt: dateTime,
 }, ["appVersion", "build", "platform", "osVersion", "message", "occurredAt"]);
-const email: Schema = { type: "string", format: "email" };
-const password: Schema = { type: "string", minLength: 8, maxLength: 128, description: "8 to 128 code points" };
-const providerParam = pathParam("provider", enumOf("google", "github", "apple"));
-const tokenParam = pathParam("token", str);
-const userIdParam = pathParam("userId");
-const inviteIdParam = pathParam("id");
+export const email: Schema ={ type: "string", format: "email" };
 const imageTypes = ["image/jpeg", "image/jpg", "image/pjpeg", "image/png", "image/webp", "image/heic", "image/heif"];
 const healthLive = raw(obj({
   status: enumOf("ok"),
   service: str,
   version: { type: "string", description: "Present when SENTRY_RELEASE is configured at deploy time." },
 }, ["status", "service"]));
-
-const usageWindow = [
-  query("from", str, "Inclusive start; a date or date-time Date.parse accepts"),
-  query("to", str, "Inclusive end"),
-  query("bucket", { ...enumOf("day", "week", "month"), default: "month" }, "day and week buckets start in tz; month uses the periods billing uses"),
-  query("tz", { type: "string", default: "Asia/Seoul" }, "IANA time zone for day and week buckets. bucket=month ignores it and uses the periods billing uses."),
-];
-// Optional: the sign-in calls that spend a code or a token, so that a retry after a time-out gets the first answer.
-const signInKey = {
-  name: "Idempotency-Key",
-  in: "header",
-  required: false,
-  description: "UUID, one per entry. For 10 minutes after a success, the same key and body answer as the first try did (a session or token is a new one) without spending anything. Another body with that key, or a first try still running, is 409 IDEMPOTENCY_CONFLICT. A failed try keeps nothing. Without the header, or with one that is no UUID, a repeat is a new try.",
-  schema: { type: "string", format: "uuid" },
-};
 
 export const routes: Array<Route> = [
   get("gateway", "/health", {
@@ -96,225 +73,6 @@ export const routes: Array<Route> = [
     description: "429 RATE_LIMITED when the public per-IP bucket is full (default 60 per minute).",
     auth: "public",
     responses: { 200: ok(obj({ status: enumOf("ok") })) },
-  }),
-
-  get("core", "/api/v1/auth/{provider}/start", {
-    tag: "auth",
-    summary: "Start OAuth login",
-    auth: "public",
-    description: "Returns the provider authorization URL. GitHub and Apple do not allow accountType=EMPLOYER. Apple uses response_mode=form_post; its callback is POST /api/v1/auth/apple/callback, not GET. redirectUri must be push://auth/callback, http://localhost:5173/auth/callback, or http://localhost|127.0.0.1:<port>/auth/callback with port 1-65535 and no query, hash, or userinfo. https://localhost is allowed only when that origin is in OAUTH_REDIRECT_ORIGINS. An allowed web origin plus /auth/callback also works. 503 NOT_CONFIGURED when the provider client or the Apple team, key, or private key is missing.",
-    params: [
-      providerParam,
-      query("accountType", { ...accountType, default: "PERSONAL" }),
-      { name: "codeChallengeMethod", in: "query", required: true, schema: enumOf("S256") },
-      { name: "codeChallenge", in: "query", required: true, schema: str, description: "PKCE S256 challenge" },
-      { name: "redirectUri", in: "query", required: true, schema: str, description: "Final app callback that receives ?code=" },
-    ],
-    responses: { 200: ok(obj({ authorizationUrl: str, state: str, expiresAt: dateTime })) },
-  }),
-  get("core", "/api/v1/auth/{provider}/callback", {
-    tag: "auth",
-    summary: "OAuth provider callback",
-    auth: "public",
-    description: "Called by Google or GitHub. Redirects to the redirectUri given at start with ?code=<exchange code> (valid 60s) for POST /api/v1/auth/exchange. GET with provider apple is 400 VALIDATION_ERROR; use POST /api/v1/auth/apple/callback. 503 NOT_CONFIGURED when the provider is not configured. With a valid state every other end redirects there too, with ?error=<name>&state=<state>: SIGN_IN_CANCELLED when the provider sends error=access_denied, PROVIDER_ERROR for any other error, a missing code, or a failed token exchange or identity fetch, EMPLOYER_WORKSPACE_REQUIRED for an employer sign-in with a Google account that is not a Workspace one. An unknown, used or expired state is 401 UNAUTHENTICATED.",
-    params: [providerParam, query("code"), query("state"), query("error")],
-    responses: { 302: redirect("Redirect to the app callback with ?code= or ?error=") },
-  }),
-  post("core", "/api/v1/auth/apple/callback", {
-    tag: "auth",
-    summary: "Apple form_post callback",
-    auth: "public",
-    description: "Apple sends application/x-www-form-urlencoded code and state. Redirects to the redirectUri from start with ?code= for POST /api/v1/auth/exchange. Does not join an existing account by email. 503 NOT_CONFIGURED when Apple is not configured. 502 PROVIDER_ERROR when Apple token verification fails.",
-    body: {
-      required: true,
-      content: {
-        "application/x-www-form-urlencoded": {
-          schema: obj({ code: str, state: str, user: str }, ["code", "state"]),
-        },
-      },
-    },
-    responses: { 302: redirect("Redirect to the app callback with ?code=") },
-  }),
-  post("core", "/api/v1/auth/apple/native", {
-    tag: "auth",
-    summary: "Apple native identity token",
-    auth: "public",
-    description: "Verifies an identity token from expo-apple-authentication. Audience is the iOS bundle id. The nonce claim is the lowercase hex SHA-256 of the raw nonce. A linked identity returns AuthTokens. First login creates a personal account without a phone and returns AuthTokens (created=true); the phone is asked for at apply time. Does not join an existing account by email. fullName is optional; Apple sends it only on the first authorization, and a new account takes it as its name. 503 NOT_CONFIGURED when APPLE_BUNDLE_ID is empty. 502 PROVIDER_ERROR when JWKS fetch fails. 401 TOKEN_EXPIRED when the identity token is expired. 409 EMAIL_TAKEN (details.accountType) when that Apple subject is already an EMPLOYER.",
-    body: body(obj({ identityToken: str, nonce: str, fullName: obj({ givenName: str, familyName: str }, []) }, ["identityToken", "nonce"])),
-    responses: {
-      200: ok(ref("AuthTokens")),
-    },
-  }),
-  post("core", "/api/v1/auth/exchange", {
-    tag: "auth",
-    summary: "Exchange OAuth code for tokens",
-    auth: "public",
-    description: "A linked personal identity returns AuthTokens and creates no user. First personal Google, GitHub, or Apple login creates a personal account without a phone and returns AuthTokens (created=true); an email already used by another account is left off the new one. Employer login still creates or joins by email. Apple does not join an existing account by email. 400 EMAIL_NOT_VERIFIED when a new Google or GitHub email is not verified. 409 EMAIL_TAKEN (details.accountType) when the identity, or an employer email, belongs to the other account type. Clears a pending account deletion on session issue.",
-    body: body(obj({ code: str, codeVerifier: str })),
-    responses: {
-      200: ok(ref("AuthTokens")),
-    },
-  }),
-  post("core", "/api/v1/auth/refresh", {
-    tag: "auth",
-    summary: "Rotate refresh token",
-    auth: "public",
-    description: "401 REFRESH_EXPIRED: the refresh token is past its expiry. 401 REFRESH_REVOKED: unknown token, or the session was ended (logout, password reset, account deletion or merge). 401 SESSION_REPLACED: this token was already rotated (another device or a second tab refreshed with it); every session of the user is revoked. Web: a request with the header `x-csrf: 1` keeps the refresh token in the HttpOnly cookie `push_rt` (Path /api/v1/auth, Secure, SameSite=Lax): the sign-in and refresh responses leave refreshToken out of the body and set the cookie, and a body without refreshToken reads it from the cookie (a refused refresh and a logout clear it). Without the header (the mobile app) the token stays in the body.",
-    body: body(obj({ refreshToken: str }, [])),
-    responses: {
-      200: ok(ref("AuthTokens")),
-      401: { description: "REFRESH_EXPIRED, REFRESH_REVOKED or SESSION_REPLACED" },
-    },
-  }),
-  post("core", "/api/v1/auth/logout", {
-    tag: "auth",
-    summary: "Log out (revoke refresh token)",
-    auth: "public",
-    description: "Deletes this device's push token (pushToken). Without pushToken every push token of the user from this app is deleted; app is push (default) or push-bot, so a push-bot logout leaves the Push app devices alone. An unknown app is 400 and the session stays. With `x-csrf: 1` and no refreshToken in the body, the `push_rt` cookie is the token, and it is cleared.",
-    body: body(obj({ refreshToken: str, pushToken: str, app: enumOf("push", "push-bot") }, [])),
-    responses: { 204: noContent },
-  }),
-  get("gateway", "/api/v1/auth/me", {
-    tag: "auth",
-    summary: "Current user",
-    description: "Answered by the gateway with an ETag (If-None-Match gives 304). Core returns the same fields.",
-    responses: { 200: ok(ref("User")), 304: notModified },
-  }),
-  post("core", "/api/v1/auth/email/signup", {
-    tag: "auth",
-    summary: "Email signup (sends a 6-digit code)",
-    auth: "public",
-    description: "Employer accounts only. Mails a 6-digit code (10 minutes, 5 tries) and answers when the next code can be sent. Send it again with the same body to resend: the new code closes the older one. Inside the 60-second cooldown for that email it is 429 RATE_LIMITED (details.retryAfterSec, the seconds left) and nothing is stored or mailed. The password is chosen after the code (POST /auth/email/signup/code, then POST /auth/email/verify), not here; a password field in the body is ignored. 422 FREE_MAIL_DOMAIN (details.field email) when the email domain is free mail (gmail.com, naver.com, ...), before anything is stored or mailed. 429 RATE_LIMITED (details.retryAfterSec 60) after 3 mails per minute for that email (shared with password reset) or 10 signups per minute from one IP. 409 EMAIL_TAKEN (details.accountType) if a user already has the email.",
-    body: body(obj({
-      email,
-      accountType: enumOf("EMPLOYER"),
-      displayName: { type: "string", minLength: 1, maxLength: 80, description: "Trimmed. Blank after trim is rejected. Max 80 code points after trim." },
-      agreeTerms: { type: "boolean", enum: [true], description: "The user checked one box: 만 14세 이상이며 이용약관과 개인정보 처리방침에 동의. Anything but true is 400 VALIDATION_ERROR (details.field agreeTerms). Verify stores age14, terms and privacy together, all at the signup time." },
-      termsVersion: { type: "string", minLength: 1, maxLength: 64, description: "The terms version the screen showed (GET /legal version). Omitted means 1.3. Same rule as PUT /me/consents/terms: 400 VALIDATION_ERROR (details.field termsVersion) for a version that cannot be agreed to now, before a code is mailed." },
-    }, ["email", "accountType", "displayName", "agreeTerms"])),
-    responses: { 202: ok(obj({ cooldownSeconds: int, expiresAt: dateTime }), "Accepted") },
-  }),
-  post("core", "/api/v1/auth/email/signup/code", {
-    tag: "auth",
-    summary: "Check the signup code",
-    auth: "public",
-    description: "Spends the newest code mailed for this email and returns the signup token for the next steps: POST /auth/email/signup/business, /auth/email/signup/phone/send, /auth/email/signup/phone, then POST /auth/email/verify with the password. The token lasts 24 hours and is spent by verify. A newer code or another token for the same signup stops the older one. 400 EMAIL_CODE_INVALID (details.attemptsLeft on a wrong code), 400 EMAIL_CODE_EXPIRED, 429 RATE_LIMITED with details.reason TOO_MANY_ATTEMPTS after 5 wrong codes, or details.retryAfterSec 60 after 20 checks per minute from one IP. 409 EMAIL_TAKEN (details.accountType) if a user already has the email.",
-    params: [signInKey],
-    body: body(obj({ email, code: { type: "string", pattern: String.raw`^\d{6}$` } }, ["email", "code"])),
-    responses: { 200: ok(obj({ token: str })) },
-  }),
-  post("core", "/api/v1/auth/email/signup/business", {
-    tag: "auth",
-    summary: "Signup step: check the business",
-    auth: "public",
-    description: "Same fields and NTS check as POST /companies/verify, before the account exists. Kept on the pending signup; doing it again replaces it. 400 VALIDATION_ERROR (details.field bNo, startDt, pNm, bNm, legalName), 422 BUSINESS_NOT_VERIFIED (details.reason MISMATCH, SUSPENDED or CLOSED), 409 COMPANY_EXISTS when a company already has the number, 503 NOT_CONFIGURED without NTS_SERVICE_KEY, 502 PROVIDER_ERROR. 401 UNAUTHENTICATED for an unknown, used or link-era token, 410 TOKEN_EXPIRED (details.email). 429 RATE_LIMITED after 10 per minute from one IP.",
-    body: body(obj({
-      token: str,
-      bNo: { type: "string", pattern: String.raw`^\d{10}$`, description: "Business registration number" },
-      startDt: { type: "string", pattern: String.raw`^\d{8}$`, description: "Opening date YYYYMMDD" },
-      pNm: { type: "string", description: "Representative name" },
-      bNm: { type: "string", description: "Business name; becomes the company name" },
-      legalName: str,
-    }, ["token", "bNo", "startDt", "pNm", "bNm"])),
-    responses: { 200: ok(obj({ bNo: str, name: str, legalName: nullable(str) })) },
-  }),
-  post("core", "/api/v1/auth/email/signup/phone/send", {
-    tag: "auth",
-    summary: "Signup step: text a code to the representative phone",
-    auth: "public",
-    description: "Needs the business step (409 SIGNUP_STEP_REQUIRED, details.step BUSINESS). Same code, cooldown and errors as POST /auth/phone/send: 429 RATE_LIMITED (details.retryAfterSec) inside the cooldown, 503 NOT_CONFIGURED without an SMS provider. A new number replaces the earlier one and needs its own code.",
-    body: body(obj({ token: str, phone: { type: "string", pattern: String.raw`^\+[1-9]\d{7,14}$` } }, ["token", "phone"])),
-    responses: { 202: ok(obj({ cooldownSeconds: int, expiresAt: dateTime }), "Accepted") },
-  }),
-  post("core", "/api/v1/auth/email/signup/phone", {
-    tag: "auth",
-    summary: "Signup step: check the representative phone code",
-    auth: "public",
-    description: "The phone must be the one the code was sent to. 400 PHONE_CODE_INVALID (details.attemptsLeft on a wrong code), 400 PHONE_CODE_EXPIRED, 429 RATE_LIMITED with details.reason TOO_MANY_ATTEMPTS, 409 SIGNUP_STEP_REQUIRED (details.step BUSINESS or PHONE).",
-    params: [signInKey],
-    body: body(obj({
-      token: str,
-      phone: { type: "string", pattern: String.raw`^\+[1-9]\d{7,14}$` },
-      code: { type: "string", pattern: String.raw`^\d{6}$` },
-    }, ["token", "phone", "code"])),
-    responses: { 200: ok(obj({ phone: str })) },
-  }),
-  post("core", "/api/v1/auth/email/verify", {
-    tag: "auth",
-    summary: "Verify email and create the account",
-    auth: "public",
-    description: "Takes the token from POST /auth/email/signup/code and the password the person chooses. With the business and phone steps done it creates, in one statement, the EMPLOYER user (with the verified phone), its verified company and the ADMIN membership, and logs in; 409 SIGNUP_STEP_REQUIRED (details.step BUSINESS or PHONE) before that, and 409 COMPANY_EXISTS if the number was taken meanwhile. A link mailed before signup moved to codes (24 hours) still creates the employer account alone; it verifies the business later with POST /companies/verify. A password of 8 to 128 characters is required (400 VALIDATION_ERROR, details.field password, and the link stays usable); a signup made before this change may omit it and keeps the password it was made with. 409 EMAIL_TAKEN (details.accountType) if a user already has that email. 410 TOKEN_EXPIRED (details.email, the signup email) when the token is unused and past expiry. Unknown or used token is 401 UNAUTHENTICATED.",
-    params: [signInKey],
-    body: body(obj({ token: str, password }, ["token"])),
-    responses: { 200: ok(ref("AuthTokens")) },
-  }),
-  post("core", "/api/v1/auth/email/login", {
-    tag: "auth",
-    summary: "Email login",
-    auth: "public",
-    description: "401 INVALID_CREDENTIALS, 403 EMAIL_NOT_VERIFIED. 429 RATE_LIMITED (details.retryAfterSec 60) after 10 attempts per minute for that email. Clears a pending account deletion.",
-    body: body(obj({ email, password: str })),
-    responses: { 200: ok(ref("AuthTokens")) },
-  }),
-  post("core", "/api/v1/auth/email/password-reset", {
-    tag: "auth",
-    summary: "Request password reset link",
-    auth: "public",
-    description: "202 whether or not the email exists, while the shared mail bucket (3 per minute per email, also used by signup) has room. Over that bucket is 429 RATE_LIMITED (details.retryAfterSec 60). A mail provider failure is 500 INTERNAL.",
-    body: body(obj({ email })),
-    responses: { 202: accepted },
-  }),
-  post("core", "/api/v1/auth/email/password-reset/confirm", {
-    tag: "auth",
-    summary: "Set new password with reset token",
-    auth: "public",
-    description: "Revokes every session of the user. 410 TOKEN_EXPIRED (details.email, the account email) when the token is unused and past expiry. Unknown or used token is 401 UNAUTHENTICATED.",
-    params: [signInKey],
-    body: body(obj({ token: str, password })),
-    responses: { 204: noContent },
-  }),
-  get("core", "/api/v1/auth/email/password-reset/{token}", {
-    tag: "auth",
-    summary: "Look up a password reset link",
-    auth: "public",
-    description: "Read-only: does not consume the token. Returns the account email for the reset form. 410 TOKEN_EXPIRED (details.email) when the token is unused and past expiry. Unknown or used token is 401 UNAUTHENTICATED.",
-    params: [tokenParam],
-    responses: { 200: ok(obj({ email })) },
-  }),
-  post("core", "/api/v1/auth/phone/send", {
-    tag: "auth",
-    summary: "Send a personal phone code",
-    auth: "optional",
-    description: "E.164 phone. Stores a hashed 6-digit code. Resend cooldown defaults to 168 seconds (429 RATE_LIMITED, details.retryAfterSec). 503 NOT_CONFIGURED unless PHONE_SMS_MODE=log and APP_ENV=development, or a test sender is injected. The code is never in the response. Employer sessions are 403.",
-    body: body(obj({ phone: { type: "string", pattern: String.raw`^\+[1-9]\d{7,14}$` } }, ["phone"])),
-    responses: { 202: ok(obj({ cooldownSeconds: int, expiresAt: dateTime }), "Accepted") },
-  }),
-  post("core", "/api/v1/auth/phone/verify", {
-    tag: "auth",
-    summary: "Verify a phone code and sign in",
-    auth: "optional",
-    description: "Authorization is ignored. Logs into the personal account for this phone, or creates a phone-only account (created=true). In production only, BOT_REVIEW_PHONE logs in with BOT_REVIEW_CODE (App Review) and /auth/phone/send texts it nothing; every other phone still needs its SMS code. The review phone gets PHONE_CODE_MAX_ATTEMPTS tries an hour, right ones included, then 429 RATE_LIMITED (details.reason TOO_MANY_ATTEMPTS). It never links a social login; an unknown pendingToken field from older apps is ignored. 400 PHONE_CODE_INVALID, 400 PHONE_CODE_EXPIRED, 409 PHONE_TAKEN (details.conflict PHONE, details.provider phone) when the phone login is linked to another account. It never names the provider of the account that owns the number. A wrong code is 400 PHONE_CODE_INVALID with details.attemptsLeft. Reaching the attempt limit (default 5) makes the next try 429 RATE_LIMITED with details.reason TOO_MANY_ATTEMPTS and details.maxAttempts. Send does not reveal whether a phone is registered. Signup terms are not stored here.",
-    params: [signInKey],
-    body: body(obj({
-      phone: { type: "string", pattern: String.raw`^\+[1-9]\d{7,14}$` },
-      code: { type: "string", pattern: String.raw`^\d{6}$` },
-    }, ["phone", "code"])),
-    responses: {
-      200: ok(obj({
-        accessToken: str,
-        refreshToken: str,
-        expiresIn: int,
-        created: bool,
-        user: obj({
-          id: uuid,
-          displayName: str,
-          locale: str,
-          accountType,
-          companyId: nullable(uuid),
-          companyRole: nullable(companyRole),
-        }),
-      }, ["accessToken", "refreshToken", "expiresIn", "created", "user"])),
-    },
   }),
   get("core", "/api/v1/me/contact", {
     tag: "auth",
@@ -393,39 +151,6 @@ export const routes: Array<Route> = [
     body: body(obj({ code: { type: "string", pattern: "^[0-9A-Za-z]{8}$" } }, ["code"])),
     responses: { 200: ok(ref("BotAccess")) },
   }),
-  get("core", "/api/v1/me/company-verification", {
-    tag: "auth",
-    summary: "Read my company verification",
-    description: "Personal accounts only (403 FORBIDDEN otherwise). null until a company mail is verified. An expired verification stays with expired=true until it is renewed or removed; it no longer counts for the badge or 회사 숨기기. companyName is the business-verified company whose employer members log in with emailDomain, computed on each read; null when there is none or more than one.",
-    responses: { 200: ok(nullable(ref("CompanyVerification"))) },
-  }),
-  post("core", "/api/v1/me/company-verification/email", {
-    tag: "auth",
-    summary: "Send a company mail code",
-    description: "Personal accounts only. Mails a 6-digit code (10 minutes, 5 tries). Resend cooldown 60 seconds (429 RATE_LIMITED, details.retryAfterSec), separate from the contact email code. 422 FREE_MAIL_DOMAIN for a free mail domain (gmail.com, naver.com and others). 409 EMAIL_IN_USE when another account holds a live verification with this email.",
-    body: body(obj({ email }, ["email"])),
-    responses: { 202: ok(obj({ cooldownSeconds: int, expiresAt: dateTime }), "Accepted") },
-  }),
-  post("core", "/api/v1/me/company-verification", {
-    tag: "auth",
-    summary: "Verify my company mail",
-    description: "Personal accounts only. The email must be the one the newest company code was sent to. Replaces the caller's earlier verification (one current company) and is valid for 12 months. 400 EMAIL_CODE_INVALID (details.attemptsLeft on a wrong code), 400 EMAIL_CODE_EXPIRED, 429 RATE_LIMITED with details.reason TOO_MANY_ATTEMPTS, 422 FREE_MAIL_DOMAIN, 409 EMAIL_IN_USE when another account holds a live verification with this email.",
-    body: body(obj({ email, code: { type: "string", pattern: String.raw`^\d{6}$` } }, ["email", "code"])),
-    responses: { 200: ok(ref("CompanyVerification")) },
-  }),
-  patch("core", "/api/v1/me/company-verification", {
-    tag: "auth",
-    summary: "Show or hide my company badge",
-    description: "Personal accounts only (403 FORBIDDEN otherwise). Keeps the verification and only toggles the badge; 회사 숨기기 still uses the verified domain. 400 VALIDATION_ERROR (details.field showBadge) unless showBadge is a boolean. 404 NOT_FOUND when the caller has no verification.",
-    body: body(obj({ showBadge: bool }, ["showBadge"])),
-    responses: { 200: ok(ref("CompanyVerification")) },
-  }),
-  del("core", "/api/v1/me/company-verification", {
-    tag: "auth",
-    summary: "Remove my company verification",
-    description: "Personal accounts only. Idempotent.",
-    responses: { 204: noContent },
-  }),
   del("core", "/api/v1/me", {
     tag: "auth",
     summary: "Delete account",
@@ -469,119 +194,12 @@ export const routes: Array<Route> = [
       429: { description: "RATE_LIMITED: more than 20 crash reports in the last hour" },
     },
   }),
-
-  get("core", "/api/v1/billing", {
-    tag: "billing",
-    summary: "Billing status and credit balance",
-    description: "EMPLOYER accounts get the company plan and balance (404 without a company). When a billing write holds the billing row for more than 3 s, the read skips writing this month's plan credits and answers without them; the next read or job writes them. creditsRefillAt is the date to show for the next plan credits; a client must not derive it from the calendar.",
-    responses: { 200: ok(ref("BillingStatus")) },
-  }),
-  post("core", "/api/v1/billing/toss/billing-auth", {
-    tag: "billing",
-    summary: "Start a Toss Payments card registration",
-    description: "EMPLOYER company ADMIN only (403 otherwise), 503 PAYMENTS_DISABLED while payments are closed, 503 NOT_CONFIGURED without TOSS_SECRET_KEY. Returns the company's customerKey (created once, reused) and the price for the Toss SDK requestBillingAuth. Charges nothing.",
-    body: body(obj({ planId: enumOf("BASIC", "PRO", "ULTRA") })),
-    responses: { 200: ok(obj({ customerKey: str, planId: enumOf("BASIC", "PRO", "ULTRA"), amount: int, orderName: str })) },
-  }),
-  post("core", "/api/v1/billing/toss/billing-confirm", {
-    tag: "billing",
-    summary: "Issue a Toss billing key and charge the first month",
-    description: "EMPLOYER company ADMIN only. customerKey must be the company's own (403 FORBIDDEN otherwise; 409 INVALID_TRANSITION before billing-auth). Issues the billing key from authKey, charges the plan price now, sets the plan with a one-month period, grants that plan's credits and schedules the next charge at the period end. A plan change charges the new plan at once and restarts the period (no proration). 402 PAYMENT_FAILED (details.code) when Toss declines, 502 PROVIDER_ERROR when the outcome is unknown (the order stays pending and is reconciled with Toss; retrying with the same authKey reuses it and never charges twice). Before a new charge, an earlier attempt whose outcome is unknown is looked up at Toss: paid → that result is returned; still open → 409 PAYMENT_IN_PROGRESS. 409 INVALID_TRANSITION when a newer plan order superseded this one (refunded by an operator).",
-    body: body(obj({ authKey: str, customerKey: str, planId: enumOf("BASIC", "PRO", "ULTRA") })),
-    responses: { 200: ok(obj({ plan: enumOf("BASIC", "PRO", "ULTRA"), amount: int, receiptUrl: nullable(str) })) },
-  }),
-  post("core", "/api/v1/billing/toss/topup", {
-    tag: "billing",
-    summary: "Create a Toss credit top-up order",
-    description: "EMPLOYER company ADMIN only. One pack is 1,500 credits for 14,000 KRW; 1 to 20 packs (400 VALIDATION_ERROR, field packs, otherwise). Creates a PENDING order for the Toss SDK requestPayment.",
-    body: body(obj({ packs: { type: "integer", minimum: 1, maximum: 20 } })),
-    responses: { 200: ok(obj({ orderId: uuid, amount: int, orderName: str, customerKey: str })) },
-  }),
-  post("core", "/api/v1/billing/toss/topup-confirm", {
-    tag: "billing",
-    summary: "Confirm a Toss top-up payment",
-    description: "EMPLOYER company ADMIN only. 404 NOT_FOUND when the order is not the company's, 400 VALIDATION_ERROR (field amount) when amount differs from the order. Confirms the payment with Toss and grants the credits once per orderId: repeating a confirmed order returns the same result without a second charge or grant. 402 PAYMENT_FAILED, 502 PROVIDER_ERROR.",
-    body: body(obj({ paymentKey: str, orderId: uuid, amount: int })),
-    responses: { 200: ok(obj({ creditsAdded: int, receiptUrl: nullable(str) })) },
-  }),
-  post("core", "/api/v1/billing/toss/cancel", {
-    tag: "billing",
-    summary: "Stop Toss subscription renewal",
-    description: "EMPLOYER company ADMIN only. The plan stays until the period end, then the hourly renewal job removes it. 409 INVALID_TRANSITION without an active Toss subscription.",
-    responses: { 204: noContent },
-  }),
-  post("core", "/api/v1/billing/iap/verify", {
-    tag: "billing",
-    summary: "Verify an App Store / Google Play purchase",
-    description: "signedTransaction is required for APP_STORE, purchaseToken for GOOGLE_PLAY. A verified subscription sets the plan. A renewal, upgrade or restore of a subscription this account already holds is idempotent. An App Store purchase names the account it was made for (appAccountToken): 409 PURCHASE_OTHER_ACCOUNT while that account exists, and for a credit pack also after it is gone or asked to be deleted; a subscription of such an account moves to the caller, and a period already paid gives no second credits. A purchase without a name owned by another account is 409 CONFLICT. Top-up products only add credits, once per store transaction (a replay adds nothing); the push-bot top-up (IAP_BOT_PRODUCT_TOPUP) adds 9,000,000 micro-credits, spent after the plan credits; it never expires. 503 BILLING_MISCONFIGURED when the server cannot verify the purchase: no IAP product, an app bundle without its products (or the reverse), or a missing store key or root certificate. The purchase is not rejected; keep the transaction open and retry later. 400 VALIDATION_ERROR means the purchase itself is not valid (bad signature, other bundle, unknown product, expired, revoked). 502 PROVIDER_ERROR when the store request fails.",
-    body: body(obj({
-      platform: enumOf("APP_STORE", "GOOGLE_PLAY"),
-      productId: str,
-      signedTransaction: str,
-      purchaseToken: str,
-    }, ["platform", "productId"])),
-    responses: { 200: ok(obj({ plan: nullable(str), periodEndsAt: nullable(dateTime) })) },
-  }),
-  get("core", "/api/v1/billing/ledger", {
-    tag: "billing",
-    summary: "Credit ledger",
-    description: "EMPLOYER accounts see the company ledger. Rows with amountUsd are past Stripe payments, kept as history (Stripe is no longer offered); new rows come from Toss Payments (amountKrw) or carry only credits. Plan credits are separate rows, one per tier: monthly:YYYY-MM:BASIC|PRO|ULTRA, or period:<subscription>:<period start unix>:BASIC|PRO|ULTRA for a past Stripe period.",
-    params: [...pageParams],
-    responses: { 200: okPage(ref("LedgerEntry")) },
-  }),
-
-  get("core", "/api/v1/ai/usage", {
-    tag: "ai",
-    summary: "AI usage records",
-    params: [
-      ...pageParams,
-      query("from", str, "Inclusive lower bound on createdAt. Any timestamp Date.parse accepts, including a date with no time."),
-      query("to", str, "Inclusive upper bound on createdAt. Any timestamp Date.parse accepts, including a date with no time."),
-    ],
-    responses: { 200: okPage(ref("AccountAiUsage")) },
-  }),
   get("core", "/api/v1/ai/jobs/{id}", {
     tag: "ai",
     summary: "AI job status",
     description: "Visible to the job owner and members of the job's company.",
     params: [pathParam("id")],
     responses: { 200: ok(ref("AiJob")) },
-  }),
-  get("core", "/api/v1/ai/usage/summary", {
-    tag: "ai",
-    summary: "My AI usage per day, week or month and per model",
-    description: "Only the caller's rows. settledMicroCredits sums SETTLED cost_micro_credits; writeOffMicroCredits is the same period's WRITE_OFF ledger total; totalMicroCredits = max(0, settledMicroCredits - writeOffMicroCredits), so a month total equals billing spentMicroCredits. bucket=day and bucket=week start in tz (default Asia/Seoul); bucket=month uses the UTC billing periods and ignores tz. from and to are required ISO dates or date-times, at most 366 days apart. format=csv returns a usage.csv attachment with bucket, model, input_tokens, output_tokens, settled_micro_credits; a cell starting with =, +, -, @, tab or CR gets a leading apostrophe, at most 50000 rows, and more sets X-Truncated: true. 400 VALIDATION_ERROR for a bad bucket, tz, format or date.",
-    params: [
-      ...usageWindow,
-      query("format", { ...enumOf("json", "csv"), default: "json" }, "json (default) or a CSV attachment"),
-    ],
-    responses: {
-      200: ok(obj({
-        buckets: arr(obj({
-          start: dateTime,
-          models: arr(obj({ model: str, inputTokens: int, outputTokens: int, settledMicroCredits: int })),
-          settledMicroCredits: int,
-          writeOffMicroCredits: int,
-          totalMicroCredits: int,
-        })),
-      })),
-      400: { description: "VALIDATION_ERROR" },
-    },
-  }),
-  get("core", "/api/v1/ai/usage/export", {
-    tag: "ai",
-    summary: "My AI usage as CSV",
-    description: "Same window as /ai/usage/summary, including tz for day and week buckets and billing periods for month. Columns period_start, model, input_tokens, output_tokens, cost_micro_credits, then one write_off row per period. A cell starting with = + - @ tab or CR gets a leading '. At most 50000 rows; more sets X-Truncated: true.",
-    planned: true,
-    params: usageWindow,
-    responses: {
-      200: {
-        description: "CSV attachment",
-        headers: { "X-Truncated": { schema: { type: "string", enum: ["true"] } }, "Content-Disposition": { schema: str } },
-        content: { "text/csv": { schema: str } },
-      },
-      400: { description: "VALIDATION_ERROR" },
-    },
   }),
   post("core", "/api/v1/postings/{id}/fit", {
     tag: "ai",
@@ -591,117 +209,10 @@ export const routes: Array<Route> = [
     body: body(obj({ documentId: uuid })),
     responses: { 202: ok(obj({ jobId: uuid }), "Accepted") },
   }),
-  get("gateway", "/api/v1/ai/models", {
-    tag: "ai",
-    summary: "AI model catalog",
-    params: [query("provider", enumOf("OPENAI", "OPENROUTER", "CLAUDE", "GEMINI", "GROK"))],
-    responses: { 200: okList(ref("AiModel")), 304: notModified },
-  }),
   get("gateway", "/api/v1/integrations/job-sites", {
     tag: "ai",
     summary: "Job site integrations catalog",
     responses: { 200: okList(ref("JobSite")), 304: notModified },
-  }),
-
-  post("core", "/api/v1/companies/verify", {
-    tag: "companies",
-    summary: "Verify business registration and create company",
-    description: "EMPLOYER only. The four fields are trimmed before the pattern check. Checks the business with the NTS API and makes the caller ADMIN. 422 BUSINESS_NOT_VERIFIED (details.reason MISMATCH, SUSPENDED or CLOSED). 409 COMPANY_EXISTS or CONFLICT (already in a company). 503 NOT_CONFIGURED when NTS_SERVICE_KEY is empty. 502 PROVIDER_ERROR when the NTS call fails. Only legalName is returned of the profile fields.",
-    body: body(obj({
-      bNo: { type: "string", pattern: String.raw`^\d{10}$`, description: "Business registration number" },
-      startDt: { type: "string", pattern: String.raw`^\d{8}$`, description: "Opening date YYYYMMDD" },
-      pNm: { type: "string", minLength: 1, description: "Representative name" },
-      bNm: { type: "string", minLength: 1, description: "Business name" },
-      legalName: { type: "string", maxLength: 120, description: "Optional registered company name. Trimmed; empty is ignored" },
-    })),
-    responses: { 201: ok(ref("Company"), "Created") },
-  }),
-  get("core", "/api/v1/companies/me", {
-    tag: "companies",
-    summary: "My company",
-    responses: { 200: ok(ref("Company")) },
-  }),
-  patch("core", "/api/v1/companies/me", {
-    tag: "companies",
-    summary: "Update company profile",
-    description: "ADMIN only. Only the listed keys are allowed; null clears a field.",
-    body: body({
-      type: "object",
-      additionalProperties: false,
-      properties: {
-        logoKey: nullable({ type: "string", pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$", description: "Key from POST /api/v1/uploads/images. Must not contain .." }),
-        industry: nullable({ type: "string", minLength: 1, maxLength: 80 }),
-        website: nullable({ type: "string", format: "uri", maxLength: 2000, description: "http or https URL with no username or password" }),
-        intro: nullable({ type: "string", minLength: 1, maxLength: 2000 }),
-        representativeName: nullable({ type: "string", minLength: 1, maxLength: 80 }),
-        legalName: nullable({ type: "string", maxLength: 120, description: "Registered company name. Trimmed; empty clears it. name stays the brand name" }),
-      },
-    }),
-    responses: { 200: ok(ref("Company")) },
-  }),
-  get("core", "/api/v1/companies/me/members", {
-    tag: "companies",
-    summary: "List company members",
-    responses: { 200: okList(ref("CompanyMember")) },
-  }),
-  patch("core", "/api/v1/companies/me/members/{userId}", {
-    tag: "companies",
-    summary: "Transfer ADMIN role to a member",
-    description: "ADMIN only. 204 and no change when the target is already ADMIN, including a transfer to yourself. Otherwise the caller becomes MEMBER.",
-    params: [userIdParam],
-    body: body({ type: "object", additionalProperties: false, properties: { role: enumOf("ADMIN") }, required: ["role"] }),
-    responses: { 204: noContent },
-  }),
-  del("core", "/api/v1/companies/me/members/{userId}", {
-    tag: "companies",
-    summary: "Remove a company member",
-    description: "ADMIN only. 409 CONFLICT when removing the last ADMIN.",
-    params: [userIdParam],
-    responses: { 204: noContent },
-  }),
-  get("core", "/api/v1/companies/me/invites", {
-    tag: "companies",
-    summary: "List pending invites",
-    description: "Any company member. Pending invites only. Sending, resending and cancelling stay ADMIN only.",
-    responses: { 200: okList(ref("CompanyInvite")) },
-  }),
-  post("core", "/api/v1/companies/me/invites/{id}/resend", {
-    tag: "companies",
-    summary: "Resend an invite",
-    description: "ADMIN only. Rotates the token and expiry (an expired invite is revived) and mails the new link. 404 NOT_FOUND when the invite is unknown, accepted or another company's. 403 SEAT_LIMIT when reviving an expired invite with seats full (checked in the same statement that rotates the token, so concurrent resends cannot overfill). 429 RATE_LIMITED with details.retryAfterSec when the invite was sent less than 60 seconds ago. 502 PROVIDER_ERROR when invite mail fails; the old token stays valid.",
-    params: [inviteIdParam],
-    responses: { 200: ok(ref("CompanyInvite")) },
-  }),
-  del("core", "/api/v1/companies/me/invites/{id}", {
-    tag: "companies",
-    summary: "Cancel a pending invite",
-    description: "ADMIN only. Frees the seat. 404 NOT_FOUND when the invite is unknown, accepted or another company's.",
-    params: [inviteIdParam],
-    responses: { 204: noContent },
-  }),
-  post("core", "/api/v1/companies/me/invites", {
-    tag: "companies",
-    summary: "Invite a member by email",
-    description: "ADMIN only. Re-inviting a pending email resends the link. 422 FREE_MAIL_DOMAIN (details.field email) when the email domain is free mail. 403 SEAT_LIMIT when seats are full. 409 CONFLICT if already a member. 502 PROVIDER_ERROR when invite mail fails. A failed resend leaves the old token in place.",
-    body: body(obj({ email })),
-    responses: { 201: ok(obj({ email: str }), "Created") },
-  }),
-  get("core", "/api/v1/companies/invites/{token}", {
-    tag: "companies",
-    summary: "Preview an invite",
-    auth: "public",
-    description: "404 when the token is unknown, accepted, expired, or the company is pending deletion. details.reason is INVALID (unknown token), ACCEPTED, COMPANY_DELETING or EXPIRED; EXPIRED also carries details.companyName, details.inviterName (empty when the inviter is gone) and details.expiresAt.",
-    params: [tokenParam],
-    responses: {
-      200: ok(obj({ companyName: str, inviterName: str, inviterRole: companyRole, email: str, expiresAt: dateTime })),
-    },
-  }),
-  post("core", "/api/v1/companies/invites/{token}/accept", {
-    tag: "companies",
-    summary: "Accept an invite",
-    description: "EMPLOYER only; the account email must match the invite email (403). Joins as MEMBER. 409 CONFLICT when the invite is already accepted, the company is pending deletion, or the user is already in a company. Errors carry details.reason: INVALID (404 unknown token), EXPIRED (404, with details.companyName, details.inviterName and details.expiresAt), ACCEPTED (409), COMPANY_DELETING (409), EMAIL_MISMATCH (403), ALREADY_MEMBER (409).",
-    params: [tokenParam],
-    responses: { 204: noContent },
   }),
 
   get("core", "/api/v1/legal", {
@@ -778,18 +289,6 @@ export const routes: Array<Route> = [
 ];
 
 export const schemas = {
-  User: obj({
-    id: uuid,
-    displayName: str,
-    locale: str,
-    createdAt: dateTime,
-    accountType,
-    companyId: nullable(uuid),
-    companyRole: nullable(companyRole),
-    email: { type: "string", description: "Empty string when unknown" },
-    provider: { type: "string", description: "google, github, apple, email, phone, or empty" },
-    plan: enumOf("FREE", "PRO", "ULTRA"),
-  }),
   Contact: obj({
     phone: { ...nullable(str), description: "E.164, set after an SMS code" },
     email: { ...nullable(str), description: "Contact email, set after a mail code or by choosing the verified login email" },
@@ -811,74 +310,6 @@ export const schemas = {
     remaining: { type: "integer", description: "People the link can still admit" },
     total: { type: "integer", description: "People the link can admit in all" },
   }, ["code", "url", "createdAt", "usedAt", "remaining", "total"]),
-  CompanyVerification: obj({
-    email: { type: "string", description: "The verified company email, shown only to its owner" },
-    emailDomain: str,
-    companyName: { ...nullable(str), description: "The linked business-verified company, or null" },
-    verifiedAt: dateTime,
-    expiresAt: { ...dateTime, description: "12 months after verifiedAt" },
-    expired: bool,
-    showBadge: { type: "boolean", description: "Whether the 재직 인증 badge (verifiedCompany) shows on the owner's profile, posts and comments. Defaults to true. 회사 숨기기 ignores it." },
-  }),
-  AuthTokens: obj({
-    accessToken: str,
-    refreshToken: str,
-    expiresIn: { type: "integer", description: "Access token lifetime in seconds (900)" },
-    user: obj({
-      id: uuid,
-      displayName: str,
-      locale: str,
-      accountType,
-      companyId: nullable(uuid),
-      companyRole: nullable(companyRole),
-    }),
-  }),
-  BillingStatus: obj({
-    subscriptionStatus: enumOf("NONE", "ACTIVE", "CANCELED", "PAST_DUE"),
-    plan: nullable({ type: "string", enum: ["FREE", "PRO", "ULTRA", "BASIC"], description: "PERSONAL: FREE, PRO or ULTRA. EMPLOYER: BASIC, PRO, ULTRA or null" }),
-    periodEndsAt: nullable(dateTime),
-    balanceMicroCredits: int,
-    reservedMicroCredits: int,
-    monthlyMicroCredits: int,
-    spentMicroCredits: { type: "integer", description: "Settled usage this UTC month, less what was written off (WRITE_OFF rows), so what was charged" },
-    usageByBot: { type: "array", description: "PERSONAL only: this UTC month's settled usage of each Bot, from the jobs that ran in its thread, biggest first. Usage outside a Bot thread and deleted Bots are not listed, so the sum can be below spentMicroCredits. Empty when no Bot used credits.", items: obj({ id: uuid, name: str, usedMicroCredits: int }, ["id", "name", "usedMicroCredits"]) },
-    topupMicroCredits: { type: "integer", description: "PERSONAL only: the part of balanceMicroCredits that is push-bot App Store top-up credits (IAP_BOT_PRODUCT_TOPUP, 9,000,000 per purchase). Plan credits are spent first, then top-ups oldest first, so this is the balance up to the unspent top-ups. Purchased credits never expire. 0 without any." },
-    audience: accountType,
-    source: nullable(enumOf("STRIPE", "TOSS", "APP_STORE", "GOOGLE_PLAY")),
-    sourceBundleId: { ...nullable(str), description: "PERSONAL only: the app the store subscription in source was bought in (app.push.mobile for the Push app, app.push.bot for push-bot). Null when source is STRIPE or null. A client whose own bundle differs can say the plan comes from another app instead of offering a second store subscription." },
-    paymentsEnabled: { type: "boolean", description: "False while payments are closed (PAYMENTS_ENABLED off): Toss checkout, top-up and iap/verify answer 503 PAYMENTS_DISABLED. Hide every buy button then; a store purchase would charge before verify refuses it." },
-    creditsRefillAt: { ...dateTime, description: "When the plan credits are granted next: the first instant of the next UTC calendar month. The first read or AI job from then on writes them. A PERSONAL subscriber whose App Store or Google Play subscription drives the plan gets them per paid store period instead, so this is the end of that period, when its renewal grants the next ones. Absent when there is no such date: a store period end that has passed, a company whose credits follow its Stripe billing period gets them when a renewal invoice is paid, and a company without a plan gets none." },
-    provider: { type: "string", enum: ["toss"], description: "EMPLOYER only: the web payment provider." },
-    currency: { type: "string", enum: ["KRW"], description: "EMPLOYER only: currency of prices." },
-    prices: { ...obj({ BASIC: int, PRO: int, ULTRA: int, pack: int }), description: "EMPLOYER only: KRW per month for each plan, and per 1,500-credit pack." },
-    renewsAt: { ...nullable(dateTime), description: "EMPLOYER on a Toss subscription: the next charge. Null when canceled or there is no Toss subscription." },
-    canceled: { type: "boolean", description: "EMPLOYER: true when the Toss subscription stops at the end of the period." },
-  }, ["subscriptionStatus", "plan", "periodEndsAt", "balanceMicroCredits", "reservedMicroCredits", "monthlyMicroCredits", "spentMicroCredits", "audience", "source", "paymentsEnabled"]),
-  LedgerEntry: obj({
-    id: uuid,
-    type: { type: "string", description: "PURCHASE; REFUND: a refunded credit top-up, negative, at most the credits still unspent, its referenceId is the purchase's; or WRITE_OFF: positive, the credits an AI job used past its hold and the balance, not charged (referenceId writeoff:<jobId>, then writeoff:<jobId>:<n> for a retried job written off again). Not a payment: amountUsd is null." },
-    amountMicroCredits: int,
-    balanceAfter: int,
-    referenceId: nullable(str),
-    createdAt: dateTime,
-    description: { ...nullable(str), description: "Payment label: {Plan} 월 구독, 크레딧 구매, 크레딧 구매 환불, or 요금제 변경 환급. Null for credit grants and rows written before 2026-11." },
-    amountUsd: { ...nullable({ type: "number" }), description: "Amount in USD (cents / 100), negative for a refund to the Stripe balance. Null when the row is not a Stripe payment or the payment was not in USD." },
-    receiptUrl: { ...nullable(str), description: "Stripe hosted invoice or charge receipt. Null when unknown." },
-    amountKrw: { type: "integer", description: "Present only on a Toss Payments charge: the amount in KRW, with currency KRW. amountUsd is null then." },
-    currency: { type: "string", enum: ["KRW"], description: "Present only with amountKrw." },
-  }, ["id", "type", "amountMicroCredits", "balanceAfter", "referenceId", "createdAt", "description", "amountUsd", "receiptUrl"]),
-  AccountAiUsage: obj({
-    id: uuid,
-    operationId: nullable(uuid),
-    provider: str,
-    model: { type: "string", description: "The model id, or \"browser\" (provider CLOUDFLARE, no tokens) for the time a cloud browser of Bot or chat was open." },
-    managed: bool,
-    inputTokens: int,
-    outputTokens: int,
-    costMicroCredits: int,
-    status: { type: "string", enum: ["RESERVED", "SETTLED", "RELEASED"] },
-    createdAt: dateTime,
-  }),
   AiJob: obj({
     id: uuid,
     type: enumOf("chat", "employer_ai", "document", "fit", "ingest", "notify"),
@@ -890,35 +321,6 @@ export const schemas = {
     error: { ...any, description: "Job error JSON or null" },
     createdAt: dateTime,
     updatedAt: dateTime,
-  }),
-  Company: obj({
-    id: uuid,
-    bNo: str,
-    name: str,
-    plan: nullable(employerPlan),
-    verifiedAt: nullable(dateTime),
-    role: companyRole,
-    seats: obj({ used: int, limit: { type: "integer", description: "PRO 2, ULTRA 5, otherwise 0" } }),
-    logoKey: nullable(str),
-    logoUrl: nullable(str),
-    industry: nullable(str),
-    website: nullable(str),
-    intro: nullable(str),
-    representativeName: nullable(str),
-    legalName: nullable(str),
-  }, ["id", "bNo", "name", "plan", "verifiedAt", "role", "seats"]),
-  CompanyMember: obj({
-    userId: uuid,
-    email: str,
-    displayName: str,
-    role: companyRole,
-    joinedAt: dateTime,
-  }),
-  CompanyInvite: obj({
-    id: uuid,
-    email: str,
-    expiresAt: dateTime,
-    invitedAt: { ...dateTime, description: "Last send: expiresAt minus the 7 day invite TTL" },
   }),
   LegalDocuments: obj({
     version: str,
@@ -968,16 +370,6 @@ export const schemas = {
   UploadedImage: obj({
     key: { type: "string", pattern: String.raw`^[0-9a-f]{32}\.(jpg|png|webp|heic)$` },
     url: { type: "string", description: "/api/v1/uploads/images/<key>" },
-  }),
-  AiModel: obj({
-    provider: {
-      ...enumOf("OPENAI", "OPENROUTER", "CLAUDE", "GEMINI", "GROK"),
-      description: "Model family routed through OpenRouter. The only key is OPENROUTER_API_KEY.",
-    },
-    model: str,
-    label: str,
-    available: bool,
-    supportedEfforts: arr(enumOf("LOW", "MEDIUM", "HIGH", "MAX")),
   }),
   JobSite: obj({
     provider: enumOf("WANTED", "JUMPIT", "JOBKOREA"),

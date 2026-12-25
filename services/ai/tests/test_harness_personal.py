@@ -875,7 +875,7 @@ async def test_ainvoke_into_active_resume_reaches_the_gate_without_a_stream(monk
     def missing_writer():
         raise RuntimeError("Called get_stream_writer outside of a runnable context")
 
-    monkeypatch.setattr("app.harness.graph.get_stream_writer", missing_writer)
+    monkeypatch.setattr("app.harness.quick_start_resume.get_stream_writer", missing_writer)
     graph = _flow_graph(MemorySaver(), ScriptedChat([{"content": "ok"}]), None)
     config = _flow_config("conv-invoke")
     result = await graph.ainvoke(_flow_input("conv-invoke", "mode_select"), config)

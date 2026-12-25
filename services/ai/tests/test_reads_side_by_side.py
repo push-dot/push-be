@@ -8,7 +8,7 @@ import os
 import pytest
 
 from app.db import _init_conn
-from app.harness import runtime as runtime_module
+from app.harness import chat_turn
 from app.harness.personal import (
     connections,
     conversation_memory,
@@ -61,7 +61,7 @@ def reads(monkeypatch):
     ):
         fake = read(name, value, seconds)
         monkeypatch.setattr(module, name, fake)
-        monkeypatch.setattr(runtime_module, name, fake)
+        monkeypatch.setattr(chat_turn, name, fake)
     monkeypatch.setattr(conversation_memory, "remember_turn", read("remember", True, 0))
     return log
 

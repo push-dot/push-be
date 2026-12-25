@@ -5,7 +5,8 @@ from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import START, StateGraph
 from langgraph.types import Command
 
-from push_agent.harness.flows import Person, Shortlist, build_flows
+from push_agent.harness.flow_values import Person, Shortlist
+from push_agent.harness.flows import build_flows
 from push_agent.harness.schemas import OfferDraft
 
 
@@ -114,7 +115,7 @@ async def test_offer_with_discriminatory_wording_is_dropped():
 
 
 def test_runtime_forwards_multi_select_answers():
-    from app.harness.runtime import _gate_answer
+    from app.harness.runtime_cards import _gate_answer
 
     assert _gate_answer({"optionIds": ["a", "b"]}) == {"option_id": None, "option_ids": ["a", "b"]}
 
@@ -226,7 +227,7 @@ async def test_one_failing_offer_draft_leaves_the_other_and_names_the_skipped_pe
     ("결제 API 4년", {"headline": "결제 API 3년"}, False),
 ])
 def test_a_shortlist_reason_must_come_from_the_profile_values(reason, profile, grounded):
-    from push_agent.harness.flows import _grounded
+    from push_agent.harness.flow_values import _grounded
 
     assert _grounded(reason, profile) is grounded
 

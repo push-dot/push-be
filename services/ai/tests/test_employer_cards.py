@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from app.domain.services.conversation import _live_event
 from push_agent.domain.fair_hiring import DECISION_DISCLAIMER
-from push_agent.harness.flows import kit_text, review_plan
+from push_agent.harness.flow_values import kit_text, review_plan
 from push_agent.harness.schemas import InterviewKit, InterviewQuestion
 
 REPORT = {
@@ -47,7 +47,7 @@ def test_the_kit_is_numbered_text_the_web_reads_as_questions():
 
 
 def test_a_long_document_says_it_was_cut_and_a_short_one_says_nothing():
-    from push_agent.harness.flows import _cut_note
+    from push_agent.harness.flow_values import _cut_note
     from push_agent.harness.nodes import DOC_LIMIT
 
     assert _cut_note("가" * DOC_LIMIT) == []

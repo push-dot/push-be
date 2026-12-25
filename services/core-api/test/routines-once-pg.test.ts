@@ -6,7 +6,7 @@ import { after, before, test } from "node:test";
 import { handle } from "../src/handler.ts";
 import { uuid5Url } from "../src/http.ts";
 import { runEventTriggers } from "../src/routes/event-wakeups.ts";
-import { runRoutines } from "../src/routes/routines.ts";
+import { runRoutines } from "../src/routes/routine-runs.ts";
 import { botsPg } from "../test-support/bots-pg.ts";
 import type { BotsPg } from "../test-support/bots-pg.ts";
 import type { Query } from "../src/db.ts";

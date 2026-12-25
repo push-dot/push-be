@@ -4,7 +4,7 @@ import pytest
 
 from app.harness.approval import approval_id_for
 from app.harness.policy import Tier
-from app.harness.runtime import _state
+from app.harness.runtime_state import _state
 from app.harness.tools import ToolContext
 from push_agent.harness.tools import EMPLOYER_TOOLS
 
@@ -192,4 +192,4 @@ def test_only_the_sourcing_send_gate_turns_an_answer_into_a_card():
                 while fn is not None and not isinstance(fn, funcs):
                     fn = parent.get(fn)
                 found.append((path.name, getattr(fn, "name", "")))
-    assert set(found) == {("flows.py", "sc_send")}, found
+    assert set(found) == {("sourcing_flow.py", "sc_send")}, found
