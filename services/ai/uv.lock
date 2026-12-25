@@ -2902,7 +2902,6 @@ dependencies = [
 [package.optional-dependencies]
 local = [
     { name = "asyncpg" },
-    { name = "cryptography" },
     { name = "langchain-core" },
     { name = "langchain-openai" },
     { name = "langgraph-checkpoint-postgres" },
@@ -2940,7 +2939,6 @@ lint = [
 requires-dist = [
     { name = "asyncpg", marker = "extra == 'local'", specifier = ">=0.30" },
     { name = "asyncpg", marker = "extra == 'migrate'", specifier = ">=0.30" },
-    { name = "cryptography", marker = "extra == 'local'", specifier = ">=51.0.1" },
     { name = "fakeredis", marker = "extra == 'test'", specifier = ">=2.41.0" },
     { name = "fastapi", specifier = ">=0.167.0" },
     { name = "httpx", specifier = ">=0.29.0" },
