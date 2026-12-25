@@ -156,3 +156,122 @@ test("after the 30 days no row of a connected service is left, a token that was 
     assert.equal(await count(db.pg, `SELECT count(*)::int AS n FROM ${table} WHERE user_id = $1::uuid`, [user.id]), 0, table);
   }
 });
+
+const rowsLeft = async (user: Person, table: string): Promise<number> =>
+  count(db!.pg, `SELECT count(*)::int AS n FROM ${table} WHERE user_id = $1::uuid`, [user.id]);
+const disconnect = (user: Person, service: "google" | "drive", fetchImpl: typeof fetch) =>
+  db!.call(user, "DELETE", `/integrations/${service}`, undefined, { fetch: fetchImpl }, { env: ENV });
+
+/** A code as the callback leaves it: the sealed tokens, redeemable with the verifier. */
+const codeFor = async (user: Person, purpose: "google" | "google_drive", verifier: string): Promise<string> => {
+  const sealed = await seal(await masterKey(MASTER), JSON.stringify({ accessToken: "a", refreshToken: "r" }), user.id, purpose);
+  const code = crypto.randomUUID();
+  const challenge = Buffer.from(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))).toString("base64url");
+  await db!.pg.query(
+    "INSERT INTO integration_codes (code, user_id, code_challenge, payload, expires_at, created_at) VALUES ($1, $2, $3, $4::jsonb, now() + interval '5 minutes', now())",
+    [code, user.id, challenge, JSON.stringify({ ciphertext: sealed.ct, nonce: sealed.nonce })]);
+  return code;
+};
+
+test("a redeemed code keeps no token, and cannot be redeemed again", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const user = await db.person("PRO");
+  const verifier = "v".repeat(43);
+  const cases = [
+    { service: "calendar", purpose: "google", path: "/integrations/google/complete", field: "integrationCode" },
+    { service: "drive", purpose: "google_drive", path: "/integrations/drive/exchange", field: "code" },
+  ] as const;
+  for (const { service, purpose, path, field } of cases) {
+    await db.call(user, "PUT", `/me/consents/connections/${service}`, AGREE);
+    const code = await codeFor(user, purpose, verifier);
+    const redeem = () => db!.call(user, "POST", path, { [field]: code, codeVerifier: verifier }, { fetch: ok }, { env: ENV });
+    assert.equal((await redeem()).status, 200, service);
+    const stored: object | undefined = (await db.pg.query("SELECT payload, used_at IS NOT NULL AS used FROM integration_codes WHERE code = $1", [code])).rows[0];
+    assert.deepEqual({ ...stored }, { payload: {}, used: true }, service);
+    const again = await redeem();
+    assert.deepEqual([again.status, again.error?.code], [401, "UNAUTHENTICATED"], service);
+  }
+});
+
+/** A user with Calendar and Drive, and a code of each still stored. */
+const bothGoogle = async (): Promise<Person> => {
+  const user = await connected(db!);
+  await codeFor(user, "google", "x");
+  await codeFor(user, "google_drive", "x");
+  return user;
+};
+
+test("Calendar, then Drive: no code, connection or waiting revocation is left", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const user = await bothGoogle();
+  const asked: Array<string> = [];
+  const google: typeof fetch = async (_input, init) => {
+    asked.push(new URLSearchParams(String(init?.body)).get("token") ?? "");
+    return new Response("{}", { status: 200 });
+  };
+  assert.equal((await disconnect(user, "google", google)).status, 204);
+  assert.equal(await rowsLeft(user, "integration_codes"), 0);
+  assert.equal((await disconnect(user, "drive", google)).status, 204);
+  for (const table of ["integration_codes", "oauth_revocations", "google_integrations", "google_drive_connections"]) {
+    assert.equal(await rowsLeft(user, table), 0, table);
+  }
+  assert.deepEqual(asked, ["google-token", "google-token"]);
+});
+
+test("Drive, then Calendar, ends the older grant too, and with waitUntil the answer does not wait for it", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const user = await bothGoogle();
+  assert.equal((await disconnect(user, "drive", ok)).status, 204);
+  assert.equal(await rowsLeft(user, "integration_codes"), 0);
+  const later_: Array<Promise<unknown>> = [];
+  let calls = 0;
+  let release: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  const google: typeof fetch = async () => {
+    calls += 1;
+    // The first call is the own token; the older one is answered only after the response.
+    if (calls > 1) {await held;}
+    return new Response("{}", { status: 200 });
+  };
+  const res = await db.call(user, "DELETE", "/integrations/google", undefined, { fetch: google, waitUntil: (work) => { later_.push(work); } }, { env: ENV });
+  assert.equal(res.status, 204);
+  assert.equal(await rowsLeft(user, "oauth_revocations"), 1);
+  release!();
+  await Promise.all(later_);
+  assert.equal(await rowsLeft(user, "oauth_revocations"), 0);
+});
+
+const broken: typeof fetch = async () => new Response("{}", { status: 500 });
+
+test("a Google that answers 500 does not fail the disconnect, and both grants wait", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const user = await bothGoogle();
+  assert.equal((await disconnect(user, "google", broken)).status, 204);
+  assert.equal((await disconnect(user, "drive", broken)).status, 204);
+  const waiting = await db.pg.query("SELECT attempts, next_attempt_at > now() AS later FROM oauth_revocations WHERE user_id = $1::uuid ORDER BY created_at", [user.id]);
+  assert.deepEqual(waiting.rows.map((row) => ({ ...row })), [{ attempts: 1, later: true }, { attempts: 0, later: true }]);
+});
+
+test("Calendar disconnected while Drive stays: the grant waits and Drive keeps working", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const user = await bothGoogle();
+  const calls: Array<string> = [];
+  const google: typeof fetch = async (input) => { calls.push(String(input)); return new Response("{}", { status: 200 }); };
+  assert.equal((await disconnect(user, "google", google)).status, 204);
+  assert.deepEqual(calls, []);
+  assert.equal(await rowsLeft(user, "oauth_revocations"), 1);
+  assert.equal(await rowsLeft(user, "google_drive_connections"), 1);
+  await db.call(user, "PUT", "/me/consents/connections/drive", AGREE);
+  const status = await db.call(user, "GET", "/integrations/drive", undefined, {}, { env: ENV });
+  assert.deepEqual([status.data.connected, status.data.needsReauth], [true, false]);
+});
+
+test("disconnecting with nothing connected removes the codes of a connection still being made", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  for (const service of ["google", "drive"] as const) {
+    const user = await db.person("PRO");
+    await codeFor(user, "google", "x");
+    assert.equal((await disconnect(user, service, ok)).status, 204);
+    assert.equal(await rowsLeft(user, "integration_codes"), 0, service);
+  }
+});

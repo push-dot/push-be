@@ -117,3 +117,50 @@ test("the Bot lists and reads a picked Drive file as the user", async (t) => {
 
   await db.pg.query("DELETE FROM users WHERE id = $1::uuid", [user.id]);
 });
+
+const DRIVE_ENV = { GOOGLE_DRIVE_ENABLED: "true", GOOGLE_CLIENT_ID: "client", GOOGLE_CLIENT_SECRET: "secret", TOKEN_ENCRYPTION_KEY: MASTER };
+
+test("removing one picked file deletes its source and rag_nodes and leaves the other file", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const user = await db.person("PRO");
+  const sourceOf = async (fileId: string): Promise<string> => {
+    await db!.pg.query(
+      `INSERT INTO google_drive_files (user_id, file_id, name, mime_type, status, picked_at, updated_at)
+       VALUES ($1::uuid, $2, '이력서', 'text/plain', 'READY', now(), now())`, [user.id, fileId]);
+    const id = await storeImportedSource(db!.pg.query, {
+      userId: user.id, provider: "GOOGLE_DRIVE", externalId: fileId, title: "이력서", text: "원격 근무 경험", url: null,
+      now: new Date("2026-12-19T00:00:00Z"),
+    });
+    await db!.pg.query(
+      `INSERT INTO rag_nodes (id, user_id, source_type, source_id, seq, text, embedding, embedding_model)
+       VALUES ($1::uuid, $2::uuid, 'source', $3::uuid, 0, '원격 근무 경험', $4::vector, 'test-model')`,
+      [crypto.randomUUID(), user.id, id, VECTOR]);
+    return id;
+  };
+  const removed = await sourceOf("removed1");
+  const kept = await sourceOf("kept1");
+
+  const res = await db.call(user, "DELETE", "/integrations/drive/files/removed1", undefined, {}, { env: DRIVE_ENV });
+  assert.equal(res.status, 204);
+  const left = async (sql: string): Promise<Array<unknown>> => (await db!.pg.query(sql, [user.id])).rows.map((row) => row.v);
+  assert.deepEqual(await left("SELECT file_id AS v FROM google_drive_files WHERE user_id = $1::uuid"), ["kept1"]);
+  assert.deepEqual(await left("SELECT id::text AS v FROM sources WHERE user_id = $1::uuid"), [kept]);
+  assert.deepEqual(await left("SELECT source_id::text AS v FROM rag_nodes WHERE user_id = $1::uuid"), [kept]);
+  assert.notEqual(removed, kept);
+
+  await db.pg.query("DELETE FROM users WHERE id = $1::uuid", [user.id]);
+});
+
+test("disconnect with an unreadable token still deletes the connection and calls no provider", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const user = await db.person("PRO");
+  await db.pg.query(
+    `INSERT INTO google_drive_connections (user_id, access_ciphertext, access_nonce, token_expires_at, needs_reauth, created_at, updated_at)
+     VALUES ($1::uuid, decode('AA==', 'base64'), decode('AA==', 'base64'), now(), false, now(), now())`, [user.id]);
+  const google = fakeGoogle();
+  const res = await db.call(user, "DELETE", "/integrations/drive", undefined, { fetch: google.fetch }, { env: DRIVE_ENV });
+  assert.equal(res.status, 204);
+  assert.equal(google.requests.length, 0);
+  assert.equal((await db.pg.query("SELECT 1 FROM google_drive_connections WHERE user_id = $1::uuid", [user.id])).rows.length, 0);
+  await db.pg.query("DELETE FROM users WHERE id = $1::uuid", [user.id]);
+});

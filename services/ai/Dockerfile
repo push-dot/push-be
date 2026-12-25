@@ -39,6 +39,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev l
     && install -d -o app -g app /app/data /data/sources \
     && chown -R app:app /data
 
+# llama_index downloads these NLTK word lists on the first split unless they are here; root owns them, all may read.
+COPY scripts/nltk_data.py ./scripts/nltk_data.py
+RUN python scripts/nltk_data.py /opt/nltk
+ENV NLTK_DATA=/opt/nltk
+
 EXPOSE 8080
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \

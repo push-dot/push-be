@@ -88,71 +88,100 @@ const revoke = async (deps: Deps, env: CoreEnv, now: Date, key: CryptoKey, row: 
   return revokeGoogle(deps.fetch ?? fetch, token);
 };
 
+const keyOf = async (env: CoreEnv): Promise<CryptoKey | null> => {
+  try {
+    return env.TOKEN_ENCRYPTION_KEY ? await masterKey(env.TOKEN_ENCRYPTION_KEY) : null;
+  } catch {
+    return null;
+  }
+};
+
+const DUE = `SELECT id, user_id, provider, encode(token_ciphertext, 'base64') AS token_ciphertext,
+            encode(token_nonce, 'base64') AS token_nonce, attempts
+     FROM oauth_revocations`;
+
+/** One waiting revocation: ended, put off while the provider is still connected, or counted for another try. */
+const retryOne = async (deps: Deps, env: CoreEnv, now: Date, key: CryptoKey | null, row: Row): Promise<void> => {
+  const id = String(row.id);
+  const userId = String(row.user_id);
+  const provider = String(row.provider);
+  if (provider === "notion" || provider === "github") {
+    // Connected again: ending the old grant would end the new one too.
+    const connected = await one(deps.query,
+      `SELECT 1 AS connected FROM ${provider === "notion" ? "notion_connections" : "github_user_tokens"} WHERE user_id = $1`, [userId]);
+    if (connected) {
+      await query(deps.query, "DELETE FROM oauth_revocations WHERE id = $1", [id]);
+      return;
+    }
+  } else {
+    // Revoking one Google token can end every grant of the user for our app, so wait while
+    // either Google connection (Calendar/Gmail or Drive) still exists.
+    const calendar = await one(deps.query,
+      "SELECT 1 AS connected FROM google_integrations WHERE user_id = $1", [userId]);
+    const drive = calendar ? null : await one(deps.query,
+      "SELECT 1 AS connected FROM google_drive_connections WHERE user_id = $1", [userId]);
+    if (calendar || drive) {
+      await query(deps.query,
+        "UPDATE oauth_revocations SET next_attempt_at = $2 WHERE id = $1",
+        [id, ts(new Date(now.getTime() + RETRY_DELAY_MS))]);
+      return;
+    }
+  }
+  let revoked: boolean;
+  if (key) {
+    try {
+      revoked = await revoke(deps, env, now, key, row);
+    } catch {
+      revoked = false;
+    }
+  } else {
+    revoked = false;
+  }
+  if (revoked) {
+    await query(deps.query, "DELETE FROM oauth_revocations WHERE id = $1", [id]);
+    return;
+  }
+  const attempts = Number(row.attempts ?? 0) + 1;
+  if (attempts >= MAX_ATTEMPTS) {
+    await query(deps.query, "DELETE FROM oauth_revocations WHERE id = $1", [id]);
+    console.error(`oauth revocation ${id} dropped after ${MAX_ATTEMPTS} attempts`);
+    return;
+  }
+  await query(deps.query,
+    "UPDATE oauth_revocations SET attempts = $2, next_attempt_at = $3 WHERE id = $1",
+    [id, attempts, ts(new Date(now.getTime() + RETRY_DELAY_MS))]);
+};
+
 /** Hourly: ends the grants a disconnect could not end at once, and every grant of a deleted account. */
 export const retryRevocations = async (deps: Deps, env: CoreEnv, now: Date): Promise<void> => {
   const due = await query(deps.query,
-    `SELECT id, user_id, provider, encode(token_ciphertext, 'base64') AS token_ciphertext,
-            encode(token_nonce, 'base64') AS token_nonce, attempts
-     FROM oauth_revocations
+    `${DUE}
      WHERE next_attempt_at <= $1
      ORDER BY next_attempt_at
      LIMIT ${BATCH}`,
     [ts(now)]);
   if (due.rows.length === 0) {return;}
-  let key: CryptoKey | null;
-  try {
-    key = env.TOKEN_ENCRYPTION_KEY ? await masterKey(env.TOKEN_ENCRYPTION_KEY) : null;
-  } catch {
-    key = null;
-  }
+  const key = await keyOf(env);
   for (const row of due.rows) {
-    const id = String(row.id);
-    const userId = String(row.user_id);
-    const provider = String(row.provider);
-    if (provider === "notion" || provider === "github") {
-      // Connected again: ending the old grant would end the new one too.
-      const connected = await one(deps.query,
-        `SELECT 1 AS connected FROM ${provider === "notion" ? "notion_connections" : "github_user_tokens"} WHERE user_id = $1`, [userId]);
-      if (connected) {
-        await query(deps.query, "DELETE FROM oauth_revocations WHERE id = $1", [id]);
-        continue;
-      }
-    } else {
-      // Revoking one Google token can end every grant of the user for our app, so wait while
-      // either Google connection (Calendar/Gmail or Drive) still exists.
-      const calendar = await one(deps.query,
-        "SELECT 1 AS connected FROM google_integrations WHERE user_id = $1", [userId]);
-      const drive = calendar ? null : await one(deps.query,
-        "SELECT 1 AS connected FROM google_drive_connections WHERE user_id = $1", [userId]);
-      if (calendar || drive) {
-        await query(deps.query,
-          "UPDATE oauth_revocations SET next_attempt_at = $2 WHERE id = $1",
-          [id, ts(new Date(now.getTime() + RETRY_DELAY_MS))]);
-        continue;
-      }
-    }
-    let revoked: boolean;
-    if (key) {
-      try {
-        revoked = await revoke(deps, env, now, key, row);
-      } catch {
-        revoked = false;
-      }
-    } else {
-      revoked = false;
-    }
-    if (revoked) {
-      await query(deps.query, "DELETE FROM oauth_revocations WHERE id = $1", [id]);
-      continue;
-    }
-    const attempts = Number(row.attempts ?? 0) + 1;
-    if (attempts >= MAX_ATTEMPTS) {
-      await query(deps.query, "DELETE FROM oauth_revocations WHERE id = $1", [id]);
-      console.error(`oauth revocation ${id} dropped after ${MAX_ATTEMPTS} attempts`);
-      continue;
-    }
-    await query(deps.query,
-      "UPDATE oauth_revocations SET attempts = $2, next_attempt_at = $3 WHERE id = $1",
-      [id, attempts, ts(new Date(now.getTime() + RETRY_DELAY_MS))]);
+    await retryOne(deps, env, now, key, row);
   }
+};
+
+/**
+ * The last Google connection is gone: this user's older waiting grants end now, not at the next hourly run.
+ * Side by side, so the answer waits one Google timeout at most; with waitUntil it does not wait at all.
+ */
+export const endOlderGoogle = async (deps: Deps, env: CoreEnv, now: Date, userId: string, ownId: string): Promise<void> => {
+  const work = (async () => {
+    const older = await query(deps.query,
+      `${DUE} WHERE user_id = $1 AND provider = 'google' AND id <> $2 ORDER BY created_at DESC LIMIT ${BATCH}`,
+      [userId, ownId]);
+    const key = await keyOf(env);
+    await Promise.all(older.rows.map((row) => retryOne(deps, env, now, key, row)));
+  })().catch(() => {
+    // The rows are due, so the hourly run takes them.
+    console.error("older google revocations not ended");
+  });
+  if (!deps.waitUntil) {return work;}
+  deps.waitUntil(work);
 };

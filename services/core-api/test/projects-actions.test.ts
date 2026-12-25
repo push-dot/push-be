@@ -452,3 +452,19 @@ test("a Secret deletion that keeps failing is retried and recorded", async () =>
   assert.equal(secretCalls.filter((c) => c.method === "DELETE").length, 2);
   assert.ok(db.calls.some((c) => c.sql.includes("secret_delete_failed = true")));
 });
+
+test("a Secret deletion that throws is recorded and the webhook still succeeds", async () => {
+  const db = recorder(webhookRunAnswer("BYOK"));
+  const github = fetchFor(() => null);
+  const down: typeof fetch = async (input, init) => {
+    if (init?.method === "DELETE" && String(input).includes("/actions/secrets/")) {throw new Error("network down");}
+    return github(input, init);
+  };
+  const res = await handle(await webhook({
+    action: "completed",
+    workflow_run: { id: 777, conclusion: "failure", head_sha: "abc", html_url: "https://github.com/ada/proj/actions/runs/777" },
+    repository: { full_name: "ada/proj" },
+  }), ENV, { query: db.query, now: () => NOW, fetch: down });
+  assert.equal(res.status, 202);
+  assert.ok(db.calls.some((c) => c.sql.includes("secret_delete_failed = true")));
+});
