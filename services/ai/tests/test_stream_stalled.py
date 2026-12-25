@@ -9,8 +9,9 @@ import pytest
 from langchain_core.messages import AIMessageChunk
 
 from app.harness import graph as graph_module
-from app.harness.graph import STALL_NOTICE, StreamStalled
+from app.harness.graph import StreamStalled
 from app.harness.runtime import HarnessRuntime
+from app.harness.turn_notes import STALL_NOTICE
 from tests.harness_fakes import CONV, managed_ai, run, service
 
 

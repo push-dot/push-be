@@ -12,7 +12,8 @@ from app.framework.models import chat_model
 from app.framework.permit import AiPermit
 from app.harness import graph as graph_module
 from app.harness.answer_text import AnswerPart
-from app.harness.graph import CONTINUATION_NOTE, LENGTH_NOTICE, _complete
+from app.harness.graph import _complete
+from app.harness.turn_notes import CONTINUATION_NOTE, LENGTH_NOTICE
 from tests.harness_fakes import USER
 
 _STALL = None

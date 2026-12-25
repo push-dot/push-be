@@ -13,8 +13,6 @@ from app.framework.untrusted import as_data
 from app.harness import memory, rejection
 from app.harness.core_client import CoreError
 from app.harness.graph import (
-    _EMPTY_NOTE,
-    _OVER_NOTE,
     _child_resume,
     _turn_guide_tools,
     astream_harness,
@@ -25,6 +23,7 @@ from app.harness.memory import estimate_tokens, message_text
 from app.harness.policy import Tier
 from app.harness.reply_lang import english_note, turn_lang
 from app.harness.tools import HarnessSpec, ToolContext, ToolSpec
+from app.harness.turn_notes import _EMPTY_NOTE, _OVER_NOTE
 from tests.fakes import ScriptedChat, data_json
 
 
@@ -1092,7 +1091,7 @@ async def test_a_tool_checks_against_every_message_the_user_sent():
 async def test_always_ask_turns_a_text_confirm_question_into_the_card():
     from langchain_core.messages import AIMessage, SystemMessage
 
-    from app.harness.graph import _CARD_NOTE
+    from app.harness.turn_notes import _CARD_NOTE
 
     runs = []
     model = ScriptedChat([
