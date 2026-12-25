@@ -1,17 +1,15 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
-from uuid import UUID, uuid4
 from unittest.mock import AsyncMock
+from uuid import UUID, uuid4
 
 from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.types import Command
 
-from app.harness.personal.resume.graph import (
-    _remember_pasted_posting,
-    build_resume_graph,
-)
+from app.harness.personal.resume.graph import build_resume_graph
+from app.harness.personal.resume.posting_input import _remember_pasted_posting
 from app.harness.personal.resume.saved_posting import save_posting
 from app.harness.registry import REGISTRY
 from app.harness.runtime import HarnessRuntime

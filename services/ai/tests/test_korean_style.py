@@ -26,7 +26,7 @@ from app.harness.evidence_loop import final as evidence_final
 from app.harness.personal import code_session, interview_prep
 from app.harness.personal import tools as personal_tools
 from app.harness.personal.resume import graph as resume_graph
-from app.harness.personal.resume import progress
+from app.harness.personal.resume import posting_input, progress
 from app.harness.personal.resume import tools as resume_tools
 from app.harness.tools import _description
 from app.korean_style import REPLY_STYLE, chat_issues, paragraph_issues, plan_issues
@@ -162,7 +162,7 @@ def fixed_strings() -> dict[str, str]:
             resume_graph._PHASE_DONE,
             resume_graph._TEMPLATE_MAKE,
             resume_graph._READ_FAILED_ASK,
-            resume_graph._PASTED_POSTING,
+            posting_input._PASTED_POSTING,
             resume_graph._SAVED_LINE,
             resume_graph._FILE_GATE,
             resume_graph._FILE_TASK,

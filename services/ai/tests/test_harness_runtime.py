@@ -1086,7 +1086,7 @@ async def test_turn_inputs_keep_links_past_the_prefetch_for_open_page(monkeypatc
 
 
 def test_merge_inputs_unions_links():
-    from app.harness.personal.resume.graph import merge_inputs
+    from app.harness.personal.resume.posting_input import merge_inputs
 
     merged = merge_inputs({"links": ["https://a.example"]}, {"links": ["https://b.example", "https://a.example"]})
     assert merged["links"] == ["https://a.example", "https://b.example"]

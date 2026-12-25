@@ -3,36 +3,122 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import re
 import time
-from collections.abc import Mapping
-from dataclasses import replace
-from typing import Any
-from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
+from collections.abc import (
+    Mapping,
+)
+from dataclasses import (
+    replace,
+)
+from typing import (
+    Any,
+)
+from uuid import (
+    NAMESPACE_URL,
+    UUID,
+    uuid4,
+    uuid5,
+)
 
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
-from langgraph.graph import END, START, StateGraph
-from langgraph.types import Send, interrupt
-from pydantic import ValidationError
-from typing_extensions import TypedDict
+from langchain_core.messages import (
+    AIMessage,
+    HumanMessage,
+    SystemMessage,
+    ToolMessage,
+)
+from langgraph.graph import (
+    END,
+    START,
+    StateGraph,
+)
+from langgraph.types import (
+    Send,
+    interrupt,
+)
+from pydantic import (
+    ValidationError,
+)
+from typing_extensions import (
+    TypedDict,
+)
 
-from app.domain.a2ui import auto_pick_line
-from app.domain.posting_text import posting_terms
-from app.framework.models import _content
-from app.framework.untrusted import DATA_RULE, as_data
-from app.harness.approvals import insert_chat_approval
-from app.harness.binding import bound_core
-from app.harness.evidence_loop.ask import ask_once, ask_options, ask_title, needs_ask
-from app.harness.evidence_loop.final import Final, late_lines, render
-from app.harness.evidence_loop.ledger import assume
-from app.harness.evidence_loop.review import Reviewer, run_reviewers
-from app.harness.evidence_loop.subagent import mid_model, squash
-from app.harness.evidence_loop.verify import finding, fix_once
-from app.harness.personal.prompt import apply_on_web_only
-from app.harness.personal.resume.booster import boost_cycle
-from app.harness.personal.resume.drafts import chosen_document_text, draft_text, drafts_from_chosen
-from app.harness.personal.resume.explore import budget_for, prefetch, run_explore
-from app.harness.personal.resume.github_agent import github_agent
+from app.domain.a2ui import (
+    auto_pick_line,
+)
+from app.domain.posting_text import (
+    posting_terms,
+)
+from app.framework.models import (
+    _content,
+)
+from app.framework.untrusted import (
+    DATA_RULE,
+    as_data,
+)
+from app.harness.approvals import (
+    insert_chat_approval,
+)
+from app.harness.binding import (
+    bound_core,
+)
+from app.harness.evidence_loop.ask import (
+    ask_once,
+    ask_options,
+    ask_title,
+    needs_ask,
+)
+from app.harness.evidence_loop.final import (
+    Final,
+    late_lines,
+    render,
+)
+from app.harness.evidence_loop.ledger import (
+    assume,
+)
+from app.harness.evidence_loop.review import (
+    Reviewer,
+    run_reviewers,
+)
+from app.harness.evidence_loop.subagent import (
+    mid_model,
+    squash,
+)
+from app.harness.evidence_loop.verify import (
+    finding,
+    fix_once,
+)
+from app.harness.personal.prompt import (
+    apply_on_web_only,
+)
+from app.harness.personal.resume.booster import (
+    boost_cycle,
+)
+from app.harness.personal.resume.drafts import (
+    chosen_document_text,
+    draft_text,
+    drafts_from_chosen,
+)
+from app.harness.personal.resume.explore import (
+    budget_for,
+    prefetch,
+    run_explore,
+)
+from app.harness.personal.resume.github_agent import (
+    github_agent,
+)
+from app.harness.personal.resume.posting_input import (
+    _PASTED_POSTING,
+    _fit_posting,
+    _has_posting,
+    _job_terms,
+    _pasted_material,
+    _posting,
+    _readable_posting_page,
+    _remember_pasted_posting,
+    merge_inputs,
+    normalize_analysis,
+    posting_unreadable,
+)
 from app.harness.personal.resume.profile_document import (
     load_document_markdown,
     load_profile_resume,
@@ -75,12 +161,22 @@ from app.harness.personal.resume.progress import (
     verify_items,
     verify_text,
 )
-from app.harness.personal.resume.prompts import phase_prompt_for_harness
-from app.harness.personal.resume.saved_posting import save_posting
-from app.harness.personal.resume.source_agents import fact_check_agent, stage_one
-from app.harness.personal.resume.state import ResumeState
-from app.harness.personal.resume.subagent import light_model
-from app.harness.personal.resume.subject import github_links
+from app.harness.personal.resume.prompts import (
+    phase_prompt_for_harness,
+)
+from app.harness.personal.resume.saved_posting import (
+    save_posting,
+)
+from app.harness.personal.resume.source_agents import (
+    fact_check_agent,
+    stage_one,
+)
+from app.harness.personal.resume.state import (
+    ResumeState,
+)
+from app.harness.personal.resume.subagent import (
+    light_model,
+)
 from app.harness.personal.resume.tools import (
     RESUME_TOOLS,
     FitArgs,
@@ -89,11 +185,23 @@ from app.harness.personal.resume.tools import (
     _repo_target,
     save_artifact,
 )
-from app.harness.personal.resume.verify import verify_draft
-from app.harness.personal.resume.workspace import ledger_text, load_notes, save_notes
-from app.harness.policy import Tier
-from app.harness.reply_lang import phase_note
-from app.harness.source_text import read_source_text
+from app.harness.personal.resume.verify import (
+    verify_draft,
+)
+from app.harness.personal.resume.workspace import (
+    ledger_text,
+    load_notes,
+    save_notes,
+)
+from app.harness.policy import (
+    Tier,
+)
+from app.harness.reply_lang import (
+    phase_note,
+)
+from app.harness.source_text import (
+    read_source_text,
+)
 from app.harness.status import (
     SAVE_DOCUMENT,
     SCORE_FIT,
@@ -111,8 +219,13 @@ from app.harness.tools import (
     emit,
     to_structured_tool,
 )
-from app.harness.turn import _CAP, turn_model
-from app.jsonutil import to_jsonable
+from app.harness.turn import (
+    _CAP,
+    turn_model,
+)
+from app.jsonutil import (
+    to_jsonable,
+)
 
 _ORDER = (
     "mode_select",
@@ -353,183 +466,6 @@ class ResumeGraphState(TypedDict, total=False):
 
 
 _VALIDATE_CAP = 3
-
-
-_JOB_KEYS = ("requirements", "required", "preferred", "keywords")
-_POSTING_CAP = 6000
-
-
-def _job_terms(analysis: dict) -> list:
-    jobs = analysis.get("jobs") if isinstance(analysis, dict) else None
-    if isinstance(jobs, dict):
-        nodes = [jobs]
-    elif isinstance(jobs, list):
-        nodes = jobs
-    else:
-        nodes = []
-    terms = []
-    for node in nodes:
-        if not isinstance(node, dict):
-            continue
-        for key in _JOB_KEYS:
-            value = node.get(key)
-            if isinstance(value, list):
-                terms.extend(value)
-    return terms
-
-
-def _jobs_node(analysis: dict) -> dict:
-    jobs = analysis.get("jobs") if isinstance(analysis, dict) else None
-    if isinstance(jobs, list):
-        jobs = next((item for item in jobs if isinstance(item, dict)), {})
-    return jobs if isinstance(jobs, dict) else {}
-
-
-def _read_error(analysis: dict) -> str:
-    reason = _jobs_node(analysis).get("read_error")
-    return reason.strip() if isinstance(reason, str) else ""
-
-
-_JOB_FIELDS = (
-    "company", "title", "required", "requirements", "preferred", "keywords", "read_error",
-)
-
-
-def _job_nodes(output: dict) -> list[dict]:
-    """Every posting shape the analyze model has returned, as a flat list of dicts."""
-    for key in ("jobs", "job", "posting"):
-        value = output.get(key)
-        if isinstance(value, dict) and isinstance(value.get("postings"), list):
-            value = value["postings"]
-        elif (
-            isinstance(value, dict)
-            and value
-            and not any(field in value for field in _JOB_FIELDS)
-            and all(isinstance(item, dict) for item in value.values())
-        ):
-            value = list(value.values())
-        nodes = [value] if isinstance(value, dict) else value if isinstance(value, list) else []
-        nodes = [node for node in nodes if isinstance(node, dict)]
-        if nodes:
-            return nodes
-    return []
-
-
-def _term(item) -> str:
-    if isinstance(item, dict):
-        item = next((value for value in item.values() if isinstance(value, str)), "")
-    return str(item).strip() if isinstance(item, (str, int, float)) else ""
-
-
-def _unique(items) -> list[str]:
-    return list(dict.fromkeys(term for term in map(_term, items) if term))
-
-
-def _gathered(nodes: list[dict], *keys: str) -> list[str]:
-    return _unique(
-        item
-        for node in nodes
-        for key in keys
-        if isinstance(node.get(key), list)
-        for item in node[key]
-    )
-
-
-def _posting_page_text(inputs: dict) -> str:
-    pages = inputs.get("pages") if isinstance(inputs.get("pages"), dict) else {}
-    posting = inputs.get("posting") if isinstance(inputs.get("posting"), dict) else {}
-    chunks = [posting.get("description")] + [
-        body for url, body in pages.items() if "github.com" not in str(url).lower()
-    ]
-    return "\n".join(chunk for chunk in chunks if isinstance(chunk, str) and chunk.strip())
-
-
-def normalize_analysis(inputs: dict, output: dict) -> dict:
-    """One canonical `jobs` dict, filled from the posting we already hold when the model left
-    the terms out, so a readable page never asks for the posting again."""
-    bag = inputs if isinstance(inputs, dict) else {}
-    nodes = _job_nodes(output)
-    required = _gathered(nodes, "requirements", "required")
-    preferred = _gathered(nodes, "preferred")
-    keywords = _gathered(nodes, "keywords")
-    posting = bag.get("posting") if isinstance(bag.get("posting"), dict) else {}
-    if not (required or preferred or keywords):
-        if posting.get("requirements") or posting.get("preferred"):
-            required = _gathered([posting], "requirements")
-            preferred = _gathered([posting], "preferred")
-        else:
-            found = posting_terms(_posting_page_text(bag))
-            required, preferred = found["required"], found["preferred"]
-    if not (nodes or required or preferred):
-        return output
-    job = {key: value for key, value in dict(nodes[0] if nodes else {}).items()
-           if key not in ("requirements", "postings")}
-    for key in ("company", "title"):
-        if not job.get(key) and posting.get(key):
-            job[key] = posting[key]
-    job.update(required=required, preferred=preferred, keywords=keywords)
-    if required or preferred or keywords:
-        job.pop("read_error", None)
-    rest = {key: value for key, value in output.items() if key not in ("job", "posting")}
-    return {**rest, "jobs": job}
-
-
-def posting_unreadable(inputs: dict, analysis: dict | None) -> bool:
-    found = analysis if isinstance(analysis, dict) else {}
-    bag = inputs if isinstance(inputs, dict) else {}
-    steps, _added = analyze_steps(bag, found)
-    if not any(key == "posting" for key, _label in steps):
-        return False
-    if found.get("posting_read") is False:
-        return True
-    if _read_error(found) and not _job_terms(found):
-        return True
-    return not _job_terms(found)
-
-
-def _page_text(inputs) -> str:
-    pages = inputs.get("pages") if isinstance(inputs, dict) else None
-    if isinstance(pages, dict):
-        chunks = list(pages.values())
-    elif isinstance(pages, list):
-        chunks = pages
-    else:
-        return ""
-    return "\n".join(chunk.strip() for chunk in chunks if isinstance(chunk, str) and chunk.strip())
-
-
-def _posting(state) -> tuple[list, str]:
-    analysis = state.get("analysis") if isinstance(state.get("analysis"), dict) else {}
-    jobs = analysis.get("jobs")
-    blob = json.dumps(jobs if jobs else analysis, ensure_ascii=False)
-    pages = _page_text(state.get("inputs") if isinstance(state.get("inputs"), dict) else {})
-    text = f"{blob}\n{pages}" if pages else blob
-    return _job_terms(analysis), text[:_POSTING_CAP]
-
-
-def _fit_posting(state) -> dict:
-    """The terms every fit score of one posting reads, so boost rounds compare like with like."""
-    inputs = state.get("inputs") if isinstance(state.get("inputs"), dict) else {}
-    if isinstance(inputs.get("fit_posting"), dict):
-        return inputs["fit_posting"]
-    analysis = state.get("analysis") if isinstance(state.get("analysis"), dict) else {}
-    nodes = _job_nodes(analysis)
-    return {
-        "required": _gathered(nodes, "requirements", "required"),
-        "preferred": _gathered(nodes, "preferred"),
-        "keywords": _gathered(nodes, "keywords"),
-    }
-
-
-def _has_posting(state) -> bool:
-    """A job posting is attached: a bookmark, a pasted/read posting, or frozen fit terms."""
-    inputs = state.get("inputs") if isinstance(state.get("inputs"), dict) else {}
-    if any(inputs.get(key) for key in ("postingId", "posting", "requirements")):
-        return True
-    pages = inputs.get("pages") if isinstance(inputs.get("pages"), dict) else {}
-    if any("github.com" not in str(url).lower() for url in pages):
-        return True
-    return any(_fit_posting(state).values())
 
 
 def _boost_detail(step: dict) -> str:
@@ -959,7 +895,6 @@ _READ_FAILED_ASK = (
     "여기에 붙여 넣어 주세요."
 )
 _NO_POSTING_ASK = "공고 링크와 이력서를 보내 주시면 이 초안을 공고에 맞춰 더 다듬어 드릴게요."
-_PASTED_POSTING = "붙여넣은 공고"
 # A reply shorter than this is not a posting; the same request goes out again.
 _POSTING_MIN_CHARS = 20
 
@@ -1321,46 +1256,6 @@ def _apply_answer(state: dict, phase: str, answer: dict) -> dict:
             inputs["gate_text"] = text
         update["inputs"] = inputs
     return update
-
-
-_PASTED_MIN_CHARS = 80
-
-
-def _pasted_material(phase: str, text: str) -> bool:
-    """The intake gate collects material; elsewhere a long or multi-line answer is a paste."""
-    return phase == "intake" or "\n" in text or len(text) >= _PASTED_MIN_CHARS
-
-
-def merge_inputs(inputs: dict, extra: dict) -> dict:
-    merged = dict(inputs)
-    merged["pages"] = {**(inputs.get("pages") or {}), **(extra.get("pages") or {})}
-    attachments = list(inputs.get("attachments") or [])
-    for item in extra.get("attachments") or []:
-        if item not in attachments:
-            attachments.append(item)
-    merged["attachments"] = attachments
-    github = [*github_links(inputs.get("github")), *github_links(extra.get("github"))]
-    if github:
-        merged["github"] = list(dict.fromkeys(github))
-    links = [*(inputs.get("links") or []), *(extra.get("links") or [])]
-    if links:
-        merged["links"] = list(dict.fromkeys(links))
-    for key in ("documentId", "postingId"):
-        if extra.get(key):
-            merged[key] = str(extra[key])
-    # Material the user pasted in the conversation is a resume source, not a job page.
-    for key in ("document", "markdown", "text"):
-        value = extra.get(key)
-        if isinstance(value, str) and value.strip():
-            merged[key] = value
-    if isinstance(extra.get("posting"), dict):
-        merged["posting"] = extra["posting"]
-    # A new posting or page re-freezes the fit terms on the next analyze.
-    if any(extra.get(key) for key in ("pages", "posting", "postingId")):
-        merged.pop("fit_posting", None)
-    if extra.get("document_language"):
-        merged["document_language"] = extra["document_language"]
-    return merged
 
 
 def _looks_json(text: str) -> bool:
@@ -1767,25 +1662,6 @@ _BOTTLENECK_STEPS = (
 _POSTING_PROVIDED_NOTE = "공고는 이미 제공됐다. 공고 자료나 공고 URL을 다시 묻지 않는다."
 
 
-def _readable_posting_page(inputs: dict) -> bool:
-    """Whether inputs.pages holds a posting page that was actually read.
-
-    The reader signal behind posting_unreadable is that requirements came out of the page.
-    Apply the same test to the prefetched text: an empty fetch or a JS shell yields none, so
-    intake must still ask for the posting.
-    """
-    pages = inputs.get("pages") if isinstance(inputs.get("pages"), dict) else {}
-    text = "\n".join(
-        body
-        for url, body in pages.items()
-        if "github.com" not in str(url).lower() and isinstance(body, str) and body.strip()
-    )
-    if not text:
-        return False
-    terms = posting_terms(text)
-    return bool(terms["required"] or terms["preferred"])
-
-
 def phase_instructions(phase: str, state: dict) -> str:
     text = phase_prompt_for_harness(phase)
     inputs = state.get("inputs") if isinstance(state.get("inputs"), dict) else {}
@@ -1980,28 +1856,6 @@ def _quality_pending(state: dict) -> bool:
     return isinstance(recs, list) and any(
         isinstance(item, dict) and str(item.get("label") or "").strip() for item in recs
     )
-
-
-async def _remember_pasted_posting(db, user_id, state, text) -> str | None:
-    """The stage-one reader saves URL pages; this saves a posting the user pasted as text."""
-    pasted = str(text or "").strip()
-    bag = state if isinstance(state, dict) else {}
-    inputs = bag.get("inputs") if isinstance(bag.get("inputs"), dict) else {}
-    if not pasted or inputs.get("postingId"):
-        return None
-    analysis = bag.get("analysis") if isinstance(bag.get("analysis"), dict) else {}
-    jobs = analysis.get("jobs") if isinstance(analysis.get("jobs"), dict) else {}
-    title = str(jobs.get("title") or "").strip()
-    if not title:
-        title = next((line.strip() for line in pasted.splitlines() if line.strip()), "")
-    body = {
-        "company": str(jobs.get("company") or "").strip() or title,
-        "title": title,
-        "required": jobs.get("required") or [],
-        "preferred": jobs.get("preferred") or [],
-        "keywords": jobs.get("keywords") or [],
-    }
-    return await save_posting(db, str(user_id or ""), {_PASTED_POSTING: pasted}, body)
 
 
 def build_resume_graph(checkpointer, *, model=None, db=None):

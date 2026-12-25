@@ -7,12 +7,11 @@ from langgraph.checkpoint.memory import MemorySaver
 from langgraph.types import Command
 
 from app.harness.personal.resume.graph import (
-    _PASTED_POSTING,
     _READ_FAILED_ASK,
     build_resume_graph,
-    merge_inputs,
     resume_source_for,
 )
+from app.harness.personal.resume.posting_input import _PASTED_POSTING, merge_inputs
 from app.harness.runtime import HarnessRuntime
 from tests.fakes import data_json
 from tests.harness_fakes import CONV, Rows, ScriptedLC, managed_ai, run, service
