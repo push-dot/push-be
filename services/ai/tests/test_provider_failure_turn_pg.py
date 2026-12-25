@@ -12,9 +12,12 @@ from datetime import timedelta
 
 import asyncpg
 import pytest
+from fakeredis.aioredis import FakeRedis
 
 from app.clock import utcnow
 from app.domain.errors import FAILED_REPLY
+from app.queue import circuit
+from app.queue.circuit import FAIL_THRESHOLD, ProviderCircuit
 from app.queue.dispatcher import PgJobs
 from tests.provider_turn import (
     ANSWER,
@@ -293,3 +296,49 @@ async def test_a_cut_off_answer_says_so_in_the_stream_and_the_stored_reply(pool,
         assert await pool.fetchval(remembered, person.user) == 0
         conversation.title = "제목"  # the shared fake store cannot name a thread
         await _sends_again(person, provider, SENT[lang])
+
+
+async def _open_circuit(pool, url, redis):
+    for _ in range(FAIL_THRESHOLD):
+        await _turn(await chat(pool, url, redis=redis), SENT["ko"])
+    assert await ProviderCircuit(redis).is_open("OPENAI")
+    await pool.execute("DELETE FROM provider_blocks")
+
+
+@pytest.mark.parametrize("kind", ["chat", "employer_ai"])
+@pytest.mark.parametrize("lang", ["ko", "en"])
+async def test_a_message_held_behind_a_refused_key_fails_after_the_limit(
+    pool, monkeypatch, kind, lang
+):
+    redis = FakeRedis(decode_responses=True)
+    async with Provider(status(401)) as provider:
+        await _open_circuit(pool, provider.url, redis)
+        person = await chat(pool, provider.url, kind=kind, redis=redis)
+        job = await person.send(SENT[lang])
+        asked = len(provider.asked)
+        assert await person.work() == "delayed"
+        await person.queue.add(person.queue_name, job)
+        assert await person.work() == "delayed"
+        held = await person.seen(job)
+        assert (held.status, held.ends, held.hold[0]) == ("QUEUED", [], "RESERVED")
+        assert len(provider.asked) == asked
+        monkeypatch.setattr(circuit, "HOLD_LIMIT_S", 0)
+        await person.queue.add(person.queue_name, job)
+        assert await person.work() == "failed"
+        got = await person.seen(job)
+        assert (got.status, got.said, got.ends) == ("FAILED", FAILED[lang], ["error"])
+        assert (got.hold, got.balance) == (("RELEASED", 0), GRANT)
+        await ProviderCircuit(redis).close("OPENAI")
+        await _sends_again(person, provider, SENT[lang])
+
+
+async def test_the_limit_is_two_minutes_and_a_busy_queue_is_not_counted(pool):
+    assert circuit.HOLD_LIMIT_S == 120
+    redis = FakeRedis(decode_responses=True)
+    async with Provider(answer()) as provider:
+        person = await chat(pool, provider.url, redis=redis)
+        job = await person.send()
+        person.worker.user_slots = 0
+        assert await person.work() == "delayed"
+        later = utcnow() + timedelta(seconds=600)
+        assert not await ProviderCircuit(redis).waited_too_long(job, later)

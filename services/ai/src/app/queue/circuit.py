@@ -20,11 +20,14 @@ logger = logging.getLogger(__name__)
 FAIL_WINDOW_S = 120
 FAIL_THRESHOLD = 5
 HOLD_DELAY_S = 30
+# The longest a person's message waits for an open circuit. Then the turn runs once and may fail.
+HOLD_LIMIT_S = 120
 PROBE_INTERVAL_S = 30
 
 _FAILURES = "circuit:provider:{provider}:failures"
 _OPEN = "circuit:provider:{provider}:open"
 _PROBE = "circuit:provider:{provider}:probe"
+_HELD = "circuit:held:{job}"
 
 _BLOCK_CAUSES = {AUTH: "provider_auth", CREDIT: "provider_credit"}
 
@@ -67,6 +70,14 @@ class ProviderCircuit:
             logger.error("provider circuit opened", extra={"provider": provider})
             return True
         return await self.is_open(provider)
+
+    async def waited_too_long(self, job_id: object, now: datetime) -> bool:
+        """Whether this job was first held for an open circuit HOLD_LIMIT_S ago or more."""
+        since = await self.redis.get(_HELD.format(job=job_id))
+        return since is not None and now.timestamp() - float(since) >= HOLD_LIMIT_S
+
+    async def mark_held(self, job_id: object, now: datetime) -> None:
+        await self.redis.set(_HELD.format(job=job_id), str(now.timestamp()), nx=True, ex=3600)
 
     async def is_open(self, provider: str) -> bool:
         return bool(await self.redis.exists(self._key(_OPEN, provider)))

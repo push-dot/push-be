@@ -279,6 +279,7 @@ class Worker:
         """B-28: keep the job QUEUED and retry it after the probe interval."""
         now = self.now()
         when = now + timedelta(seconds=HOLD_DELAY_S)
+        await self.circuit.mark_held(job["id"], now)
         hold = getattr(self.db, "hold", None)
         if hold is not None:
             await hold(job["id"], when, now)
@@ -286,6 +287,14 @@ class Worker:
             await self.db.release_claim(job["id"], now)
         await self.queue.delay(job["queue"], job["id"], when)
         await self.queue.ack(msg.queue, self.group, msg.id)
+
+    async def _waited_too_long(self, job: dict[str, Any]) -> bool:
+        """Only a message a person sent stops waiting; background work waits for the probe."""
+        payload = job.get("payload") or {}
+        origin = payload.get("origin") or "user_turn"
+        asked = origin == "user_turn" or bool(payload.get("resume"))
+        return (job.get("type") in _TURN and asked
+                and await self.circuit.waited_too_long(job["id"], self.now()))
 
     async def _hold_for_provider_failure(
         self, job: dict[str, Any], msg: Message, error: dict[str, Any], told: bool = False
@@ -300,6 +309,8 @@ class Worker:
         )
         # A user who already got the failure text gets no second answer: that job ends and gives its hold back.
         if told or (not opened and not await self.circuit.is_open(provider)):
+            return False
+        if await self._waited_too_long(job):
             return False
         await self._hold(job, msg)
         logger.warning(
@@ -456,7 +467,8 @@ class Worker:
         streamed = False  # set before the generic except reads it, even if no emit ran
         try:
             provider = self._provider_of(job)
-            if provider is not None and await self.circuit.is_open(provider):
+            if (provider is not None and await self.circuit.is_open(provider)
+                    and not await self._waited_too_long(job)):
                 await self._hold(job, msg)
                 return "delayed"
             for scope, limit in self._slot_scopes(job):
