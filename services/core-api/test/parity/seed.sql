@@ -6,12 +6,20 @@ DECLARE names text;
 BEGIN
     SELECT string_agg(format('%I', tablename), ', ') INTO names
     FROM pg_tables WHERE schemaname = 'public';
+    -- The audit tables refuse TRUNCATE. Only this empties them: triggers are off in this
+    -- transaction for this one statement (the test database owner is a superuser).
+    PERFORM set_config('session_replication_role', 'replica', true);
     EXECUTE 'TRUNCATE ' || names || ' CASCADE';
+    PERFORM set_config('session_replication_role', 'origin', true);
 END $$;
 
 INSERT INTO users (id, provider, provider_subject, display_name, plan, created_at) VALUES
     ('11111111-1111-4111-8111-111111111111', 'email', 'me@parity.test', 'Me', 'PRO', '2026-01-01T00:00:00Z'),
     ('22222222-2222-4222-8222-222222222222', 'email', 'other@parity.test', 'Other', 'FREE', '2026-01-01T00:00:00Z');
+
+-- Without the agreement every route answers 403.
+INSERT INTO user_consents (user_id, terms_version, age14_at, service_terms_at, privacy_at)
+SELECT id, '1.3', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z' FROM users;
 
 INSERT INTO refresh_tokens (id, user_id, token_hash, expires_at) VALUES
     ('a0000000-0000-4000-8000-000000000001', '11111111-1111-4111-8111-111111111111', 'parity-refresh', '2099-01-01T00:00:00Z');
