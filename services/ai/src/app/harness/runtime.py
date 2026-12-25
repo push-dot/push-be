@@ -4,7 +4,7 @@ import asyncio
 import json
 import logging
 import time
-from datetime import UTC, datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from langchain_core.messages import (
@@ -85,18 +85,21 @@ from app.harness.runtime_cards import (
     _supersede_choices,
     _without_flow,
 )
+from app.harness.runtime_save import (
+    _persist,
+    _persist_user_text,
+    _remember_turn,
+    _save_resume_state,
+    _shield_settle_turn,
+)
 from app.harness.runtime_state import (
-    _RESUME_KEYS,
     _column,
     _evidence_text,
     _job_uuid,
     _resume_state,
     _saved_resume,
-    _stable_ids,
     _state,
     _turn_inputs,
-    _user_message,
-    _user_text,
     bot_context,
 )
 from app.harness.sources import TurnSources, current_sources, listed
@@ -105,20 +108,9 @@ from app.harness.turn import drop_flow_notes, turn_model
 from app.harness.write_gate import _seen_text
 from app.jsonutil import to_jsonable
 
-_PLACEHOLDER_TITLES = {"새 채팅", "New chat", ""}
 _TEXT_GATES = ("RESUME_GATE", "EMPLOYER_GATE")
 # The save runs after the answer, so this holds no one up; after this long it is given up.
 _INPUT_KEYS = ("pages", "attachments", "documentId", "postingId", "github", "links")
-
-
-async def _shield_settle_turn(coro) -> None:
-    """Finish usage settle/release when the stream generator is torn down on shutdown."""
-    task = spawn(coro, name="runtime.settle_turn")
-    try:
-        await asyncio.shield(task)
-    except asyncio.CancelledError:
-        await task
-        raise
 
 
 def _final_text(values: dict) -> str:
@@ -584,7 +576,7 @@ class HarnessRuntime:
         after = await graph.aget_state(config, subgraphs=True)
         stored = _saved_resume((after.values or {}).get("resume"))
         if spec.id == "personal" and stored.get("status"):
-            await self._save_resume_state(payload["conversation_id"], stored)
+            await _save_resume_state(self.svc.db, payload["conversation_id"], stored)
         operation = None
         seen = _seen_text(after.values or {})
         fallback = english_text(FAILED_REPLY) if turn_lang.get() == "en" else FAILED_REPLY
@@ -624,10 +616,10 @@ class HarnessRuntime:
                 {"cause": EMPTY_REPLY, "retryable": True})
         if text.strip() and operation is None:
             # The turn ended at a card or in a flow with no reply: keep the typed text anyway.
-            await self._persist_user_text(payload)
+            await _persist_user_text(self.svc, payload)
         if spec.id == "personal" and operation is not None:
             # Not awaited: the answer's end does not wait for the embedding server.
-            spawn(self._remember_turn(payload, strip_exfil(reply, seen)), name=MEMORY_SAVE)
+            spawn(_remember_turn(self.svc.db, payload, strip_exfil(reply, seen)), name=MEMORY_SAVE)
         run = current_run.get()
         if run is not None and run.offer and not (done or {}).get("awaiting"):
             # The app takes a tap only on the card the last waiting status names.
@@ -647,14 +639,6 @@ class HarnessRuntime:
                 chunk["sources"] = found
             yield "values", chunk
 
-    async def _save_resume_state(self, conversation_id, values: dict) -> None:
-        saved = {key: values.get(key) for key in _RESUME_KEYS if key in values}
-        await self.svc.db.q().execute(
-            "UPDATE conversations SET resume_state = $2::jsonb WHERE id = $1",
-            conversation_id,
-            json.dumps(to_jsonable(saved), ensure_ascii=False),
-        )
-
     async def _stream_graph(self, graph, state, config, stream_mode):
         # Employer flows are subgraph nodes: their events stream one namespace down. Only the root's
         # values are the turn's state, and a child's __interrupt__ would add a second done.
@@ -667,87 +651,10 @@ class HarnessRuntime:
                 value = getattr(chunk["__interrupt__"][0], "value", None) or {}
                 yield "custom", {"type": "done", "awaiting": value.get("awaiting") or "approval"}
 
-    async def _remember_turn(self, payload: dict, reply: str) -> None:
-        from app.harness.personal.conversation_memory import (
-            SAVE_TIMEOUT_S,
-            note_failed_save,
-            remember_turn,
-            self_hosted,
-            shared_embedder,
-        )
-        if not self_hosted():
-            return
-        try:
-            await asyncio.wait_for(remember_turn(
-                self.svc.db, shared_embedder(), payload.get("user_id"), payload.get("conversation_id"),
-                _stable_ids(payload.get("job_id"))[1], _user_text(payload), reply), SAVE_TIMEOUT_S)
-        except Exception:
-            # The reply is already saved; a turn left out of memory only recalls less later.
-            logging.getLogger(__name__).warning("conversation memory save failed", exc_info=True)
-            note_failed_save()
-
-    async def _persist_user_text(self, payload: dict[str, Any]) -> None:
-        if not _user_text(payload):
-            return
-        svc = self.svc
-        conversation = await svc.conversations.get(payload["user_id"], payload["conversation_id"])
-        now = datetime.now(UTC)
-        await svc.conversations.upsert_user_message(_user_message(payload, conversation, now))
-
     async def _persist(
         self, payload: dict, reply: str, ai, turn: dict,
         error: ent.OperationError | None = None) -> ent.Operation:
-        from app.domain.services.ai import record_usage
-        svc = self.svc
-        user_id = payload["user_id"]
-        conversation = await svc.conversations.get(user_id, payload["conversation_id"])
-        now = datetime.now(timezone.utc)
-        user_msg_id, assistant_msg_id, op_id = _stable_ids(payload.get("job_id"))
-        text = _user_text(payload)
-        user_msg = _user_message(payload, conversation, now)
-        assistant_msg = ent.Message(
-            id=assistant_msg_id, user_id=user_id, conversation_id=conversation.id,
-            role="ASSISTANT", text=reply, attachments=[], operation_id=op_id, created_at=now)
-        # Ids only: the turn's text lives in messages alone, so an erase of the thread leaves no copy.
-        value = {"assistantMessageId": str(assistant_msg_id), "approvalIds": []}
-        if text:
-            value["userMessageId"] = str(user_msg_id)
-        op = ent.Operation(
-            id=op_id, user_id=user_id, type=ent.OP_CHAT_MESSAGE,
-            application_id=conversation.application_id,
-            status=ent.OP_FAILED if error is not None else ent.OP_SUCCEEDED,
-            result=(None if error is not None
-                    else ent.OperationResult(kind=ent.OP_CHAT_MESSAGE, value=value)),
-            error=error,
-            created_at=now, updated_at=now)
-        completion = ent.AICompletion(
-            text=reply, input_tokens=turn.get("input_tokens", 0),
-            output_tokens=turn.get("output_tokens", 0))
-
-        found = listed()
-
-        async def work():
-            if text:
-                await svc.conversations.upsert_user_message(user_msg)
-            await svc.conversations.create_message(assistant_msg)
-            if found:
-                await svc.db.q().execute(
-                    "UPDATE messages SET attachments = $2::jsonb WHERE id = $1",
-                    assistant_msg_id,
-                    json.dumps(found, ensure_ascii=False),
-                )
-            await svc.ops.create(op)
-            if ai is not None and turn.get("checked"):
-                usage_ids = [turn["usage_id"]] if turn.get("usage_id") else []
-                await record_usage(svc.usage, user_id, op_id, ai, completion, usage_ids,
-                                   job_id=payload.get("job_id"))
-            if text and (conversation.title or "") in _PLACEHOLDER_TITLES:
-                fresh = await svc.conversations.get(user_id, conversation.id)
-                fresh.title = text[:40]
-                await svc.conversations.update(fresh, fresh.revision)
-
-        await svc.db.run(work)
-        return op
+        return await _persist(self.svc, payload, reply, ai, turn, error)
 
     async def ainvoke(self, payload, config=None, **kwargs):
         result: dict = {}
