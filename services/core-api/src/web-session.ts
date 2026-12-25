@@ -9,6 +9,7 @@ const ISSUING = new Set([
   "/api/v1/auth/refresh",
   "/api/v1/auth/email/login",
   "/api/v1/auth/email/verify",
+  "/api/v1/auth/email/signup/invite",
   "/api/v1/auth/phone/verify",
 ]);
 const TAKING = new Set(["/api/v1/auth/refresh", "/api/v1/auth/logout"]);
