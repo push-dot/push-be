@@ -5,7 +5,8 @@
  * - only the bound site's own cookies/origins are kept;
  * - paying, ordering, withdrawing and account deletion are refused even when approved;
  * - a captcha or extra-auth step stops the action; it is never solved;
- * - the browser keeps its default User-Agent. Nothing here sets one.
+ * - where a person signs in (sessions, forms) the browser keeps its default User-Agent; only the page reader
+ *   (render.ts) goes by PushBot's name.
  */
 
 import { sha256Hex } from "./hmac.ts";
