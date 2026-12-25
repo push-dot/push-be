@@ -17,6 +17,7 @@ from app.harness.tools import ToolContext
 from tests.fakes import data_json
 from tests.r2_fake import STORE
 
+pytestmark = pytest.mark.usefixtures("flat_fit")
 _ORDER = (
     "mode_select", "output_targets", "tone", "intake",
     "analyze", "strategy", "craft", "review", "publish", "present",
@@ -59,14 +60,6 @@ class _PhaseModel:
 
 def _graph(db, poster=None, model=None):
     return build_resume_graph(MemorySaver(), model=model or _PhaseModel(), db=db)
-
-
-@pytest.fixture(autouse=True)
-def _flat_fit(monkeypatch):
-    async def fake(*_args, **_kwargs):
-        return {"fitScore": 5.0, "parts": {}, "topGap": "도메인", "plan": "FREE"}
-
-    monkeypatch.setattr("app.framework.fit_judge.judge_fit", fake)
 
 
 def _config():

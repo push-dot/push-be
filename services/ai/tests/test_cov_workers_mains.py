@@ -5,9 +5,7 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 from uuid import UUID
 
-import httpx
 import pytest
-import redis.asyncio
 
 import app.db
 import app.embedding.factory
@@ -18,89 +16,10 @@ from app.queue.streams import StreamQueue
 from app.queue.worker import JobFailed
 from app.workers import ai_worker_main, dispatcher_main, ingest_worker_main, notify_worker_main
 from app.workers.handlers import chat as chat_mod
+from tests.worker_fakes import Env, FakePool, FakeWorker
 
 JOB = UUID("99999999-9999-4999-8999-999999999999")
 NOW = datetime(2026, 5, 1, tzinfo=timezone.utc)
-
-
-class FakeRedis:
-    def __init__(self, url):
-        self.url = url
-        self.closed = False
-
-    @classmethod
-    def from_url(cls, url, decode_responses=False, **kwargs):
-        assert decode_responses is True
-        made = cls(url)
-        Env.made["redis"] = made
-        return made
-
-    async def aclose(self):
-        self.closed = True
-
-
-class FakeClient:
-    def __init__(self, timeout=None):
-        self.timeout = timeout
-        self.closed = False
-        Env.made.setdefault("clients", []).append(self)
-
-    async def aclose(self):
-        self.closed = True
-
-
-class FakePool:
-    def __init__(self):
-        self.closed = False
-
-    async def close(self):
-        self.closed = True
-
-
-class FakeWorker:
-    fail = None
-
-    def __init__(self, queue, db, group, consumer, queues, handlers, concurrency, **kwargs):
-        self.__dict__.update(queue=queue, db=db, group=group, consumer=consumer, queues=queues,
-                             handlers=handlers, concurrency=concurrency, kwargs=kwargs, stopped=False)
-        Env.made["worker"] = self
-
-    async def run_forever(self):
-        if FakeWorker.fail:
-            raise FakeWorker.fail
-
-    def stop(self):
-        self.stopped = True
-
-
-class Env:
-    made: dict = {}
-
-
-@pytest.fixture
-def env(monkeypatch):
-    Env.made = {}
-    FakeWorker.fail = None
-    pool = FakePool()
-
-    async def create_pool(url):
-        Env.made["db_url"] = url
-        return pool
-
-    monkeypatch.setattr(redis.asyncio, "Redis", FakeRedis)
-    monkeypatch.setattr(dispatcher_main, "Redis", FakeRedis)
-    monkeypatch.setattr(httpx, "AsyncClient", FakeClient)
-    monkeypatch.setattr(app.db, "create_pool", create_pool)
-    monkeypatch.setattr(app.queue.worker, "Worker", FakeWorker)
-    monkeypatch.setenv("REDIS_URL", "redis://fake:6379/0")
-    monkeypatch.setenv("DATABASE_URL", "postgresql://fake/db")
-    for name in ("QUEUE_GROUP", "QUEUE_CONSUMER", "QUEUE_CONCURRENCY", "SERVE_API",
-                 "EXPO_ACCESS_TOKEN", "DISPATCH_SECRET", "ADMIN_TOKEN", "ADMIN_TOKENS",
-                 "DISCORD_ALERT_WEBHOOK_URL", "ALERT_EMAIL_TO", "RESEND_API_KEY", "MAIL_FROM",
-                 "CORE_ORIGIN", "INTERNAL_JOB_TOKEN", "INTERNAL_API_SECRET"):
-        monkeypatch.delenv(name, raising=False)
-    Env.made["pool"] = pool
-    return Env.made
 
 
 def assert_closed(made):
@@ -110,7 +29,7 @@ def assert_closed(made):
 
 # --- ingest worker -------------------------------------------------------------
 
-async def test_ingest_worker_wires_queue_handler_and_long_lease(env, monkeypatch):
+async def test_ingest_worker_wires_queue_handler_and_long_lease(worker_env, monkeypatch):
     embedders = []
 
     def get_embedder(client, redis_conn=None):
@@ -119,28 +38,28 @@ async def test_ingest_worker_wires_queue_handler_and_long_lease(env, monkeypatch
 
     monkeypatch.setattr(app.embedding.factory, "get_embedder", get_embedder)
     await ingest_worker_main.main()
-    w = env["worker"]
-    assert env["db_url"] == "postgresql://fake/db"
-    assert env["redis"].url == "redis://fake:6379/0"
-    assert isinstance(w.queue, StreamQueue) and w.queue.redis is env["redis"]
+    w = worker_env["worker"]
+    assert worker_env["db_url"] == "postgresql://fake/db"
+    assert worker_env["redis"].url == "redis://fake:6379/0"
+    assert isinstance(w.queue, StreamQueue) and w.queue.redis is worker_env["redis"]
     assert isinstance(w.db, QueueJobs) and isinstance(w.db.store, ChatJobStore)
     assert (w.group, w.consumer, w.queues, w.concurrency) == ("ingest", "ingest-worker", ["q:ingest"], 2)
     assert w.kwargs["min_idle_ms"] == 600_000
     assert isinstance(w.kwargs["circuit"], ProviderCircuit)
     assert w.kwargs["probe"] is None
     assert list(w.handlers) == ["ingest"]
-    client = env["clients"][0]
+    client = worker_env["clients"][0]
     assert client.timeout == 120
     # Ingest vectors bypass the Redis cache so they cannot evict queue locks.
     assert embedders == [(client, None)]
     with pytest.raises(JobFailed) as err:
         await w.handlers["ingest"](SimpleNamespace(job={"user_id": str(JOB), "payload": {}}, heartbeat=None))
     assert err.value.error["code"] == "VALIDATION_ERROR"
-    assert_closed(env)
-    assert env["pool"].closed
+    assert_closed(worker_env)
+    assert worker_env["pool"].closed
 
 
-async def test_ingest_worker_reads_overrides_and_cleans_up_on_crash(env, monkeypatch):
+async def test_ingest_worker_reads_overrides_and_cleans_up_on_crash(worker_env, monkeypatch):
     monkeypatch.setattr(app.embedding.factory, "get_embedder", lambda c, r=None: SimpleNamespace(model="m"))
     monkeypatch.setenv("QUEUE_GROUP", "g")
     monkeypatch.setenv("QUEUE_CONSUMER", "c-1")
@@ -148,35 +67,35 @@ async def test_ingest_worker_reads_overrides_and_cleans_up_on_crash(env, monkeyp
     FakeWorker.fail = RuntimeError("redis gone")
     with pytest.raises(RuntimeError, match="redis gone"):
         await ingest_worker_main.main()
-    w = env["worker"]
+    w = worker_env["worker"]
     assert (w.group, w.consumer, w.concurrency) == ("g", "c-1", 7)
-    assert_closed(env)
-    assert env["pool"].closed
+    assert_closed(worker_env)
+    assert worker_env["pool"].closed
 
 
 # --- notify worker -------------------------------------------------------------
 
-async def test_notify_worker_wires_queue_and_handler(env):
+async def test_notify_worker_wires_queue_and_handler(worker_env):
     await notify_worker_main.main()
-    w = env["worker"]
+    w = worker_env["worker"]
     assert (w.group, w.consumer, w.queues, w.concurrency) == ("notify", "notify-worker", ["q:notify"], 4)
     assert w.kwargs == {}
     assert isinstance(w.db, QueueJobs)
-    assert env["clients"][0].timeout == 10
+    assert worker_env["clients"][0].timeout == 10
     assert list(w.handlers) == ["notify"]
-    assert_closed(env)
-    assert env["pool"].closed
+    assert_closed(worker_env)
+    assert worker_env["pool"].closed
 
 
-async def test_notify_worker_cleans_up_on_crash_and_honours_env(env, monkeypatch):
+async def test_notify_worker_cleans_up_on_crash_and_honours_env(worker_env, monkeypatch):
     monkeypatch.setenv("QUEUE_CONCURRENCY", "1")
     monkeypatch.setenv("EXPO_ACCESS_TOKEN", "  ")
     FakeWorker.fail = RuntimeError("stop")
     with pytest.raises(RuntimeError):
         await notify_worker_main.main()
-    assert env["worker"].concurrency == 1
-    assert_closed(env)
-    assert env["pool"].closed
+    assert worker_env["worker"].concurrency == 1
+    assert_closed(worker_env)
+    assert worker_env["pool"].closed
 
 
 # --- dispatcher ----------------------------------------------------------------
@@ -196,10 +115,10 @@ class FakeDispatcher:
 
 
 @pytest.fixture
-def dispatcher_env(env, monkeypatch):
+def dispatcher_env(worker_env, monkeypatch):
     FakeDispatcher.fail = None
     monkeypatch.setattr(dispatcher_main, "Dispatcher", FakeDispatcher)
-    return env
+    return worker_env
 
 
 async def test_dispatcher_defaults_to_empty_secrets_and_no_alerts(dispatcher_env):
@@ -344,7 +263,7 @@ async def test_serve_api_binds_port_and_stops_worker_even_if_server_crashes(monk
 
 
 @pytest.fixture
-def ai_env(env, monkeypatch):
+def ai_env(worker_env, monkeypatch):
     import app.clock
     import app.main
     import app.queue.credits
@@ -396,8 +315,8 @@ def ai_env(env, monkeypatch):
     monkeypatch.setattr(app.queue.credits, "settle_job", settle_job)
     monkeypatch.setattr(app.queue.credits, "release_job", release_job)
     monkeypatch.setattr(app.clock, "utcnow", lambda: NOW)
-    env.update(app=fake_app, svc=svc, pool=pool, db_pool=pool, db_conn=conn, calls=calls)
-    return env
+    worker_env.update(app=fake_app, svc=svc, pool=pool, db_pool=pool, db_conn=conn, calls=calls)
+    return worker_env
 
 
 async def test_bot_worker_boots_app_then_runs_chat_and_document_queues(ai_env):

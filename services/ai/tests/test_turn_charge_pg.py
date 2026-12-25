@@ -10,15 +10,15 @@ import pytest
 from app.db import DB
 from app.domain import entities as ent
 from app.domain.errors import DomainError
-from app.domain.services import ai as ai_service
 from app.domain.services.ai import AIGate
 from app.framework import tasks
 from app.harness.model import GateModel, settle_turn
 from app.queue.dispatcher import PgJobs
+from tests.credit_helpers import NOW, available, grant, job, settle, write_offs
 from tests.permits import PERMIT
-from tests.test_credits_settle_pg import NOW, available, grant, job, pg, settle, write_offs  # noqa: F401 (pg: fixture)
 from tests.test_reported_cost import DEEPSEEK, SONNET, _Gate, _OpenRouter, _say, _turn, _usage
 
+pytestmark = pytest.mark.usefixtures("at_once")
 GRANT = 100_000
 RECORD = {"total_cost": 0.000186, "native_tokens_prompt": 8, "native_tokens_completion": 153}
 
@@ -48,12 +48,6 @@ class _Real(AIGate):
         if self.closed:
             await self.closed.wait()
         await super().charge_unreported(turn, httpx.MockTransport(self.books), known)
-
-
-@pytest.fixture(autouse=True)
-def _at_once(monkeypatch):
-    monkeypatch.setenv("QUEUE_BACKEND", "redis")
-    monkeypatch.setattr(ai_service, "_RECORD_DELAYS_S", (0, 0, 0, 0))
 
 
 async def _answered(pool, user, *script, books=None, hold=10_000):
@@ -91,8 +85,8 @@ async def _open_holds(pool, user):
         " + (SELECT count(*) FROM ai_usage WHERE user_id = $1 AND status = 'RESERVED')", user)
 
 
-async def test_a_turn_whose_cost_never_comes_is_charged_once_by_the_table(pg):  # noqa: F811
-    pool, new_user, _ = pg
+async def test_a_turn_whose_cost_never_comes_is_charged_once_by_the_table(credit_db):
+    pool, new_user, _ = credit_db
     user = await new_user()
     await grant(pool, GRANT, user=user)
     gate, turn, jid = await _answered(pool, user, _usage(1_000, 100, None))
@@ -112,8 +106,8 @@ async def test_a_turn_whose_cost_never_comes_is_charged_once_by_the_table(pg):  
     # The record comes without a cost: the table, (8 x 0.45 + 153 x 1.8) x 2.5.
     ({**RECORD, "total_cost": None}, 698),
 ])
-async def test_a_cost_that_comes_late_is_charged_once(pg, record, late):  # noqa: F811
-    pool, new_user, _ = pg
+async def test_a_cost_that_comes_late_is_charged_once(credit_db, record, late):
+    pool, new_user, _ = credit_db
     user = await new_user()
     await grant(pool, GRANT, user=user)
     books = _Books(record, misses=2)
@@ -151,8 +145,8 @@ async def _cut(pool, user, books):
     return gate, turn, jid
 
 
-async def test_a_cost_known_while_the_job_is_still_closing_is_charged_at_the_next_try(pg, monkeypatch):  # noqa: F811
-    pool, new_user, _ = pg
+async def test_a_cost_known_while_the_job_is_still_closing_is_charged_at_the_next_try(credit_db, monkeypatch):
+    pool, new_user, _ = credit_db
     user, books = await new_user(), _Books(RECORD)
     gate, turn, jid = await _cut(pool, user, books)
 
@@ -191,8 +185,8 @@ async def test_a_usage_after_a_cut_stream_is_charged_once_the_job_has_closed(pg,
 
 
 @pytest.mark.parametrize(("status", "expected_tries"), [("RUNNING", 4), ("QUEUED", 1), ("RETRY", 1)])
-async def test_a_job_that_never_closes_is_not_charged(pg, monkeypatch, status, expected_tries):  # noqa: F811
-    pool, new_user, _ = pg
+async def test_a_job_that_never_closes_is_not_charged(credit_db, monkeypatch, status, expected_tries):
+    pool, new_user, _ = credit_db
     user, books = await new_user(), _Books(RECORD)
     gate, turn, jid = await _cut(pool, user, books)
     await pool.execute("UPDATE ai_jobs SET status = $2 WHERE id = $1", jid, status)
@@ -207,8 +201,8 @@ async def test_a_job_that_never_closes_is_not_charged(pg, monkeypatch, status, e
         "SELECT count(*) FROM ai_usage WHERE user_id = $1 AND input_tokens = 8", user) == 0
 
 
-async def test_a_cut_request_openrouter_never_records_leaves_no_hold(pg):  # noqa: F811
-    pool, new_user, _ = pg
+async def test_a_cut_request_openrouter_never_records_leaves_no_hold(credit_db):
+    pool, new_user, _ = credit_db
     user = await new_user()
     await grant(pool, GRANT, user=user)
     gate, turn, jid = await _answered(pool, user, _usage(100, 10, 0.001), None)
@@ -218,8 +212,8 @@ async def test_a_cut_request_openrouter_never_records_leaves_no_hold(pg):  # noq
     assert await _open_holds(pool, user) == 0
 
 
-async def test_two_turns_of_one_user_that_end_together_are_both_charged_once(pg):  # noqa: F811
-    pool, new_user, _ = pg
+async def test_two_turns_of_one_user_that_end_together_are_both_charged_once(credit_db):
+    pool, new_user, _ = credit_db
     user = await new_user()
     await grant(pool, GRANT, user=user)
     turns = []
@@ -232,8 +226,8 @@ async def test_two_turns_of_one_user_that_end_together_are_both_charged_once(pg)
     assert await _open_holds(pool, user) == 0
 
 
-async def test_two_turns_that_end_together_share_what_is_left_of_the_balance(pg):  # noqa: F811
-    pool, new_user, _ = pg
+async def test_two_turns_that_end_together_share_what_is_left_of_the_balance(credit_db):
+    pool, new_user, _ = credit_db
     user = await new_user()
     await grant(pool, 6_000, user=user)
     turns = []
@@ -247,8 +241,8 @@ async def test_two_turns_that_end_together_share_what_is_left_of_the_balance(pg)
     assert await _open_holds(pool, user) == 0
 
 
-async def test_a_real_cost_above_the_balance_stops_at_zero(pg):  # noqa: F811
-    pool, new_user, _ = pg
+async def test_a_real_cost_above_the_balance_stops_at_zero(credit_db):
+    pool, new_user, _ = credit_db
     user = await new_user()
     await grant(pool, 1_000, user=user)
     books = _Books(RECORD)
@@ -277,8 +271,8 @@ async def _with_left(pool, user, left, *script, name=DEEPSEEK):
     return model, jid
 
 
-async def test_a_free_user_with_20_000_left_gets_a_whole_normal_turn(pg):  # noqa: F811
-    pool, new_user, _ = pg
+async def test_a_free_user_with_20_000_left_gets_a_whole_normal_turn(credit_db):
+    pool, new_user, _ = credit_db
     user = await new_user()
     # The dearest measured turn: a first request with nothing in the cache, then cached ones.
     script = [_usage(12_095, 54, 0.0036936), _usage(12_600, 120, 0.0009), _usage(13_100, 160, 0.0008)]
@@ -289,8 +283,8 @@ async def test_a_free_user_with_20_000_left_gets_a_whole_normal_turn(pg):  # noq
     assert await pool.fetchval("SELECT amount_micro FROM credit_reservations WHERE job_id = $1", jid) == 20_000
 
 
-async def test_a_turn_stops_when_less_than_the_floor_of_a_call_is_left(pg):  # noqa: F811
-    pool, new_user, _ = pg
+async def test_a_turn_stops_when_less_than_the_floor_of_a_call_is_left(credit_db):
+    pool, new_user, _ = credit_db
     user = await new_user()
     model, _jid = await _with_left(pool, user, 10_000, _usage(12_095, 54, 0.0031))
     await _say(model)
@@ -299,8 +293,8 @@ async def test_a_turn_stops_when_less_than_the_floor_of_a_call_is_left(pg):  # n
     assert refused.value.details == {"reason": "BALANCE"}
 
 
-async def test_a_claude_call_still_needs_its_worst_case(pg):  # noqa: F811
-    pool, new_user, _ = pg
+async def test_a_claude_call_still_needs_its_worst_case(credit_db):
+    pool, new_user, _ = credit_db
     user = await new_user()
     model, _jid = await _with_left(pool, user, 20_000, name=SONNET)
     with pytest.raises(DomainError):

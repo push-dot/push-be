@@ -12,17 +12,17 @@ from fakeredis.aioredis import FakeRedis
 from app.infrastructure.store_chat_jobs import ChatJobStore, QueueJobs
 from app.queue.dispatcher import Dispatcher
 from app.queue.streams import StreamQueue
-from tests.test_background_completion_pg import NOW, URL, db  # noqa: F401
+from tests.test_background_completion_pg import NOW, URL
 
 pytestmark = pytest.mark.skipif(not URL, reason="BILLING_PG_URL is not set")
 
 
-async def test_an_outbox_row_read_by_two_dispatchers_starts_the_job_once(db):  # noqa: F811
+async def test_an_outbox_row_read_by_two_dispatchers_starts_the_job_once(tx_db):
     user, job_id = uuid4(), uuid4()
-    await db.q().execute(
+    await tx_db.q().execute(
         "INSERT INTO users (id, provider, provider_subject, display_name) VALUES ($1, 'test', $2, 'kick')",
         user, str(user))
-    await db.q().execute(
+    await tx_db.q().execute(
         "INSERT INTO ai_jobs (id, type, queue, user_id, status, attempts, max_attempts, payload) "
         "VALUES ($1, 'chat', 'q:chat', $2, 'QUEUED', 0, 4, '{}')", job_id, user)
     both_read = asyncio.Barrier(2)
@@ -44,7 +44,7 @@ async def test_an_outbox_row_read_by_two_dispatchers_starts_the_job_once(db):  #
     messages = await queue.read("ai", "w", ["q:chat"], 10, 0)
     assert [m.job_id for m in messages] == [job_id, job_id]
 
-    jobs = QueueJobs(ChatJobStore(db))
+    jobs = QueueJobs(ChatJobStore(tx_db))
     claims = [await jobs.claim(m.job_id, NOW) for m in messages]
 
     assert [claim is not None for claim in claims] == [True, False]
