@@ -4,6 +4,7 @@
  * the push-token and pull-request internal routes code-api calls for one approved publish.
  */
 
+import { github } from "./outside.ts";
 import { base64ToBytes, bytesToBase64, decryptAes, encryptAes, masterKey } from "./crypto.ts";
 import { one, query } from "./db.ts";
 import type { Row } from "./db.ts";
@@ -84,7 +85,7 @@ const open = (key: CryptoKey, ct: unknown, nonce: unknown, userId: string): Prom
  * with `error`, e.g. bad_verification_code or bad_refresh_token); throws on any other failure.
  */
 const tokenRequest = async (ctx: Api, params: Readonly<Record<string, string>>): Promise<UserGrant | null> => {
-  const res = await (ctx.deps.fetch ?? fetch)("https://github.com/login/oauth/access_token", {
+  const res = await github(ctx)("https://github.com/login/oauth/access_token", {
     method: "POST",
     headers: { accept: "application/json", "content-type": "application/json", "user-agent": "push-core" },
     body: JSON.stringify({
@@ -105,7 +106,7 @@ const tokenRequest = async (ctx: Api, params: Readonly<Record<string, string>>):
 
 const loginOf = async (ctx: Ctx, token: string): Promise<string | null> => {
   try {
-    const res = await (ctx.deps.fetch ?? fetch)("https://api.github.com/user", { headers: githubHeaders(token) });
+    const res = await github(ctx)("https://api.github.com/user", { headers: githubHeaders(token) });
     if (!res.ok) {return null;}
     const body: unknown = await res.json();
     return isJsonObject(body) && typeof body.login === "string" && body.login ? body.login : null;
@@ -194,7 +195,7 @@ export const userAccessToken = async (ctx: Ctx, userId: string): Promise<string 
 
 const deleteAtGithub = (ctx: Api, what: "token" | "grant", accessToken: string): Promise<Response> => {
   const clientId = String(ctx.env.GITHUB_APP_CLIENT_ID);
-  return (ctx.deps.fetch ?? fetch)(`https://api.github.com/applications/${encodeURIComponent(clientId)}/${what}`, {
+  return github(ctx)(`https://api.github.com/applications/${encodeURIComponent(clientId)}/${what}`, {
     method: "DELETE",
     headers: {
       authorization: `Basic ${btoa(`${clientId}:${String(ctx.env.GITHUB_APP_CLIENT_SECRET)}`)}`,

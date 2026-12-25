@@ -13,18 +13,15 @@ LIMIT_MS.wake = 200;
 LIMIT_MS.classify = 200;
 
 for (const fault of ["hang", "429", "503", "cut", "cut-body"] satisfies Array<Fault>) {
-  test(`AI calls end when the service does this: ${fault}`, { timeout: 5000 }, async () => {
+  test(`AI calls end when the service does this: ${fault}`, { timeout: 5000 }, async (t) => {
     const server = await faulty(fault);
+    t.after(server.close);
     const ctx = ctxWith({ AI_ORIGIN: "http://ai.test" }, { fetch: server.fetch });
-    try {
-      await scheduleChatJob(ctx, "job");
-      const mail = await classifyWithAi(ctx, [{ id: "m", sender: "s", subject: "t", snippet: "" }]);
-      assert.equal(mail.size, 0);
-      const event = { eventKey: "k", id: "e", service: "GMAIL" as const, eventType: "MAIL", title: "t", snippet: "", sender: "s", at: "" };
-      assert.equal(await classifyEvents(ctx, "u", [event]), null);
-      assert.equal(server.calls.length, 3);
-    } finally {
-      await server.close();
-    }
+    await scheduleChatJob(ctx, "job");
+    const mail = await classifyWithAi(ctx, [{ id: "m", sender: "s", subject: "t", snippet: "" }]);
+    assert.equal(mail.size, 0);
+    const event = { eventKey: "k", id: "e", service: "GMAIL" as const, eventType: "MAIL", title: "t", snippet: "", sender: "s", at: "" };
+    assert.equal(await classifyEvents(ctx, "u", [event]), null);
+    assert.equal(server.calls.length, 3);
   });
 }

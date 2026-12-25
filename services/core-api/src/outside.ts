@@ -9,6 +9,9 @@ export const LIMIT_MS = {
   wake: 5000,
   // One batched light-model call.
   classify: 30_000,
+  github: 10_000,
+  // A run's usage file.
+  download: 30_000,
 };
 
 /**
@@ -27,3 +30,7 @@ export const outside = (fetchImpl: typeof fetch, limit: keyof typeof LIMIT_MS, c
       throw new HttpError(502, code, "outside service did not answer");
     }
   };
+
+/** GitHub's REST and token endpoints. */
+export const github = (ctx: { deps: { fetch?: typeof fetch } }): typeof fetch =>
+  outside(ctx.deps.fetch ?? fetch, "github", "GITHUB_API_ERROR");

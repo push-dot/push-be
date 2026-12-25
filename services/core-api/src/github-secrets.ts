@@ -1,3 +1,4 @@
+import { github } from "./outside.ts";
 import { HttpError } from "./http.ts";
 import { asJsonObject } from "./json.ts";
 import { seal } from "./sealed-box.ts";
@@ -9,7 +10,7 @@ export const RUN_SECRET = "PUSH_USER_ANTHROPIC_KEY";
 const API = "https://api.github.com";
 
 const request = (ctx: Ctx, token: string, url: string, init: RequestInit = {}): Promise<Response> =>
-  (ctx.deps.fetch ?? fetch)(url, {
+  github(ctx)(url, {
     ...init,
     headers: {
       authorization: `Bearer ${token}`,
