@@ -33,6 +33,9 @@ const UPDATE = `WITH target AS (
     WHERE id = $1 AND user_id = $2 AND EXISTS (SELECT 1 FROM own) AND NOT EXISTS (SELECT 1 FROM dup) RETURNING ${COLS})
   SELECT * FROM kept UNION ALL SELECT * FROM changed`;
 const CURRENT = `SELECT ${COLS} FROM user_memories WHERE id = $1 AND user_id = $2`;
+// The same sentence again is no change. A stale expectedUpdatedAt finds no row here and conflicts below.
+const UNCHANGED = `SELECT ${COLS} FROM user_memories
+  WHERE id = $1 AND user_id = $2 AND text = $3 AND archived_at IS NULL AND ($4::timestamptz IS NULL OR updated_at = $4::timestamptz)`;
 const DELETE = "DELETE FROM user_memories WHERE id = $1 AND user_id = $2 RETURNING id, bot_id, text";
 const CLEAR = "DELETE FROM user_memories WHERE user_id = $1 RETURNING bot_id, text";
 const CLEAR_CONVERSATIONS = "DELETE FROM conversation_memories WHERE user_id = $1";
@@ -106,6 +109,8 @@ const patchMemory = async (ctx: Ctx, idRaw: string): Promise<Response> => {
   const expected = expectedRaw === undefined ? null : expectedRaw;
   try {
     const row = await inTransaction(ctx)(async (q) => {
+      const same = await one(q, UNCHANGED, [id, ctx.user.id, text, expected]);
+      if (same) {return same;}
       const updated = await query(q, UPDATE, [id, ctx.user.id, text, ctx.now.toISOString(), expected]);
       const row = updated.rows[0];
       if (!row) {

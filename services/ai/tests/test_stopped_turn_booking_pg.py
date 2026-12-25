@@ -13,6 +13,7 @@ from langchain_core.outputs import ChatGeneration, LLMResult
 
 from app.db import DB
 from app.domain import entities as ent
+from app.domain.errors import DomainError
 from app.domain.services.ai import usage_row_id
 from app.framework.llm import AiUsageCallback
 from app.harness.model import GateModel, settle_turn
@@ -20,18 +21,19 @@ from app.infrastructure.store_ai import AiUsageStore
 from app.infrastructure.store_chat_jobs import ChatJobStore
 from app.queue.credits import close_each
 from app.queue.dispatcher import PgJobs
+from tests.credit_helpers import NOW, available, grant, job, settle, write_offs
 from tests.permits import PERMIT
-from tests.test_credits_settle_pg import NOW, available, grant, job, pg, settle, write_offs  # noqa: F401 (pg: fixture)
-from tests.test_turn_charge_pg import (  # noqa: F401
+from tests.test_turn_charge_pg import (
     DEEPSEEK,
     GRANT,
-    _at_once,
     _Books,
     _OpenRouter,
     _Real,
     _say,
     _usage,
 )
+
+pytestmark = pytest.mark.usefixtures("at_once")
 
 FIRST, SECOND = _usage(1_000, 100, None), _usage(2_000, 200, None)
 
@@ -88,8 +90,8 @@ async def _settled_micro(pool, jid):
     return await pool.fetchval("SELECT settled_micro FROM credit_reservations WHERE job_id = $1", jid)
 
 
-async def _new(pg, amount=GRANT):  # noqa: F811
-    pool, new_user, _ = pg
+async def _new(credit_db, amount=GRANT):
+    pool, new_user, _ = credit_db
     user = await new_user()
     await grant(pool, amount, user=user)
     return pool, user
@@ -98,8 +100,8 @@ async def _new(pg, amount=GRANT):  # noqa: F811
 BOTH = (3_000, 300, _charge((1_000, 100), (2_000, 200)))
 
 
-async def test_a_turn_that_ends_is_booked_once(pg):  # noqa: F811
-    pool, user = await _new(pg)
+async def test_a_turn_that_ends_is_booked_once(credit_db):
+    pool, user = await _new(credit_db)
     gate, model, jid = await _turn(pool, user, FIRST, SECOND)
     await _say(model)
     await _say(model)
@@ -111,8 +113,8 @@ async def test_a_turn_that_ends_is_booked_once(pg):  # noqa: F811
     assert await available(pool, user) == GRANT - BOTH[2]
 
 
-async def test_a_stopped_turn_is_booked_once_also_when_stopped_twice(pg, caplog):  # noqa: F811
-    pool, user = await _new(pg)
+async def test_a_stopped_turn_is_booked_once_also_when_stopped_twice(credit_db, caplog):
+    pool, user = await _new(credit_db)
     gate, model, jid = await _turn(pool, user, FIRST, SECOND)
     await _say(model)
     await _say(model)
@@ -128,8 +130,8 @@ async def test_a_stopped_turn_is_booked_once_also_when_stopped_twice(pg, caplog)
     assert await available(pool, user) == GRANT - BOTH[2]
 
 
-async def test_a_call_that_ends_after_the_stop_is_booked_once(pg):  # noqa: F811
-    pool, user = await _new(pg)
+async def test_a_call_that_ends_after_the_stop_is_booked_once(credit_db):
+    pool, user = await _new(credit_db)
     gate, model, jid = await _turn(pool, user, FIRST, SECOND)
     await _say(model)
     await _status(pool, jid, "CANCELLED")
@@ -141,11 +143,11 @@ async def test_a_call_that_ends_after_the_stop_is_booked_once(pg):  # noqa: F811
 
 
 @pytest.mark.parametrize("record", [{"total_cost": None, "native_tokens_prompt": 2_000, "native_tokens_completion": 200}, None])
-async def test_a_call_cut_by_the_stop_is_booked_with_the_providers_number(pg, record):  # noqa: F811
-    pool, user = await _new(pg)
+async def test_a_call_cut_by_the_stop_is_booked_with_the_providers_number(credit_db, record):
+    pool, user = await _new(credit_db)
     gate, model, jid = await _turn(pool, user, FIRST, None, books=_Books(record))
     await _say(model)
-    with pytest.raises(Exception):  # noqa: B017
+    with pytest.raises(DomainError):
         await _say(model)
     # Two turns' request ids must differ in the shared database.
     model.turn["unreported"] = {f"gen-{jid}": DEEPSEEK}
@@ -161,8 +163,8 @@ async def _second_try(pool, user, jid):
     return await _turn(pool, user, _usage(500, 50, None), jid=jid)
 
 
-async def test_only_the_try_that_ends_the_job_is_booked(pg):  # noqa: F811
-    pool, user = await _new(pg)
+async def test_only_the_try_that_ends_the_job_is_booked(credit_db):
+    pool, user = await _new(credit_db)
     gate, model, jid = await _turn(pool, user, FIRST)
     await _say(model)
     await _status(pool, jid, "QUEUED")
@@ -174,10 +176,10 @@ async def test_only_the_try_that_ends_the_job_is_booked(pg):  # noqa: F811
     assert await _booked(pool, user) == (500, 50, _charge((500, 50)))
 
 
-async def test_a_row_reserved_twice_is_still_written_by_the_next_try(pg):  # noqa: F811
-    pool, user = await _new(pg)
+async def test_a_row_reserved_twice_is_still_written_by_the_next_try(credit_db):
+    pool, user = await _new(credit_db)
     gate, model, jid = await _turn(pool, user, None)
-    with pytest.raises(Exception):  # noqa: B017
+    with pytest.raises(DomainError):
         await _say(model)
     await _end(gate, model)
     for script in (FIRST, _usage(500, 50, None)):
@@ -187,11 +189,11 @@ async def test_a_row_reserved_twice_is_still_written_by_the_next_try(pg):  # noq
 
 
 @pytest.mark.parametrize("status", ["QUEUED", "RETRY", "RUNNING"])
-async def test_a_cut_call_left_over_is_free_while_the_job_runs_or_waits(pg, status):  # noqa: F811
-    pool, user = await _new(pg)
+async def test_a_cut_call_left_over_is_free_while_the_job_runs_or_waits(credit_db, status):
+    pool, user = await _new(credit_db)
     record = {"total_cost": 0.000186, "native_tokens_prompt": 8, "native_tokens_completion": 153}
     gate, model, jid = await _turn(pool, user, None, books=_Books(record))
-    with pytest.raises(Exception):  # noqa: B017
+    with pytest.raises(DomainError):
         await _say(model)
     model.turn["unreported"] = {f"gen-{jid}": DEEPSEEK}
     await _status(pool, jid, status)
@@ -199,8 +201,8 @@ async def test_a_cut_call_left_over_is_free_while_the_job_runs_or_waits(pg, stat
     assert await _booked(pool, user) == (0, 0, 0)
 
 
-async def test_what_a_lost_worker_wrote_is_booked_once_at_the_close(pg):  # noqa: F811
-    pool, user = await _new(pg)
+async def test_what_a_lost_worker_wrote_is_booked_once_at_the_close(credit_db):
+    pool, user = await _new(credit_db)
     _gate, model, jid = await _turn(pool, user, FIRST, SECOND)
     await _say(model)
     await _say(model)
@@ -211,8 +213,8 @@ async def test_what_a_lost_worker_wrote_is_booked_once_at_the_close(pg):  # noqa
     assert await _settled_micro(pool, jid) == BOTH[2]
 
 
-async def test_calls_that_end_at_the_same_moment_are_all_in_the_total(pg):  # noqa: F811
-    pool, user = await _new(pg)
+async def test_calls_that_end_at_the_same_moment_are_all_in_the_total(credit_db):
+    pool, user = await _new(credit_db)
     for _ in range(20):
         jid = await job(pool, user, 1_000, 0)
         gate = _Gate(pool, _Books())
@@ -229,8 +231,8 @@ async def test_calls_that_end_at_the_same_moment_are_all_in_the_total(pg):  # no
         assert tuple(got) == BOTH
 
 
-async def test_a_stopped_turn_above_the_balance_is_written_off(pg):  # noqa: F811
-    pool, user = await _new(pg, 1_000)
+async def test_a_stopped_turn_above_the_balance_is_written_off(credit_db):
+    pool, user = await _new(credit_db, 1_000)
     gate, model, jid = await _turn(pool, user, FIRST, SECOND, hold=1_000)
     # No hold check before a call, as for the closing answer: the calls go past the balance.
     model.max_tokens = 100
@@ -243,8 +245,8 @@ async def test_a_stopped_turn_above_the_balance_is_written_off(pg):  # noqa: F81
     assert await available(pool, user) == 0
 
 
-async def test_a_blank_answer_stays_free(pg):  # noqa: F811
-    pool, user = await _new(pg)
+async def test_a_blank_answer_stays_free(credit_db):
+    pool, user = await _new(credit_db)
     gate, model, jid = await _turn(pool, user, FIRST, SECOND)
     await _say(model)
     await _say(model)
@@ -255,8 +257,8 @@ async def test_a_blank_answer_stays_free(pg):  # noqa: F811
     assert await available(pool, user) == GRANT
 
 
-async def test_a_retry_the_person_asked_for_writes_over_the_failed_try(pg):  # noqa: F811
-    pool, user = await _new(pg)
+async def test_a_retry_the_person_asked_for_writes_over_the_failed_try(credit_db):
+    pool, user = await _new(credit_db)
     gate, model, jid = await _turn(pool, user, FIRST)
     await _say(model)
     await _end(gate, model)
@@ -273,9 +275,9 @@ async def _requeue(pool, jid):
     await ChatJobStore(DB(pool)).worker_release(jid, NOW)
 
 
-async def _lost_try(pg):
+async def _lost_try(credit_db):
     """A try that booked one call and was requeued by us."""
-    pool, user = await _new(pg)
+    pool, user = await _new(credit_db)
     gate, model, jid = await _turn(pool, user, FIRST)
     await _say(model)
     await _status(pool, jid, "RUNNING")
@@ -293,8 +295,8 @@ ONE = (500, 50, _charge((500, 50)))
 
 
 @pytest.mark.parametrize("next_try", [False, True])
-async def test_a_lost_try_is_free_when_stopped_before_anything_more_is_booked(pg, next_try):  # noqa: F811
-    pool, user, _, _, jid = await _lost_try(pg)
+async def test_a_lost_try_is_free_when_stopped_before_anything_more_is_booked(credit_db, next_try):
+    pool, user, _, _, jid = await _lost_try(credit_db)
     if next_try:
         await _second_try(pool, user, jid)
     await _status(pool, jid, "CANCELLED")
@@ -303,8 +305,8 @@ async def test_a_lost_try_is_free_when_stopped_before_anything_more_is_booked(pg
     assert await available(pool, user) == GRANT
 
 
-async def test_after_a_lost_try_only_the_try_that_finishes_is_booked(pg):  # noqa: F811
-    pool, user, _, _, jid = await _lost_try(pg)
+async def test_after_a_lost_try_only_the_try_that_finishes_is_booked(credit_db):
+    pool, user, _, _, jid = await _lost_try(credit_db)
     gate, model, _ = await _second_try(pool, user, jid)
     await _say(model)
     await _end(gate, model, ok=True)
@@ -314,8 +316,8 @@ async def test_after_a_lost_try_only_the_try_that_finishes_is_booked(pg):  # noq
 
 
 @pytest.mark.parametrize("status", ["DONE", "CANCELLED"])
-async def test_a_late_call_of_a_lost_try_is_not_charged(pg, status):  # noqa: F811
-    pool, user, old_gate, old, jid = await _lost_try(pg)
+async def test_a_late_call_of_a_lost_try_is_not_charged(credit_db, status):
+    pool, user, old_gate, old, jid = await _lost_try(credit_db)
     _gate, model, _ = await _second_try(pool, user, jid)
     await _say(model)
     await _status(pool, jid, status)
@@ -323,8 +325,8 @@ async def test_a_late_call_of_a_lost_try_is_not_charged(pg, status):  # noqa: F8
     assert await _booked(pool, user) == ONE
 
 
-async def test_a_cut_call_of_a_done_turn_is_charged_once(pg):  # noqa: F811
-    pool, user = await _new(pg)
+async def test_a_cut_call_of_a_done_turn_is_charged_once(credit_db):
+    pool, user = await _new(credit_db)
     gate, model, jid = await _turn(pool, user, FIRST)
     await _say(model)
     await _end(gate, model, ok=True)
@@ -335,8 +337,8 @@ async def test_a_cut_call_of_a_done_turn_is_charged_once(pg):  # noqa: F811
     assert await _booked(pool, user) == (2_000, 200, 2 * _charge((1_000, 100)))
 
 
-async def test_a_job_whose_worker_is_lost_for_the_last_time_is_free(pg):  # noqa: F811
-    pool, user = await _new(pg)
+async def test_a_job_whose_worker_is_lost_for_the_last_time_is_free(credit_db):
+    pool, user = await _new(credit_db)
     _gate, model, jid = await _turn(pool, user, FIRST)
     await _say(model)
     await pool.execute("UPDATE ai_jobs SET status = 'RUNNING', attempts = max_attempts - 1 WHERE id = $1", jid)
@@ -347,8 +349,8 @@ async def test_a_job_whose_worker_is_lost_for_the_last_time_is_free(pg):  # noqa
     assert await available(pool, user) == GRANT
 
 
-async def test_a_late_call_after_a_blank_answer_is_not_charged(pg):  # noqa: F811
-    pool, user = await _new(pg)
+async def test_a_late_call_after_a_blank_answer_is_not_charged(credit_db):
+    pool, user = await _new(credit_db)
     gate, model, jid = await _turn(pool, user, FIRST)
     await _say(model)
     await _end(gate, model)
@@ -360,8 +362,8 @@ async def test_a_late_call_after_a_blank_answer_is_not_charged(pg):  # noqa: F81
 
 
 @pytest.mark.parametrize("way", ["hold", "forward", "fail"])
-async def test_every_other_way_back_to_the_queue_empties_the_row(pg, way):  # noqa: F811
-    pool, user = await _new(pg)
+async def test_every_other_way_back_to_the_queue_empties_the_row(credit_db, way):
+    pool, user = await _new(credit_db)
     _gate, model, jid = await _turn(pool, user, FIRST)
     await _say(model)
     await _status(pool, jid, "RUNNING")
@@ -375,8 +377,8 @@ async def test_every_other_way_back_to_the_queue_empties_the_row(pg, way):  # no
     assert await _booked(pool, user) == (0, 0, 0)
 
 
-async def test_a_job_that_dies_of_its_own_error_keeps_its_booking(pg):  # noqa: F811
-    pool, user = await _new(pg)
+async def test_a_job_that_dies_of_its_own_error_keeps_its_booking(credit_db):
+    pool, user = await _new(credit_db)
     _gate, model, jid = await _turn(pool, user, FIRST)
     await _say(model)
     await pool.execute("UPDATE ai_jobs SET status = 'RUNNING', attempts = max_attempts - 1 WHERE id = $1", jid)
@@ -401,8 +403,8 @@ async def _browser_row(pool, user, jid):
         uuid4(), user, NOW, jid)
 
 
-async def test_the_search_and_fit_rows_of_a_lost_try_are_free_and_the_browser_row_stays(pg):  # noqa: F811
-    pool, user = await _new(pg)
+async def test_the_search_and_fit_rows_of_a_lost_try_are_free_and_the_browser_row_stays(credit_db):
+    pool, user = await _new(credit_db)
     jid = await job(pool, user, 10_000, 0)
     await _own_row(pool, user, jid, "meter:search", 7)
     await _own_row(pool, user, jid, "fit:1", 9)
@@ -414,8 +416,8 @@ async def test_the_search_and_fit_rows_of_a_lost_try_are_free_and_the_browser_ro
     assert await available(pool, user) == GRANT - 25
 
 
-async def test_only_the_search_of_the_next_try_is_charged(pg):  # noqa: F811
-    pool, user = await _new(pg)
+async def test_only_the_search_of_the_next_try_is_charged(credit_db):
+    pool, user = await _new(credit_db)
     jid = await job(pool, user, 10_000, 0)
     await _own_row(pool, user, jid, "meter:search", 7)
     await _requeue(pool, jid)
@@ -426,8 +428,8 @@ async def test_only_the_search_of_the_next_try_is_charged(pg):  # noqa: F811
     assert await available(pool, user) == GRANT - 3
 
 
-async def test_a_job_of_another_type_keeps_its_rows(pg):  # noqa: F811
-    pool, user = await _new(pg)
+async def test_a_job_of_another_type_keeps_its_rows(credit_db):
+    pool, user = await _new(credit_db)
     jid = await job(pool, user, 10_000, 0)
     await pool.execute("UPDATE ai_jobs SET type = 'ingest' WHERE id = $1", jid)
     await _own_row(pool, user, jid, "meter:search", 7)

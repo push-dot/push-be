@@ -16,7 +16,7 @@ from app.claimctx import ends_the_run
 from app.domain.resident_number import mask_resident_numbers_in
 from app.framework.models import _content
 from app.framework.untrusted import DATA_RULE, as_data
-from app.harness.evidence_loop.ledger import quoted_in, squash  # noqa: F401  (squash: re-exported for callers)
+from app.harness.evidence_loop.ledger import quoted_in, squash  # noqa: F401 - squash is re-exported for callers
 from app.harness.policy import Tier
 from app.harness.reply_lang import phase_note
 from app.harness.tools import ToolSpec, to_structured_tool

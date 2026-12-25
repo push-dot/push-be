@@ -133,7 +133,7 @@ async def _present(db, store, *, document_svc=None, **extra):
 
 
 def test_external_publish_does_not_ask_for_a_pdf():
-    from app.harness.personal.resume.graph import phase_instructions
+    from app.harness.personal.resume.phase_instructions import phase_instructions
 
     external = phase_instructions("publish", {"inputs": {
         "attachments": [{"fileName": _FILE, "mimeType": "application/pdf"}],
@@ -522,7 +522,7 @@ async def test_edited_pdf_name_uses_display_name_company_and_role():
 
 
 def test_edited_pdf_name_drops_a_missing_role_and_uses_revision_without_a_company():
-    from app.harness.personal.resume.graph import edited_pdf_name
+    from app.harness.personal.resume.file_names import edited_pdf_name
 
     posted = {
         "inputs": {
@@ -541,7 +541,7 @@ def test_edited_pdf_name_drops_a_missing_role_and_uses_revision_without_a_compan
 
 
 def test_edited_pdf_name_sanitizes_and_skips_empty_parts():
-    from app.harness.personal.resume.graph import edited_pdf_name
+    from app.harness.personal.resume.file_names import edited_pdf_name
 
     messy = {
         "inputs": {

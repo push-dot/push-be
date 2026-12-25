@@ -10,13 +10,15 @@ from langgraph.types import Command
 from app.graphs.resume_prompt import phase_prompt_for_harness
 from app.harness.core_client import CoreClient
 from app.harness.personal.resume.drafts import draft_text
-from app.harness.personal.resume.graph import _choice, _must_stop, build_resume_graph
+from app.harness.personal.resume.gates import _choice
+from app.harness.personal.resume.graph import _must_stop, build_resume_graph
 from app.harness.registry import REGISTRY
 from app.harness.router import select_harness
 from app.harness.tools import ToolContext
 from tests.fakes import data_json
 from tests.r2_fake import STORE
 
+pytestmark = pytest.mark.usefixtures("flat_fit")
 _ORDER = (
     "mode_select", "output_targets", "tone", "intake",
     "analyze", "strategy", "craft", "review", "publish", "present",
@@ -59,14 +61,6 @@ class _PhaseModel:
 
 def _graph(db, poster=None, model=None):
     return build_resume_graph(MemorySaver(), model=model or _PhaseModel(), db=db)
-
-
-@pytest.fixture(autouse=True)
-def _flat_fit(monkeypatch):
-    async def fake(*_args, **_kwargs):
-        return {"fitScore": 5.0, "parts": {}, "topGap": "도메인", "plan": "FREE"}
-
-    monkeypatch.setattr("app.framework.fit_judge.judge_fit", fake)
 
 
 def _config():
@@ -939,7 +933,7 @@ async def test_craft_body_is_what_gets_saved_and_linked(monkeypatch):
 
 
 def test_merge_inputs_keeps_pasted_resume_text():
-    from app.harness.personal.resume.graph import merge_inputs
+    from app.harness.personal.resume.posting_input import merge_inputs
 
     merged = merge_inputs({"pages": {"https://a.kr/1": "공고"}}, {"text": "이력서 본문"})
     assert merged["text"] == "이력서 본문"
@@ -947,7 +941,7 @@ def test_merge_inputs_keeps_pasted_resume_text():
 
 
 def test_merge_inputs_keeps_github_and_drops_stale_fit_terms():
-    from app.harness.personal.resume.graph import merge_inputs
+    from app.harness.personal.resume.posting_input import merge_inputs
 
     held = {"github": ["https://github.com/a"], "fit_posting": {"required": ["x"]}}
     kept = merge_inputs(held, {"attachments": []})
@@ -999,7 +993,7 @@ async def test_fit_scoring_receives_every_required_and_preferred_item(monkeypatc
 
 
 def test_analysis_keeps_every_requirement_for_fit_and_strategy():
-    from app.harness.personal.resume.graph import _fit_posting, normalize_analysis
+    from app.harness.personal.resume.posting_input import _fit_posting, normalize_analysis
 
     required = [f"필수 요건 {n}" for n in range(1, 7)]
     preferred = [f"우대 사항 {n}" for n in range(1, 8)]

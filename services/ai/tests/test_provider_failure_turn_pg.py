@@ -19,10 +19,7 @@ from app.harness import graph as graph_module
 from app.queue import circuit
 from app.queue.circuit import FAIL_THRESHOLD, ProviderCircuit
 from app.queue.dispatcher import PgJobs
-
-asyncpg = pytest.importorskip("asyncpg")
-
-from tests.provider_turn import (  # noqa: E402
+from tests.provider_turn import (
     ANSWER,
     COST,
     EMPTY,
@@ -38,6 +35,7 @@ from tests.provider_turn import (  # noqa: E402
     tool_call,
 )
 
+asyncpg = pytest.importorskip("asyncpg")
 pytestmark = pytest.mark.skipif(
     not os.environ.get("BILLING_PG_URL"), reason="BILLING_PG_URL not set"
 )

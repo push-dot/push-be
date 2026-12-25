@@ -1,6 +1,6 @@
 """A thing left out of a file, or left behind of a deleted one, is logged, with error types only."""
 from app import account_purge
-from app.harness.personal.resume import graph
+from app.harness.personal.resume import phase_model
 from app.infrastructure import doc_render
 
 
@@ -32,7 +32,7 @@ def test_a_photo_left_off_an_export_is_logged(monkeypatch, caplog):
 
 
 async def test_an_attached_file_left_out_of_a_resume_is_logged(monkeypatch, caplog):
-    monkeypatch.setattr(graph, "read_source_text", _fail_later)
-    assert await graph._attached_source_text(None, {"inputs": {"attachments": [{}]}}) == ""
+    monkeypatch.setattr(phase_model, "read_source_text", _fail_later)
+    assert await phase_model._attached_source_text(None, {"inputs": {"attachments": [{}]}}) == ""
     assert "attached file left out of the resume: PermissionError" in caplog.text
     assert "secret words" not in caplog.text

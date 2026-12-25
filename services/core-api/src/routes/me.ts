@@ -362,7 +362,7 @@ async function patchSettings(ctx: Ctx): Promise<Response> {
   }
   if ("locale" in body) {
     if (body.locale !== "ko" && body.locale !== "en") {throw unprocessable("locale", "unsupported locale");}
-    await query(ctx.deps.query, "UPDATE users SET locale = $2 WHERE id = $1", [ctx.user.id, body.locale]);
+    if (body.locale !== current.locale) {await query(ctx.deps.query, "UPDATE users SET locale = $2 WHERE id = $1", [ctx.user.id, body.locale]);}
     next.locale = body.locale;
   }
   if ("aiAccessMode" in body) {
@@ -373,7 +373,7 @@ async function patchSettings(ctx: Ctx): Promise<Response> {
   }
   const changes: Array<readonly [string, unknown]> = [];
   for (const [key, column] of SETTINGS_WRITE_KEYS) {
-    if (key in body) {changes.push([column, next[column]]);}
+    if (key in body && next[column] !== current[column]) {changes.push([column, next[column]]);}
   }
   let pending = changes;
   while (pending.length > 0) {

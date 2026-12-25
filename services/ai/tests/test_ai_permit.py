@@ -227,7 +227,7 @@ async def test_each_path_without_an_agreement_sends_nothing(db, user, sent, monk
 
 def test_a_model_cannot_be_built_without_naming_the_user():
     with pytest.raises(TypeError):
-        chat_model(api_key="k", model=FREE, base_url="u")  # type: ignore[call-arg]
+        chat_model(api_key="k", model=FREE, base_url="u")  # type: ignore[call-arg]  # the missing user is the test
     with pytest.raises(TypeError):
         model(None)
     with pytest.raises(TypeError):

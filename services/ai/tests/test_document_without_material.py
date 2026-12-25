@@ -7,6 +7,7 @@ from langgraph.types import Command
 
 from app.domain import a2ui
 from app.harness.personal import tools
+from app.harness.personal.resume import gates, phase_model
 from app.harness.personal.resume import graph as resume_graph
 from app.harness.personal.resume.progress import analyze_steps
 from app.harness.runtime import HarnessRuntime
@@ -124,7 +125,7 @@ async def test_experience_in_the_message_becomes_the_resume_source():
     text = "Kotlin으로 결제 API를 3년 운영했어요. 자기소개서를 써줘."
     result = await _start(_Materials(), {"experience_in_message": True}, text)
     inputs = result.update["resume"]["inputs"]
-    assert await resume_graph.resume_source_for(None, {"inputs": inputs}) == ("conversation", text)
+    assert await phase_model.resume_source_for(None, {"inputs": inputs}) == ("conversation", text)
 
 
 def test_model_mistakes_in_the_args_do_not_break_the_call():
@@ -142,15 +143,15 @@ async def test_said_targets_are_chosen_on_the_card():
     assert state["output_targets"] == ["resume", "cover_letter"]
 
     state = {**_base(), "output_targets": ["cover_letter"]}
-    event = resume_graph._choice(state, "output_targets", auto=False)
+    event = gates._choice(state, "output_targets", auto=False)
     assert event["selected"] == ["cover_letter"]
     assert event["recommended"] == "cover_letter"
     surface = json.dumps(a2ui.surfaces("choice", event), ensure_ascii=False)
     assert '"selected": {"q": ["cover_letter"]}' in surface
-    assert resume_graph._auto_answer("output_targets", state)["option_ids"] == [
+    assert gates._auto_answer("output_targets", state)["option_ids"] == [
         "submit", "cover_letter", "preserve"]
 
-    plain = resume_graph._choice(_base(), "output_targets", auto=False)
+    plain = gates._choice(_base(), "output_targets", auto=False)
     assert plain == {
         "type": "choice",
         "id": plain["id"],

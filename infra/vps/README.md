@@ -227,7 +227,7 @@ KVM 2는 8,192 MB다. 관리 패널이 없어서 이 compose의 한도 합계 5,
 | 서비스 | 하는 일 | 한도 |
 | --- | --- | --- |
 | `proxy` | Traefik. TLS를 끝내고 `AI_HOST` → `push-bot:8080`, `AGENT_HOST` → `push-agent:8080`, `DISPATCH_HOST` → `dispatcher:8091`, `DISPATCH_HOST/sms-api/*` → `sms-api:8092`로 보낸다. 80/443을 여는 유일한 서비스다 | 128 MB |
-| `push-bot` | 앱의 봇과 개인 채팅. `q:chat:priority` → `q:chat` → `q:document` 순서로 읽는다. 채팅, 서류 생성, 공고 적합도를 처리한다. `SERVE_API=1`이라 core로 아직 옮기지 않은 Python 경로(임시 `ai-api`)도 같은 프로세스에서 받는다. 하네스 산출물은 `ai-data` 볼륨의 `/data/resume`에 남는다. 이미지 타깃은 `push-bot`이고 Chromium이 들어 있다 | 1,280 MB |
+| `push-bot` | 앱의 봇과 개인 채팅. `q:chat:priority` → `q:chat` → `q:document` 순서로 읽는다. 채팅, 서류 생성, 공고 적합도를 처리한다. `SERVE_API=1`이라 core로 아직 옮기지 않은 Python 경로(임시 `ai-api`)도 같은 프로세스에서 받는다. 하네스 산출물은 DB와 객체 저장소에 남는다. 이미지 타깃은 `push-bot`이고 Chromium이 들어 있다 | 1,280 MB |
 | `push-agent` | 웹의 기업 에이전트. `q:agent:priority` → `q:agent` 순서로 읽고 기업 턴(`employer_ai`)만 처리한다. `SERVE_API=1`로 회사 대화의 읽기 경로(`turns`, `artifacts`, `share`)와 `/healthz`를 받는다. 이미지 타깃은 `push-agent`이고 Chromium과 개인 봇 코드가 없다. `ai-data` 볼륨은 읽기 전용이다 | 384 MB |
 | `ingest-worker` | `q:ingest`. 업로드, 링크, GitHub, 공고를 잘라 `rag_nodes`에 색인한다 | 512 MB |
 | `dispatcher` | outbox를 Redis Streams로 넘기고, 지연 큐를 승격하고, 멈춘 작업을 되돌린다. `/internal/kick`, `/internal/followup`, `/admin/*`, 경보를 맡는다. 유지보수 루프가 만료된 `rate_limits`와 삭제 요청 후 30일이 지난 계정을 지운다 | 256 MB |

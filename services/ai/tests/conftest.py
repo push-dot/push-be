@@ -12,20 +12,19 @@ os.environ.setdefault("REAL_POSTINGS_ENABLED", "true")
 # Terms 1.4 in effect, so every test user has what they describe; test_terms_1_4.py moves the day itself.
 os.environ.setdefault("TERMS_1_4_PUBLISHED_ON", "2026-01-01")
 
-from push_agent.harness.spec import register  # noqa: E402
+import ipaddress
+import socket
+
+import httpx
+import pytest
+
+from app.framework.permit import AiPermit
+from app.infrastructure import files
+from push_agent.harness.spec import register
+from tests.r2_fake import STORE
 
 register()
-
-
-import ipaddress  # noqa: E402
-import socket  # noqa: E402
-
-import httpx  # noqa: E402
-import pytest  # noqa: E402
-
-from app.framework.permit import AiPermit  # noqa: E402
-from app.infrastructure import files  # noqa: E402
-from tests.r2_fake import STORE  # noqa: E402
+pytest_plugins = ["tests.pg_fixtures"]
 
 
 def _is_local(address) -> bool:

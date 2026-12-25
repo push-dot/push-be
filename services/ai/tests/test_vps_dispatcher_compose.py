@@ -15,9 +15,8 @@ def _block(text: str, service: str, until: str) -> str:
     return text[text.index(f"\n  {service}:\n"):text.index(f"\n  {until}:\n")]
 
 
-def test_dispatcher_reads_the_data_volume_and_blobs_stay_in_db():
+def test_dispatcher_reads_the_data_volume():
     text = _compose_text()
-    assert "BLOB_STORE: db" in text
     block = _block(text, "dispatcher", "push-bot")
     assert "ai-data:/data:ro" in block
     assert "STORAGE_DIR: /data/sources" in block

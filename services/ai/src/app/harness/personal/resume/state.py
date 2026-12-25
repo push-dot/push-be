@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Literal
 
 from pydantic import BaseModel, Field
+from typing_extensions import TypedDict
 
 
 class ResumeState(BaseModel):
@@ -55,3 +56,55 @@ class ResumeState(BaseModel):
     gate_epoch: int = 0
     fit_from: float | None = None
     fit_to: float | None = None
+
+
+class ResumeGraphState(TypedDict, total=False):
+    status: str
+    phase: str
+    work_mode: str | None
+    scenario: str | None
+    inputs: dict
+    analysis: dict
+    strategy: dict
+    drafts: dict
+    review: dict
+    template: str | None
+    profile_photo: bool
+    draft_version: int
+    artifacts: dict
+    output_targets: list
+    tone: str | None
+    warnings: list
+    access_mode: str
+    goto: str
+    conversation_id: str
+    user_id: str
+    job_id: str
+    retry: bool
+    reply: str
+    reply_job: str
+    parsed_file: str
+    github_file: str
+    job_file: str
+    approach: str | None
+    bottleneck_level: str | None
+    prevention_categories: list
+    chosen_project: str | None
+    blueprints: dict
+    blueprint_id: str
+    access_path: str | None
+    validation_failures: int
+    scores: list
+    boost_acked: int
+    boost_parts: dict
+    boost_rounds: dict
+    boost_stopped: str
+    profile_document_id: str
+    profile_unsaved: bool
+    attachment_left_out: bool
+    evidence_left_out: bool
+    source_saved: bool | None
+    intake_asks: int
+    gate_epoch: int
+    fit_from: float | None
+    fit_to: float | None

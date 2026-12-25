@@ -1,7 +1,7 @@
 from app.harness.approval import _ASKS
-from app.harness.personal.resume.graph import _GATES
-from app.harness.personal.resume.progress import _TONE_OPTIONS
+from app.harness.personal.resume.gates import _GATES
 from app.harness.personal.resume.progress import (
+    _TONE_OPTIONS,
     boost_line,
     craft_text,
     fit_band,

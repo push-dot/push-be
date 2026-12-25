@@ -238,7 +238,7 @@ async def _send_write(
             "name": "write_doc", "args": {"value": value}, "id": f"c{n}", "type": "tool_call",
         }]} for n in range(calls)] + [{"content": "끝"}]
     )
-    graph = build_harness_graph(  # type: ignore[no-untyped-call]
+    graph = build_harness_graph(  # type: ignore[no-untyped-call]  # the builder is untyped
         spec, MemorySaver(), model=chat, db=_DB(), core=object())
     payload = {
         "messages": [HumanMessage(content="써 줘")],
@@ -249,7 +249,7 @@ async def _send_write(
     }
     refusals = [
         event
-        async for event in astream_harness(  # type: ignore[no-untyped-call]
+        async for event in astream_harness(  # type: ignore[no-untyped-call]  # it is untyped
             graph, payload, {"configurable": {"thread_id": "thread-1"}}
         )
         if event.get("type") == "tool"

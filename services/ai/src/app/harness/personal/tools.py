@@ -27,7 +27,6 @@ from app.domain.validators import validate_https_url
 from app.framework.fit_judge import judge_fit
 from app.framework.permit import AiPermit
 from app.framework.untrusted import as_data, page_text
-from app.harness.reply_lang import turn_lang
 from app.harness.approval import (
     approval_conversation_id,
     approval_id_for,
@@ -49,10 +48,11 @@ from app.harness.personal.connections import unconnected
 from app.harness.personal.memories import LIMITS
 from app.harness.personal.prompt import apply_on_web_only, tasks_off
 from app.harness.personal.resume.material import posting_link
-from app.harness.personal.terms import terms_apply
 from app.harness.personal.site_tools import SITE_TOOLS
+from app.harness.personal.terms import terms_apply
 from app.harness.personal.vault import VAULT_TOOLS
 from app.harness.policy import ALWAYS_ASK_TOOLS, Decision, Exposure, Origin, Tier, decide
+from app.harness.reply_lang import turn_lang
 from app.harness.source_text import read_source_text
 from app.harness.status import waiting
 from app.harness.tools import OptionalId, ToolContext, ToolSpec, emit
@@ -1501,7 +1501,7 @@ async def _start_document(ctx: ToolContext, args: StartDocumentArgs) -> dict:
     if args.targets:
         state["output_targets"] = [item for item in _DOCUMENT_TARGETS if item in args.targets]
     if args.experience_in_message:
-        from app.harness.personal.resume.graph import merge_inputs
+        from app.harness.personal.resume.posting_input import merge_inputs
 
         state["inputs"] = merge_inputs(state.get("inputs") or {}, {"text": ctx.user_text})
     await drop_flow_notes(ctx.db, ctx.conversation_id)

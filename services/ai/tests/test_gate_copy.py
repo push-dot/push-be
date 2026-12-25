@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from app.harness.approval import tool_action_event
 from app.harness.core_client import CoreClient
-from app.harness.personal.resume.graph import _choice
+from app.harness.personal.resume.gates import _choice
 from app.harness.registry import REGISTRY
 from app.harness.tools import ToolContext
 
@@ -24,7 +24,7 @@ def test_review_choice_has_only_the_template_section():
 
 
 def test_read_failed_has_no_card_or_proceed_option():
-    from app.harness.personal.resume.graph import _GATES
+    from app.harness.personal.resume.gates import _GATES
 
     assert "read_failed" not in _GATES
     assert all(

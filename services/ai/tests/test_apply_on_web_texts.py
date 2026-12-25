@@ -26,7 +26,7 @@ BOT_APPLIES = (
 @pytest.mark.parametrize(("switch", "label"), [
     ("true", "원티드 공고에서 지원하기"), ("false", "원티드에 바로 지원하기")])
 def test_the_button_says_where_applying_happens(monkeypatch, switch, label):
-    from app.harness.personal.resume.graph import _apply_fields
+    from app.harness.personal.resume.closing import _apply_fields
 
     monkeypatch.setenv("APPLY_ON_WEB_ONLY", switch)
     fields = _apply_fields({"inputs": {"posting": {"company": "원티드"}}}, None)
@@ -121,7 +121,7 @@ async def test_the_turn_after_a_finished_document_knows_its_posting(monkeypatch,
     assert len(notes) == 1 and f"posting_id {POSTING}" in notes[0] and "원티드" in notes[0]
     # Nothing the person reads holds it: no token, no reply, no message of the thread.
     assert POSTING not in str(events)
-    kept = (await graph.aget_state(_config())).values["messages"]  # type: ignore[arg-type]
+    kept = (await graph.aget_state(_config())).values["messages"]
     assert all(POSTING not in str(m.content) for m in kept if isinstance(m, AIMessage))
 
 

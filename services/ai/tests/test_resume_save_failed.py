@@ -1,15 +1,18 @@
 """A profile version that was not saved is not told as saved, and the log hears of it."""
 from types import SimpleNamespace
 
+import pytest
+
 from tests.test_harness_resume import (
     _Approvals,
     _base,
     _config,
     _drive,
-    _flat_fit,  # noqa: F401 (autouse fixture)
     _graph,
     _PhaseModel,
 )
+
+pytestmark = pytest.mark.usefixtures("flat_fit")
 
 
 class _Unsaved:
