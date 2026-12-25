@@ -17,6 +17,8 @@ TURN_EMPTY_REPLY = "turn.empty_reply"
 AUDIT_RECORDED = "audit.recorded"
 TASK_FAILED = "task.failed"
 AI_COST_MISSING = "ai.cost_missing"
+PUSH_REFUSED = "push.refused"
+PUSH_UNDELIVERED = "push.undelivered"
 
 EVENTS = frozenset(
     {
@@ -31,6 +33,8 @@ EVENTS = frozenset(
         AUDIT_RECORDED,
         TASK_FAILED,
         AI_COST_MISSING,
+        PUSH_REFUSED,
+        PUSH_UNDELIVERED,
     }
 )
 

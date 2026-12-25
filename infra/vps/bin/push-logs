@@ -34,7 +34,7 @@ CONTAINER = {
 }
 EVENTS = {"http_request", "stream_expiry", "ai_balance", "expo.push", "turn.done", "tool.held", "tool.retried",
           "approval.consumed", "memory.saved", "stream.stalled", "model.refused", "turn.empty_reply", "audit.recorded",
-          "task.failed", "ai.cost_missing", "error"}
+          "task.failed", "ai.cost_missing", "push.refused", "push.undelivered", "error"}
 ERRORS = {
     "ArithmeticError", "AssertionError", "AttributeError", "BaseException", "BrokenPipeError", "CancelledError",
     "ConnectionError", "ConnectionRefusedError", "ConnectionResetError", "Exception", "ExceptionGroup",
@@ -59,6 +59,10 @@ ERRORS = {
 CODES = {"22P02", "23502", "23503", "23505", "23514", "25P02", "40001", "40P01", "42501", "42703", "42P01", "53300",
          "55P03", "57014", "57P01", "400", "401", "402", "403", "404", "408", "409", "413", "422", "429", "500", "502",
          "503", "504"}
+# Why Expo refused a push (services/ai notify.py, services/core-api push/notifier.ts).
+PUSH_CODES = {"DeviceNotRegistered", "MessageTooBig", "MessageRateExceeded", "MismatchSenderId", "InvalidCredentials",
+              "DeveloperError", "ExpoError", "ProviderError", "unknown", "unreadable_answer", "unavailable", "http_400",
+              "http_401", "http_403", "http_404", "http_413"}
 JOB_TYPES = {"chat", "employer_ai", "document", "fit", "ingest", "notify"}
 QUEUES = {f"q:{name}{tail}" for name in ("chat", "agent", "document", "ingest", "notify") for tail in ("", ":priority")}
 # Text fields: the only words that come out.
@@ -74,7 +78,8 @@ WORDS = {
     "reason": {"content_filter", "TOOL_FAILED"},
     "finish_reason": {"stop", "length", "tool_calls", "content_filter", "error"},
     "error_type": ERRORS,
-    "code": CODES,
+    "code": CODES | PUSH_CODES,
+    "app": {"push", "push-bot", "unknown"},
     "task": {"dispatcher.sweep", "dispatcher.alerts", "dispatcher.provider", "dispatcher.promote", "worker.loop",
              "worker.heartbeat", "jobs.token_flush", "ai.charge_unreported"},
     "model": {"deepseek/deepseek-v4.1-flash", "deepseek/deepseek-v4.1-flash-1017", "deepseek/deepseek-v4.1-flash-1214",

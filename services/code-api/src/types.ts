@@ -119,6 +119,8 @@ export interface SessionStore {
   findByIdempotency(userId: string, key: string): Promise<Session | null>;
   listSessions(userId: string, limit: number): Promise<Array<Session>>;
   getSession(id: string): Promise<Session | null>;
+  /** True when a run of this session used the person's own API key. */
+  usedOwnKey(id: string): Promise<boolean>;
   /** Removes the session. Messages and events go with it. Used when a start never begins. */
   deleteSession(id: string): Promise<void>;
   /** `undefined` leaves outcome/endedAt untouched, `null` clears both, a value sets them at `at`. */
