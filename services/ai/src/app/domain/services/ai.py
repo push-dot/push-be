@@ -275,7 +275,7 @@ class AIGate:
             status=ent.USAGE_SETTLED, created_at=utcnow())
 
         async def work() -> bool | None:
-            tried = {"turn_row": usage_id, "generation": generation} if usage_id else {}
+            tried: dict[str, Any] = {"turn_row": usage_id, "generation": generation} if usage_id else {}
             return await charge_late(self.db.q(), self.usage, row, job_id, **tried)
 
         return await self.db.run(work)
