@@ -1,14 +1,6 @@
 from __future__ import annotations
-import asyncio
-import os
 import re
-from pathlib import Path
 from uuid import UUID
-
-
-def _root() -> Path:
-    return Path(os.environ.get(
-        "PUSH_RESUME_DIR", str(Path.home() / ".push-resume")))
 
 
 _DOC_KINDS = (("career_statement", "CAREER_STATEMENT", "경력기술서"),
@@ -53,102 +45,6 @@ def md_to_doc(md: str):
     if not nodes:
         add("paragraph", {}, "")
     return {"type": "doc", "content": nodes}, blocks
-
-
-async def sync_documents(svc, user_id, conv,
-                         saved: list[str]) -> list[dict]:
-    if _db_blobs():
-        return await _sync_documents_db(svc, user_id, conv, saved)
-    import json
-    import logging
-    d = await asyncio.to_thread(workspace_dir, conv.id, conv.title or "")
-    map_file = d / ".docs.json"
-    mapping: dict = await asyncio.to_thread(_load_mapping, map_file)
-    if getattr(svc, "document_svc", None) is None:
-        return []
-    docs = svc.document_svc
-    changed = False
-    synced: list[dict] = []
-    for name in saved:
-        if not _DOC_FILE.match(name):
-            continue
-        kind, label = _kind_of(name)
-        body = await asyncio.to_thread((d / name).read_text)
-        content, blocks = md_to_doc(body)
-        doc_id = mapping.get(kind)
-        try:
-            if doc_id:
-                doc = await docs.get(user_id, UUID(doc_id))
-                _, v = await docs.create_version(
-                    user_id, doc.id, doc.revision, content, blocks,
-                    "chat update " + name)
-            else:
-                base = (conv.title or "").strip()
-                if base in ("", "새 채팅", "New chat"):
-                    base = (await asyncio.to_thread(_company_label, d)
-                            or "생성 문서")
-                title = base + " " + label
-                doc = await docs.create(
-                    user_id, None, title, kind, "CLASSIC", "ko")
-                _, v = await docs.create_version(
-                    user_id, doc.id, doc.revision, content, blocks,
-                    "chat " + name)
-                mapping[kind] = str(doc.id)
-                changed = True
-            synced.append({"document_id": doc.id, "version_id": v.id,
-                           "title": doc.title})
-        except Exception:
-            logging.getLogger(__name__).exception("doc sync failed")
-    if changed:
-        await asyncio.to_thread(map_file.write_text, json.dumps(mapping))
-    return synced
-
-
-def _load_mapping(map_file: Path) -> dict:
-    import json
-    if map_file.exists():
-        try:
-            return json.loads(map_file.read_text())
-        except Exception:
-            return {}
-    return {}
-
-
-def _company_label(d: Path) -> str:
-    import json
-    f = d / "01_job_analyses.json"
-    try:
-        data = json.loads(f.read_text())
-        items = data if isinstance(data, list) else [data]
-        for it in items:
-            name = (it.get("company") or {}).get("name") or ""
-            if name.strip():
-                return name.strip()
-    except Exception:
-        pass
-    return ""
-
-
-def _slug(title: str) -> str:
-    s = re.sub(r"[^\w가-힣\-]+", "-", title).strip("-").lower()
-    return s[:40] or "chat"
-
-
-def workspace_dir(conversation_id, title: str = "") -> Path:
-    # Keyed by the full id: the old "<title slug>-<8 hex>" name moved when the
-    # title changed and could be shared by two users' conversations.
-    d = _root() / str(UUID(str(conversation_id)))
-    if not d.exists():
-        # shortcut: adopts the pre-fix directory only while the title is unchanged; delete after 2026-12
-        legacy = _root() / (_slug(title) + "-" + str(conversation_id)[:8])
-        if legacy.is_dir():
-            legacy.rename(d)
-    d.mkdir(parents=True, exist_ok=True)
-    return d
-
-
-def _db_blobs() -> bool:
-    return os.environ.get("BLOB_STORE") == "db"
 
 
 async def read_artifact(db, conversation_id, name: str) -> str:

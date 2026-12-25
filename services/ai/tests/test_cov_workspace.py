@@ -16,13 +16,6 @@ CONV = UUID("12345678-0000-4000-8000-000000000001")
 USER = uuid4()
 
 
-@pytest.fixture
-def root(tmp_path, monkeypatch):
-    monkeypatch.setenv("PUSH_RESUME_DIR", str(tmp_path / "root"))
-    monkeypatch.delenv("BLOB_STORE", raising=False)
-    return tmp_path / "root"
-
-
 # --- md_to_doc --------------------------------------------------------------------
 
 def test_md_to_doc_builds_valid_tiptap_with_matching_blocks():
@@ -40,50 +33,6 @@ def test_md_to_doc_empty_input_yields_single_empty_block():
     content, blocks = ws.md_to_doc("\n\n")
     validate_document_content(content, blocks)
     assert len(blocks) == 1 and blocks[0].text == ""
-
-
-# --- workspace_dir --------------------------------------------------------------------
-
-def test_workspace_dir_is_under_root_and_keyed_by_full_id(root):
-    d = ws.workspace_dir(CONV, "토스 Backend/Engineer!!")
-    assert d.parent == root and d.is_dir()
-    assert d.name == str(CONV)
-
-
-@pytest.mark.parametrize("title", ["../../etc/passwd", "..", "/abs/path", "a\\b", ""])
-def test_workspace_dir_title_cannot_escape_root(root, title):
-    d = ws.workspace_dir(CONV, title)
-    assert d.resolve().parent == root.resolve()
-
-
-def test_workspace_dir_rejects_non_uuid_ids(root):
-    with pytest.raises(ValueError):
-        ws.workspace_dir("../../etc", "t")
-
-
-def test_workspace_dir_survives_a_title_change(root):
-    first = ws.workspace_dir(CONV, "새 채팅")
-    (first / "03_resume.md").write_text("x")
-    assert ws.workspace_dir(CONV, "토스 지원") == first
-
-
-def test_workspace_dir_adopts_the_legacy_directory(root):
-    legacy = root / "토스-지원-12345678"
-    legacy.mkdir(parents=True)
-    (legacy / "03_resume.md").write_text("kept")
-    d = ws.workspace_dir(CONV, "토스 지원")
-    assert (d / "03_resume.md").read_text() == "kept"
-    assert not legacy.exists()
-
-
-def test_workspace_dir_separates_conversations(root):
-    assert ws.workspace_dir(uuid4(), "새 채팅") != ws.workspace_dir(uuid4(), "새 채팅")
-
-
-def test_workspace_dir_isolates_conversations_sharing_id_prefix(root):
-    a = UUID("abcdef01-0000-4000-8000-00000000000a")
-    b = UUID("abcdef01-ffff-4fff-bfff-ffffffffffff")
-    assert ws.workspace_dir(a, "새 채팅") != ws.workspace_dir(b, "새 채팅")
 
 
 # --- document sync fakes ---------------------------------------------------------------
@@ -141,76 +90,6 @@ class _DB:
 
 def _conv(title):
     return SimpleNamespace(id=CONV, title=title)
-
-
-# --- sync_documents (filesystem) ---------------------------------------------------------
-
-async def test_sync_documents_without_document_service(root):
-    assert await ws.sync_documents(SimpleNamespace(), USER, _conv("t"), ["03_resume.md"]) == []
-
-
-async def test_sync_documents_creates_then_versions_documents(root):
-    conv = _conv("토스 지원")
-    d = ws.workspace_dir(conv.id, conv.title)
-    (d / "03_resume.md").write_text("# Kim\n")
-    (d / "04_cover_letter.md").write_text("Dear\n")
-    (d / "02_notes.md").write_text("skip me\n")
-    saved = ["03_resume.md", "04_cover_letter.md", "02_notes.md"]
-    docs = _Docs()
-    svc = SimpleNamespace(document_svc=docs)
-
-    synced = await ws.sync_documents(svc, USER, conv, saved)
-    assert [s["title"] for s in synced] == ["토스 지원 이력서", "토스 지원 자기소개서"]
-    assert [c[1] for c in docs.created] == ["RESUME", "COVER_LETTER"]
-    mapping = json.loads((ws.workspace_dir(conv.id, conv.title) / ".docs.json").read_text())
-    assert set(mapping) == {"RESUME", "COVER_LETTER"}
-
-    (ws.workspace_dir(conv.id, conv.title) / "03_resume.md").write_text("# Kim v2\n")
-    again = await ws.sync_documents(svc, USER, conv, ["03_resume.md"])
-    assert len(docs.created) == 2
-    assert again[0]["document_id"] == UUID(mapping["RESUME"])
-    assert docs.versions[-1][1:] == ("chat update 03_resume.md", "Kim v2")
-
-
-@pytest.mark.parametrize("analyses,expected", [
-    ([{"company": None}, {"company": {"name": "  Acme  "}}], "Acme 포트폴리오"),
-    ({"company": {"name": ""}}, "생성 문서 포트폴리오"),
-    (None, "생성 문서 포트폴리오"),
-])
-async def test_sync_documents_untitled_chat_uses_company_name(root, analyses, expected):
-    conv = _conv("새 채팅")
-    d = ws.workspace_dir(conv.id, conv.title)
-    if analyses is not None:
-        (d / "01_job_analyses.json").write_text(json.dumps(analyses))
-    (d / ".docs.json").write_text("{not json")
-    (d / "04_portfolio.md").write_text("work\n")
-    docs = _Docs()
-    synced = await ws.sync_documents(
-        SimpleNamespace(document_svc=docs), USER, conv, ["04_portfolio.md"])
-    assert synced[0]["title"] == expected
-
-
-async def test_sync_documents_logs_failures_and_skips(root, caplog):
-    conv = _conv("t")
-    (ws.workspace_dir(conv.id, conv.title) / "03_resume.md").write_text("x\n")
-    with caplog.at_level(logging.ERROR):
-        synced = await ws.sync_documents(
-            SimpleNamespace(document_svc=_Docs(fail_create=True)), USER, conv,
-            ["03_resume.md"])
-    assert synced == []
-    assert "doc sync failed" in caplog.text
-    assert "03_resume" not in caplog.text
-    assert not (ws.workspace_dir(conv.id, conv.title) / ".docs.json").exists()
-
-
-async def test_sync_documents_routes_to_db_when_blob_store_is_db(monkeypatch):
-    monkeypatch.setenv("BLOB_STORE", "db")
-    db = _DB()
-    db.files[(CONV, "03_resume.md")] = {"body": "# Kim\n", "content": None}
-    docs = _Docs()
-    synced = await ws.sync_documents(
-        SimpleNamespace(db=db, document_svc=docs), USER, _conv("Job"), ["03_resume.md"])
-    assert synced[0]["title"] == "Job 이력서"
 
 
 async def test_sync_documents_db_flow():
