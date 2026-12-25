@@ -11,7 +11,7 @@ import logging
 import os
 from uuid import UUID, uuid4
 
-from app.embedding.tei import leave_unreachable
+from app.embedding.tei import leave_unreachable, saving
 from app.framework.log_event import MEMORY_SAVED, log_event
 from app.framework.turn_times import mark
 from app.harness.memory import estimate_tokens
@@ -113,7 +113,11 @@ async def remember_turn(
     # Checked first so an opted-out turn sends nothing to the embedder.
     if not await consented(db, uid):
         return False
-    [vector] = await embedder.embed([text])
+    token = saving.set(True)
+    try:
+        [vector] = await embedder.embed([text])
+    finally:
+        saving.reset(token)
     tag = await db.q().execute(
         _INSERT.format(on=switch_on(" FOR SHARE")), uid, cid, mid, uuid4(), text, vector_literal(vector), embedder.model
     )
