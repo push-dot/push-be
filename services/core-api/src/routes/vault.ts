@@ -20,7 +20,7 @@ import { readCapped } from "../upload-body.ts";
 import { dataKeyOf, openFields, openJson, ringFromEnv, sealFields, sealJson, secretAad, siteSessionAad } from "../vault/crypto.ts";
 import type { KekSource, SecretFields } from "../vault/crypto.ts";
 import { VAULT_KINDS, normalizeDomain, payloadAsksForRefused, refusedValue, urlMatchesDomain } from "../vault/guards.ts";
-import { forbidExtra } from "./conversations.ts";
+import { forbidExtra } from "./conversation-shared.ts";
 import { isJsonObject, readObject, textOf } from "./recruiting-shared.ts";
 
 const SECRETS = "/api/v1/vault/secrets";

@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import type { QueryResult } from "../src/db.ts";
 import { HttpError } from "../src/http.ts";
-import { allowChat } from "../src/routes/conversations.ts";
+import { allowChat } from "../src/routes/conversation-messages.ts";
 import type { Ctx, UserRow } from "../src/types.ts";
 
 const NOW = new Date("2026-10-22T00:00:00Z");

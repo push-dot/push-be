@@ -5,7 +5,7 @@ import { HttpError, data, fieldError, noContent, requireUuid } from "../http.ts"
 import type { JsonObject } from "../json.ts";
 import { ts } from "../page.ts";
 import type { Ctx } from "../types.ts";
-import { forbidExtra } from "./conversations.ts";
+import { forbidExtra } from "./conversation-shared.ts";
 import { readObject, textOf } from "./recruiting-shared.ts";
 
 const MEMORY_MAX = 300;
