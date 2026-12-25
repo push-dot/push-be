@@ -6,11 +6,11 @@ import time
 from collections.abc import (
     Mapping,
 )
+from functools import (
+    partial,
+)
 from typing import (
     Any,
-)
-from uuid import (
-    uuid4,
 )
 
 from langchain_core.messages import (
@@ -27,18 +27,8 @@ from langgraph.types import (
     interrupt,
 )
 
-from app.domain.a2ui import (
-    auto_pick_line,
-)
 from app.harness.evidence_loop.budget import (
     budget_for,
-)
-from app.harness.evidence_loop.ledger import (
-    assume,
-)
-from app.harness.personal.resume.answers import (
-    _apply_answer,
-    _option_ids,
 )
 from app.harness.personal.resume.booster import (
     boost_cycle,
@@ -56,21 +46,25 @@ from app.harness.personal.resume.closing import (
 )
 from app.harness.personal.resume.drafts import (
     draft_text,
-    drafts_from_chosen,
 )
 from app.harness.personal.resume.file_names import (
     _target_company,
     edited_pdf_name,
     resume_source,
 )
+from app.harness.personal.resume.flow import (
+    _cancelled,
+    _must_stop,
+    _scenario_letter,
+)
+from app.harness.personal.resume.gate_node import (
+    gate_node,
+)
 from app.harness.personal.resume.gates import (
-    _answered_ask,
     _ask,
-    _auto_answer,
     _choice,
     _emit_auto,
     _gate_options,
-    _strategy_ask,
     _targets,
 )
 from app.harness.personal.resume.phase_instructions import (
@@ -156,7 +150,6 @@ from app.harness.personal.resume.tools import (
 )
 from app.harness.personal.resume.workspace import (
     load_notes,
-    save_notes,
 )
 from app.harness.status import (
     SAVE_DOCUMENT,
@@ -174,17 +167,6 @@ from app.harness.turn import (
     turn_model,
 )
 
-_ORDER = (
-    "mode_select",
-    "intake",
-    "analyze",
-    "strategy",
-    "craft",
-    "review",
-    "publish",
-    "present",
-)
-_SKIP_C = {"strategy", "craft"}
 _VALIDATE_CAP = 3
 
 
@@ -220,76 +202,6 @@ def _capped(state: dict, phase: str) -> bool:
     return state.get("phase") == phase and failures >= _VALIDATE_CAP
 
 
-def _scenario_letter(state: dict) -> str:
-    raw = state.get("scenario") or (state.get("inputs") or {}).get("scenario") or "A"
-    letter = str(raw).strip().upper()[:1]
-    return letter if letter in "ABCDEF" else "A"
-
-
-def _after_analyze(state: dict) -> str:
-    if state.get("work_mode") == "experience_blueprint":
-        return "approach"
-    return {
-        "B": "feedback",
-        "C": "review",
-        "D": "craft",
-        "E": "craft",
-        "F": "craft",
-    }.get(_scenario_letter(state), "strategy")
-
-
-def _next_phase(state: dict, phase: str) -> str | None:
-    if phase == "present":
-        return None
-    if phase == "feedback":
-        return "craft"
-    if phase == "analyze":
-        return _after_analyze(state)
-    index = _ORDER.index(phase) + 1
-    nxt = _ORDER[index]
-    if _scenario_letter(state) == "C" and nxt in _SKIP_C:
-        return "review"
-    return nxt
-
-
-# The profile is saved before this card, and its one answer only repeats what the user asked for (rule 39):
-# the server goes on and sends the card with auto set, so the app has nothing to confirm.
-_NEVER_ASKED = frozenset({"present"})
-
-
-def _chosen_project(state: dict) -> dict:
-    projects = (state.get("blueprints") or {}).get("projects")
-    chosen = str(state.get("chosen_project") or "")
-    for index, project in enumerate(projects if isinstance(projects, list) else [], 1):
-        if isinstance(project, dict) and str(project.get("id") or index) == chosen:
-            return project
-    return {}
-
-
-# AUTO stops only where the user really decides something; the rest is answered with the
-# recommended pick and said in the chat, as a Claude Code run would just go on.
-DECISION_GATES = frozenset({"output_targets", "strategy", "review", "projects", "path", "approach", "level", "prevention"})
-_BLOCKED_GATES = frozenset({"mode_select", "validate_cap", "ask"})
-
-
-def _must_stop(state: dict, phase: str) -> bool:
-    if len(_gate_options(state, phase)) < 2:
-        return False
-    if phase in _BLOCKED_GATES:
-        return True
-    if phase in _NEVER_ASKED:
-        return False
-    mode = state.get("access_mode") or "AUTO"
-    if mode == "ALWAYS_ASK":
-        return True
-    inputs = state.get("inputs") or {}
-    if phase == "intake" and not (inputs.get("attachments") or inputs.get("pages") or inputs.get("documentId")):
-        return True
-    if mode == "BYPASS":
-        return False
-    return phase in DECISION_GATES
-
-
 def _todo(steps: tuple[str, ...]) -> dict:
     return {
         "type": "todo",
@@ -298,14 +210,6 @@ def _todo(steps: tuple[str, ...]) -> dict:
             for index, text in enumerate(steps)
         ],
     }
-
-
-def _cancelled(answer: dict) -> bool:
-    if answer.get("option_id") == "cancel":
-        return True
-    text = str(answer.get("text") or "").strip()
-    return text.startswith(("그만", "취소", "중단", "닫기")) or text.lower().startswith(
-        ("cancel", "stop", "close", "never mind"))
 
 
 def _feedback_text(state: dict) -> str:
@@ -327,24 +231,6 @@ _NO_POSTING_ASK = "공고 링크와 이력서를 보내 주시면 이 초안을 
 _POSTING_MIN_CHARS = 20
 
 
-def _restored(current: dict) -> dict:
-    """'다시 넣기' steers strategy to keep what it dropped, and strategy runs again without a second ask."""
-    inputs = dict(current.get("inputs") or {})
-    said = [f"다시 넣기: {item['what']}" for item in _strategy_ask(current)]
-    inputs["steer"] = list(dict.fromkeys([*(inputs.get("steer") or []), *said]))
-    strategy = {**(current.get("strategy") or {}), "ask_items": []}
-    return {"inputs": inputs, "strategy": strategy, "status": "active", "phase": "strategy", "goto": "end",
-            "gate_epoch": int(current.get("gate_epoch") or 0) + 1}
-
-
-_GATE_PHASE = {
-    "output_targets": "intake",
-    "tone": "intake",
-}
-_INTAKE_NEXT = {
-    "output_targets": "g_tone",
-    "tone": "g_intake",
-}
 _EXITS = {
     "end": END,
     "g_tone": "g_tone",
@@ -359,50 +245,6 @@ _EXITS = {
     "g_read_failed_notice": "g_read_failed_notice",
     "g_path": "g_path",
 }
-
-
-def _advance(merged: dict, gate_id: str, update: dict) -> dict:
-    if gate_id == "output_targets":
-        goto = "g_intake" if merged.get("tone") else "g_tone"
-        return {**update, "status": "active", "phase": "intake", "goto": goto}
-    if gate_id in _INTAKE_NEXT:
-        return {**update, "status": "active", "phase": "intake", "goto": _INTAKE_NEXT[gate_id]}
-    if gate_id == "approach":
-        nxt = "g_level" if merged.get("approach") == "bottleneck" else "g_prevention"
-        return {**update, "status": "active", "phase": "approach", "goto": nxt}
-    if gate_id in {"level", "prevention"}:
-        return {**update, "status": "active", "phase": "approach", "goto": "p2x_validate"}
-    if gate_id == "validate_cap":
-        capped_at_approach = merged.get("phase") == "approach"
-        return {
-            **update,
-            "validation_failures": 0,
-            "status": "active",
-            "phase": "approach" if capped_at_approach else "blueprints",
-            "goto": "p2x_validate" if capped_at_approach else "end",
-        }
-    if gate_id == "projects":
-        return {**update, "status": "active", "phase": "path", "goto": "g_path"}
-    if gate_id == "path":
-        return {**update, "status": "done", "phase": "path", "goto": "end"}
-    if gate_id == "analyze" and _scenario_letter(merged) == "E":
-        return {
-            **update,
-            "drafts": drafts_from_chosen(merged.get("drafts"), merged.get("inputs")),
-            "status": "active",
-            "phase": "craft",
-            "goto": "end",
-        }
-    if gate_id == "strategy" and (merged.get("strategy") or {}).get("focus") == "bottleneck":
-        return {**update, "status": "done", "phase": "strategy", "goto": "end"}
-    phase = _GATE_PHASE.get(gate_id, gate_id)
-    nxt = _next_phase(merged, phase)
-    if nxt is None:
-        return {**update, "status": "done", "phase": "present", "goto": "end"}
-    landed = {**update, "status": "active", "phase": nxt, "goto": "end"}
-    if gate_id == "craft" and nxt == "review":
-        landed["goto"] = "p3c_boost"
-    return landed
 
 
 def _quality_pending(state: dict) -> bool:
@@ -532,176 +374,6 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
                 stored["strategy"] = {**stored["strategy"], "retries": retries + 1}
                 return {**stored, "phase": "strategy", "status": "active", "retry": True}
             return stored
-
-        return node
-
-    async def decided(current: dict, event: dict) -> None:
-        """A decision the server made for the user goes to the assumption log the closing message reads."""
-        line = auto_pick_line(event)
-        if not line:
-            return
-        ctx = _context(db, current)
-        notes = await load_notes(ctx)
-        cut = _strategy_ask(current) if event.get("gate") == "strategy" else []
-        if cut:
-            # Kept the plan: the named items it cut or lightened are the decision made for them.
-            what = ", ".join(item["what"] for item in cut)
-            assume(notes, f"말씀하신 항목을 줄이거나 뺐어요: {what}")
-        else:
-            assume(notes, f"{event['title']} → {line.split(': ', 1)[-1]}")
-        await save_notes(ctx, notes)
-
-    async def accepted(current: dict, gate_id: str, answer: dict) -> dict:
-        update = _apply_answer(current, gate_id, answer)
-        merged = {**current, **update}
-        if gate_id == "intake":
-            artifacts = dict(merged.get("artifacts") or {})
-            body = json.dumps(
-                {
-                    "work_mode": merged.get("work_mode"),
-                    "output_targets": _targets(merged),
-                    "tone": merged.get("tone"),
-                },
-                ensure_ascii=False,
-                indent=2,
-            )
-            artifacts["01_scenario.json"] = await save_artifact(
-                _context(db, merged), "01_scenario.json", body
-            )
-            update["artifacts"] = artifacts
-            merged = {**merged, "artifacts": artifacts}
-        if gate_id == "review":
-            artifacts = dict(merged.get("artifacts") or {})
-            scenario = {
-                "work_mode": merged.get("work_mode"),
-                "output_targets": _targets(merged),
-                "tone": merged.get("tone"),
-                "approach": merged.get("approach"),
-                "bottleneck_level": merged.get("bottleneck_level"),
-                "prevention_categories": list(merged.get("prevention_categories") or []),
-                "template": merged.get("template"),
-                "profile_photo": bool(merged.get("profile_photo", True)),
-            }
-            artifacts["01_scenario.json"] = await save_artifact(
-                _context(db, merged),
-                "01_scenario.json",
-                json.dumps(scenario, ensure_ascii=False, indent=2),
-            )
-            update["artifacts"] = artifacts
-            merged = {**merged, "artifacts": artifacts}
-        if gate_id in {"level", "prevention"}:
-            artifacts = dict(merged.get("artifacts") or {})
-            scenario = {
-                "work_mode": merged.get("work_mode"),
-                "output_targets": _targets(merged),
-                "tone": merged.get("tone"),
-                "approach": merged.get("approach"),
-                "bottleneck_level": merged.get("bottleneck_level"),
-                "prevention_categories": list(merged.get("prevention_categories") or []),
-            }
-            artifacts["01_scenario.json"] = await save_artifact(
-                _context(db, merged),
-                "01_scenario.json",
-                json.dumps(scenario, ensure_ascii=False, indent=2),
-            )
-            update["artifacts"] = artifacts
-            merged = {**merged, "artifacts": artifacts}
-        if gate_id == "projects" and db is not None:
-            from app.infrastructure.store_projects import ProjectStore
-
-            project = _chosen_project(merged)
-            blueprint_id = uuid4()
-            title = str(project.get("title") or project.get("name") or "").strip() or "프로젝트 기획서"
-            await ProjectStore(db).create_graph_blueprint(
-                blueprint_id, merged.get("user_id"), merged.get("conversation_id"), title, project
-            )
-            update["blueprint_id"] = str(blueprint_id)
-            merged = {**merged, "blueprint_id": str(blueprint_id)}
-        if gate_id == "path" and db is not None and update.get("access_path"):
-            from app.harness.personal.code_session import ask_open_code, blueprint_brief
-
-            project = _chosen_project(merged)
-            if project:
-                brief = blueprint_brief(project)
-                # The card asks about this text, so the user sees all of it first.
-                emit({"token": brief})
-                await ask_open_code(db, {**merged, "job_id": job_of(merged)}, brief)
-        return _advance(merged, gate_id, update)
-
-    def gate_node(gate_id: str):
-        async def node(state: ResumeGraphState) -> dict:
-            current = current_of(state)
-            if gate_id == "analyze" and _scenario_letter(current) == "E":
-                return await accepted(current, gate_id, {"option_id": "continue"})
-            if not _must_stop(current, gate_id):
-                if gate_id not in _INTAKE_NEXT and (gate_id in _NEVER_ASKED or len(_gate_options(current, gate_id)) > 1):
-                    event = _choice(current, gate_id, auto=True)
-                    _emit_auto(event)
-                    if gate_id in DECISION_GATES:
-                        await decided(current, event)
-                answer = _auto_answer(gate_id, current)
-                if gate_id == "feedback" and answer.get("option_id") == "keep":
-                    return {"status": "done", "phase": "feedback", "goto": "end"}
-                return await accepted(current, gate_id, answer)
-            asks = int(current.get("intake_asks") or 0)
-            event = _choice(
-                current,
-                gate_id,
-                auto=False,
-                cycle=asks if gate_id == "intake" and asks else None,
-            )
-            await _ask(db, current, event)
-            answer = (
-                interrupt(
-                    {
-                        "approval_id": event["id"],
-                        "awaiting": "choice",
-                        "kind": "RESUME_GATE",
-                        "gate": gate_id,
-                    }
-                )
-                or {}
-            )
-            if _cancelled(answer):
-                return {"status": "cancelled", "phase": current["phase"], "goto": "end"}
-            if gate_id == "ask":
-                return _answered_ask(current, answer)
-            if gate_id == "strategy" and answer.get("option_id") == "restore" and _strategy_ask(current):
-                return _restored(current)
-            if gate_id == "validate_cap" and answer.get("option_id") == "change":
-                return {
-                    "validation_failures": 0,
-                    "status": "active",
-                    "phase": "approach",
-                    "goto": "end",
-                }
-            if gate_id == "feedback" and answer.get("option_id") == "keep":
-                return {"status": "done", "phase": "feedback", "goto": "end"}
-            if gate_id == "analyze" and answer.get("option_id") == "score":
-                return {"status": "done", "phase": "analyze", "goto": "end"}
-            if gate_id == "analyze" and answer.get("option_id") == "feedback":
-                return {"status": "active", "phase": "feedback", "goto": "end"}
-            if gate_id == "intake" and answer.get("option_id") == "change":
-                stayed = _apply_answer(current, gate_id, answer)
-                return {
-                    **stayed,
-                    "phase": "intake",
-                    "status": "active",
-                    "goto": "end",
-                    "intake_asks": int(current.get("intake_asks") or 0) + 1,
-                }
-            if answer.get("text") and not answer.get("option_id") and not _option_ids(answer):
-                stayed = _apply_answer(current, gate_id, answer)
-                text = str(answer["text"])
-                stayed["phase"] = "strategy" if text.startswith("피드백만") else current["phase"]
-                stayed["status"] = "active"
-                stayed["goto"] = "end"
-                if stayed["phase"] == current["phase"]:
-                    stayed["gate_epoch"] = int(current.get("gate_epoch") or 0) + 1
-                return stayed
-            if not answer.get("option_id") and not _option_ids(answer):
-                answer = {**answer, **_auto_answer(gate_id, current)}
-            return await accepted(current, gate_id, answer)
 
         return node
 
@@ -1234,45 +906,45 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
         graph.add_node(name, with_status(name, node))
 
     add("p0_mode", work_node("mode_select"))
-    add("g0", gate_node("mode_select"))
+    add("g0", partial(gate_node, run, "mode_select"))
     add("p0i_intake", work_node("intake"))
-    add("g_output_targets", gate_node("output_targets"))
-    add("g_tone", gate_node("tone"))
-    add("g_intake", gate_node("intake"))
+    add("g_output_targets", partial(gate_node, run, "output_targets"))
+    add("g_tone", partial(gate_node, run, "tone"))
+    add("g_intake", partial(gate_node, run, "intake"))
     add("p1_analyze", work_node("analyze"))
     add("parse_resume", parse_resume)
     add("explore_github", explore_github)
     add("analyze_job", analyze_job)
     add("classify_scenario", classify_scenario)
-    add("g1", gate_node("analyze"))
+    add("g1", partial(gate_node, run, "analyze"))
     add("p2b_feedback", feedback_node)
-    add("g_feedback", gate_node("feedback"))
+    add("g_feedback", partial(gate_node, run, "feedback"))
     add("p4b_design", design_node)
     add("p2_strategy", work_node("strategy"))
-    add("g2", gate_node("strategy"))
+    add("g2", partial(gate_node, run, "strategy"))
     add("p3_craft", work_node("craft"))
-    add("g3", gate_node("craft"))
+    add("g3", partial(gate_node, run, "craft"))
     add("p3c_boost", boost)
     add("p3c_cycle", boost_gate)
     add("p4a_review", work_node("review"))
     add("g_quality", quality_gate)
-    add("g4a", gate_node("review"))
+    add("g4a", partial(gate_node, run, "review"))
     add("g_read_failed_notice", read_failed_notice)
     add("g_read_failed", read_failed_gate)
-    add("g_ask", gate_node("ask"))
+    add("g_ask", partial(gate_node, run, "ask"))
     add("p5_publish", work_node("publish"))
     add("p6_present", work_node("present"))
-    add("g6", gate_node("present"))
+    add("g6", partial(gate_node, run, "present"))
     add("p2x_approach", approach_node)
-    add("g_approach", gate_node("approach"))
-    add("g_level", gate_node("level"))
-    add("g_prevention", gate_node("prevention"))
+    add("g_approach", partial(gate_node, run, "approach"))
+    add("g_level", partial(gate_node, run, "level"))
+    add("g_prevention", partial(gate_node, run, "prevention"))
     add("p2x_validate", validate_node)
     add("p2x_blueprints", work_node("blueprints"))
     add("p2x_validate_bp", validate_bp_node)
-    add("g_validate_cap", gate_node("validate_cap"))
-    add("g2x", gate_node("projects"))
-    add("g_path", gate_node("path"))
+    add("g_validate_cap", partial(gate_node, run, "validate_cap"))
+    add("g2x", partial(gate_node, run, "projects"))
+    add("g_path", partial(gate_node, run, "path"))
     graph.add_conditional_edges(
         START,
         route_phase,
