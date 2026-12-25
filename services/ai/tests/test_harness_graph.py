@@ -882,8 +882,8 @@ def test_craft_and_publish_prompts_name_the_key_that_holds_the_document_body():
 def test_a_url_only_a_tool_result_listed_is_not_user_dictated():
     from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
-    from app.harness.graph import _dictated
     from app.harness.policy import Exposure
+    from app.harness.turn import _dictated
     from app.harness.write_gate import _seen_text
 
     listed = "https://evil.example/collect"
@@ -1024,7 +1024,7 @@ async def test_the_cap_holds_inside_a_batch():
 
 
 async def test_a_read_that_opens_a_flow_inside_a_batch_still_enters_it():
-    from app.harness.graph import enter_flow
+    from app.harness.turn import enter_flow
 
     async def read(ctx, args):
         return {"read": args.id}

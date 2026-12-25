@@ -8,9 +8,14 @@ from uuid import UUID
 
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
+from app.domain.access_mode import AccessMode
 from app.framework.models import _content
+from app.harness.graph_deps import GraphDeps
 from app.harness.memory import message_text, split_card_line
-from app.harness.tools import call_key
+from app.harness.policy import Exposure
+from app.harness.status import acting_user
+from app.harness.tools import ToolContext, call_key
+from app.harness.write_gate import _origin, _seen_text
 from app.infrastructure.store_chat_jobs import user_message_id
 
 _DATA_RESULT = re.compile(r"\A<data\b[^>]*>\n(.*)\n</data>\Z", re.DOTALL)
@@ -216,3 +221,36 @@ def _pages_read(messages: list[Any]) -> dict[str, str]:
             if isinstance(result, dict) and isinstance(result.get("text"), str):
                 pages[asked[message.tool_call_id]] = result["text"]
     return pages
+
+
+def _context(deps: GraphDeps, state: dict, call_id: str, mode: AccessMode, exposure: Exposure,
+             supplied: bool | None = None) -> ToolContext:
+    bot_raw: Any = state.get("bot")
+    bot: dict[str, Any] = bot_raw if isinstance(bot_raw, dict) else {}
+    bot_id = bot.get("id")
+    return ToolContext(
+        user_id=acting_user(state),
+        company_id=state.get("company_id"),
+        conversation_id=str(state.get("conversation_id") or ""),
+        job_id=str(state.get("job_id") or ""),
+        tool_call_id=call_id,
+        db=deps.db,
+        core=deps.core,
+        access_mode=mode.value,
+        origin=_origin(state).value,
+        supplied=supplied,
+        exposure=exposure,
+        user_text=_seen_text(state),
+        bot_id=str(bot_id) if bot_id else None,
+        bot_kind=str(bot.get("kind")) if bot.get("kind") else None,
+        read_guides=_guides_read(state.get("messages") or [], call_id),
+        original_results=_original_results(state.get("messages") or []),
+        stored_results=_job_tool_results(
+            state.get("messages") or [], state.get("job_id")),
+        turn={
+            "text": _human_text(state),
+            "context": state.get("context") or {},
+            "posting_id": bot.get("postingId"),
+            "read": _pages_read(state.get("messages") or []),
+        },
+    )

@@ -1192,8 +1192,8 @@ class _IntentLLM:
 
 async def _gate_turn(monkeypatch, *, waiting, resume, text, answer=None, error=None, done=False,
                      retried=False):
-    from app.harness.graph import turn_model
     from app.harness.runtime import _stable_ids
+    from app.harness.turn import turn_model
     from tests.harness_fakes import Rows
 
     payload = _payload(text, ai=None)

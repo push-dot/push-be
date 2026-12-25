@@ -9,8 +9,9 @@ from langgraph.graph import START, StateGraph
 from langgraph.types import Command
 
 from app.domain.employer_chat import bind_employer_plan, reset_employer_plan
-from app.harness.graph import build_harness_graph, turn_model
+from app.harness.graph import build_harness_graph
 from app.harness.registry import REGISTRY
+from app.harness.turn import turn_model
 from push_agent.harness import flows as flows_module
 from push_agent.harness.flows import Matches, RoleOption, RoleOptions, build_flows
 from push_agent.harness.schemas import (
