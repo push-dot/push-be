@@ -10,6 +10,7 @@
  * approval response carries codeSession for the app to open instead.
  */
 
+import { outside } from "../outside.ts";
 import { applyCodeHeaders, signCodeRequest } from "../../../code-api/src/hmac.ts";
 import type { CodeSignInput } from "../../../code-api/src/hmac.ts";
 import { CODE_OFF_MESSAGE, codePlan } from "../../../code-api/src/plan.ts";
@@ -48,12 +49,10 @@ const callCode = async (
   applyCodeHeaders(headers, input, signed);
   headers.set("x-trace-id", ctx.traceId ?? ctx.rid);
   const workerUrl = `https://code-api.internal${call.path}`;
-  return ctx.env.CODE
-    ? ctx.env.CODE.fetch(new Request(workerUrl, { method: "POST", headers, body: call.body }))
-    : (ctx.deps.fetch ?? fetch)(new Request(
-      origin ? `${origin}${call.publicPath}` : workerUrl,
-      { method: "POST", headers, body: call.body },
-    ));
+  const send = outside((input, init) => ctx.env.CODE
+    ? ctx.env.CODE.fetch(new Request(input, init))
+    : (ctx.deps.fetch ?? fetch)(new Request(input, init)), "codeSession");
+  return send(!ctx.env.CODE && origin ? `${origin}${call.publicPath}` : workerUrl, { method: "POST", headers, body: call.body });
 };
 
 /** The stop button of a Code session (code-api `stream/cancel`): the running turn ends, a session without one is left alone. */

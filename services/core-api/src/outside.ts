@@ -19,6 +19,12 @@ export const LIMIT_MS = {
   // Apple and the other sign-in providers.
   signIn: 10_000,
   modelKey: 10_000,
+  // The National Tax Service registration check.
+  nts: 10_000,
+  // Expo takes the messages and answers. A push that fails only logs.
+  expo: 10_000,
+  // code-api opens a session without waiting for its container, but a stop waits for the running turn to end.
+  codeSession: 30_000,
   // GitHub and Notion give a new refresh token and end the old one: giving up on an exchange they
   // finished loses the connection.
   tokenChange: 30_000,

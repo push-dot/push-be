@@ -14,7 +14,8 @@ export const local = async (answer: (request: IncomingMessage, response: ServerR
   const origin = `http://127.0.0.1:${address.port}`;
   const toServer: typeof fetch = (input, init) => {
     const url = new URL(input instanceof Request ? input.url : String(input));
-    return fetch(origin + url.pathname + url.search, init);
+    const to = origin + url.pathname + url.search;
+    return input instanceof Request ? fetch(new Request(to, input), init) : fetch(to, init);
   };
   const close = () => new Promise<void>((resolve) => {
     server.closeAllConnections();
