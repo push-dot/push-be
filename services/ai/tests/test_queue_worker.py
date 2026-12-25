@@ -1,4 +1,5 @@
 import asyncio
+import json
 import logging
 from datetime import datetime, timedelta, timezone
 from unittest.mock import Mock
@@ -220,11 +221,18 @@ async def test_conversation_lock_blocks_second_job():
 
 
 @pytest.mark.asyncio
-async def test_user_slot_limit_requeues_with_delay():
+@pytest.mark.parametrize("limit", ["user", "company"])
+async def test_a_turn_over_the_account_or_company_limit_comes_back_soon(limit):
     redis = FakeRedis(decode_responses=True)
     db = MemoryJobs()
     db.jobs[FIRST] = queued(FIRST, user_id=USER)
     db.jobs[SECOND] = queued(SECOND, user_id=USER)
+    scope = f"slots:user:{USER}"
+    if limit == "company":
+        company = uuid4()
+        db.jobs[FIRST]["company_id"] = db.jobs[SECOND]["company_id"] = company
+        db.jobs[SECOND]["user_id"] = uuid4()
+        scope = f"slots:company:{company}"
     started = asyncio.Event()
     release = asyncio.Event()
 
@@ -234,7 +242,7 @@ async def test_user_slot_limit_requeues_with_delay():
             await release.wait()
         return {"messageId": "m"}
 
-    box = worker(redis, db, {"chat": slow}, user_slots=1)
+    box = worker(redis, db, {"chat": slow}, **{f"{limit}_slots": 1})
     queue = box.queue
     await queue.add("q:chat", FIRST)
     await queue.add("q:chat", SECOND)
@@ -246,11 +254,11 @@ async def test_user_slot_limit_requeues_with_delay():
     assert db.jobs[SECOND]["attempts"] == 0
     delayed = await redis.zrange("q:delayed", 0, -1, withscores=True)
     assert str(SECOND) in delayed[0][0]
-    assert delayed[0][1] == pytest.approx((NOW + timedelta(seconds=30)).timestamp())
+    assert 2 <= delayed[0][1] - NOW.timestamp() <= 5
     release.set()
     await task
     assert db.jobs[FIRST]["status"] == "DONE"
-    assert await redis.zcard(f"slots:user:{USER}") == 0
+    assert await redis.zcard(scope) == 0
 
 
 @pytest.mark.asyncio
@@ -835,3 +843,86 @@ async def test_loop_keeps_generic_branch_for_non_redis_errors(monkeypatch, caplo
 def test_xreadgroup_block_is_shorter_than_the_socket_timeout():
     box = worker(FakeRedis(decode_responses=True), MemoryJobs(), {"chat": handler})
     assert box.block_ms / 1000 < REDIS_SOCKET_TIMEOUT_S
+
+
+def _cgroup(folder, usage_usec, memory, limit="805306368"):
+    (folder / "cpu.stat").write_text(f"usage_usec {usage_usec}\nuser_usec 1\nsystem_usec 1\n")
+    (folder / "memory.current").write_text(f"{memory}\n")
+    (folder / "memory.max").write_text(f"{limit}\n")
+
+
+def _load_lines(caplog):
+    lines = [r.getMessage() for r in caplog.records]
+    return [json.loads(line) for line in lines if '"worker.load"' in line]
+
+
+def test_the_load_line_says_what_the_container_used_since_the_last_one(
+    tmp_path, monkeypatch, caplog
+):
+    box = worker(FakeRedis(decode_responses=True), MemoryJobs(), {"chat": handler})
+    clock = iter([100.0, 115.0, 130.5])
+    monkeypatch.setattr("app.queue.worker.time", Mock(monotonic=lambda: next(clock)))
+    monkeypatch.setattr("app.queue.worker.CGROUP", tmp_path)
+    box._running = 3
+    with caplog.at_level(logging.INFO, logger="app.queue.worker"):
+        _cgroup(tmp_path, 5_000_000, 100 * 2**20)
+        last = box._log_load(None)
+        _cgroup(tmp_path, 12_500_000, 300 * 2**20)
+        last = box._log_load(last)
+        _cgroup(tmp_path, 13_000_000, 200 * 2**20, limit="max")
+        box._log_load(last)
+    assert _load_lines(caplog) == [
+        {"event": "worker.load", "jobs": 3, "cpuSeconds": 7.5, "seconds": 15.0,
+         "memoryMb": 300, "memoryLimitMb": 768},
+        {"event": "worker.load", "jobs": 3, "cpuSeconds": 0.5, "seconds": 15.5,
+         "memoryMb": 200, "memoryLimitMb": None},
+    ]
+
+
+def test_no_cgroup_files_means_no_load_line_and_no_error(tmp_path, monkeypatch, caplog):
+    box = worker(FakeRedis(decode_responses=True), MemoryJobs(), {"chat": handler})
+    monkeypatch.setattr("app.queue.worker.CGROUP", tmp_path / "absent")
+    box._running = 1
+    with caplog.at_level(logging.DEBUG, logger="app.queue.worker"):
+        assert box._log_load((0.0, 0.0)) is None
+    assert caplog.records == []
+
+
+def test_no_running_job_means_no_load_line(tmp_path, monkeypatch, caplog):
+    box = worker(FakeRedis(decode_responses=True), MemoryJobs(), {"chat": handler})
+    monkeypatch.setattr("app.queue.worker.CGROUP", tmp_path)
+    _cgroup(tmp_path, 5_000_000, 100 * 2**20)
+    with caplog.at_level(logging.INFO, logger="app.queue.worker"):
+        box._log_load(box._log_load(None))
+    assert _load_lines(caplog) == []
+
+
+async def test_the_worker_counts_its_running_job_and_ends_the_load_loop(
+    tmp_path, monkeypatch, caplog
+):
+    redis = FakeRedis(decode_responses=True)
+    db = MemoryJobs()
+    db.jobs[FIRST] = queued(FIRST)
+    release = asyncio.Event()
+
+    async def slow(ctx):
+        await release.wait()
+        return {}
+
+    box = worker(redis, db, {"chat": slow}, block_ms=10)
+    monkeypatch.setattr("app.queue.worker.CGROUP", tmp_path)
+    monkeypatch.setattr("app.queue.worker.LOAD_EVERY_S", 0.01)
+    _cgroup(tmp_path, 5_000_000, 100 * 2**20)
+    await box.queue.add("q:chat", FIRST)
+    with caplog.at_level(logging.INFO, logger="app.queue.worker"):
+        run = asyncio.create_task(box.run_forever())
+        for _ in range(500):
+            if _load_lines(caplog):
+                break
+            await asyncio.sleep(0.01)
+        release.set()
+        box.stop()
+        await asyncio.wait_for(run, 5)
+    assert _load_lines(caplog)[0]["jobs"] == 1
+    assert box._running == 0
+    assert not [t for t in asyncio.all_tasks() if t.get_name() == "worker.load"]

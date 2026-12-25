@@ -8,7 +8,7 @@ import { USER, ctxFor, parseJson, recorder } from "../test-support/recorder.ts";
 
 const NOW = new Date("2026-12-19T00:00:00Z");
 const GMAIL = "https://www.googleapis.com/auth/gmail.readonly";
-const CALENDAR = "https://www.googleapis.com/auth/calendar.events";
+const CALENDAR = "https://www.googleapis.com/auth/calendar.events.owned";
 
 test("watch registration stores only the channel token hash", async () => {
   const master = "calendar-watch-master";

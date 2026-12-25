@@ -82,7 +82,7 @@ def _live_event(chunk: dict, job_id):
 
 
 async def store_failed_reply(svc, job, text: str | None = None) -> None:
-    """Leave the fallback reply of a failed turn that streamed nothing, once per job."""
+    """Leave the reply of a failed turn (fallback, or what was read before a cut), once per job."""
     try:
         conversations = getattr(svc, "conversations", None)
         if conversations is None:

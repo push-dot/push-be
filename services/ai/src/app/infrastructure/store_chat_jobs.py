@@ -287,7 +287,7 @@ class ChatJobStore:
             "started_at=COALESCE(started_at, $2) "
             "WHERE id=$1 AND status IN ('QUEUED','RETRY') "
             "RETURNING id, type, queue, user_id, company_id, conversation_id, "
-            "payload, attempts, max_attempts, status, checkpoint",
+            "payload, attempts, max_attempts, status, checkpoint, started_at < $2 AS ran_before",
             job_id, now)
         return dict(row) if row else None
 

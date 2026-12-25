@@ -8,7 +8,7 @@ import type { FakeGoogleEvent, FakeGoogleFixtures } from "../test-support/fake-g
 import { USER, parseJson, recorder } from "../test-support/recorder.ts";
 
 const NOW = new Date("2026-10-21T00:00:00Z");
-const CALENDAR = "https://www.googleapis.com/auth/calendar.events";
+const CALENDAR = "https://www.googleapis.com/auth/calendar.events.owned";
 const MASTER = "calendar-pages-master-key";
 
 const events: Array<FakeGoogleEvent> = Array.from({ length: 250 }, (_, i) => {

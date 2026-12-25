@@ -21,6 +21,7 @@ RATE_LIMITED = "RATE_LIMITED"
 CREDIT_EXHAUSTED = "CREDIT_EXHAUSTED"
 INSUFFICIENT_CREDITS = "INSUFFICIENT_CREDITS"
 PROVIDER_ERROR = "PROVIDER_ERROR"
+TURN_INTERRUPTED = "TURN_INTERRUPTED"
 NOT_CONFIGURED = "NOT_CONFIGURED"
 TEMPORARILY_UNAVAILABLE = "TEMPORARILY_UNAVAILABLE"
 INTERNAL = "INTERNAL"
@@ -30,6 +31,10 @@ FAILED_REPLY = "답을 만들지 못했어요. 잠시 뒤에 한 번 더 보내 
 # The provider's account has no money left. It is not the user's balance, so it is not called that.
 UNAVAILABLE_REPLY = "지금은 답을 만들 수 없어요. 잠시 뒤 다시 해 주세요."
 NOT_CHARGED = " 크레딧은 차감되지 않았어요."
+# Added after the part of an answer the provider cut off.
+CUT_REPLY = "답이 중간에 끊겼어요. 한 번 더 보내 주세요."
+# Before the first text of a run that follows one whose half answer the person already read.
+RESTART_REPLY = "답이 끊겨서 처음부터 다시 쓸게요."
 EMPTY_REPLY = "EMPTY_REPLY"
 
 

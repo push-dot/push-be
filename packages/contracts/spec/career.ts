@@ -382,7 +382,7 @@ export const routes: Array<Route> = [
   post("core", "/api/v1/integrations/google/connect", {
     tag: "integrations",
     summary: "Start Google OAuth connection",
-    description: "Returns the Google authorization URL. It asks for calendar.events only; gmail.readonly is added only while the Gmail beta flag is on. 403 CONNECTION_CONSENT_REQUIRED (details.service, details.version) until the user agrees to this connection. State expires in 10 minutes. 503 NOT_CONFIGURED when the client credentials or the token cipher are missing.",
+    description: "Returns the Google authorization URL. It asks for calendar.events.owned only; gmail.readonly is added only while the Gmail beta flag is on. 403 CONNECTION_CONSENT_REQUIRED (details.service, details.version) until the user agrees to this connection. State expires in 10 minutes. 503 NOT_CONFIGURED when the client credentials or the token cipher are missing.",
     body: body(closed({
       codeChallenge: { type: "string", minLength: 1 },
       codeChallengeMethod: enumOf("S256"),

@@ -10,6 +10,7 @@ log = logging.getLogger(__name__)
 # Safe client-facing categories; the app and smoke tests branch on details.cause.
 AUTH, CREDIT, NOT_FOUND, RATE_LIMIT, UPSTREAM = "auth", "credit", "not_found", "rate_limit", "upstream"
 CONTEXT_OVERFLOW = "context_overflow"
+PROVIDER_CAUSES = frozenset({AUTH, CREDIT, NOT_FOUND, RATE_LIMIT, UPSTREAM, CONTEXT_OVERFLOW})
 
 _CREDIT_HINTS = ("can only afford", "insufficient credit", "insufficient credits", "requires more credits")
 _OVERFLOW_HINTS = (
