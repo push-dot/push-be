@@ -120,6 +120,9 @@ x-ai-env: &ai-env
   BROWSER_WORKER_HMAC_SECRET: ${BROWSER_WORKER_HMAC_SECRET:-}
   EMBEDDING_PROVIDER: tei
   TEI_EMBED_URL: http://embed:80
+  # The embed server is shared with production: one small request at a time.
+  EMBED_AT_ONCE: "1"
+  EMBED_BATCH: "4"
   RERANK_PROVIDER: similarity
   CORE_ORIGIN: ${CORE_ORIGIN:-}
   CODE_ORIGIN: ${CODE_ORIGIN:-}

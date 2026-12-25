@@ -1,6 +1,30 @@
+import asyncio
+import os
+from contextvars import ContextVar
+
 import httpx
 
-from app.embedding.port import batches
+from app.embedding.port import BATCH, batches
+
+_RETRY_AFTER_S = (0.5, 1, 2, 4)
+_BUSY = (429, 503)
+_gate: tuple[asyncio.AbstractEventLoop, asyncio.Semaphore] | None = None
+# Set while a person waits for the answer: an unreachable server is then not asked again.
+leave_unreachable: ContextVar[bool] = ContextVar("leave_unreachable", default=False)
+
+
+def _number(name: str, default: int, most: int) -> int:
+    value = os.environ.get(name, "").strip()
+    return int(value) if value.isdecimal() and 1 <= int(value) <= most else default
+
+
+def _places() -> asyncio.Semaphore:
+    global _gate
+    loop = asyncio.get_running_loop()
+    if _gate is None or _gate[0] is not loop:
+        # The server refuses requests above its limit, which all its callers share.
+        _gate = (loop, asyncio.Semaphore(_number("EMBED_AT_ONCE", 3, 8)))
+    return _gate[1]
 
 
 class TeiEmbedder:
@@ -13,12 +37,24 @@ class TeiEmbedder:
 
     async def embed(self, texts: list[str]) -> list[list[float]]:
         out: list[list[float]] = []
-        for chunk in batches(texts):
-            resp = await self.client.post(
-                self.base_url + "/embed", json={"inputs": chunk, "normalize": True, "truncate": True})
-            resp.raise_for_status()
-            out.extend(resp.json())
+        for chunk in batches(texts, _number("EMBED_BATCH", BATCH, BATCH)):
+            out.extend(await self._ask(
+                {"inputs": chunk, "normalize": True, "truncate": True}))
         return out
+
+    async def _ask(self, body: dict) -> list[list[float]]:
+        for wait in (*_RETRY_AFTER_S, None):
+            try:
+                async with _places():
+                    resp = await self.client.post(self.base_url + "/embed", json=body)
+                if wait is None or resp.status_code not in _BUSY:
+                    break
+            except (httpx.NetworkError, httpx.ConnectTimeout, httpx.RemoteProtocolError):
+                if wait is None or leave_unreachable.get():
+                    raise
+            await asyncio.sleep(wait)
+        resp.raise_for_status()
+        return resp.json()
 
 
 class TeiReranker:

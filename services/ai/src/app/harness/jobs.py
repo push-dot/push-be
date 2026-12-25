@@ -26,6 +26,7 @@ from app.framework.provider_failure import (
     provider_failure,
 )
 from app.framework.tasks import spawn
+from app.framework.turn_times import log_first_word, mark
 from app.harness.reply_lang import resolve_lang
 
 _CANCEL_CHECK_SECONDS: Final = 1.0
@@ -95,6 +96,8 @@ async def run_queue_turn(svc, ctx, cancelled) -> dict:
         async with writing:
             before, restart = restart, ""
             await ctx.emit("token", {"text": before + text})
+        mark("first_word")
+        log_first_word(job)
 
     async def flush() -> None:
         nonlocal pending, pending_chars, streamed
@@ -190,7 +193,9 @@ async def run_queue_turn(svc, ctx, cancelled) -> dict:
                             pending_at = monotonic()
                         pending.append(chunk["token"])
                         pending_chars += len(chunk["token"])
-                        if (pending_chars >= _TOKEN_FLUSH_CHARS
+                        # The first piece does not wait for a batch: the person sees it at once.
+                        if (not streamed and pending_chars
+                                or pending_chars >= _TOKEN_FLUSH_CHARS
                                 or monotonic() - pending_at >= _TOKEN_FLUSH_SECONDS):
                             await flush()
                     elif (live := _live_event(chunk, job["id"])) is not None:
@@ -225,4 +230,5 @@ async def run_queue_turn(svc, ctx, cancelled) -> dict:
             ticker.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await ticker
+        log_first_word(job)
     return result

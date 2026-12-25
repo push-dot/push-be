@@ -73,3 +73,28 @@ async def test_job_queued_before_the_source_field_falls_back_to_the_type(pg):
     pool, uid = pg
     assert await run(pool, uid, "AI_DONE") == ([BOT, PUSH], "bot")
     assert await run(pool, uid, "OFFER") == ([PUSH], "push")
+
+
+@pytest.mark.asyncio
+async def test_a_job_of_a_deleted_comment_makes_no_notification_and_no_push(pg):
+    pool, uid = pg
+    post, live, place = uuid4(), uuid4(), uuid4()
+    await pool.execute(
+        "INSERT INTO posts (id, user_id, category, title, body, image_keys, view_count, "
+        "search_text, search_choseong, search_jamo) "
+        "VALUES ($1, $2, 'dev', 't', 'b', '[]', 0, '', '', '')", post, uid)
+    for comment, deleted in ((live, False), (place, True)):
+        await pool.execute(
+            "INSERT INTO post_comments (id, post_id, user_id, body, deleted_at) "
+            "VALUES ($1, $2, $3, '', CASE WHEN $4 THEN now() END)", comment, post, uid, deleted)
+
+    async def job(comment: UUID) -> tuple[list[str], str]:
+        target = {"kind": "post", "id": str(post), "commentId": str(comment)}
+        return await run(pool, uid, "COMMENT", target=target)
+
+    assert await job(place) == ([], None)
+    assert await job(uuid4()) == ([], None)
+    assert await job(live) == ([PUSH], "push")
+    older = {"kind": "post", "id": str(post)}
+    assert await run(pool, uid, "COMMENT", target=older) == ([PUSH], "push")
+    await pool.execute("DELETE FROM posts WHERE id = $1", post)

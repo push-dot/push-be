@@ -232,6 +232,8 @@ class Run:
     user_id: str = ""
     # The offer_check card this job made: its waiting status is said again when the turn ends.
     offer: str = ""
+    # The memory switch as this job read it, so the search for past talk does not read it again.
+    memory_on: bool | None = None
 
     def status(self, phase: str, text: str) -> dict[str, str] | None:
         """The phase's event, or None when it repeats the last one: a tool loop thinks once."""
