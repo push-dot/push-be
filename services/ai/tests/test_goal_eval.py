@@ -8,7 +8,7 @@ from eval.goals.world import FakeCoreWorld, grade_world
 
 def test_every_goal_case_reaches_its_expected_world_state(tmp_path):
     found = case_dirs()
-    assert len(found) == 12
+    assert len(found) == 15
     for case_dir in found:
         result = run_once(case_dir, tmp_path / case_dir.name)
         assert result["passed"] is True, (case_dir.name, result)

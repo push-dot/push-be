@@ -5,7 +5,8 @@ import { planTier } from "./jobs/config.ts";
 import { enqueueJob, kickDispatcher, withDispatcher } from "./jobs/enqueue.ts";
 import { scheduleChatJob } from "./conversations/schedule-chat-job.ts";
 import type { Json, JsonObject } from "./json.ts";
-import { resolveLang, waitingText } from "./reply-lang.ts";
+import { waitingText } from "./reply-lang.ts";
+import { langOf } from "./routes/agenda.ts";
 import type { Lang } from "./reply-lang.ts";
 import type { Ctx } from "./types.ts";
 
@@ -18,7 +19,7 @@ export type ResumeJob = {
 
 const CARRIED = ["ai", "access_mode", "accessMode", "intent", "origin", "lang"] as const;
 
-const CONVERSATION = `SELECT c.company_id, co.plan AS company_plan, u.plan AS user_plan,
+const CONVERSATION = `SELECT c.company_id, co.plan AS company_plan, u.plan AS user_plan, u.locale AS user_locale,
     (SELECT payload FROM ai_jobs WHERE conversation_id = c.id AND type IN ('chat', 'employer_ai') ORDER BY created_at DESC LIMIT 1) AS last
   FROM conversations c LEFT JOIN companies co ON co.id = c.company_id LEFT JOIN users u ON u.id = $2
   WHERE c.id = $1 AND ((c.company_id IS NULL AND c.user_id = $2) OR (c.company_id IS NOT NULL
@@ -75,8 +76,12 @@ export const enqueueResumeJob = async (ctx: Ctx, job: ResumeJob): Promise<string
   const conversation = await one(ctx.deps.query, CONVERSATION, [job.conversationId, job.userId]);
   if (!conversation) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
   const payload: JsonObject = { ...carried(conversation.last), text: "", ...job.payload };
-  // A card tap carries no text: the language of the last job stands in for the user's last message.
-  const lang = resolveLang(typeof payload.text === "string" ? payload.text : "", payload.lang);
+  // The app's own lines follow the app. A tap says which app it is; a turn the server starts by itself, or a
+  // tap that says nothing, takes the language of the last send, else of the account.
+  const account = typeof conversation.user_locale === "string" ? conversation.user_locale : null;
+  const asked = payload.system_note ? null : ctx.request.headers.get("accept-language");
+  const lang: Lang = !asked && (payload.lang === "en" || payload.lang === "ko") ? payload.lang : langOf(asked, account);
+  payload.lang = lang;
   const companyId = (conversation.company_id === null || conversation.company_id === undefined) ? undefined : String(conversation.company_id);
   if ((ctx.env.QUEUE_BACKEND || "").trim().toLowerCase() !== "redis") {
     const jobId = crypto.randomUUID();

@@ -53,7 +53,7 @@ from app.harness.personal.terms import terms_apply
 from app.harness.personal.memory_consent import switch_state
 from app.harness.personal.upcoming import upcoming_context
 from app.harness.policy import Tier
-from app.harness.reply_lang import lang_of_turn, named_document_language, turn_lang
+from app.harness.reply_lang import app_lang, lang_of_turn, named_document_language, turn_lang
 from app.harness.router import select_harness
 from app.harness.source_text import (
     SOURCE_TEXT_PER_DOCUMENT_CAP,
@@ -443,10 +443,19 @@ def _flow_reply(snapshot) -> tuple[str, str]:
     return "", ""
 
 
+# The app's own lines. What they say when live is also what is stored and read again.
+_APP_LINES = frozenset({"status", "tool"})
+
+
 def _localized(mode: str, chunk: Any, lang: str) -> Any:
-    """What leaves for the user in an English turn. A card keeps its stored Korean and says its
-    language, so a2ui.py draws the same surface live and on replay."""
-    if lang != "en" or mode != "custom" or not isinstance(chunk, dict):
+    """What leaves for the user. The app's own lines are in the app's language (app_lang); the
+    rest is in the turn's (`lang`). A card keeps its stored Korean and says its language, so
+    a2ui.py draws the same surface live and on replay."""
+    if mode != "custom" or not isinstance(chunk, dict):
+        return chunk
+    if chunk.get("type") in _APP_LINES:
+        return english(chunk) if app_lang.get() == "en" else chunk
+    if lang != "en":
         return chunk
     if "token" in chunk:
         return {**chunk, "token": english_text(str(chunk["token"]))}
@@ -625,6 +634,7 @@ class HarnessRuntime:
             (current_sources, current_sources.set(TurnSources())),
             (stats.current, stats.current.set(turn)),
             (turn_lang, turn_lang.set(lang)),
+            (app_lang, app_lang.set("en" if payload.get("lang") == "en" else "ko")),
         ]
         plan_token = bind_employer_plan(plan or "") if spec.id == "employer" else None
         ok = False

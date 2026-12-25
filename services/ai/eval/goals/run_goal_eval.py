@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 from contextlib import contextmanager
 from dataclasses import replace
@@ -51,6 +52,25 @@ def _refresh_personal_tools() -> None:
         REGISTRY["personal"] = replace(REGISTRY["personal"], tools=enabled_personal_tools())
 
 
+def _language_checks(expect: dict, rows: list[dict]) -> list[dict]:
+    """reply_lang: the language of the last answer. lines_lang: of every line the app shows for
+    the run (status and tool label)."""
+    from app.harness.reply_lang import message_lang
+
+    checks = []
+    if want := expect.get("reply_lang"):
+        got = message_lang(rows[-1].get("reply", "")) if rows else None
+        checks.append({"name": "reply_lang", "passed": got == want, "detail": str(got)})
+    if want := expect.get("lines_lang"):
+        lines = [str(event[key]) for row in rows for event in row.get("events") or []
+                 if event.get("type") in ("status", "tool")
+                 for key in ("text", "label") if event.get(key)]
+        wrong = [line for line in lines if bool(re.search("[가-힣]", line)) is (want == "en")]
+        checks.append(
+            {"name": "lines_lang", "passed": bool(lines) and not wrong, "detail": str(wrong)})
+    return checks
+
+
 def run_once(case_dir: Path, out_dir: Path, *, real: bool = False) -> dict:
     case = json.loads((case_dir / "case.json").read_text(encoding="utf-8"))
     case.setdefault("name", case_dir.name)
@@ -68,7 +88,8 @@ def run_once(case_dir: Path, out_dir: Path, *, real: bool = False) -> dict:
     )
     expect = load_expect(case_dir) or {}
     base = grade(expect, rows, status, stats)
-    checks = [*base["checks"], *grade_world(expect.get("world") or {}, world, rows)]
+    checks = [*base["checks"], *grade_world(expect.get("world") or {}, world, rows),
+              *_language_checks(expect, rows)]
     passed = base["passed"] and all(check["passed"] for check in checks)
     graded = {"passed": passed, "checks": checks}
     (out_dir / "grade.json").write_text(
