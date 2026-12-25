@@ -11,13 +11,13 @@ import { reserveCredits } from "../jobs/credits.ts";
 import { kickDispatcher, withDispatcher } from "../jobs/enqueue.ts";
 import { ts } from "../page.ts";
 import type { Ctx } from "../types.ts";
-import { resolveBot } from "./bots.ts";
 import { stepTimer } from "../send-steps.ts";
 import { CANONICAL_ACCESS, PERSONAL_INTENTS, SAVED_ACCESS_MODE, aiDto, allowChat, effortFor, enqueueChatMessage } from "./conversation-messages.ts";
 import { resolveApproval } from "./conversation-approvals.ts";
 import { forbidExtra } from "./conversation-shared.ts";
 import { readObject, textOf } from "./recruiting-shared.ts";
 import { langOf } from "../reply-lang.ts";
+import { resolveBot } from "./bot-resolve.ts";
 
 const MATERIAL_KINDS = ["file", "document", "posting", "link"] as const;
 type MaterialKind = (typeof MATERIAL_KINDS)[number];
