@@ -140,6 +140,16 @@ jobs:
       - name: Install dependencies
         working-directory: services/ai
         run: uv sync --locked --no-dev --extra test --python "${{ matrix.python }}"
+      # The NLTK word lists that split text; without them llama_index downloads from GitHub during the tests.
+      - name: Point NLTK_DATA at the runner's temp folder
+        run: echo "NLTK_DATA=$RUNNER_TEMP/nltk" >> "$GITHUB_ENV"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/nltk
+          key: nltk-${{ hashFiles('services/ai/scripts/nltk_data.py') }}
+      - name: Word lists
+        working-directory: services/ai
+        run: uv run --no-sync python scripts/nltk_data.py "$NLTK_DATA"
       - name: Test
         working-directory: services/ai
         # Coverage is reported, not enforced. app is the shared package; push_bot and push_agent are the two services.
@@ -259,6 +269,16 @@ jobs:
         working-directory: services/ai
         # test: the services/ai suite runs below to capture its SQL.
         run: uv sync --locked --extra migrate --extra test --python 3.12
+      # The NLTK word lists that split text; without them llama_index downloads from GitHub during the tests.
+      - name: Point NLTK_DATA at the runner's temp folder
+        run: echo "NLTK_DATA=$RUNNER_TEMP/nltk" >> "$GITHUB_ENV"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/nltk
+          key: nltk-${{ hashFiles('services/ai/scripts/nltk_data.py') }}
+      - name: Word lists
+        working-directory: services/ai
+        run: uv run --no-sync python scripts/nltk_data.py "$NLTK_DATA"
       - name: Apply migrations
         working-directory: services/ai
         env:

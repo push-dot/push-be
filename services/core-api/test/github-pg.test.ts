@@ -69,3 +69,18 @@ test("a user authorization is stored sealed, reported by status, and removed on 
   assert.equal((await db.pg.query("SELECT 1 FROM github_user_tokens WHERE user_id = $1", [user.id])).rows.length, 0);
   await db.pg.query("DELETE FROM github_installations WHERE installation_id = 987655");
 });
+
+test("disconnect with an unreadable user token still removes it and calls no provider", { skip: URL_ ? false : SKIP }, async () => {
+  if (!db) {throw new Error(SKIP);}
+  const user = await db.person("PRO");
+  await db.pg.query(
+    `INSERT INTO github_user_tokens (user_id, github_login, access_ciphertext, access_nonce, access_expires_at, updated_at)
+     VALUES ($1::uuid, 'ada-gh', decode('AA==', 'base64'), decode('AA==', 'base64'), now() + interval '1 hour', now())`, [user.id]);
+  let asked = 0;
+  const env = { ...APP, GITHUB_APP_CLIENT_ID: "Iv1.client", GITHUB_APP_CLIENT_SECRET: "app-secret", TOKEN_ENCRYPTION_KEY: "enc-key" };
+  const res = await db.call(user, "DELETE", "/integrations/github", undefined,
+    { fetch: async () => { asked += 1; return new Response(null, { status: 204 }); } }, { env });
+  assert.equal(res.status, 204);
+  assert.equal(asked, 0);
+  assert.equal((await db.pg.query("SELECT 1 FROM github_user_tokens WHERE user_id = $1::uuid", [user.id])).rows.length, 0);
+});

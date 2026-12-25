@@ -904,3 +904,18 @@ test("import refreshes an expired token and marks needs_reauth on invalid_grant"
   assert.equal(parseJson<{ error: { code: string } }>(await res.text()).error.code, "NEEDS_REAUTH");
   assert.equal(db.state.connection?.needs_reauth, true);
 });
+
+test("an expired connect code is 401 and makes no connection", async () => {
+  const verifier = "verifier-1";
+  const payload = JSON.stringify({ accessToken: "a", refreshToken: "r", expiresIn: 3600, fileIds: [FILE_A] });
+  const sealed = await seal(await masterKey(MASTER), payload, USER, "google_drive");
+  const db = makeDb();
+  db.state.codes.set("drive-code", {
+    code: "drive-code", user_id: USER, code_challenge: challengeFor(verifier),
+    payload: { ciphertext: sealed.ct, nonce: sealed.nonce },
+    expires_at: new Date(NOW.getTime() - 1000).toISOString(), used_at: null,
+  });
+  const res = await exchange(db, fakeGoogle().fetch, "drive-code", verifier);
+  assert.equal(res.status, 401);
+  assert.equal(db.state.connection, null);
+});
