@@ -14,7 +14,8 @@ import { nextMonthlyReset } from "../jobs/credits.ts";
 import { enqueueIngest } from "../jobs/ingest.ts";
 import { CODE_OFF_MESSAGE } from "../../../code-api/src/plan.ts";
 import { openCodeSession } from "./code-session.ts";
-import { enqueueJob, kickDispatcher, withDispatcher } from "../jobs/enqueue.ts";
+import { enqueueJob, enqueueReads, kickDispatcher, withDispatcher } from "../jobs/enqueue.ts";
+import { stepTimer } from "../send-steps.ts";
 import type { JsonObject } from "../json.ts";
 import { revisionUpdate, ts } from "../page.ts";
 import { codeEnabled } from "../switches.ts";
@@ -22,6 +23,7 @@ import type { Ctx } from "../types.ts";
 import { DOCUMENT_MAX_BYTES, assertCompanyStorageRoom, declaredTooLarge, isPdf } from "../upload-rules.ts";
 import { langOf } from "./agenda.ts";
 import { rejectArchived } from "./documents.ts";
+import { readObject } from "./recruiting-shared.ts";
 
 const AI_PROVIDERS = new Set(["OPENAI", "OPENROUTER", "CLAUDE", "GEMINI", "GROK"]);
 const EFFORTS = new Set(["LOW", "MEDIUM", "HIGH", "MAX"]);
@@ -79,17 +81,6 @@ function flag(value: string | undefined): boolean {
 }
 
 const isJsonObject = (value: unknown): value is JsonObject => typeof value === "object" && value !== null && !Array.isArray(value);
-
-async function readObject(request: Request): Promise<JsonObject> {
-  const raw = await request.text();
-  if (!raw) {throw new HttpError(400, "VALIDATION_ERROR", "request body required");}
-  let body: unknown;
-  try { body = JSON.parse(raw); } catch { throw new HttpError(400, "VALIDATION_ERROR", "invalid request body"); }
-  if (!isJsonObject(body)) {
-    throw new HttpError(400, "VALIDATION_ERROR", "invalid request body");
-  }
-  return body;
-}
 
 export function forbidExtra(body: JsonObject, allowed: Array<string>): void {
   for (const key of Object.keys(body)) {
@@ -344,6 +335,7 @@ export const enqueueChatMessage = async (
   rawText: string,
   attachments: Array<JsonObject> = [],
   liveOwner = false,
+  steps = stepTimer(),
 ): Promise<Response> => {
   // A password typed into the chat never reaches the message row, the job payload or the AI (보안 입력: 채팅 값 삭제).
   const guarded = scrubChatText(rawText);
@@ -359,11 +351,14 @@ export const enqueueChatMessage = async (
   const type = companyId ? "employer_ai" : "chat";
   const audience = companyId ? "EMPLOYER" : "PERSONAL";
   const queue = queueFor(type, plan, audience);
-  const pressure = await checkBackpressure(ctx.deps.query, queue, plan, { userId: ctx.user.id, companyId });
+  const headerKey = (ctx.request.headers.get("idempotency-key") || "").trim();
+  const [pressure, reads] = await Promise.all([
+    steps.time("depth", checkBackpressure(ctx.deps.query, queue, plan, { userId: ctx.user.id, companyId })),
+    enqueueReads(ctx.deps.query, ctx.user.id, headerKey || undefined, type),
+  ]);
   // O-76: over the depth gate a turn is not rejected and not held back either: it stands on the stream in its
   // order, the next free place takes it, and the queued status shows `ahead`.
-  const headerKey = (ctx.request.headers.get("idempotency-key") || "").trim();
-  const { jobId } = await enqueueJob(ctx.deps.query, {
+  const { jobId, existed } = await steps.time("reserve", enqueueJob(ctx.deps.query, {
     now: ctx.now,
     type,
     userId: ctx.user.id,
@@ -373,8 +368,9 @@ export const enqueueChatMessage = async (
     idempotencyKey: headerKey || undefined,
     conversationId,
     liveOwner,
-  }, ctx.deps.transaction);
-  if (headerKey) {
+    reads,
+  }, ctx.deps.transaction));
+  if (existed) {
     const existing = await one(ctx.deps.query,
       "SELECT conversation_id, payload->>'text' AS text FROM ai_jobs WHERE user_id = $1 AND idempotency_key = $2",
       [ctx.user.id, headerKey]);
@@ -388,16 +384,17 @@ export const enqueueChatMessage = async (
     }
   }
   const messageId = await uuid5Url("push:chat:" + jobId + ":user");
-  const inserted = await one(ctx.deps.query,
+  const inserted = await steps.time("message", one(ctx.deps.query,
     "WITH conv AS (SELECT id FROM conversations WHERE id = $2 AND ((company_id IS NULL AND user_id = $1) OR (" + memberOfCaller("company_id", "$1") + "))), "
     + "msg AS (INSERT INTO messages (id, user_id, conversation_id, role, text, attachments, operation_id, created_at) SELECT $4, $1, conv.id, 'USER', $5, $6::jsonb, NULL, now() FROM conv ON CONFLICT (id) DO NOTHING RETURNING id), "
     + REJECT_WAITING + ", ev AS (INSERT INTO chat_events (job_id, type, payload) SELECT j.id, 'status', " + QUEUED_STATUS("$7", "$8::boolean") + " FROM ai_jobs j WHERE j.id = $3 AND EXISTS (SELECT 1 FROM msg) RETURNING job_id) SELECT conv.id FROM conv",
-    [ctx.user.id, conversationId, jobId, messageId, text, JSON.stringify(attachments), lang, !pressure.ok]);
+    [ctx.user.id, conversationId, jobId, messageId, text, JSON.stringify(attachments), lang, !pressure.ok]));
   if (!inserted) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
   if (guarded.found) {await noteSecretInChat(ctx, jobId, messageId);}
   const kick = withDispatcher(ctx.env, ctx.deps.fetch ?? fetch, () => kickDispatcher(queue), ctx.traceId ?? ctx.rid);
   if (ctx.deps.waitUntil) {ctx.deps.waitUntil(kick);}
   else {await kick;}
+  steps.log(jobId);
   const now = ts(ctx.now);
   return data(202, {
     id: jobId,

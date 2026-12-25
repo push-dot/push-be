@@ -44,6 +44,11 @@ export interface PullRequestDraft {
   body: string;
 }
 
+/** A run whose container was lost through our fault; `changes` when it had saved changes to approve. */
+export interface LostRun {
+  changes: boolean;
+}
+
 export interface CoreRuns {
   /** Reserves the run's credits (and mints the repository token). A refusal throws before any container work. */
   start(input: { runId: string; sessionId: string; model: string; repoFullName: string | null; ownKey: boolean; instance: Instance }): Promise<RunGrant>;
@@ -58,7 +63,14 @@ export interface CoreRuns {
    * `keyRefused`: the company refused the user's own key, so core uses it no more until the user saves one.
    * `providerRefused`: OpenRouter refused the run's model calls with 402 and none was answered, so the run is free.
    */
-  settle(runId: string, usage: RunUsage, instance: Instance, waive?: boolean, keyRefused?: boolean, providerRefused?: boolean): Promise<void>;
+  settle(runId: string, usage: RunUsage, instance: Instance, waive?: boolean, keyRefused?: boolean, providerRefused?: boolean, lost?: LostRun): Promise<boolean>;
+  /** Whether the run left changes the person can open and approve. Saying so again changes nothing. */
+  changes(runId: string, ready: boolean): Promise<void>;
+  /**
+   * Nobody runs the session's latest run any more, or the person stopped it (`stopped`). `free`: it costs nothing.
+   * `changes`: it left something to approve.
+   */
+  lost(sessionId: string, stopped: boolean): Promise<{ free: boolean; changes: boolean }>;
   openPullRequest(runId: string, draft: PullRequestDraft): Promise<string>;
   /** A fresh repository token for pushing an approved publish of this run, and whose it is. */
   pushToken(runId: string): Promise<PushGrant>;
@@ -163,12 +175,23 @@ export function coreRuns(tools: ToolEnv, userId: string): CoreRuns {
       if (!key) {throw new HttpError(502, "RUN_START_FAILED", "core did not issue a run key");}
       return key;
     },
-    async settle(runId, usage, instance, waive = false, keyRefused = false, providerRefused = false) {
+    async settle(runId, usage, instance, waive = false, keyRefused = false, providerRefused = false, lost) {
       const body: JsonObject = { usage: { ...usage }, instance };
       if (waive) {body.waive = true;}
       if (keyRefused) {body.keyRefused = true;}
       if (providerRefused) {body.providerRefused = true;}
-      await post(`${BASE}/${runId}/settle`, body);
+      if (lost) {
+        body.lost = true;
+        if (lost.changes) {body.changes = true;}
+      }
+      return (await post(`${BASE}/${runId}/settle`, body)).lostFree === true;
+    },
+    async changes(runId, ready) {
+      await post(`${BASE}/${runId}/changes`, { ready });
+    },
+    async lost(sessionId, stopped) {
+      const answer = await post(`${BASE}/lost`, { sessionId, stopped });
+      return { free: answer.free === true, changes: answer.changes === true };
     },
     async openPullRequest(runId, draft) {
       const answer = await post(`${BASE}/${runId}/pull-request`, { ...draft });

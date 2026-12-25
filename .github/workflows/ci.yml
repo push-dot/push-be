@@ -305,6 +305,16 @@ jobs:
       - name: Word lists
         working-directory: services/ai
         run: uv run --no-sync python scripts/nltk_data.py "$NLTK_DATA"
+      # Four suites use one Postgres side by side below, and the default of 100 connections runs out.
+      - name: Give the database room for four suites at once
+        env:
+          POSTGRES_ID: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          psql postgres://push:push@localhost:5432/push -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET max_connections = 300"
+          docker restart "$POSTGRES_ID"
+          timeout 60 bash -c 'until pg_isready -h localhost -p 5432 -U push -d push; do sleep 1; done'
+          test "$(psql postgres://push:push@localhost:5432/push -v ON_ERROR_STOP=1 -tAc "SHOW max_connections")" = 300
       - name: Apply migrations
         working-directory: services/ai
         env:
@@ -366,9 +376,9 @@ jobs:
             pids+=("$!")
           }
           suite core push_core services/core-api \
-            node --expose-gc --experimental-strip-types --import ./test-support/no-network.ts --import "$register" --test 'test/**/*.ts'
+            node --expose-gc --experimental-strip-types --import ./test-support/no-network.ts --import "$register" --test --test-timeout=120000 'test/**/*.ts'
           suite gateway push_gateway services/gateway \
-            node --experimental-strip-types --import ./test-support/no-network.ts --import "$register" --test 'test/**/*.ts'
+            node --experimental-strip-types --import ./test-support/no-network.ts --import "$register" --test --test-timeout=120000 'test/**/*.ts'
           suite ai-a-n push_ai services/ai \
             env PYTHONPATH="$GITHUB_WORKSPACE/scripts/sql-check" uv run --no-sync pytest -q -rs -p sql_capture -o 'python_files=test_[a-n]*.py'
           suite ai-rest push_ai2 services/ai \
@@ -395,9 +405,10 @@ jobs:
         working-directory: services/ai
         env:
           RETENTION_PG_URL: postgres://push:push@localhost:5432/push
+          BILLING_PG_URL: postgres://push:push@localhost:5432/push
         run: |
           uv sync --locked --extra migrate --extra local --extra test --python 3.12
-          uv run --no-sync python -m pytest -q -rs tests/test_retention_pg.py tests/test_checkpoint_erase_pg.py
+          uv run --no-sync python -m pytest -q -rs tests/test_retention_pg.py tests/test_checkpoint_erase_pg.py tests/test_odd_characters_pg.py
       # Constant SQL is checked without a test. Every runtime-built call site and every
       # SQL-looking string must land in a checked statement, or the job fails.
       - name: Extract constant SQL and check coverage
@@ -806,6 +817,8 @@ jobs:
           DISCORD_ALERT_WEBHOOK_URL: ${{ secrets.DISCORD_ALERT_WEBHOOK_URL }}
           EXPO_ACCESS_TOKEN: ${{ secrets.EXPO_ACCESS_TOKEN }}
           DEV_AUTH_TOKEN: ${{ secrets.DEV_AUTH_TOKEN }}
+          # Optional: only the staging environment has one. It opens the way to the gateway through staging-front.
+          ENTRANCE_KEY: ${{ secrets.ENTRANCE_KEY }}
           # Optional: R2 S3 key for user files (only the staging environment has one).
           R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -920,7 +933,7 @@ jobs:
             env
             | {DATABASE_URL, REDIS_PASSWORD, AI_SHARED_SECRET, INTERNAL_API_SECRET, INTERNAL_JOB_TOKEN,
                DISPATCH_SECRET, ADMIN_TOKEN, ADMIN_TOKENS, OPENROUTER_API_KEY, RESEND_API_KEY,
-               DISCORD_ALERT_WEBHOOK_URL, EXPO_ACCESS_TOKEN, DEV_AUTH_TOKEN, SENS_ACCESS_KEY, SENS_SECRET_KEY,
+               DISCORD_ALERT_WEBHOOK_URL, EXPO_ACCESS_TOKEN, DEV_AUTH_TOKEN, ENTRANCE_KEY, SENS_ACCESS_KEY, SENS_SECRET_KEY,
                SENS_SERVICE_ID, SMS_FROM, STAGING_AI_HOST,
                STAGING_AGENT_HOST, STAGING_DISPATCH_HOST, AI_HOST, AGENT_HOST, DISPATCH_HOST, CORE_ORIGIN, CODE_ORIGIN, CODE_HMAC_SECRET,
                QUEUE_BACKEND, EMBEDDING_PROVIDER,
@@ -1170,13 +1183,14 @@ jobs:
           DEV_AUTH_TOKEN: ${{ secrets.DEV_AUTH_TOKEN }}
           DISPATCH_SECRET: ${{ secrets.DISPATCH_SECRET }}
           # Optional: empty values are skipped below.
+          ENTRANCE_KEY: ${{ secrets.ENTRANCE_KEY }}
           SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
           DD_API_KEY: ${{ secrets.DD_API_KEY }}
         run: |
           set -euo pipefail
           umask 077
           file="$RUNNER_TEMP/secrets-gateway.json"
-          jq -n 'env | {DATABASE_URL, AI_SHARED_SECRET, INTERNAL_API_SECRET, CODE_HMAC_SECRET, DEV_AUTH_TOKEN, DISPATCH_SECRET, SENTRY_DSN, DD_API_KEY}
+          jq -n 'env | {DATABASE_URL, AI_SHARED_SECRET, INTERNAL_API_SECRET, CODE_HMAC_SECRET, DEV_AUTH_TOKEN, DISPATCH_SECRET, ENTRANCE_KEY, SENTRY_DSN, DD_API_KEY}
                  | with_entries(select((.value // "") != ""))' >"$file"
           npm exec --no-install -- wrangler secret bulk "$file" $WRANGLER_ENV
           rm -f "$file"

@@ -8,7 +8,7 @@ import { encodeCursor, parseUtc } from "../time.ts";
 import type { Ctx } from "../types.ts";
 import { checkPdf } from "../pdf-check.ts";
 import { checkedFileName, fileNameHeader, isMultipart, mimeBody, rawMimeType, readCapped, tooLarge } from "../upload-body.ts";
-import { DEVICE_TEXT_MAX_CHARS, DOCUMENT_MAX_BYTES, FORM_OVERHEAD_BYTES, assertStorageRoom, declaredTooLarge, isPdf, isReadableText, normalizeText, sniffDocument } from "../upload-rules.ts";
+import { DEVICE_TEXT_MAX_CHARS, DOCUMENT_MAX_BYTES, FORM_OVERHEAD_BYTES, assertStorageRoom, claimsPdfOrWord, declaredTooLarge, isPdf, isReadableText, normalizeText, sniffDocument } from "../upload-rules.ts";
 import { readObject, textOf } from "./recruiting-shared.ts";
 
 type Row = NonNullable<Awaited<ReturnType<typeof one>>>;
@@ -86,6 +86,7 @@ const fromFile = async (ctx: Ctx, upload: SourceUpload): Promise<NewSource> => {
   if (mime === null) {throw fieldError("file", "unsupported file type " + upload.mime);}
   const payload = mime === "text/plain" || mime === "text/markdown" ? maskedText(normalizeText(upload.bytes)) : upload.bytes;
   if (payload === null) {throw fieldError("file", "unsupported file type " + upload.mime);}
+  if (mime.startsWith("text/") && claimsPdfOrWord(upload.fileName, upload.mime)) {throw unreadable("file");}
   if (mime === "application/pdf" && !(await checkPdf(ctx, payload)).readable) {throw unreadable("file");}
   return { fileName: maskResidentNumbers(upload.fileName), mime, payload, quality: "UNKNOWN", text: null, pageCount: null, removed: null };
 };

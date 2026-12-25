@@ -9,6 +9,10 @@ global:
 entryPoints:
   web:
     address: ":8091"
+    # The production proxy's address is in DOCKER_NETS (bin/push-firewall), so the caller's address it wrote in
+    # x-forwarded-for is kept. It trusts nobody, so what a caller wrote there is gone.
+    forwardedHeaders:
+      trustedIPs: ["172.17.0.0/16", "172.30.0.0/16"]
   ping:
     address: ":8082"
 

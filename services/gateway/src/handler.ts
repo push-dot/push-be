@@ -5,8 +5,9 @@
  * gateway answers itself and forwards AI routes to AI_ORIGIN (push-bot) or AGENT_ORIGIN (push-agent).
  */
 
+import { storableUrl } from "../../../packages/contracts/src/storable.ts";
 import type { Deps, FrontEnv } from "./types.ts";
-import { errorResponse, fieldError, localizeError, parseUuid, preflight, requestIdOf, requestLang, withCors } from "./http.ts";
+import { errorResponse, fieldError, localizeError, parseUuid, preflight, requestIdOf, requestLang, withCors, fromEntrance } from "./http.ts";
 import { maskResidentNumbersInBody } from "./middleware/resident-number.ts";
 import { observabilityConfig, reportError } from "./observability.ts";
 import { authMe } from "./routes/auth.ts";
@@ -27,11 +28,12 @@ export { releaseExpired, resetLimits } from "./middleware/ratelimit.ts";
 
 const SERVICE = "gateway";
 
-export async function handle(request: Request, env: FrontEnv, deps: Deps): Promise<Response> {
+export async function handle(received: Request, env: FrontEnv, deps: Deps): Promise<Response> {
+  const request = await fromEntrance(received, env);
   const rid = requestIdOf(request);
   let url: URL;
   try {
-    url = new URL(request.url);
+    url = storableUrl(new URL(request.url));
   } catch {
     return errorResponse(400, "VALIDATION_ERROR", "invalid url", rid);
   }

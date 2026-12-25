@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "test": "node --experimental-strip-types --import ./test-support/no-network.ts --test test/**/*.ts",
-    "test:coverage": "node --experimental-strip-types --import ./test-support/no-network.ts --experimental-test-coverage --test 'test/**/*.ts'",
+    "test:coverage": "node --experimental-strip-types --import ./test-support/no-network.ts --test-timeout=120000 --experimental-test-coverage --test 'test/**/*.ts'",
     "typecheck": "tsc -p . --noEmit"
   },
   "dependencies": {

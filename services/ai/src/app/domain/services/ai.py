@@ -270,12 +270,15 @@ class AIGate:
                         "cost_usd": None if model.endswith(":online") else record.get("total_cost"),
                     }
                     waiting.pop(request_id, None)
-                    await self._charge_late(user_id, job_id, request_id, model, usage)
+                    await self._charge_late(
+                        user_id, job_id, request_id, model, usage,
+                        usage_id=turn.get("usage_id"), generation=turn.get("usage_generation"))
                 if not waiting:
                     return
         logging.getLogger(__name__).warning("%d cut requests have no cost on record and stay free", len(waiting))
 
-    async def _charge_late(self, user_id, job_id, request_id: str, model: str, usage: dict) -> None:
+    async def _charge_late(self, user_id, job_id, request_id: str, model: str, usage: dict, *,
+                           usage_id=None, generation=None) -> None:
         from app.queue.credits import charge_late
 
         row = ent.AiUsage(
@@ -286,7 +289,8 @@ class AIGate:
             status=ent.USAGE_SETTLED, created_at=utcnow())
 
         async def work():
-            await charge_late(self.db.q(), self.usage, row, job_id)
+            tried = {"turn_row": usage_id, "generation": generation} if usage_id else {}
+            await charge_late(self.db.q(), self.usage, row, job_id, **tried)
 
         await self.db.run(work)
 
