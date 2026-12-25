@@ -10,9 +10,10 @@ import type { BrowserActionInput } from "./core.ts";
 import { CloudflareBrowserDriver, DriverError } from "./driver.ts";
 import type { BrowserDriver, DriverSnapshot, FieldFill } from "./driver.ts";
 import { errorForLog } from "./error-log.ts";
-import { allowedDomainsFor, detectBlocker, filterStorageState, forbiddenAction, formHash, isRecord, normalizeDomain, sanitizeForm } from "./policy.ts";
+import { allowedDomainsFor, filterStorageState, forbiddenAction, formHash, isRecord, normalizeDomain, sanitizeForm } from "./policy.ts";
 import type { ActionResult, BrowserEnv, Snapshot } from "./types.ts";
-import { DEFAULT_KEEP_ALIVE_MS, DEFAULT_IDLE_MS, ALARM_MS, json, field, MAX_FIELD_VALUE, HANDOVER_MS } from "./session-parts.ts";
+import { ALARM_MS, json, field, MAX_FIELD_VALUE, HANDOVER_MS } from "./session-parts.ts";
+import { actionTarget, blocker, idleMs, keepAliveMs, loadStored, toSnapshot } from "./session-reads.ts";
 import type { DoState, CoreLike, SessionOptions, StoredSession, Unpaid } from "./session-parts.ts";
 
 export class BrowserSession {
@@ -61,34 +62,10 @@ export class BrowserSession {
     return this.enqueue(() => this.expireIdle());
   }
 
-  private keepAliveMs(): number {
-    const raw = Number(this.env.BROWSER_KEEP_ALIVE_MS);
-    return Number.isFinite(raw) && raw >= 10_000 && raw <= 600_000 ? raw : DEFAULT_KEEP_ALIVE_MS;
-  }
-
-  private idleMs(): number {
-    const raw = Number(this.env.BROWSER_IDLE_MS);
-    return Number.isFinite(raw) && raw >= 10_000 ? raw : DEFAULT_IDLE_MS;
-  }
-
   private async ensureAlarm(): Promise<void> {
     if ((await this.state.storage.getAlarm()) === null) {
       await this.state.storage.setAlarm(this.now() + ALARM_MS);
     }
-  }
-
-  private async loadStored(): Promise<StoredSession | null> {
-    const raw = await this.state.storage.get("session");
-    if (!isRecord(raw) || typeof raw.domain !== "string") {return null;}
-    return {
-      domain: raw.domain,
-      sessionId: typeof raw.sessionId === "string" ? raw.sessionId : null,
-      snapshotId: typeof raw.snapshotId === "string" ? raw.snapshotId : null,
-      userId: typeof raw.userId === "string" ? raw.userId : "",
-      chargeId: typeof raw.chargeId === "string" ? raw.chargeId : "",
-      openedAt: Number(raw.openedAt) || 0,
-      lastUsed: Number(raw.lastUsed) || 0,
-    };
   }
 
   private async persist(sessionId: string | null): Promise<void> {
@@ -106,7 +83,7 @@ export class BrowserSession {
 
   private async ensureDriver(): Promise<BrowserDriver> {
     if (this.driver) {return this.driver;}
-    const stored = await this.loadStored();
+    const stored = await loadStored(this.state);
     if (!stored) {throw new DriverError("NO_SESSION");}
     this.domain = stored.domain;
     this.snapshotId = stored.snapshotId;
@@ -120,7 +97,7 @@ export class BrowserSession {
     }
     await driver.close();
     // Cloudflare closed it: it was open for the user until it was idle for too long.
-    await this.charge(stored.lastUsed + this.idleMs());
+    await this.charge(stored.lastUsed + idleMs(this.env));
     this.chargeId = "";
     await this.state.storage.put("session", null);
     throw new DriverError("NO_SESSION");
@@ -167,22 +144,12 @@ export class BrowserSession {
     return this.coreFactory(this.env, this.userId);
   }
 
-  private actionTarget(url: string) {
-    try {
-      const parsed = new URL(url);
-      // The query can carry form values; only the path is recorded.
-      return { origin: parsed.origin, path: parsed.pathname };
-    } catch {
-      return { origin: `https://${this.domain}`, path: "" };
-    }
-  }
-
   private async record(input: Omit<BrowserActionInput, "origin" | "path"> & { url?: string }): Promise<void> {
     if (!this.domain) {return;}
     const url = input.url || `https://${this.domain}/`;
     const { url: _url, ...rest } = input;
     try {
-      await this.core().recordAction({ ...rest, ...this.actionTarget(url) });
+      await this.core().recordAction({ ...rest, ...actionTarget(url, this.domain) });
     } catch (error) {
       console.error("browser action record failed", errorForLog(error));
     }
@@ -195,7 +162,7 @@ export class BrowserSession {
     if (!this.domain) {return;}
     const url = input.url || `https://${this.domain}/`;
     const { url: _url, ...rest } = input;
-    await this.core().recordAction({ ...rest, ...this.actionTarget(url), outcome: "attempted" });
+    await this.core().recordAction({ ...rest, ...actionTarget(url, this.domain), outcome: "attempted" });
   }
 
   private async inHandover(): Promise<boolean> {
@@ -206,30 +173,7 @@ export class BrowserSession {
   private async snapshot(): Promise<Snapshot> {
     const driver = await this.ensureDriver();
     const raw = await driver.snapshot();
-    return this.toSnapshot(raw);
-  }
-
-  private async toSnapshot(raw: DriverSnapshot): Promise<Snapshot> {
-    const form = sanitizeForm(raw.form);
-    return {
-      url: raw.url,
-      title: raw.title.slice(0, 300),
-      text: raw.text.replaceAll(/\s+/g, " ").trim().slice(0, 4000),
-      elements: raw.elements.slice(0, 60).map((el) => {
-        const base = {
-          i: Number(el.i),
-          role: String(el.role),
-          label: String(el.label || "").slice(0, 80),
-        };
-        return el.field ? { ...base, field: String(el.field) } : base;
-      }),
-      form,
-      formHash: await formHash(form),
-    };
-  }
-
-  private async blocker(raw: DriverSnapshot): Promise<"captcha" | "extra_auth" | null> {
-    return detectBlocker(raw.text, raw.frameSrcs);
+    return toSnapshot(raw);
   }
 
   private async currentRaw(): Promise<{ driver: BrowserDriver; raw: DriverSnapshot }> {
@@ -312,7 +256,7 @@ export class BrowserSession {
       await driver.open({
         domain,
         storage,
-        keepAliveMs: this.keepAliveMs(),
+        keepAliveMs: keepAliveMs(this.env),
         allowedDomains: allowedDomainsFor(domain),
       });
     } catch (error) {
@@ -334,9 +278,9 @@ export class BrowserSession {
 
   private async snapshotAction(): Promise<Response> {
     const { raw } = await this.currentRaw();
-    const blocked = await this.blocker(raw);
+    const blocked = await blocker(raw);
     if (blocked) {return json({ status: "blocked", reason: blocked } satisfies ActionResult);}
-    const snapshot = await this.toSnapshot(raw);
+    const snapshot = await toSnapshot(raw);
     this.newSnapshotId();
     await this.persist(this.driver?.sessionId ?? null);
     return json({ status: "ok", snapshot, snapshotId: this.snapshotId });
@@ -365,7 +309,7 @@ export class BrowserSession {
       return json({ status: "refused", reason: "BAD_FIELDS" } satisfies ActionResult);
     }
     const before = await driver.snapshot();
-    const blocked = await this.blocker(before);
+    const blocked = await blocker(before);
     if (blocked) {return json({ status: "blocked", reason: blocked } satisfies ActionResult);}
     if (forbiddenAction("", before.url)) {
       return json({ status: "refused", reason: "FORBIDDEN_ACTION" } satisfies ActionResult);}
@@ -415,15 +359,15 @@ export class BrowserSession {
       return json({ status: "refused", reason: "APPROVAL_REQUIRED" } satisfies ActionResult, 403);
     }
     const current = await driver.snapshot();
-    const blocked = await this.blocker(current);
+    const blocked = await blocker(current);
     if (blocked) {return json({ status: "blocked", reason: blocked } satisfies ActionResult);}
     if (rawSnapshotId !== this.snapshotId) {
-      return json({ status: "changed", snapshot: await this.toSnapshot(current), snapshotId: this.snapshotId });
+      return json({ status: "changed", snapshot: await toSnapshot(current), snapshotId: this.snapshotId });
     }
     const form = sanitizeForm(current.form);
     const expected = await formHash(form);
     if (typeof rawFormHash !== "string" || rawFormHash !== expected) {
-      return json({ status: "changed", snapshot: await this.toSnapshot(current), snapshotId: this.snapshotId });
+      return json({ status: "changed", snapshot: await toSnapshot(current), snapshotId: this.snapshotId });
     }
     if (forbiddenAction(label, current.url)) {
       await this.record({
@@ -456,7 +400,7 @@ export class BrowserSession {
       return json({ status: "refused", reason: code } satisfies ActionResult);
     }
     const after = await driver.snapshot().catch(() => null);
-    const snapshot = after ? await this.toSnapshot(after) : null;
+    const snapshot = after ? await toSnapshot(after) : null;
     this.newSnapshotId();
     await this.persist(driver.sessionId);
     await this.record({
@@ -536,14 +480,14 @@ export class BrowserSession {
 
   private async expireIdle(): Promise<void> {
     await this.payLate();
-    const stored = await this.loadStored();
-    const idleAt = Math.max(this.lastUsed, stored?.lastUsed ?? 0) + this.idleMs();
+    const stored = await loadStored(this.state);
+    const idleAt = Math.max(this.lastUsed, stored?.lastUsed ?? 0) + idleMs(this.env);
     if (stored && this.now() >= idleAt && await this.ensureDriver().catch(() => null)) {
       // The minute until this alarm is ours, not the user's.
       await this.saveAndClose(idleAt);
       await this.state.storage.put("session", null);
     }
-    if (await this.loadStored() || (await this.unpaid()).length > 0) {
+    if (await loadStored(this.state) || (await this.unpaid()).length > 0) {
       await this.state.storage.setAlarm(this.now() + ALARM_MS);
     }
   }
