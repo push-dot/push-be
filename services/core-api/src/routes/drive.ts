@@ -9,7 +9,7 @@ import { asJsonObject } from "../json.ts";
 import type { JsonObject } from "../json.ts";
 import { deleteImportedSources } from "../imported-sources.ts";
 import { callbackOrigin } from "../oauth-origin.ts";
-import { revokeGoogle } from "../oauth-revocations.ts";
+import { endOlderGoogle, revokeGoogle } from "../oauth-revocations.ts";
 import { ts } from "../page.ts";
 import { formatJsonTimestamp } from "../time.ts";
 import { cipher, open, seal } from "../token-seal.ts";
@@ -204,7 +204,7 @@ export const driveExchange = async (ctx: Ctx): Promise<Response> => {
     .filter((id): id is string => typeof id === "string" && FILE_ID_PATTERN.test(id));
   const now = ts(ctx.now);
   const marked = await query(ctx.deps.query,
-    "UPDATE integration_codes SET used_at = $2 WHERE code = $1 AND used_at IS NULL", [code, now]);
+    "UPDATE integration_codes SET used_at = $2, payload = '{}'::jsonb WHERE code = $1 AND used_at IS NULL", [code, now]);
   if (!marked.rowCount) {throw unauthenticated("code expired or already used");}
   const access = await seal(key, accessToken, ctx.user.id, TOKEN_PURPOSE);
   const refresh = refreshToken ? await seal(key, refreshToken, ctx.user.id, TOKEN_PURPOSE) : null;
@@ -291,6 +291,7 @@ export const disconnectDrive = async (ctx: Ctx): Promise<Response> => {
      FROM google_drive_connections WHERE user_id = $1`,
     [ctx.user.id]);
   if (!connection) {
+    await query(ctx.deps.query, "DELETE FROM integration_codes WHERE user_id = $1", [ctx.user.id]);
     await withdrawConnectionConsent(ctx.deps.query, ctx.user.id, "drive", ctx.now);
     return noContent(ctx.rid);
   }
@@ -305,6 +306,7 @@ export const disconnectDrive = async (ctx: Ctx): Promise<Response> => {
     const deleted = await deleteImportedSources(q, ctx.user.id, "GOOGLE_DRIVE");
     await query(q, "DELETE FROM google_drive_files WHERE user_id = $1", [ctx.user.id]);
     await query(q, "DELETE FROM google_drive_connections WHERE user_id = $1", [ctx.user.id]);
+    await query(q, "DELETE FROM integration_codes WHERE user_id = $1", [ctx.user.id]);
     await withdrawConnectionConsent(q, ctx.user.id, "drive", ctx.now);
     return deleted;
   };
@@ -326,6 +328,7 @@ export const disconnectDrive = async (ctx: Ctx): Promise<Response> => {
     if (token !== null && await revokeGoogle(ctx.deps.fetch ?? fetch, token)) {
       await query(ctx.deps.query, "DELETE FROM oauth_revocations WHERE id = $1", [revocationId]);
     }
+    await endOlderGoogle(ctx.deps, ctx.env, ctx.now, ctx.user.id, revocationId);
   }
   await recordAuditEvent(ctx.deps.query, {
     eventCode: "drive.disconnected",

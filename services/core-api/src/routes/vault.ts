@@ -8,6 +8,7 @@
  */
 
 import { enqueueResumeJob } from "../ai-jobs.ts";
+import { kickAfterCommit } from "../jobs/enqueue.ts";
 import { one, query } from "../db.ts";
 import type { Query, Row } from "../db.ts";
 import { HttpError, data, fieldError, noContent, parseUuid, requireUuid, sha256Hex, uuid5Url } from "../http.ts";
@@ -98,7 +99,6 @@ type VaultRequest = { id: string; kind: string; conversationId: string | null; p
 const OPEN = "SELECT id, status, kind, expires_at, conversation_id, tool_args FROM approvals WHERE id = $1 AND user_id = $2 AND kind = ANY($3::text[])";
 const CLAIM = `UPDATE approvals SET status = $2, option_id = $3, decided_at = $4::timestamptz, decided_by = $5, updated_at = $4::timestamptz, revision = revision + 1
   WHERE id = $1 AND user_id = $5 AND status = 'PENDING' AND (expires_at IS NULL OR expires_at > $4::timestamptz) RETURNING id`;
-const REOPEN = "UPDATE approvals SET status = 'PENDING', option_id = NULL, decided_at = NULL, decided_by = NULL, updated_at = $3::timestamptz WHERE id = $1 AND user_id = $2 AND status <> 'PENDING'";
 
 /** The caller's own pending request of one of these kinds. 404 unknown, 410 expired, 409 already answered. */
 const pendingRequest = async (ctx: Ctx, raw: unknown, kinds: ReadonlyArray<string>): Promise<VaultRequest> => {
@@ -127,19 +127,17 @@ const claim = async (q: Query, ctx: Ctx, req: VaultRequest, status: "APPROVED" |
   if (!row) {throw new HttpError(409, "REQUEST_NOT_PENDING", "request already answered");}
 };
 
-/** Wakes the run that waits on the card. A failure gives the card back, and `undo` takes back what the answer wrote. */
-const resumeRun = async (ctx: Ctx, req: VaultRequest, resume: JsonObject, undo: () => Promise<void> = async () => undefined): Promise<void> => {
+/** Wakes the run that waits on the card. */
+const resumeRun = async (ctx: Ctx, req: VaultRequest, resume: JsonObject): Promise<void> => {
   if (!req.conversationId) {return;}
-  try {
-    await enqueueResumeJob(ctx, {
-      conversationId: req.conversationId, userId: ctx.user.id, payload: { resume: { approvalId: req.id, ...resume } }, idempotencyKey: `approval:${req.id}`,
-    });
-  } catch (error) {
-    await undo();
-    await query(ctx.deps.query, REOPEN, [req.id, ctx.user.id, ctx.now.toISOString()]);
-    throw error;
-  }
+  await enqueueResumeJob(ctx, {
+    conversationId: req.conversationId, userId: ctx.user.id, payload: { resume: { approvalId: req.id, ...resume } }, idempotencyKey: `approval:${req.id}`,
+  });
 };
+
+/** One transaction for the answer and the wake-up: a run that cannot go on leaves the card open and nothing changed. */
+const answered = (ctx: Ctx, work: (tx: Ctx) => Promise<void>): Promise<void> => kickAfterCommit(() =>
+  inTransaction(ctx)((q) => work({ ...ctx, deps: { ...ctx.deps, query: q, transaction: (inner) => inner(q) } })));
 
 // ---------------------------------------------------------------- the app: secrets
 
@@ -187,7 +185,8 @@ export const saveSecret = async (ctx: Ctx): Promise<Response> => {
   const label = typeof asked.label === "string" ? asked.label : "";
   const secretRef = crypto.randomUUID();
   const expiresAt = mode === "ephemeral" ? new Date(ctx.now.getTime() + REQUEST_MS).toISOString() : null;
-  await inTransaction(ctx)(async (q) => {
+  await answered(ctx, async (tx) => {
+    const q = tx.deps.query;
     const dataKey = await dataKeyOf(q, kekOf(ctx), ctx.user.id, true);
     if (!dataKey) {throw new HttpError(500, "INTERNAL", "internal error");}
     const sealed = await sealFields(dataKey.key, dataKey.version, secretAad(ctx.user.id, secretRef, kind, domain), fields);
@@ -205,15 +204,16 @@ export const saveSecret = async (ctx: Ctx): Promise<Response> => {
       }
     }
     await claim(q, ctx, req, "APPROVED", "done");
+    await resumeRun(tx, req, { optionId: "done", secretRef });
   });
-  await resumeRun(ctx, req, { optionId: "done", secretRef }, async () => { await query(ctx.deps.query, "DELETE FROM vault_secrets WHERE id = $1 AND user_id = $2", [secretRef, ctx.user.id]); });
   return data(201, { secretRef, status: "saved" }, ctx.rid);
 };
 
-const answer = async (ctx: Ctx, status: "APPROVED" | "REJECTED", optionId: string, req: VaultRequest): Promise<void> => {
-  await claim(ctx.deps.query, ctx, req, status, optionId);
-  await resumeRun(ctx, req, { optionId });
-};
+const answer = (ctx: Ctx, status: "APPROVED" | "REJECTED", optionId: string, req: VaultRequest): Promise<void> =>
+  answered(ctx, async (tx) => {
+    await claim(tx.deps.query, ctx, req, status, optionId);
+    await resumeRun(tx, req, { optionId });
+  });
 
 export const cancelRequest = async (ctx: Ctx): Promise<Response> => {
   const body = await readObject(ctx.request);

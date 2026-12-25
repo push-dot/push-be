@@ -62,3 +62,20 @@ test("disconnect deletes the connection, page picks, imported sources and rag_no
 
   await db.pg.query("DELETE FROM users WHERE id = $1::uuid", [user.id]);
 });
+
+test("disconnect with an unreadable token still deletes the connection and calls no provider", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const user = await db.person("PRO");
+  await db.pg.query(
+    `INSERT INTO notion_connections (user_id, workspace_id, notion_bot_id, access_ciphertext, access_nonce, created_at)
+     VALUES ($1::uuid, 'workspace', 'bot', decode('AA==', 'base64'), decode('AA==', 'base64'), now())`,
+    [user.id]);
+  let asked = 0;
+  const res = await db.call(user, "DELETE", "/integrations/notion", undefined,
+    { fetch: async () => { asked += 1; return new Response(null); } },
+    { env: { TOKEN_ENCRYPTION_KEY: "enc-key", NOTION_CLIENT_ID: "client", NOTION_CLIENT_SECRET: "secret" } });
+  assert.equal(res.status, 204);
+  assert.equal(asked, 0);
+  assert.equal((await db.pg.query("SELECT 1 FROM notion_connections WHERE user_id = $1::uuid", [user.id])).rows.length, 0);
+  await db.pg.query("DELETE FROM users WHERE id = $1::uuid", [user.id]);
+});

@@ -298,3 +298,15 @@ test("the marked key is in no log line, stored row, audit row or answer", { skip
     assert.equal(found.n, 0, `${name} holds the key`);
   }
 });
+
+test("an agreement withdrawn while the company checks the key leaves no key row", { skip: URL_ ? false : SKIP }, async () => {
+  const user = await person();
+  await agree(user);
+  const withdrawing: typeof fetch = async () => {
+    await db!.pg.query("UPDATE connection_consents SET withdrawn_at = now() WHERE user_id = $1", [user.id]);
+    return new Response("{}", { status: 200 });
+  };
+  const res = await save(user, "ANTHROPIC", KEY, { fetch: withdrawing });
+  assert.deepEqual([res.status, res.error?.code], [403, "CONNECTION_CONSENT_REQUIRED"]);
+  assert.equal((await row("SELECT count(*)::int AS n FROM code_api_keys WHERE user_id = $1", [user.id])).n, 0);
+});

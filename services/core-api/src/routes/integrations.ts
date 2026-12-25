@@ -5,7 +5,7 @@ import { masterKey, verifyPkce } from "../crypto.ts";
 import { classifyNewMessages } from "../mail-classification.ts";
 import { one, query } from "../db.ts";
 import { callbackOrigin } from "../oauth-origin.ts";
-import { revokeGoogle } from "../oauth-revocations.ts";
+import { endOlderGoogle, revokeGoogle } from "../oauth-revocations.ts";
 import { InvalidGrant, tokenRequest } from "../google-oauth.ts";
 import type { Tokens } from "../google-oauth.ts";
 import type { Query, QueryResult } from "../db.ts";
@@ -416,7 +416,7 @@ export const googleComplete = async (ctx: Ctx): Promise<Response> => {
     gi.refresh_ciphertext = refresh.ct;
     gi.refresh_nonce = refresh.nonce;
   }
-  const marked = await query(ctx.deps.query, "UPDATE integration_codes SET used_at = $2 WHERE code = $1 AND used_at IS NULL", [code, now]);
+  const marked = await query(ctx.deps.query, "UPDATE integration_codes SET used_at = $2, payload = '{}'::jsonb WHERE code = $1 AND used_at IS NULL", [code, now]);
   if (!marked.rowCount) {throw unauthenticated("code expired or already used");}
   await putIntegration(ctx, gi);
   // The new connection may be another account; the next sync names it.
@@ -427,6 +427,7 @@ export const googleComplete = async (ctx: Ctx): Promise<Response> => {
 export const googleDisconnect = async (ctx: Ctx): Promise<Response> => {
   const gi = await loadIntegration(ctx);
   if (!gi) {
+    await query(ctx.deps.query, "DELETE FROM integration_codes WHERE user_id = $1", [ctx.user.id]);
     await withdrawConnectionConsent(ctx.deps.query, ctx.user.id, "calendar", ctx.now);
     return noContent(ctx.rid);
   }
@@ -443,6 +444,7 @@ export const googleDisconnect = async (ctx: Ctx): Promise<Response> => {
       [ctx.user.id]);
     await query(q, "DELETE FROM google_calendar_channels WHERE user_id = $1", [ctx.user.id]);
     await query(q, "DELETE FROM calendar_changes WHERE user_id = $1", [ctx.user.id]);
+    await query(q, "DELETE FROM integration_codes WHERE user_id = $1", [ctx.user.id]);
     await withdrawConnectionConsent(q, ctx.user.id, "calendar", ctx.now);
   };
   await (ctx.deps.transaction ?? ((run: typeof work) => run(ctx.deps.query)))(work);
@@ -463,6 +465,7 @@ export const googleDisconnect = async (ctx: Ctx): Promise<Response> => {
     if (token !== null && await revokeGoogle(http(ctx), token)) {
       await query(ctx.deps.query, "DELETE FROM oauth_revocations WHERE id = $1", [revocationId]);
     }
+    await endOlderGoogle({ ...ctx.deps, fetch: http(ctx) }, ctx.env, ctx.now, ctx.user.id, revocationId);
   }
   return noContent(ctx.rid);
 };

@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { after, before, test } from "node:test";
 
 import { handle } from '../src/handler.ts';
 import type { CoreEnv, Deps } from '../src/handler.ts';
 import { sha256Hex } from "../src/http.ts";
 import { hashPassword } from "../src/mail/password.ts";
 import { resetLimits } from "../src/ratelimit.ts";
+import { botsPg } from "../test-support/bots-pg.ts";
+import type { BotsPg } from "../test-support/bots-pg.ts";
 import { readJson } from "../test-support/recorder.ts";
 import type { Row } from "../test-support/recorder.ts";
 
@@ -1687,4 +1689,173 @@ test("invite preview and accept errors carry details.reason", async () => {
   assert.deepEqual(await run("accept", base, { email: "other@push.app" }), { status: 403, details: { reason: "EMAIL_MISMATCH" } });
   assert.deepEqual(await run("accept", base, { member: true }), { status: 409, details: { reason: "ALREADY_MEMBER" } });
   assert.deepEqual(await run("accept", base, { claim: false }), { status: 409, details: { reason: "ACCEPTED" } });
+});
+
+// Verify and accept on a migrated Postgres (BILLING_PG_URL), signed in with the dev token.
+const PG_URL = process.env.BILLING_PG_URL;
+const PG_SKIP = PG_URL ? false : "set BILLING_PG_URL to a migrated Postgres";
+
+let db: BotsPg | undefined;
+const made: Array<string> = [];
+const businesses: Array<string> = [];
+before(async () => { if (PG_URL) {db = await botsPg(PG_URL);} });
+after(async () => {
+  await db?.pg.query("DELETE FROM companies WHERE b_no = ANY($1::text[]) OR id IN (SELECT company_id FROM company_members WHERE user_id = ANY($2::uuid[]))", [businesses, made]);
+  await db?.pg.query("DELETE FROM users WHERE id = ANY($1::uuid[])", [made]);
+  await db?.close();
+});
+
+const boss = async (): Promise<{ id: string; email: string }> => {
+  const { id } = await db!.person("FREE");
+  const email = `${id.slice(0, 8)}@work.example`;
+  made.push(id);
+  await db!.pg.query("UPDATE users SET is_employer = true, email = $2 WHERE id = $1", [id, email]);
+  return { id, email };
+};
+
+const business = (): string => {
+  const bNo = String(Math.floor(Math.random() * 1e10)).padStart(10, "0");
+  businesses.push(bNo);
+  return bNo;
+};
+
+/** Holds each caller until all of them arrived, so two requests are past the same check at the same moment. */
+const meet = (n: number): (() => Promise<void>) => {
+  let waiting = n;
+  let go: () => void;
+  const all = new Promise<void>((resolve) => { go = resolve; });
+  return () => {
+    waiting -= 1;
+    if (waiting <= 0) {go();}
+    return all;
+  };
+};
+
+const nts = (arrived: () => Promise<void> = async () => {}): typeof fetch => async (input) => {
+  if (String(input).includes("/validate")) {
+    await arrived();
+    return Response.json({ data: [{ valid: "01" }] });
+  }
+  return Response.json({ data: [{ b_stt_cd: "01" }] });
+};
+
+const as = (userId: string, request: Request, extra: Partial<Deps> = {}): Promise<Response> => {
+  resetLimits();
+  return handle(request, env({ DEV_USER_ID: userId }), { query: db!.pg.query, transaction: db!.pg.transaction, now: () => new Date(), fetch: nts(), ...extra });
+};
+
+const verifyAs = (userId: string, bNo: string, extra: Partial<Deps> = {}, body: Row = {}): Promise<Response> =>
+  as(userId, post("/api/v1/companies/verify", { ...VERIFY, bNo, ...body }, crypto.randomUUID()), extra);
+
+const answer = async (res: Response): Promise<string> =>
+  (res.status < 300 ? String(res.status) : `${res.status} ${(await readJson<Err>(res)).error.code}`);
+
+const companiesOf = async (userId: string): Promise<Array<Row>> => (await db!.pg.query(
+  "SELECT c.id, c.b_no, c.legal_name, m.role FROM company_members m JOIN companies c ON c.id = m.company_id WHERE m.user_id = $1", [userId])).rows;
+
+const companiesWith = async (numbers: Array<string>): Promise<number> => Number((await db!.pg.query(
+  "SELECT count(*)::int AS n FROM companies WHERE b_no = ANY($1::text[])", [numbers])).rows[0]?.n);
+
+test("two verifications by one account at the same moment leave one company and one membership", { skip: PG_SKIP }, async () => {
+  const { id } = await boss();
+  const numbers = [business(), business()];
+  const both = meet(2);
+  const results = await Promise.all(numbers.map((bNo) => verifyAs(id, bNo, { fetch: nts(both) })));
+  assert.deepEqual((await Promise.all(results.map(answer))).sort(), ["201", "409 CONFLICT"]);
+  assert.equal((await companiesOf(id)).length, 1);
+  assert.equal(await companiesWith(numbers), 1, "the company of the refused request is removed");
+});
+
+/** The database, except that the statement starting like this fails. */
+const failingAt = (statement: string): Deps["query"] => async (sql, params) => {
+  if (sql.startsWith(statement)) {throw new Error("db down");}
+  return db!.pg.query(sql, params);
+};
+
+const shellFor = async (userId: string): Promise<string> => {
+  const companyId = crypto.randomUUID();
+  await db!.pg.query("INSERT INTO companies (id, name) VALUES ($1, 'shell')", [companyId]);
+  await db!.pg.query("INSERT INTO company_members (company_id, user_id, role) VALUES ($1, $2, 'ADMIN')", [companyId, userId]);
+  return companyId;
+};
+
+test("two verifications of one unverified company at the same moment fill it once", { skip: PG_SKIP }, async () => {
+  const { id } = await boss();
+  const companyId = await shellFor(id);
+  const bNo = business();
+  const both = meet(2);
+  const results = await Promise.all([1, 2].map(() => verifyAs(id, bNo, { fetch: nts(both) }, { legalName: "푸시 주식회사" })));
+  assert.deepEqual((await Promise.all(results.map(answer))).sort(), ["201", "409 CONFLICT"]);
+  assert.deepEqual(await companiesOf(id), [{ id: companyId, b_no: bNo, legal_name: "푸시 주식회사", role: "ADMIN" }]);
+});
+
+test("an unverified company is left as it was when the number is taken or the save fails", { skip: PG_SKIP }, async () => {
+  const taken = business();
+  assert.equal(await answer(await verifyAs((await boss()).id, taken)), "201");
+  const { id } = await boss();
+  const companyId = await shellFor(id);
+  assert.equal(await answer(await verifyAs(id, taken)), "409 COMPANY_EXISTS");
+  assert.equal(await answer(await verifyAs(id, business(), { query: failingAt("UPDATE companies SET b_no") })), "500 INTERNAL");
+  assert.deepEqual(await companiesOf(id), [{ id: companyId, b_no: null, legal_name: null, role: "ADMIN" }]);
+});
+
+test("a failed save of the company or of its first member leaves no company", { skip: PG_SKIP }, async () => {
+  for (const statement of ["INSERT INTO companies", "INSERT INTO company_members"]) {
+    const { id } = await boss();
+    const bNo = business();
+    assert.equal(await answer(await verifyAs(id, bNo, { query: failingAt(statement) })), "500 INTERNAL", statement);
+    assert.deepEqual(await companiesOf(id), [], statement);
+    assert.equal(await companiesWith([bNo]), 0, statement);
+  }
+});
+
+test("two invites accepted at the same moment leave one membership", { skip: PG_SKIP }, async () => {
+  const joiner = await boss();
+  const tokens: Array<string> = [];
+  for (let i = 0; i < 2; i += 1) {
+    const admin = await boss();
+    const companyId = await shellFor(admin.id);
+    const token = crypto.randomUUID();
+    tokens.push(token);
+    await db!.pg.query("INSERT INTO company_invites (id, company_id, email, token_hash, expires_at) VALUES ($1, $2, $3, $4, now() + interval '1 day')",
+      [crypto.randomUUID(), companyId, joiner.email, await sha256Hex(token)]);
+  }
+  const both = meet(2);
+  const together: Deps["query"] = async (sql, params) => {
+    const result = await db!.pg.query(sql, params);
+    if (sql.startsWith("SELECT company_id FROM company_members WHERE user_id")) {await both();}
+    return result;
+  };
+  const results = await Promise.all(tokens.map((token) =>
+    as(joiner.id, post(`/api/v1/companies/invites/${token}/accept`, {}, crypto.randomUUID()), { query: together })));
+  assert.deepEqual((await Promise.all(results.map(answer))).sort(), ["204", "409 CONFLICT"]);
+  assert.equal((await companiesOf(joiner.id)).length, 1);
+  const open = (await db!.pg.query("SELECT count(*)::int AS n FROM company_invites WHERE email = $1 AND accepted_at IS NULL", [joiner.email])).rows[0];
+  assert.equal(open?.n, 1, "the refused invite stays open");
+});
+
+test("company input that is refused changes nothing", { skip: PG_SKIP }, async () => {
+  const { id } = await boss();
+  assert.equal(await answer(await verifyAs(id, business())), "201");
+  const profile = async () => (await db!.pg.query("SELECT website, logo_key, name FROM companies c JOIN company_members m ON m.company_id = c.id WHERE m.user_id = $1", [id])).rows[0];
+  const before = await profile();
+  const cases: Array<[string, () => Promise<Response>]> = [
+    ["a website that is no URL", () => as(id, patch("/api/v1/companies/me", { website: "http://[" }))],
+    ["a website with a password", () => as(id, patch("/api/v1/companies/me", { website: "https://user:pw@example.com" }))],
+    ["a logo key with ..", () => as(id, patch("/api/v1/companies/me", { logoKey: "a/../b" }))],
+    ["an empty field", () => verifyAs(id, business(), {}, { pNm: " " })],
+    ["a mail that is none", () => as(id, post("/api/v1/companies/me/invites", { email: "nobody" }, crypto.randomUUID()))],
+    ["a member id that is no UUID", () => as(id, del("/api/v1/companies/me/members/1234"))],
+  ];
+  for (const [name, call] of cases) {
+    assert.equal(await answer(await call()), "400 VALIDATION_ERROR", name);
+  }
+  assert.deepEqual(await profile(), before);
+});
+
+test("a tax office that cannot be reached is a 502 and no company", { skip: PG_SKIP }, async () => {
+  const { id } = await boss();
+  const res = await verifyAs(id, business(), { fetch: async () => { throw new Error("offline"); } });
+  assert.equal(await answer(res), "502 PROVIDER_ERROR");
+  assert.deepEqual(await companiesOf(id), []);
 });

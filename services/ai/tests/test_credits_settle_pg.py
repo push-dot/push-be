@@ -18,7 +18,8 @@ from app.db import DB
 from app.domain.entities import AiUsage
 from app.infrastructure.store_ai import AiUsageStore
 from app.queue.admin import AdminJobs
-from app.queue.credits import ShortBalance, available_micro, charge_late, raise_hold, release_job, settle_job
+from app.queue.credits import (ShortBalance, available_micro, charge_late, close_each, raise_hold, release_job,
+                                settle_job)
 from app.queue.dispatcher import PgJobs
 from tests.permits import PERMIT
 
@@ -922,3 +923,64 @@ async def test_a_cut_request_of_a_blank_answer_stays_free(pg):
     jid = await job(pool, u, 500, 0, status="FAILED", reservation="RELEASED", error=empty_reply_error())
     await charge(pool, late(u, 40, str(u)), jid)
     assert await available(pool, u) == 1000
+
+
+async def queued_behind_owner(pool, user, *calls):
+    """Start each call while another connection holds the user's row: each passes its first read, then waits for the
+    row in this order."""
+    async def waiting(count):
+        sql = "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
+        while await pool.fetchval(sql) < count:
+            await asyncio.sleep(0.02)
+
+    tasks = []
+    async with pool.acquire() as holder, holder.transaction():
+        await holder.execute("SELECT id FROM users WHERE id = $1 FOR NO KEY UPDATE", user)
+        for count, call in enumerate(calls, 1):
+            tasks.append(asyncio.create_task(call))
+            await asyncio.wait_for(waiting(count), 2)
+    return await asyncio.gather(*tasks)
+
+
+@pytest.mark.asyncio
+async def test_two_closes_of_one_job_at_once_settle_and_write_off_once(pg):
+    pool, new_user, _ = pg
+    user = await new_user()
+    await grant(pool, 100, user=user)
+    jid = await job(pool, user, 80, 150)
+
+    assert await queued_behind_owner(pool, user, settle(pool, jid), settle(pool, jid)) == [0, 0]
+
+    assert await write_offs(pool, "user_id", user) == [50]
+    assert await available(pool, user) == 0
+
+
+@pytest.mark.asyncio
+async def test_a_raise_that_waited_does_not_shrink_the_hold_another_call_grew(pg):
+    pool, new_user, _ = pg
+    user = await new_user()
+    await grant(pool, 1000, user=user)
+    jid = await job(pool, user, 100, 0)
+
+    assert await queued_behind_owner(pool, user, raised(pool, jid, 800), raised(pool, jid, 600)) == [None, None]
+
+    assert await held(pool, jid) == 800
+
+
+@pytest.mark.asyncio
+async def test_a_close_that_fails_for_another_reason_than_a_busy_row_is_not_hidden(pg):
+    pool, new_user, _ = pg
+    user = await new_user()
+    await grant(pool, 100, user=user)
+    jid = await job(pool, user, 80, 30, status="DONE")
+    row = {"job_id": jid, "user_id": user, "company_id": None, "status": "DONE"}
+
+    async with pool.acquire() as holder, holder.transaction():
+        await holder.execute("SELECT id FROM users WHERE id = $1 FOR NO KEY UPDATE", user)
+        async with pool.acquire() as conn:
+            # The statement is cancelled (57014) before the lock timeout (55P03) can fire.
+            await conn.execute("SET statement_timeout = 300")
+            with pytest.raises(Exception) as err:
+                await close_each(conn, [row], NOW)
+    assert getattr(err.value, "sqlstate", None) == "57014"
+    assert await pool.fetchval("SELECT status FROM credit_reservations WHERE job_id = $1", jid) == "RESERVED"
