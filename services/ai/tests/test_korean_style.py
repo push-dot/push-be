@@ -19,8 +19,7 @@ import pytest
 from app import korean_style
 from app.domain import a2ui
 from app.graphs.resume_prompt import phase_prompt_for_harness
-from app.harness import approval, status, turn_notes
-from app.harness import graph as chat_graph
+from app.harness import approval, quick_start_resume, status, turn_notes
 from app.harness.evidence_loop import ask as evidence_ask
 from app.harness.evidence_loop import final as evidence_final
 from app.harness.personal import card_rows, code_session, document_tools, interview_prep, tool_core
@@ -172,7 +171,7 @@ def fixed_strings() -> dict[str, str]:
             analysis_nodes._feedback_text({}),
         ],
     )
-    _add(bag, "chat_graph", [turn_notes._CAP_NOTE, chat_graph._FLOW_DONE])
+    _add(bag, "chat_graph", [turn_notes._CAP_NOTE, quick_start_resume._FLOW_DONE])
     _add(
         bag,
         "evidence_loop",

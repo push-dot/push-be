@@ -34,7 +34,7 @@ from app.harness.binding import bound_core, bound_services
 from app.harness.consent import require_consent
 from app.harness.document_edits import env_core
 from app.harness.evidence_loop import stats
-from app.harness.graph import RECURSION_LIMIT, build_harness_graph, quick_start_resume
+from app.harness.graph import RECURSION_LIMIT, build_harness_graph
 from app.harness.model import GateModel, StubModel, settle_turn
 from app.harness.personal.code_session import (
     OPEN_CODE_GATE,
@@ -66,6 +66,7 @@ from app.harness.personal.resume.turn_intent import (
 from app.harness.personal.terms import terms_apply
 from app.harness.personal.upcoming import upcoming_context
 from app.harness.policy import Tier
+from app.harness.quick_start_resume import quick_start_resume
 from app.harness.reply_lang import app_lang, lang_of_turn, turn_lang
 from app.harness.router import select_harness
 from app.harness.source_text import (

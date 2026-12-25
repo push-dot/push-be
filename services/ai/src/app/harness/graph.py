@@ -7,11 +7,11 @@ import logging
 import unicodedata
 from datetime import UTC, datetime
 from typing import Annotated, Any, Final
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.runnables.config import var_child_runnable_config
-from langgraph.config import get_config, get_stream_writer
+from langgraph.config import get_config
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 from langgraph.types import Command, interrupt
@@ -62,7 +62,19 @@ from app.harness.policy import (
     outbound_guard,
     standing_options,
 )
-from app.harness.reply_lang import english_note, named_document_language, turn_lang
+from app.harness.quick_start_resume import (
+    _FLOW_DONE,
+    _child_resume,
+    _mirror_resume,
+    _public_resume,
+    _resume_dict,
+    _resume_from_attachment,
+    _stored_plan,
+    _stream_writer,
+    leave_flow,
+    quick_start_resume,
+)
+from app.harness.reply_lang import english_note, turn_lang
 from app.harness.sources import note_tool
 from app.harness.state import ThreadMemory
 from app.harness.status import (
@@ -98,7 +110,6 @@ from app.harness.turn_context import (
 from app.harness.turn_notes import (
     _CAP_NOTE,
     _CARD_NOTE,
-    _CARRY,
     _CLOSING_NOTES,
     _CLOSING_RULE,
     _CLOSING_TEXTS,
@@ -106,7 +117,6 @@ from app.harness.turn_notes import (
     _MARKUP,
     _OVER_NOTE,
     _REPEAT_NOTE,
-    _RESUME_FIX,
     _SENTENCE_END,
     _TEXT_CONFIRM,
     ATTACHED_NOTE,
@@ -192,141 +202,6 @@ class PersonalState(HarnessState, ThreadMemory, total=False):
     steer: str | None
 
 
-_FLOW_DONE = {
-    "cancelled": "서류 작성을 그만뒀어요.",
-    "done": "서류 작업을 마쳤어요.",
-}
-
-
-def _present(value: object) -> bool:
-    return value not in (None, "", {}, [])
-
-
-def _carried(current: dict) -> dict:
-    return {key: current[key] for key in _CARRY if _present(current.get(key))}
-
-
-def quick_start_resume(intent: object, current: dict | None = None) -> dict | None:
-    if not isinstance(intent, str):
-        return None
-    current = current if isinstance(current, dict) else {}
-    if intent == "match_posting":
-        seed = {
-            "status": "active", "phase": "intake",
-            "work_mode": "resume_based", "scenario": "A",
-        }
-    elif intent == "fit":
-        from app.harness.personal.resume.drafts import draft_text, drafts_from_chosen
-
-        drafts = drafts_from_chosen(current.get("drafts"), current.get("inputs"))
-        seed = {
-            "status": "active",
-            "phase": "analyze" if _present(current.get("inputs")) else "intake",
-            "work_mode": "resume_based", "scenario": "E",
-        }
-        if draft_text(drafts):
-            seed["drafts"] = drafts
-    elif intent == "gaps":
-        # A first run lists the gaps in the chat; the resume flow takes over once an analysis exists.
-        if not _present(current.get("analysis")):
-            return None
-        seed = {
-            "status": "active",
-            "phase": "strategy",
-            "work_mode": "resume_based", "scenario": "A",
-            "strategy": {"focus": "bottleneck", "steps": [1, 2, 3]},
-        }
-    elif intent == "experience":
-        seed = {
-            "status": "active",
-            "phase": "approach" if _present(current.get("analysis")) else "intake",
-            "work_mode": "experience_blueprint",
-        }
-    elif intent == "boost":
-        from app.harness.personal.resume.drafts import draft_text
-
-        drafts = current.get("drafts") if isinstance(current.get("drafts"), dict) else {}
-        if draft_text(drafts):
-            seed = {
-                "status": "active", "phase": "craft", "work_mode": "resume_based",
-                "goto": "p3c_boost",
-            }
-        else:
-            seed = {"status": "active", "phase": "intake", "work_mode": "resume_based"}
-    else:
-        return None
-    return {**_carried(current), **seed}
-
-
-def leave_flow(summary: str, **update) -> Command:
-    return Command(
-        update={"messages": [SystemMessage(content=summary)], **update},
-        goto="agent",
-    )
-
-
-def _resume_dict(state: dict) -> dict:
-    raw = state.get("resume") or {}
-    if isinstance(raw, str):
-        try:
-            raw = json.loads(raw)
-        except json.JSONDecodeError:
-            return {}
-    return raw if isinstance(raw, dict) else {}
-
-
-def _wants_resume_fix(text: str) -> bool:
-    folded = text.casefold()
-    return any(mark in folded for mark in _RESUME_FIX)
-
-
-def _attachment_inputs(state: dict) -> dict:
-    context = state.get("context") if isinstance(state.get("context"), dict) else {}
-    attachments = []
-    for item in context.get("evidenceIds") or []:
-        text = str(item).strip()
-        if text and text not in attachments:
-            attachments.append(text)
-    inputs = {"attachments": attachments}
-    document_id = context.get("documentId")
-    if document_id:
-        inputs["documentId"] = str(document_id)
-    return inputs
-
-
-async def _resume_from_attachment(db, state: dict) -> dict | None:
-    if state.get("intent"):
-        return None
-    if not _wants_resume_fix(_human_text(state)):
-        return None
-    inputs = _attachment_inputs(state)
-    if not inputs.get("attachments") and not inputs.get("documentId"):
-        return None
-    from app.harness.personal.resume.profile_document import resolve_uploaded_source
-
-    stamped = await resolve_uploaded_source(db, {"user_id": state.get("user_id"), "inputs": inputs})
-    found = stamped.get("inputs") if isinstance(stamped, dict) else None
-    if not isinstance(found, dict) or found.get("source") != "external":
-        return None
-    return quick_start_resume("match_posting", {"inputs": found})
-
-
-async def _stored_plan(db, approval_id) -> dict:
-    """The title and brief the plan step stored on the Code-or-close card."""
-    try:
-        row = await db.q().fetchrow(
-            "SELECT tool_args FROM approvals WHERE id = $1", UUID(str(approval_id)))
-    except (ValueError, TypeError):
-        return {}
-    raw = row["tool_args"] if row else None
-    if isinstance(raw, str):
-        try:
-            raw = json.loads(raw)
-        except ValueError:
-            return {}
-    return raw if isinstance(raw, dict) else {}
-
-
 def _route_resume(state: PersonalState) -> str:
     if state.get("code_tap"):
         return "end"
@@ -344,51 +219,6 @@ def _after_resume(state: PersonalState) -> str:
     if status == "active":
         return "resume_flow"
     return "end" if status == "done" else "agent"
-
-
-def _public_resume(result: dict) -> dict:
-    from app.harness.personal.resume.state import ResumeState
-
-    return {key: result[key] for key in ResumeState.model_fields if key in result}
-
-
-def _child_resume(state: dict) -> dict:
-    child = dict(_resume_dict(state))
-    for key in ("conversation_id", "user_id", "access_mode"):
-        if not child.get(key):
-            child[key] = state.get(key) or ""
-    # Every turn is a new job; the stored id would point usage and gate ids at a finished one.
-    child["job_id"] = state.get("job_id") or child.get("job_id") or ""
-    child.setdefault("status", "active")
-    child.setdefault("phase", "mode_select")
-    steer = str(state.get("steer") or "").strip()
-    if steer:
-        inputs = dict(child.get("inputs") or {})
-        said = [str(item) for item in inputs.get("steer") or []]
-        if steer not in said:
-            inputs["steer"] = [*said, steer]
-        named = named_document_language(steer)
-        if named is not None:
-            inputs["document_language"] = named
-        child["inputs"] = inputs
-    return child
-
-
-def _stream_writer():
-    try:
-        return get_stream_writer()
-    except Exception:
-        return lambda _chunk: None
-
-
-async def _mirror_resume(db, conversation_id: str | None, resume: dict) -> None:
-    if db is None or not conversation_id:
-        return
-    await db.q().execute(
-        "UPDATE conversations SET resume_state = $2::jsonb WHERE id = $1",
-        conversation_id,
-        json.dumps(resume, ensure_ascii=False),
-    )
 
 
 FIRST_CHUNK_TIMEOUT_S = 60.0
