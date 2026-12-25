@@ -755,7 +755,9 @@ export const runProposedFollowups = async (ctx: Ctx): Promise<number> => {
       // A claimed row never returns to QUEUED; leaving it RUNNING would also block its cancel.
       await query(ctx.deps.query,
         "UPDATE bot_wakeups SET status = 'FAILED', reason = 'error', updated_at = $2 WHERE id = $1 AND status = 'RUNNING' AND job_id IS NULL",
-        [wakeupId, ctx.now.toISOString()]).catch(() => undefined);
+        [wakeupId, ctx.now.toISOString()]).catch((error_: unknown) => {
+        console.error(`follow-up left running: ${errorForLog(error_)}`);
+      });
     }
   }
   return queued;
