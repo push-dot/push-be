@@ -163,7 +163,8 @@ def test_no_approval_becomes_text_only_because_its_buttons_are_fixed():
 
 
 def test_the_stored_change_is_not_touched():
-    card = document_tools._document_event("job", "call", "doc", [{"sign": "+", "text": KO * 5_000_000}])
+    card = document_tools._document_event(
+        "job", "call", "doc", [{"sign": "+", "text": KO * 5_000_000}])
     before = json.dumps(card)
     surfaces("approval", {**card, "sid": "s"})
     assert json.dumps(card) == before

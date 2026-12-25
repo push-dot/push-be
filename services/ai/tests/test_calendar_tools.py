@@ -60,7 +60,8 @@ def test_free_slots_skips_busy_time_and_weekends():
 
 
 async def test_find_free_slots_syncs_stale_calendar_first(monkeypatch):
-    monkeypatch.setattr("app.harness.personal.google_tools.GOOGLE_DAYS_BACK", 36_500)  # fixed dates below
+    monkeypatch.setattr(
+        "app.harness.personal.google_tools.GOOGLE_DAYS_BACK", 36_500)  # fixed dates below
     monkeypatch.setenv("GOOGLE_CALENDAR_ENABLED", "true")
     seen: list[tuple[str, str]] = []
 

@@ -71,7 +71,8 @@ def _light(monkeypatch, script):
 
 
 async def _run(db, args, exposure=Exposure.NONE):
-    return await reading_tools._read_sources(_ctx(db, exposure), tool_args.SourcesArgs.model_validate(args))
+    return await reading_tools._read_sources(
+        _ctx(db, exposure), tool_args.SourcesArgs.model_validate(args))
 
 
 async def test_a_url_the_user_did_not_give_goes_back_to_read_page(web, monkeypatch):
