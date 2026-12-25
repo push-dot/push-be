@@ -298,6 +298,18 @@ export async function oauthCallback(ctx: Ctx): Promise<Response> {
   if (ctx.now.getTime() > Date.parse(String(rec.expires_at)) || String(rec.provider) !== provider) {
     throw new HttpError(401, "UNAUTHENTICATED", "state expired");
   }
+  const finalUri = String(rec.final_uri || "push://auth/callback");
+  // The browser stands on this page, so from here on every end goes back to the client, never as JSON.
+  const back = (name: "code" | "error", value: string): Response => new Response(null, {
+    status: 302,
+    headers: { location: finalUri + "?" + name + "=" + encodeURIComponent(value) + "&state=" + encodeURIComponent(String(rec.state)), "x-request-id": ctx.rid },
+  });
+  const failed = (step: string, error: unknown): Response => {
+    console.error(`oauth ${provider} ${step} failed: ${errorForLog(error)}`);
+    return back("error", "PROVIDER_ERROR");
+  };
+  const denied = ctx.url.searchParams.get("error");
+  if (denied || !code) {return back("error", denied === "access_denied" ? "SIGN_IN_CANCELLED" : "PROVIDER_ERROR");}
   const fetchImpl = withTrace(ctx.traceId ?? ctx.rid, ctx.deps.fetch ?? fetch);
   let access: string;
   try {
@@ -316,8 +328,8 @@ export async function oauthCallback(ctx: Ctx): Promise<Response> {
     const token = asRecord(await tokenRes.json()).access_token;
     if (!tokenRes.ok || typeof token !== "string" || !token) {throw new Error("exchange");}
     access = token;
-  } catch {
-    throw new HttpError(502, "PROVIDER_ERROR", "provider token exchange failed");
+  } catch (error) {
+    return failed("token exchange", error);
   }
   const identityHeaders = { authorization: "Bearer " + access, accept: "application/json", "user-agent": "push-be" };
   let subject: string;
@@ -341,8 +353,8 @@ export async function oauthCallback(ctx: Ctx): Promise<Response> {
       emailVerified = body.email_verified === true && email !== null;
       hostedDomain = textOf(body.hd).trim().toLowerCase();
     }
-  } catch {
-    throw new HttpError(502, "PROVIDER_ERROR", "provider identity fetch failed");
+  } catch (error) {
+    return failed("identity fetch", error);
   }
   if (provider === "github") {
     const picked = await githubPrimaryEmail(fetchImpl, access);
@@ -350,12 +362,8 @@ export async function oauthCallback(ctx: Ctx): Promise<Response> {
     emailVerified = picked.verified;
   }
   const accountType = rec.account_type === "EMPLOYER" ? "EMPLOYER" : "PERSONAL";
-  const finalUri = String(rec.final_uri || "push://auth/callback");
   if (provider === "google" && accountType === "EMPLOYER" && !isWorkspaceAccount(email, hostedDomain)) {
-    return new Response(null, {
-      status: 302,
-      headers: { location: finalUri + "?error=EMPLOYER_WORKSPACE_REQUIRED&state=" + encodeURIComponent(String(rec.state)), "x-request-id": ctx.rid },
-    });
+    return back("error", "EMPLOYER_WORKSPACE_REQUIRED");
   }
   const codeValue = randomToken();
   const expires = new Date(ctx.now.getTime() + EXCHANGE_MS).toISOString();
@@ -365,10 +373,7 @@ export async function oauthCallback(ctx: Ctx): Promise<Response> {
       if (!isUndefinedColumn(error)) {throw error;}
       return query(ctx.deps.query, INSERT_EXCHANGE, exchangeRow);
     });
-  return new Response(null, {
-    status: 302,
-    headers: { location: finalUri + "?code=" + encodeURIComponent(codeValue) + "&state=" + encodeURIComponent(String(rec.state)), "x-request-id": ctx.rid },
-  });
+  return back("code", codeValue);
 }
 
 export const clearDeletion = async (ctx: Ctx, userId: string): Promise<void> => {

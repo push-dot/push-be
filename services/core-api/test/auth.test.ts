@@ -455,14 +455,38 @@ test("an expired, used or other provider's state gives no sign-in code", { skip:
   assert.equal(await codes(), 1);
 });
 
-test("a provider that fails gives a 502 and no sign-in code", { skip: PG_SKIP }, async () => {
+const WEB: CoreEnv = { ...OAUTH, OAUTH_REDIRECT_ORIGINS: "https://web.example" };
+
+const unused: typeof fetch = async () => {throw new Error("no provider call expected");};
+
+test("a sign-in that is cancelled or fails goes back to the client, once, with no sign-in code", { skip: PG_SKIP }, async () => {
   const who = { sub: `state-${RUN}`, email: `state-${RUN}@mail.example` };
   const before = await codes();
-  for (const broken of ["token", "identity"] as const) {
-    const res = await callback("google", await startState("google"), provider(who, broken));
-    assert.equal(res.status, 502, broken);
-    assert.equal(await refusal(res), "PROVIDER_ERROR", broken);
+  const ends = [
+    ["error=access_denied", unused, "SIGN_IN_CANCELLED"],
+    ["error=server_error&code=c", unused, "PROVIDER_ERROR"],
+    ["", unused, "PROVIDER_ERROR"],
+    ["code=c", provider(who, "token"), "PROVIDER_ERROR"],
+    ["code=c", provider(who, "identity"), "PROVIDER_ERROR"],
+  ] as const;
+  for (const name of ["google", "github"]) {
+    for (const redirectUri of ["push://auth/callback", "https://web.example/auth/callback"]) {
+      for (const [sent, fetchImpl, error] of ends) {
+        const at = `${name} ${redirectUri} ${sent}`;
+        const { state } = (await readJson<{ data: { state: string } }>(await start(name, { redirectUri }, WEB))).data;
+        const path = `/auth/${name}/callback?${sent}&state=${state}`;
+        const res = await send(path, {}, { fetch: fetchImpl });
+        assert.equal(res.status, 302, at);
+        assert.equal(res.headers.get("location"), `${redirectUri}?error=${error}&state=${state}`, at);
+        const again = await send(path, {}, { fetch: fetchImpl });
+        assert.equal(again.status, 401, at);
+        assert.equal(await refusal(again), "UNAUTHENTICATED", at);
+      }
+    }
   }
+  const unknown = await send("/auth/google/callback?error=access_denied&state=unknown");
+  assert.equal(unknown.status, 401);
+  assert.equal(await refusal(unknown), "UNAUTHENTICATED");
   assert.equal(await codes(), before);
 });
 

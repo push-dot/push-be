@@ -16912,7 +16912,7 @@
     },
     "/api/v1/auth/{provider}/callback": {
       "get": {
-        "description": "Called by Google or GitHub. Redirects to the redirectUri given at start with ?code=<exchange code> (valid 60s) for POST /api/v1/auth/exchange. GET with provider apple is 400 VALIDATION_ERROR; use POST /api/v1/auth/apple/callback. 503 NOT_CONFIGURED when the provider is not configured. 502 PROVIDER_ERROR when the token exchange or identity fetch fails.",
+        "description": "Called by Google or GitHub. Redirects to the redirectUri given at start with ?code=<exchange code> (valid 60s) for POST /api/v1/auth/exchange. GET with provider apple is 400 VALIDATION_ERROR; use POST /api/v1/auth/apple/callback. 503 NOT_CONFIGURED when the provider is not configured. With a valid state every other end redirects there too, with ?error=<name>&state=<state>: SIGN_IN_CANCELLED when the provider sends error=access_denied, PROVIDER_ERROR for any other error, a missing code, or a failed token exchange or identity fetch, EMPLOYER_WORKSPACE_REQUIRED for an employer sign-in with a Google account that is not a Workspace one. An unknown, used or expired state is 401 UNAUTHENTICATED.",
         "operationId": "getAuthByProviderCallback",
         "parameters": [
           {
@@ -16943,11 +16943,19 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "error",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
           "302": {
-            "description": "Redirect to the app callback with ?code=",
+            "description": "Redirect to the app callback with ?code= or ?error=",
             "headers": {
               "Location": {
                 "schema": {

@@ -101,9 +101,9 @@ export const routes: Array<Route> = [
     tag: "auth",
     summary: "OAuth provider callback",
     auth: "public",
-    description: "Called by Google or GitHub. Redirects to the redirectUri given at start with ?code=<exchange code> (valid 60s) for POST /api/v1/auth/exchange. GET with provider apple is 400 VALIDATION_ERROR; use POST /api/v1/auth/apple/callback. 503 NOT_CONFIGURED when the provider is not configured. 502 PROVIDER_ERROR when the token exchange or identity fetch fails.",
-    params: [providerParam, query("code"), query("state")],
-    responses: { 302: redirect("Redirect to the app callback with ?code=") },
+    description: "Called by Google or GitHub. Redirects to the redirectUri given at start with ?code=<exchange code> (valid 60s) for POST /api/v1/auth/exchange. GET with provider apple is 400 VALIDATION_ERROR; use POST /api/v1/auth/apple/callback. 503 NOT_CONFIGURED when the provider is not configured. With a valid state every other end redirects there too, with ?error=<name>&state=<state>: SIGN_IN_CANCELLED when the provider sends error=access_denied, PROVIDER_ERROR for any other error, a missing code, or a failed token exchange or identity fetch, EMPLOYER_WORKSPACE_REQUIRED for an employer sign-in with a Google account that is not a Workspace one. An unknown, used or expired state is 401 UNAUTHENTICATED.",
+    params: [providerParam, query("code"), query("state"), query("error")],
+    responses: { 302: redirect("Redirect to the app callback with ?code= or ?error=") },
   }),
   post("core", "/api/v1/auth/apple/callback", {
     tag: "auth",
