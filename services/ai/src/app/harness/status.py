@@ -113,7 +113,6 @@ TOOL_STATUS = {
     "read_memory_topic": "주제 메모를 읽는 중",
     "write_memory_topic": "주제 메모를 저장하는 중",
     "list_recent_outcomes": "최근 지원 결과를 보는 중",
-    "list_worker_notes": "워커 노트를 보는 중",
     "list_tasks": "할 일을 보는 중",
     "get_agenda": "오늘 할 일을 보는 중",
     "upsert_task": "할 일을 저장하는 중",

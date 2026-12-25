@@ -472,18 +472,3 @@ async def test_recent_outcomes_reads_the_application_timeline_directly(db):
     assert len(second) == 2
     assert second[0]["stage"] == "INTERVIEW"
     assert second[0]["payload"] == {"to": "INTERVIEW"}
-
-
-async def test_worker_notes_append_instead_of_overwriting(db):
-    from app.harness.personal import worker_notes
-
-    db, made = db
-    user = await person(db, made)
-    bot = await company_bot(db, user, "A")
-    first = await worker_notes.append_worker_note(db, user, "첫 메모", bot_id=bot)
-    second = await worker_notes.append_worker_note(db, user, "둘째 메모", bot_id=bot)
-    assert first and second and first != second
-    notes = await worker_notes.list_worker_notes(db, user, bot_id=bot)
-    assert len(notes) == 2
-    assert {note["note"] for note in notes} == {"첫 메모", "둘째 메모"}
-    assert not hasattr(worker_notes, "update_worker_note")

@@ -129,12 +129,6 @@ async def _list_recent_outcomes(ctx: ToolContext, args: RecentOutcomesArgs) -> d
     return {"items": await recent_outcomes(ctx.db, ctx.user_id, args.limit)}
 
 
-async def _list_worker_notes(ctx: ToolContext, args: RecentOutcomesArgs) -> dict:
-    from app.harness.personal.worker_notes import list_worker_notes
-    return {"items": await list_worker_notes(
-        ctx.db, ctx.user_id, bot_id=_memory_scope(ctx), limit=args.limit)}
-
-
 async def _list_tasks(ctx: ToolContext, args: ListTasksArgs) -> dict[str, Any]:
     if not await terms_apply(ctx.db, ctx.user_id):
         return {"error": "FEATURE_DISABLED"}
