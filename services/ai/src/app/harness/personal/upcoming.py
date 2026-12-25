@@ -221,6 +221,8 @@ SELECT kind, line FROM (
            a.created_at AS sort_at
     FROM approvals a
     WHERE a.user_id = $1 AND a.status = 'PENDING'
+      AND NOT EXISTS (SELECT 1 FROM conversations c
+                      WHERE c.id = a.conversation_id AND c.company_id IS NOT NULL)
     UNION ALL
     SELECT 'deadline' AS kind,
            '마감: ' || p.title || ' (' || to_char(p.deadline, 'MM-DD') || ')' AS line,

@@ -19,6 +19,7 @@ from app.domain import entities as ent
 from app.domain.errors import DomainError
 from app.domain.services.approval import ApprovalService
 from app.domain.services.operation import OperationService
+from app.harness.personal.upcoming import active_work_lines
 from app.infrastructure.store_operations import ApprovalStore
 
 asyncpg = pytest.importorskip("asyncpg")
@@ -204,3 +205,13 @@ async def test_the_store_finds_and_updates_a_company_approval_for_a_member_only(
         await store.update(approval, approval.revision)
     status = await world.db.q().fetchval("SELECT status FROM approvals WHERE id = $1", target)
     assert status == "PENDING"
+
+
+async def test_the_personal_context_names_cards_of_personal_conversations_only(world):
+    for name in ("company", "personal"):
+        await world.db.q().execute(
+            "UPDATE approvals SET title = $2 WHERE id = $1", world.rows[name].approval, name
+        )
+    context = await active_work_lines(world.db, world.user)
+    assert "대기 카드: personal" in context
+    assert "대기 카드: company" not in context
