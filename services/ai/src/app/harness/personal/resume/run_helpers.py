@@ -157,9 +157,10 @@ async def user_plan(run: ResumeRun, state: Mapping[str, Any]) -> str:
 
 async def explore(run: ResumeRun, chat, current: dict) -> dict:
     ctx = _context(run.db, current)
-    terms: Any = _job_terms(current.get("analysis") or {}) if isinstance(current.get("analysis"), dict) else []
+    terms: list[str] = _job_terms(current.get("analysis") or {}) if isinstance(current.get("analysis"), dict) else []
     if not terms:
-        terms = posting_terms(" ".join(str(text) for text in ((current.get("inputs") or {}).get("pages") or {}).values()))
+        posted = posting_terms(" ".join(str(text) for text in ((current.get("inputs") or {}).get("pages") or {}).values()))
+        terms = list(dict.fromkeys([*posted["required"], *posted["preferred"]]))
 
     async def agent(repo: str, focus: str) -> dict:
         target = await _repo_target(ctx, repo)
@@ -170,7 +171,7 @@ async def explore(run: ResumeRun, chat, current: dict) -> dict:
         targets = await _github_targets(ctx)
         logins = list(dict.fromkeys(item for item, linked in targets if linked is None))
         found = await github_agent(light_model(chat) or chat, owner, name, logins=logins, emit=emit,
-                                   focus=focus or ", ".join(list(terms)[:15]))
+                                   focus=focus or ", ".join(terms[:15]))
         if "error" not in found:
             await save_artifact(ctx, f"01_github_{owner}_{name}.json",
                                 json.dumps(found, ensure_ascii=False))
