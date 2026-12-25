@@ -22,10 +22,7 @@ from app.harness.personal.resume.gates import (
 from app.harness.personal.resume.phase_model import (
     _looks_json,
 )
-from app.harness.personal.resume.progress import (
-    done_summary,
-    verify_items,
-)
+from app.harness.personal.resume.progress_closing import done_summary, verify_items
 
 _SAVED_LINE = "내 서류에 저장했어요"
 _FILE_TASK = "이력서 수정 · 올린 파일 · 경력"

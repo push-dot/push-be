@@ -127,7 +127,7 @@ async def test_boost_runs_when_fit_posting_has_terms(monkeypatch):
 
 
 def test_craft_text_uses_the_document_kind():
-    from app.harness.personal.resume.progress import craft_text
+    from app.harness.personal.resume.progress_closing import craft_text
 
     text = craft_text(1, ["x"], "doc1", kind="자기소개서")
     assert "자기소개서 초안 v1" in text

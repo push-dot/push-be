@@ -5,17 +5,11 @@ from types import SimpleNamespace
 import pytest
 
 from app.harness.binding import bound_services
-from app.harness.personal.resume.progress import (
-    analyze_steps,
-    company_line,
-    done_summary,
-    fit_card,
-    github_line,
-    posting_line,
-    resume_line,
-    todo_event,
-    verify_text,
-)
+from app.harness.personal.resume.progress import analyze_steps, todo_event
+from app.harness.personal.resume.progress_closing import done_summary, verify_text
+from app.harness.personal.resume.progress_fit import fit_card
+from app.harness.personal.resume.progress_posting import company_line, posting_line
+from app.harness.personal.resume.progress_resume import github_line, resume_line
 from tests.test_harness_resume import _Approvals, _base, _config, _graph, _PhaseModel
 from tests.test_resume_boost import _pull
 
@@ -178,7 +172,7 @@ def test_posting_line_keeps_every_requirement_past_the_old_total_cap():
 
 
 def test_posting_line_marks_requirements_beyond_the_cap():
-    from app.harness.personal.resume.progress import _REQUIREMENT_CAP
+    from app.harness.personal.resume.progress_posting import _REQUIREMENT_CAP
 
     required = [f"필수 {n}" for n in range(_REQUIREMENT_CAP + 2)]
     preferred = [f"우대 {n}" for n in range(_REQUIREMENT_CAP + 1)]
@@ -379,7 +373,7 @@ def test_analyze_prompt_asks_for_three_improvements():
 
 
 def test_boost_line_and_card_show_the_change_from_the_first_score():
-    from app.harness.personal.resume.progress import boost_fit, boost_line
+    from app.harness.personal.resume.progress_fit import boost_fit, boost_line
 
     assert boost_line(2, 7.8, 8.3) == {
         "type": "tool",
@@ -476,7 +470,7 @@ def test_think_event_rounds_to_nearest_at_least_one():
 
 
 def test_strategy_plan_maps_actions_to_tags():
-    from app.harness.personal.resume.progress import strategy_plan
+    from app.harness.personal.resume.progress_closing import strategy_plan
 
     plan = strategy_plan(
         {
@@ -497,7 +491,7 @@ def test_strategy_plan_maps_actions_to_tags():
 
 
 def test_strategy_plan_none_when_only_keep():
-    from app.harness.personal.resume.progress import strategy_plan
+    from app.harness.personal.resume.progress_closing import strategy_plan
 
     assert (
         strategy_plan({"sections": [{"section": "학력", "action": "keep", "reason": "유지"}]})
@@ -506,7 +500,7 @@ def test_strategy_plan_none_when_only_keep():
 
 
 def test_strategy_plan_caps_keywords_at_six_and_dedupes():
-    from app.harness.personal.resume.progress import strategy_plan
+    from app.harness.personal.resume.progress_closing import strategy_plan
 
     plan = strategy_plan(
         {
@@ -532,7 +526,7 @@ def test_strategy_plan_caps_keywords_at_six_and_dedupes():
 
 
 def test_strategy_line_omits_keyword_count_when_zero():
-    from app.harness.personal.resume.progress import strategy_line
+    from app.harness.personal.resume.progress_closing import strategy_line
 
     quiet = strategy_line({"rows": [{"tag": "수정", "label": "경력", "note": "한 줄"}]})
     assert quiet["resultLine"] == "섹션 1개"
@@ -544,7 +538,7 @@ def test_strategy_line_omits_keyword_count_when_zero():
 
 
 def test_paper_event_strips_markdown_and_caps_lines():
-    from app.harness.personal.resume.progress import paper_event
+    from app.harness.personal.resume.progress_closing import paper_event
 
     markdown = "\n".join(["**굵게**", "- x", "삼", "사", "오", "육", "칠", "팔", "구", "십"])
     event = paper_event("resume", 1, markdown)
@@ -564,14 +558,14 @@ def test_paper_event_strips_markdown_and_caps_lines():
 
 
 def test_paper_event_none_for_empty_draft():
-    from app.harness.personal.resume.progress import paper_event
+    from app.harness.personal.resume.progress_closing import paper_event
 
     assert paper_event("resume", 1, "") is None
     assert paper_event("resume", 1, "   \n") is None
 
 
 def test_feedback_plan_from_analysis():
-    from app.harness.personal.resume.progress import feedback_plan
+    from app.harness.personal.resume.progress_closing import feedback_plan
 
     plan = feedback_plan(
         {
@@ -593,14 +587,14 @@ def test_feedback_plan_from_analysis():
 
 
 def test_feedback_plan_none_without_structured_feedback():
-    from app.harness.personal.resume.progress import feedback_plan
+    from app.harness.personal.resume.progress_closing import feedback_plan
 
     assert feedback_plan({"message": "키워드가 부족해요", "improvements": ["한 줄"]}) is None
     assert feedback_plan({"feedback": "문장으로만 왔어요"}) is None
 
 
 def test_intake_panel_rows_from_inputs():
-    from app.harness.personal.resume.progress import intake_panel
+    from app.harness.personal.resume.progress_resume import intake_panel
 
     inputs = {
         "fileName": "김서준_백엔드_이력서_2026.pdf",
@@ -648,7 +642,7 @@ def test_posting_line_err_without_reason():
 
 
 def test_read_failed_text_takes_a_noun_phrase_for_the_reason():
-    from app.harness.personal.resume.progress import read_failed_text
+    from app.harness.personal.resume.progress_posting import read_failed_text
 
     assert read_failed_text("로그인이 필요한 영역") == "“자격 요건”은 로그인이 필요한 영역이라 읽지 못했어요."
     assert read_failed_text("접근이 막힌 페이지이에요.") == "“자격 요건”은 접근이 막힌 페이지라 읽지 못했어요."
@@ -658,7 +652,7 @@ def test_read_failed_text_takes_a_noun_phrase_for_the_reason():
 
 
 def test_quality_line_counts():
-    from app.harness.personal.resume.progress import quality_line
+    from app.harness.personal.resume.progress_closing import quality_line
 
     assert quality_line([1, 2], [1, 2, 3])["resultLine"] == "바로 고친 것 2개 · 추천 3개"
     assert quality_line([], [1])["resultLine"] == "추천 1개"
@@ -667,7 +661,7 @@ def test_quality_line_counts():
 
 
 def test_quality_diff_pairs_before_after():
-    from app.harness.personal.resume.progress import quality_diff
+    from app.harness.personal.resume.progress_closing import quality_diff
 
     diff = quality_diff([{"line": 4, "before": "old", "after": "new"}])
     assert diff == {
