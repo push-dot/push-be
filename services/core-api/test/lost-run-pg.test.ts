@@ -40,7 +40,7 @@ const openRouter = () => {
 
 const jobs = (at: Date): KeyCtx & { calls: Array<string> } => {
   const router = openRouter();
-  return { env: { APP_ENV: "production", ...ENV }, deps: { query: db!.pg.query, transaction: db!.pg.transaction, now: () => at, fetch: router.fetch }, calls: router.calls };
+  return { env: { APP_ENV: "production", ...ENV }, deps: { query: db!.ownRuns, transaction: db!.pg.transaction, now: () => at, fetch: router.fetch }, calls: router.calls };
 };
 
 /** A route of code-runs, as code-api calls it. */

@@ -105,6 +105,14 @@ export const botsPg = async (url: string) => {
     return { status: res.status, data: isData(json.data) ? json.data : {}, error: errorOf(json.error), body: json };
   };
 
+  /**
+   * For the hourly run settlement: it sweeps every user, and another test file's runs are in the same database, so a
+   * moved clock would settle them under that file. This query shows the job only the runs of the people made here.
+   */
+  const ownRuns: Query = (sql, params = []) => (sql.includes("ORDER BY created_at LIMIT")
+    ? pg.query(sql.replace("WHERE status = 'RESERVED'", `WHERE user_id = ANY($${params.length + 1}::uuid[]) AND status = 'RESERVED'`), [...params, people])
+    : pg.query(sql, params));
+
   const close = async (): Promise<void> => {
     try {
       await pg.query("DELETE FROM users WHERE id = ANY($1::uuid[])", [people]);
@@ -114,7 +122,7 @@ export const botsPg = async (url: string) => {
     }
   };
 
-  return { pg, person, employer, posting, call, close };
+  return { pg, person, employer, posting, call, ownRuns, close };
 };
 
 export type BotsPg = Awaited<ReturnType<typeof botsPg>>;

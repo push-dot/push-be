@@ -3125,7 +3125,7 @@ export interface paths {
         put?: never;
         /**
          * Register a Google Calendar webhook channel
-         * @description External write: the AI tool always asks first. 403 FEATURE_DISABLED unless Google Calendar is enabled. 503 NOT_CONFIGURED without GOOGLE_CALENDAR_WEBHOOK_URL.
+         * @description External write: the AI tool always asks first. 403 FEATURE_DISABLED unless Google Calendar is enabled. The channel posts to the origin of the Google callback (or GOOGLE_CALENDAR_WEBHOOK_URL); 503 NOT_CONFIGURED without an https address. Replaces the older channel of the user, and the hourly job renews it before it ends.
          */
         post: operations["postIntegrationsGoogleCalendarWatch"];
         delete?: never;
@@ -8646,6 +8646,11 @@ export interface components {
         GoogleIntegration: {
             /** @enum {string} */
             calendarStatus: "CONNECTED" | "DISCONNECTED" | "NEEDS_REAUTH";
+            /**
+             * @description Notice of changes in Google Calendar. OFF: never asked for, or switched off. ON: running. ENDED: it ran out or Google refused to renew it; the person asks the Bot again.
+             * @enum {string}
+             */
+            changeNotice: "OFF" | "ON" | "ENDED";
             connected: boolean;
             /** @description The user must agree first: PUT /me/consents/connections/calendar with version consentVersion. With connected true, sync and import answer 403 CONNECTION_CONSENT_REQUIRED until then and the Bot does not read this material. */
             consentRequired: boolean;

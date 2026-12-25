@@ -492,3 +492,19 @@ test("the AI proxy drops a client x-forwarded-for and passes only the edge cf-co
   assert.equal(seen[1].get("cf-connecting-ip"), null);
   assert.equal(seen[1].get("x-forwarded-for"), null);
 });
+
+test("Google's calendar notice passes without a sign-in: POST, no body, its x-goog headers", async () => {
+  resetLimits();
+  const seen: Array<Request> = [];
+  const env = {
+    CORE: { fetch: async (request: Request) => {seen.push(request); return new Response("{}");} },
+    APP_ENV: "production",
+  } as FrontEnv;
+  const deps = { query: async () => [], now: () => new Date() } as Deps;
+  const goog = { "x-goog-channel-id": "channel-1", "x-goog-channel-token": "token-1", "x-goog-resource-state": "exists" };
+  const res = await handle(new Request("https://api.example/api/v1/integrations/google/calendar/webhook", { method: "POST", headers: goog }), env, deps);
+  assert.equal(res.status, 200);
+  assert.equal(seen.length, 1);
+  for (const [name, value] of Object.entries(goog)) {assert.equal(seen[0]?.headers.get(name), value);}
+  assert.equal(ownerOf("POST", "/api/v1/internal/calendar-watch/renew"), "deny");
+});

@@ -6,7 +6,7 @@ from uuid import UUID
 
 from redis.exceptions import ResponseError
 
-from app.queue.config import DEAD_QUEUE, DELAYED_KEY, PAUSE_PREFIX, QUEUE_GROUPS, STREAM_KEEP, STREAM_MAXLEN
+from app.queue.config import DEAD_QUEUE, DELAYED_KEY, FOLLOWUP_KEY, PAUSE_PREFIX, QUEUE_GROUPS, STREAM_KEEP, STREAM_MAXLEN
 
 logger = logging.getLogger(__name__)
 
@@ -72,6 +72,22 @@ class StreamQueue:
 
     async def delay(self, queue: str, job_id: UUID, run_at) -> None:
         await self.redis.zadd(DELAYED_KEY, {self._member(queue, job_id): run_at.timestamp()})
+
+    async def book_followup(self, followup_id: str, run_at: float, attempts: int = 0) -> None:
+        await self.redis.zadd(FOLLOWUP_KEY, {f"{followup_id}|{attempts}": run_at})
+
+    async def followup_due(self, now: datetime) -> bool:
+        return bool(await self.redis.zcount(FOLLOWUP_KEY, "-inf", now.timestamp()))
+
+    async def take_followups(self, now) -> list[tuple[str, int]]:
+        taken = []
+        for member in await self.redis.zrangebyscore(
+                FOLLOWUP_KEY, "-inf", now.timestamp(), start=0, num=PROMOTE_BATCH):
+            # ZREM is the claim, as in promote_due.
+            if await self.redis.zrem(FOLLOWUP_KEY, member):
+                followup_id, _, attempts = str(member).partition("|")
+                taken.append((followup_id, int(attempts or 0)))
+        return taken
 
     async def promote_due(self, now) -> int:
         due = await self.redis.zrangebyscore(

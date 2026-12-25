@@ -33,7 +33,7 @@ release() { # <sha> <image word> <setting> <health command>
   printf 'FROM %s\nRUN echo %s >/word\nCMD ["sleep", "600"]\n' "$busybox_image" "$2" >"$dir/Dockerfile"
   {
     echo "services:"
-    for s in push-bot push-agent; do
+    for s in push-bot push-agent dispatcher; do
       printf '  %s:\n    build: {context: ., provenance: "disabled=true", sbom: false}\n    image: %s-%s:local\n' "$s" "$project" "$s"
       printf '    init: true\n    stop_grace_period: 2s\n    mem_limit: 32m\n    environment: {SETTING: "%s"}\n' "$3"
       printf '    healthcheck: {test: ["CMD-SHELL", "%s"], interval: 1s, retries: 3}\n' "$4"
@@ -58,8 +58,8 @@ first="$(ids push-bot)"
 up aaaaaaa || fail "the same release failed"
 [ "$(ids push-bot)" = "$first" ] || fail "the same release replaced a container"
 up bbbbbbb || fail "the new release failed"
-for s in push-bot push-agent; do grep -q "$s exchanged" "$work/out" || fail "$s not exchanged"; done
-for s in push-bot push-agent; do holds "$s" second two; done
+for s in push-bot push-agent dispatcher; do grep -q "$s exchanged" "$work/out" || fail "$s not exchanged"; done
+for s in push-bot push-agent dispatcher; do holds "$s" second two; done
 second="$(ids push-bot)"
 # The unhealthy release never turns healthy: two seconds of waiting are enough here.
 sed -i.bak 's/^HEALTHY_CHECKS=45$/HEALTHY_CHECKS=2/' "$work/push-deploy"

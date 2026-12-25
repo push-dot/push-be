@@ -42,6 +42,8 @@ export interface CoreEnv {
   GOOGLE_GMAIL_BETA_ENABLED?: string;
   /** Calendar/Drive/Notion/GitHub read tools stay off until their OAuth apps exist. */
   GOOGLE_CALENDAR_ENABLED?: string;
+  GOOGLE_CALENDAR_WATCH_ENABLED?: string;
+  /** Only to override: without it the channel posts to the origin of the Google callback. */
   GOOGLE_CALENDAR_WEBHOOK_URL?: string;
   GOOGLE_DRIVE_ENABLED?: string;
   /** Korean date (YYYY-MM-DD) terms 1.4 is published on; it takes effect 30 days later. Unset: not published. */

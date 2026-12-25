@@ -201,9 +201,9 @@ class Alerts:
             "[테스트] alert_test", "alert_test", "운영 알림이 도착하는지 확인하는 테스트예요. 조치할 것은 없어요.", now, True)
 
     async def _deliver(self, title: str, name: str, detail: str, now, good: bool) -> dict[str, bool]:
-        sent = {"discord": False, "mail": False}
+        answers: dict[str, tuple[bool, int | None]] = {}
         if self.discord_url:
-            sent["discord"] = await self._post("discord", self.discord_url, {"embeds": [{
+            answers["discord"] = await self._post("discord", self.discord_url, {"embeds": [{
                 "title": title,
                 "description": name,
                 "color": GREEN if good else RED,
@@ -211,22 +211,33 @@ class Alerts:
                 "timestamp": now.isoformat(),
             }]})
         if self.resend_key and self.email_to:
-            sent["mail"] = await self._post("mail", "https://api.resend.com/emails", {
+            answers["mail"] = await self._post("mail", "https://api.resend.com/emails", {
                 "from": self.email_from, "to": [self.email_to], "subject": title,
                 "text": f"{title}\n{detail}\n{now.isoformat()}",
             }, headers={"authorization": "Bearer " + self.resend_key})
-        return sent
+        # What the operator reads in the log: no text of the notice, no address and no answer.
+        line: dict = {"event": "alert.sent", "alert": name, "recovered": good and name != "alert_test"}
+        for channel in ("discord", "mail"):
+            answer = answers.get(channel)
+            line[channel] = "off" if answer is None else "sent" if answer[0] else "failed"
+            if answer is not None and not answer[0]:
+                line[f"{channel}Status"] = answer[1]
+        logger.info(json.dumps(line))
+        return {channel: line[channel] == "sent" for channel in ("discord", "mail")}
 
-    async def _post(self, channel: str, url: str, body: dict, headers: dict | None = None) -> bool:
+    async def _post(self, channel: str, url: str, body: dict, headers: dict | None = None) -> tuple[bool, int | None]:
+        """Whether the channel took it, and the number of its answer."""
+        status = None
         try:
             resp = await self.client.post(url, headers=headers, json=body)
-            error = "" if resp.is_success else f"answered {resp.status_code}"
+            status = resp.status_code
+            error = "" if resp.is_success else f"answered {status}"
         except httpx.HTTPError as err:
             error = type(err).__name__
         self.channels[channel] = error
         if error:
             logger.warning("operator alert by %s failed: %s", channel, error)
-        return not error
+        return not error, status
 
 
 def alerts_from_env(client: httpx.AsyncClient) -> Alerts | None:

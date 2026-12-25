@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# push-deploy "up" against a fake docker: push-bot and push-agent are exchanged without a gap, and every
+# push-deploy "up" against a fake docker: push-bot, push-agent and dispatcher are exchanged without a gap, and every
 # case where that must not happen. test/exchange.sh asks the real docker whether compose does what is faked here.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -35,11 +35,11 @@ if [ "$1" = compose ]; then
     "ps -a -q "*) for f in "$FAKE/c/$last".*; do [ ! -e "$f" ] || basename "$f"; done ;;
     "up -d --no-deps --no-recreate --scale "*)
       [ ! -e "$FAKE/kill-on-scale" ] || { create "$last" starting; kill -KILL "$PPID"; exit 1; }
-      create "$last" "$(cat "$FAKE/new-health")"
+      create "$last" "$(cat "$FAKE/new-health-$last" 2>/dev/null || cat "$FAKE/new-health")"
       ;;
     "up -d --build --remove-orphans")
       # Like compose: a service ends with one container of this release.
-      for s in push-bot push-agent; do
+      for s in push-bot push-agent dispatcher; do
         have=0
         for f in "$FAKE/c/$s".*; do
           [ -e "$f" ] || continue
@@ -79,7 +79,7 @@ state() { # the containers, one per word
   for f in "$FAKE/c/"*; do printf '%s=%s ' "$(basename "$f")" "$(cut -d' ' -f3 "$f")"; done
 }
 calls() { grep -cE -- "$1" "$FAKE/calls" || true; }
-# A running stack of release "one", and a release "two" that changes both services.
+# A running stack of release "one", and a release "two" that changes all three services.
 reset() {
   rm -rf "$FAKE" "$work/out"
   mkdir -p "$FAKE/c"
@@ -87,13 +87,14 @@ reset() {
   echo two >"$FAKE/want-hash"
   echo img2 >"$FAKE/want-image"
   echo healthy >"$FAKE/new-health"
-  echo '{"services":{"push-bot":{"mem_limit":"1342177280","environment":{"QUEUE_BACKEND":"redis"}},"push-agent":{"mem_limit":"402653184","environment":{"QUEUE_BACKEND":"redis"}}}}' >"$FAKE/config.json"
+  echo '{"services":{"push-bot":{"mem_limit":"1342177280","environment":{"QUEUE_BACKEND":"redis"}},"push-agent":{"mem_limit":"402653184","environment":{"QUEUE_BACKEND":"redis"}},"dispatcher":{"mem_limit":"268435456","environment":{"QUEUE_BACKEND":"redis"}}}}' >"$FAKE/config.json"
   echo "true healthy one img1" >"$FAKE/c/push-bot.1"
   echo "true healthy one img1" >"$FAKE/c/push-agent.1"
+  echo "true healthy one img1" >"$FAKE/c/dispatcher.1"
   echo "MemAvailable: 8000000 kB" >"$work/meminfo"
 }
 up() { bash "$work/push-deploy" up "$sha" >"$work/out" 2>&1; }
-one_new_each() { [ "$(state)" = "push-agent.$1=two push-bot.$1=two " ] || fail "$2: $(state)"; }
+one_new_each() { [ "$(state)" = "dispatcher.$1=two push-agent.$1=two push-bot.$1=two " ] || fail "$2: $(state)"; }
 line() { grep -nE -m1 -- "$1" "$FAKE/calls" | cut -d: -f1; }
 
 reset
@@ -109,19 +110,19 @@ reset
 echo one >"$FAKE/want-hash"
 echo img1 >"$FAKE/want-image"
 up || fail "no change failed"
-[ "$(state)" = "push-agent.1=one push-bot.1=one " ] && [ "$(calls 'scale|^stop|^rm')" = 0 ] || fail "no change restarted something"
+[ "$(state)" = "dispatcher.1=one push-agent.1=one push-bot.1=one " ] && [ "$(calls 'scale|^stop|^rm')" = 0 ] || fail "no change restarted something"
 
 # The same settings with a new image is a change.
 reset
 echo one >"$FAKE/want-hash"
 up || fail "a new image failed"
-[ "$(calls 'scale ')" = 2 ] && [ -e "$FAKE/c/push-bot.2" ] || fail "a new image was not exchanged"
+[ "$(calls 'scale ')" = 3 ] && [ -e "$FAKE/c/push-bot.2" ] || fail "a new image was not exchanged"
 
 reset
 echo starting >"$FAKE/new-health"
 ! up || fail "an unhealthy release passed"
 grep -q 'did not become healthy; the old one keeps running' "$work/out" || fail "unhealthy: no line"
-[ "$(state)" = "push-agent.1=one push-bot.1=one " ] || fail "unhealthy: $(state)"
+[ "$(state)" = "dispatcher.1=one push-agent.1=one push-bot.1=one " ] || fail "unhealthy: $(state)"
 [ "$(calls '^stop push-bot.1$')" = 0 ] && [ "$(calls 'up -d --build')" = 0 ] || fail "unhealthy touched the old stack"
 
 reset
@@ -129,14 +130,30 @@ echo "MemAvailable: 1000000 kB" >"$work/meminfo"
 up || fail "too little memory failed"
 grep -q 'push-bot is stopped before the new one starts: .* MB free' "$work/out" || fail "memory: no line"
 [ "$(calls 'scale push-bot=2')" = 0 ] || fail "memory: started a second push-bot"
-# 976 MB is enough for the small push-agent.
+# 976 MB is enough for the small push-agent and for the dispatcher.
 [ "$(calls 'scale push-agent=2')" = 1 ] || fail "memory: push-agent was not exchanged"
-[ "$(state)" = "push-agent.2=two push-bot.1=two " ] || fail "memory: $(state)"
+[ "$(state)" = "dispatcher.2=two push-agent.2=two push-bot.1=two " ] || fail "memory: $(state)"
+
+# 683 MB is too little for two of any of them: the dispatcher too is stopped first.
+reset
+echo "MemAvailable: 700000 kB" >"$work/meminfo"
+up || fail "far too little memory failed"
+grep -q 'dispatcher is stopped before the new one starts: .* MB free' "$work/out" || fail "memory: no dispatcher line"
+[ "$(calls 'scale ')" = 0 ] || fail "memory: started a second container"
+one_new_each 1 "memory: all"
+
+# A new dispatcher that does not become healthy is removed and the old one stays.
+reset
+echo starting >"$FAKE/new-health-dispatcher"
+! up || fail "an unhealthy dispatcher passed"
+grep -q 'the new dispatcher did not become healthy; the old one keeps running' "$work/out" || fail "dispatcher: no line"
+[ "$(state)" = "dispatcher.1=one push-agent.2=two push-bot.2=two " ] || fail "unhealthy dispatcher: $(state)"
+[ "$(calls '^stop dispatcher.1$')" = 0 ] && [ "$(calls 'up -d --build')" = 0 ] || fail "the old dispatcher was touched"
 
 reset
 sed 's/"redis"/"postgres"/g' "$FAKE/config.json" >"$FAKE/config.tmp" && mv "$FAKE/config.tmp" "$FAKE/config.json"
 up || fail "postgres mode failed"
-[ "$(calls 'scale ')" = 0 ] && [ "$(grep -c 'QUEUE_BACKEND=postgres cannot run two' "$work/out")" = 2 ] || fail "postgres: started two"
+[ "$(calls 'scale ')" = 0 ] && [ "$(grep -c 'QUEUE_BACKEND=postgres cannot run two' "$work/out")" = 3 ] || fail "postgres: started two"
 
 # Killed while the second one starts: the next run ends with one each.
 reset
@@ -145,13 +162,13 @@ reset
 [ -e "$FAKE/c/push-bot.2" ] || fail "kill: no second container was left to clean up"
 rm "$FAKE/kill-on-scale"
 up || fail "the run after a kill failed"
-[ "$(state)" = "push-agent.2=two push-bot.2=two " ] || fail "after a kill: $(state)"
+[ "$(state)" = "dispatcher.2=two push-agent.2=two push-bot.2=two " ] || fail "after a kill: $(state)"
 # Killed after the new one was healthy and before the old one was removed.
 reset
 echo "false unhealthy one img1" >"$FAKE/c/push-bot.1"
 echo "true healthy two img2" >"$FAKE/c/push-bot.2"
 up || fail "the run after a half stop failed"
-[ "$(state)" = "push-agent.2=two push-bot.2=two " ] || fail "after a half stop: $(state)"
+[ "$(state)" = "dispatcher.2=two push-agent.2=two push-bot.2=two " ] || fail "after a half stop: $(state)"
 [ "$(calls 'scale push-bot=2')" = 0 ] || fail "started another push-bot though the new one ran"
 
 # Nothing runs yet: the plain up starts it.

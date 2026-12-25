@@ -45,6 +45,7 @@ test("watch registration stores only the channel token hash", async () => {
       GOOGLE_CLIENT_SECRET: "s",
       TOKEN_ENCRYPTION_KEY: master,
       GOOGLE_CALENDAR_ENABLED: "true",
+      GOOGLE_CALENDAR_WATCH_ENABLED: "true",
       GOOGLE_CALENDAR_WEBHOOK_URL: "https://core.example/api/v1/integrations/google/calendar/webhook",
     },
     NOW,
@@ -105,4 +106,10 @@ test("a verified webhook records the change and marks the calendar stale", async
     headers: { "x-goog-channel-id": "channel-1", "x-goog-channel-token": "wrong" },
   });
   await assert.rejects(() => receiveCalendarWebhook(bad), /unauthenticated/);
+});
+
+test("watch registration without an https origin and without the variable is 503", async () => {
+  const ctx = ctxFor({ query: recorder(() => null).query }, { APP_ENV: "development", GOOGLE_CALENDAR_ENABLED: "true", GOOGLE_CALENDAR_WATCH_ENABLED: "true" }, NOW);
+  ctx.url = new URL("http://localhost:8787");
+  await assert.rejects(registerCalendarWatch(ctx), { status: 503, code: "NOT_CONFIGURED" });
 });

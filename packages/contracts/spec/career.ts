@@ -640,7 +640,7 @@ export const routes: Array<Route> = [
   post("core", "/api/v1/integrations/google/calendar/watch", {
     tag: "integrations",
     summary: "Register a Google Calendar webhook channel",
-    description: "External write: the AI tool always asks first. 403 FEATURE_DISABLED unless Google Calendar is enabled. 503 NOT_CONFIGURED without GOOGLE_CALENDAR_WEBHOOK_URL.",
+    description: "External write: the AI tool always asks first. 403 FEATURE_DISABLED unless Google Calendar is enabled. The channel posts to the origin of the Google callback (or GOOGLE_CALENDAR_WEBHOOK_URL); 503 NOT_CONFIGURED without an https address. Replaces the older channel of the user, and the hourly job renews it before it ends.",
     responses: { 200: ok(obj({ channelId: str, resourceId: str, expiresAt: nullable(dateTime) })) },
   }),
   post("core", "/api/v1/integrations/google/calendar/webhook", {
@@ -1060,6 +1060,7 @@ export const schemas = {
     scopes: arr(str),
     gmailStatus: enumOf("CONNECTED", "DISCONNECTED", "DISABLED", "NEEDS_REAUTH"),
     calendarStatus: enumOf("CONNECTED", "DISCONNECTED", "NEEDS_REAUTH"),
+    changeNotice: { ...enumOf("OFF", "ON", "ENDED"), description: "Notice of changes in Google Calendar. OFF: never asked for, or switched off. ON: running. ENDED: it ran out or Google refused to renew it; the person asks the Bot again." },
     needsReauth: bool,
     lastSyncedAt: nullable(dateTime),
     consentRequired: { type: "boolean", description: "The user must agree first: PUT /me/consents/connections/calendar with version consentVersion. With connected true, sync and import answer 403 CONNECTION_CONSENT_REQUIRED until then and the Bot does not read this material." },

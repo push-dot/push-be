@@ -21,6 +21,7 @@ def _staging_env(monkeypatch):
     monkeypatch.setenv("EMBEDDING_PROVIDER", "tei")
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-openrouter-key")
     monkeypatch.setenv("RERANK_PROVIDER", "similarity")
+    monkeypatch.setattr(provider_check, "RETRY_WAIT_S", 0.0)
     for name in ("DATABASE_URL", "BILLING_PG_URL", "PGHOST", "EVAL_ACCOUNT_EMAIL",
                  "PROVIDER_CHECK_AI_ORIGIN"):
         monkeypatch.delenv(name, raising=False)
@@ -144,6 +145,35 @@ async def test_first_failure_then_retry_succeeds(caplog):
     assert code == 0
     assert calls["embedding"] == 2
     assert _rows(caplog)["embedding"]["status"] == "ok"
+
+
+async def test_failed_parts_are_tried_again_only_after_all_parts_and_a_pause(monkeypatch, caplog):
+    monkeypatch.setattr(provider_check, "RETRY_WAIT_S", 60.0)
+    seen = []
+
+    async def pause(seconds):
+        seen.append(f"pause {seconds:g}")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/embed"):
+            seen.append("embed")
+            if len(json.loads(request.content)["inputs"]) == len(EMBED_TEXTS):
+                return httpx.Response(500, json={})
+        else:
+            seen.append("completion")
+        return _ok(request)
+
+    monkeypatch.setattr(provider_check.asyncio, "sleep", pause)
+    with caplog.at_level(logging.INFO, logger="provider_check"):
+        code = await provider_check.run(transport=httpx.MockTransport(handler))
+    assert code == 1
+    assert seen.count("pause 60") == 1
+    assert seen.index("pause 60") > max(i for i, what in enumerate(seen) if what == "completion")
+    assert seen[seen.index("pause 60") + 1:] == ["embed"]
+    tries = [(row["scenario"], row["try"], row["status"]) for row in
+             (json.loads(r.message) for r in caplog.records if r.name == "provider_check")]
+    assert tries == [("embedding", 1, "fail"), ("rerank", 1, "ok"), ("posting_analysis", 1, "ok"),
+                     ("document", 1, "ok"), ("embedding", 2, "fail")]
 
 
 async def test_logs_contain_no_key_or_prompt(monkeypatch, caplog):

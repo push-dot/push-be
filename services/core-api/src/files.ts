@@ -97,7 +97,8 @@ export const purgeFiles = async (q: Query, buckets: Buckets, now: Date): Promise
   return purged;
 };
 
-const ORPHAN_AGE_MS = 24 * 60 * 60 * 1000;
+// An upload can wait for its row, and 7 days leave time to look at what a sweep would take.
+const ORPHAN_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 // One list page per bucket keeps a daily run well inside a Worker's limits; the saved position lets
 // the next run carry on, so a large bucket is still covered over several days.
 const SWEEP_LIMIT = 1000;

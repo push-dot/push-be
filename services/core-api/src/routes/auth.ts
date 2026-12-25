@@ -1,5 +1,6 @@
 import { createSocialAccount } from "./phone-auth.ts";
 import { endAllConnections } from "../connections-off.ts";
+import { stopCalendarWatches } from "./integrations.ts";
 import { verifyPkce } from "../crypto.ts";
 import { isMissingRelation, isUndefinedColumn, isUnique, query, one } from "../db.ts";
 import type { Row } from "../db.ts";
@@ -562,6 +563,8 @@ export async function markForDeletion(ctx: Ctx): Promise<void> {
     throw new HttpError(409, "ADMIN_TRANSFER_REQUIRED", "transfer admin before deleting the account");
   }
   const leaving = soleAdmin ? String(membership?.company_id) : null;
+  // At Google, while the token is still here; the rows go with the connections below.
+  await stopCalendarWatches(ctx);
   // A restored account must not push to a phone someone else may own by then; the apps register again on the next sign-in.
   // One transaction, so a failure leaves neither half done.
   await (ctx.deps.transaction ?? ((work) => work(ctx.deps.query)))(async (q) => {

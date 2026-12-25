@@ -1,6 +1,7 @@
 [
  {
   "name": "status",
+  "ignoreKeys": ["changeNotice"],
   "method": "GET",
   "path": "/api/v1/integrations/google",
   "body": null
@@ -204,6 +205,7 @@
  },
  {
   "name": "complete",
+  "ignoreKeys": ["changeNotice"],
   "method": "POST",
   "path": "/api/v1/integrations/google/complete",
   "body": {
@@ -222,6 +224,7 @@
  },
  {
   "name": "status after complete",
+  "ignoreKeys": ["changeNotice"],
   "method": "GET",
   "path": "/api/v1/integrations/google",
   "body": null
@@ -266,6 +269,7 @@
  },
  {
   "name": "status after sync",
+  "ignoreKeys": ["changeNotice"],
   "method": "GET",
   "path": "/api/v1/integrations/google",
   "body": null
@@ -284,6 +288,7 @@
  },
  {
   "name": "status after disconnect",
+  "ignoreKeys": ["changeNotice"],
   "method": "GET",
   "path": "/api/v1/integrations/google",
   "body": null
