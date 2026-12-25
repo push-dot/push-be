@@ -5281,7 +5281,7 @@ export interface paths {
         };
         /**
          * Get a posting
-         * @description Open postings are visible to everyone. Closed or draft postings are visible only to members of the owning company (404 otherwise). status is also sent to non-members when the column is present. newApplicantCount and createdBy are member-only, and on this route they are 0 and null because the query does not load them. Records a view for signed-in users.
+         * @description Open postings are visible to everyone. Closed or draft postings are visible only to members of the owning company (404 otherwise). status is also sent to non-members when the column is present. newApplicantCount and createdBy are member-only, and on this route they are 0 and null because the query does not load them. A signed-in reader counts once per posting and Korean day; its author and everybody of its company never.
          */
         get: operations["getPostingsById"];
         put?: never;
@@ -5491,7 +5491,7 @@ export interface paths {
         };
         /**
          * Get a post
-         * @description Increments the view count.
+         * @description A signed-in reader counts once per post and Korean day, the author never. viewCount in the answer is the count before this read.
          */
         get: operations["getPostsById"];
         put?: never;

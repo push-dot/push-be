@@ -98,7 +98,7 @@ export const routes: Array<Route> = [
     tag: "postings",
     summary: "Get a posting",
     auth: "optional",
-    description: "Open postings are visible to everyone. Closed or draft postings are visible only to members of the owning company (404 otherwise). status is also sent to non-members when the column is present. newApplicantCount and createdBy are member-only, and on this route they are 0 and null because the query does not load them. Records a view for signed-in users.",
+    description: "Open postings are visible to everyone. Closed or draft postings are visible only to members of the owning company (404 otherwise). status is also sent to non-members when the column is present. newApplicantCount and createdBy are member-only, and on this route they are 0 and null because the query does not load them. A signed-in reader counts once per posting and Korean day; its author and everybody of its company never.",
     params: [pathParam("id")],
     responses: { 200: ok(ref("PostingDetail")) },
   }),

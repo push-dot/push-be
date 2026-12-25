@@ -13,7 +13,7 @@ LATE_SQL = (
 
 
 async def apply_refusal(db, user_id: str, posting_id: UUID | None) -> dict | None:
-    if db is None or posting_id is None or not await db.q().fetchval(LATE_SQL, posting_id, UUID(user_id)):
+    if db is None or posting_id is None or await db.q().fetchval(LATE_SQL, posting_id, UUID(user_id)) is not True:
         return None
     code = "POSTING_DEADLINE_PASSED"
     return {"error": code, "message": SAID_TO_MODEL[code]}

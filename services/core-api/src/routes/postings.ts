@@ -42,6 +42,8 @@ import {
   openClause,
   liveClause,
   deadlineOpen,
+  afterResponse,
+  koreanDay,
   withPublicStatus,
   countWhere,
   relevance,
@@ -181,21 +183,19 @@ const deadlineWindow = (ctx: Ctx, params: Array<unknown>, where: string): string
   return where + ` AND p.deadline IS NOT NULL AND p.deadline >= $${params.length - 1}::date AND p.deadline <= $${params.length}::date`;
 };
 
-// The view count is bookkeeping: with waitUntil it runs after the response so the detail is not held behind two writes.
-const afterResponse = async (ctx: Ctx, work: Promise<void>): Promise<void> => {
-  if (!ctx.deps.waitUntil) {return work;}
-  ctx.deps.waitUntil(work.catch(() => undefined));
-};
-
 const recordPostingView = async (ctx: Ctx, postingId: string): Promise<void> => {
   // posting_views.user_id references users; the guest id has no row there.
   if (ctx.user.id === GUEST_ID) {return;}
   try {
     const inserted = await one(ctx.deps.query,
       "INSERT INTO posting_views (user_id, posting_id, viewed_on) VALUES ($1,$2,$3::date) ON CONFLICT DO NOTHING RETURNING posting_id",
-      [ctx.user.id, postingId, ctx.now.toISOString().slice(0, 10)]);
+      [ctx.user.id, postingId, koreanDay(ctx.now)]);
     if (!inserted) {return;}
-    await query(ctx.deps.query, "UPDATE job_postings SET view_count = COALESCE(view_count, 0) + 1 WHERE id = $1", [postingId]);
+    // Its author and everybody of its company read it without counting; the row stays for their recently viewed list.
+    await query(ctx.deps.query,
+      `UPDATE job_postings p SET view_count = COALESCE(p.view_count, 0) + 1 WHERE p.id = $1 AND p.created_by IS DISTINCT FROM $2
+         AND NOT EXISTS (SELECT 1 FROM company_members m WHERE m.company_id = p.company_id AND m.user_id = $2)`,
+      [postingId, ctx.user.id]);
   } catch (error) {
     if (!isMissingRelation(error) && !isUndefinedColumn(error)) {throw error;}
   }

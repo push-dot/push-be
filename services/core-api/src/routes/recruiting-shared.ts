@@ -347,3 +347,13 @@ export async function notify(ctx: Ctx, userId: string, type: string, title: stri
   // Applications go on between a company and a person whatever the two people blocked.
   await sendNotification(ctx, { userId, type, title, body, target, actorId: type === "APPLICATION_STAGE" ? undefined : ctx.user.id });
 }
+
+/** The Korean date (YYYY-MM-DD) of a moment. */
+export const koreanDay = (at: Date): string => new Date(at.getTime() + 9 * 60 * 60_000).toISOString().slice(0, 10);
+
+// A view count is bookkeeping: it never fails the read, and with waitUntil it runs after the response.
+export const afterResponse = async (ctx: Ctx, work: Promise<void>): Promise<void> => {
+  const settled = work.catch(() => undefined);
+  if (!ctx.deps.waitUntil) {return settled;}
+  ctx.deps.waitUntil(settled);
+};
