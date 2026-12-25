@@ -1,7 +1,15 @@
 from __future__ import annotations
 
+import io
 import re
+from pathlib import Path
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
+
+if TYPE_CHECKING:
+    from app.db import DB
+    from app.domain.entities import Block
 
 _DOC_KINDS = (("career_statement", "CAREER_STATEMENT", "경력기술서"),
               ("cover_letter", "COVER_LETTER", "자기소개서"),
@@ -10,7 +18,7 @@ _DOC_KINDS = (("career_statement", "CAREER_STATEMENT", "경력기술서"),
 _DOC_FILE = re.compile(r"^0[345]_.+\.md$")
 
 
-def _kind_of(name: str):
+def _kind_of(name: str) -> tuple[str, str]:
     low = name.lower()
     for key, kind, label in _DOC_KINDS:
         if key in low:
@@ -18,11 +26,12 @@ def _kind_of(name: str):
     return "RESUME", "이력서"
 
 
-def md_to_doc(md: str):
+def md_to_doc(md: str) -> tuple[dict[str, Any], list[Block]]:
     from app.domain.entities import Block
+    nodes: list[dict[str, Any]]
     nodes, blocks, i = [], [], 0
 
-    def add(kind, extra, txt):
+    def add(kind: str, extra: dict[str, int], txt: str) -> None:
         nonlocal i
         i += 1
         bid = "block-" + str(i)
@@ -47,7 +56,7 @@ def md_to_doc(md: str):
     return {"type": "doc", "content": nodes}, blocks
 
 
-async def read_artifact(db, conversation_id, name: str) -> str:
+async def read_artifact(db: DB, conversation_id: UUID, name: str) -> str:
     row = await db.q().fetchrow(
         "SELECT body FROM workspace_files WHERE conversation_id=$1 AND name=$2",
         conversation_id, name)
@@ -56,7 +65,7 @@ async def read_artifact(db, conversation_id, name: str) -> str:
     return row["body"]
 
 
-def md_to_pdf(md: str, out, template: str | None = None) -> None:
+def md_to_pdf(md: str, out: io.BytesIO | str | Path, template: str | None = None) -> None:
     if template:
         from app.domain.entities.documents import stored_document_template
         md = f"{md.rstrip()}\n{stored_document_template(template)}"
@@ -66,7 +75,7 @@ def md_to_pdf(md: str, out, template: str | None = None) -> None:
         _md_to_pdf_plain(md, out)
 
 
-def _md_to_pdf_reportlab(md: str, out) -> None:
+def _md_to_pdf_reportlab(md: str, out: io.BytesIO | str | Path) -> None:
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.units import mm
     from reportlab.pdfbase import pdfmetrics
@@ -108,7 +117,7 @@ def _md_to_pdf_reportlab(md: str, out) -> None:
     c.save()
 
 
-def _md_to_pdf_plain(md: str, out) -> None:
+def _md_to_pdf_plain(md: str, out: io.BytesIO | str | Path) -> None:
     """CID PDF using the same HYGothic-Medium face ReportLab references.
 
     The font is not embedded (Workers have no CJK font files). Viewers that
@@ -208,8 +217,8 @@ def _md_to_pdf_plain(md: str, out) -> None:
 
 
 async def _sync_documents_db(
-    svc, user_id, conv, saved: list[str], template: str | None = None,
-) -> list[dict]:
+    svc: SimpleNamespace, user_id: UUID, conv: SimpleNamespace, saved: list[str], template: str | None = None,
+) -> list[dict[str, Any]]:
     import json
     import logging
     raw = await read_artifact(svc.db, conv.id, ".docs.json")
@@ -223,7 +232,7 @@ async def _sync_documents_db(
         return []
     docs = svc.document_svc
     changed = False
-    synced: list[dict] = []
+    synced: list[dict[str, Any]] = []
     for name in saved:
         if not _DOC_FILE.match(name):
             continue
@@ -269,7 +278,7 @@ async def _sync_documents_db(
     return synced
 
 
-async def _company_label_db(db, conversation_id) -> str:
+async def _company_label_db(db: DB, conversation_id: UUID) -> str:
     import json
     import logging
     raw = await read_artifact(db, conversation_id, "01_job_analyses.json")

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from typing import Any
 from uuid import UUID
 
 from app.domain.entities import (
@@ -23,7 +24,7 @@ _PEV_COLS = ("id, user_id, revision, project_id, run_id, commit_url, commit_sha,
              "created_at, updated_at")
 
 
-def _blueprint(row) -> ProjectBlueprint:
+def _blueprint(row: Any) -> ProjectBlueprint:
     b = dict(row)
     for k in ("skills", "tasks", "completion_criteria", "metrics"):
         b[k] = b.get(k) or []
@@ -32,13 +33,13 @@ def _blueprint(row) -> ProjectBlueprint:
     return ProjectBlueprint(**b)
 
 
-def _run(row) -> CliRun:
+def _run(row: Any) -> CliRun:
     r = dict(row)
     r["arguments"] = r.get("arguments") or []
     return CliRun(**r)
 
 
-def _pev(row) -> ProjectEvidence:
+def _pev(row: Any) -> ProjectEvidence:
     e = dict(row)
     e["test_results"] = e.get("test_results") or {}
     e["metrics"] = e.get("metrics") or []
@@ -54,7 +55,7 @@ class ProjectStore(Store):
             dump(b.metrics), dump(b.estimated_effort), b.state, b.created_at, b.updated_at)
 
     async def create_graph_blueprint(self, id_: UUID, user_id: UUID, chat_thread_id: UUID | None,
-                                     title: str, content: dict) -> None:
+                                     title: str, content: dict[str, Any]) -> None:
         await self.q().execute(
             "INSERT INTO project_blueprints (id, user_id, revision, source, chat_thread_id, title, "
             "content, state, created_at, updated_at) "
@@ -86,7 +87,7 @@ class ProjectStore(Store):
 
     async def get_run(self, user_id: UUID, project_id: UUID, run_id: UUID) -> CliRun:
         sql = f"SELECT {_RUN_COLS} FROM cli_runs WHERE id = $1 AND user_id = $2"
-        args: list = [run_id, user_id]
+        args: list[Any] = [run_id, user_id]
         if project_id != UUID(int=0):
             sql += " AND project_id = $3"
             args.append(project_id)

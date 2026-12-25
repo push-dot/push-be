@@ -109,7 +109,7 @@ ignore_missing_imports = true
 
 # These folders have all their hints.
 [[tool.mypy.overrides]]
-module = ["app.domain.*"]
+module = ["app.domain.*", "app.infrastructure.*"]
 disallow_untyped_defs = true
 disallow_incomplete_defs = true
 disallow_any_generics = true

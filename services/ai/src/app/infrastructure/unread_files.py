@@ -9,7 +9,7 @@ _REASONS = (
 )
 
 
-async def add_unread_reasons(q: Any, messages: list[dict]) -> None:
+async def add_unread_reasons(q: Any, messages: list[dict[str, Any]]) -> None:
     """Puts unreadReason on each attached file whose text is not read, as it is now.
 
     CONSENT_REQUIRED, AI_TRANSFER_UPDATE_REQUIRED, TRY_AGAIN or UNREADABLE_SOURCE. Read again on every call, so the

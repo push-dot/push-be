@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 from uuid import UUID
 
 from app.domain.entities import Approval, Operation
 from app.domain.errors import invalid_transition
-from app.domain.pagination import Cursor, Page
+from app.domain.pagination import Cursor, Page, PageRequest
 from app.infrastructure.store_common import Conds, Store, list_page, to_model
 from app.jsonutil import dump
 
@@ -32,7 +33,7 @@ _OP_OPEN = (
 )
 
 
-def _op(row) -> Operation:
+def _op(row: Any) -> Operation:
     o = dict(row)
     return Operation(**o)
 
@@ -81,7 +82,7 @@ class ApprovalStore(Store):
             id_, user_id))
 
     async def list(self, user_id: UUID, application_id: UUID | None,
-                   status: str | None, page) -> Page:
+                   status: str | None, page: PageRequest) -> Page[Approval]:
         c = Conds()
         c.add("user_id = {}", user_id)
         c.add(_APPR_OPEN)

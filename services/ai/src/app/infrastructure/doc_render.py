@@ -3,23 +3,24 @@ from __future__ import annotations
 import io
 import logging
 import zipfile
+from typing import Any
 from xml.sax.saxutils import escape
 
 
-def tiptap_to_lines(doc: dict) -> list[str]:
+def tiptap_to_lines(doc: dict[str, Any]) -> list[str]:
     lines: list[str] = []
     for node in doc.get("content", []):
         _node_lines(node, lines)
     return lines
 
 
-def _text(node: dict) -> str:
+def _text(node: dict[str, Any]) -> str:
     if node.get("type") == "text":
         return node.get("text", "")
     return "".join(_text(c) for c in node.get("content", []))
 
 
-def _node_lines(node: dict, out: list[str], prefix: str = "") -> None:
+def _node_lines(node: dict[str, Any], out: list[str], prefix: str = "") -> None:
     t = node.get("type")
     if t == "heading":
         level = node.get("attrs", {}).get("level", 2)
@@ -63,7 +64,7 @@ def _month(value: object) -> str:
     return f"{year}년 {int(month)}월"
 
 
-def profile_lines(profile: dict) -> list[str]:
+def profile_lines(profile: dict[str, Any]) -> list[str]:
     """The hub profile as the profile screen shows it: header, 소개, 경력, 기술 스택."""
     lines = [f"# {profile['display_name']}"]
     if profile.get("headline"):

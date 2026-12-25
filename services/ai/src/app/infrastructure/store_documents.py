@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+from typing import Any
 from uuid import UUID
 
 from app.domain.entities import Document, DocumentExport, DocumentVersion, RevisionProposal
-from app.domain.pagination import Cursor, Page
+from app.domain.pagination import Cursor, Page, PageRequest
 from app.infrastructure.store_common import Conds, Store, list_page, to_model
 from app.jsonutil import dump
 
@@ -17,14 +18,14 @@ _EXPORT_COLS = ("id, user_id, document_id, version_id, format, template, languag
                 "blocks, content_hash, status, renderer_version, result, created_at, updated_at")
 
 
-def _version(row) -> DocumentVersion:
+def _version(row: Any) -> DocumentVersion:
     v = dict(row)
     v["blocks"] = v.get("blocks") or []
     v["quality"] = v.get("quality") or {}
     return DocumentVersion(**v)
 
 
-def _export(row) -> DocumentExport:
+def _export(row: Any) -> DocumentExport:
     e = dict(row)
     e["blocks"] = e.get("blocks") or []
     return DocumentExport(**e)
@@ -42,7 +43,7 @@ class DocumentStore(Store):
         return to_model(Document, await self.one(
             f"SELECT {_DOC_COLS} FROM documents WHERE id = $1 AND user_id = $2", id_, user_id))
 
-    async def list(self, user_id: UUID, application_id: UUID | None, kind: str | None, page) -> Page:
+    async def list(self, user_id: UUID, application_id: UUID | None, kind: str | None, page: PageRequest) -> Page[Document]:
         c = Conds()
         c.add("user_id = {}", user_id)
         c.add("status <> 'ARCHIVED'")
@@ -73,7 +74,7 @@ class DocumentStore(Store):
     async def get_version(self, user_id: UUID, document_id: UUID, version_id: UUID) -> DocumentVersion:
         sql = (f"SELECT {_VERSION_COLS} FROM document_versions "
                "WHERE id = $1 AND user_id = $2")
-        args: list = [version_id, user_id]
+        args: list[Any] = [version_id, user_id]
         if document_id != UUID(int=0):
             sql += " AND document_id = $3"
             args.append(document_id)
