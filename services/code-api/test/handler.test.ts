@@ -16,6 +16,8 @@ import { NOW, SECRET, USER, signedRequest } from "./sign.ts";
 
 const tools: ToolEnv = { secret: "", origin: "", fetchImpl: fetch, nowMs: () => NOW.getTime() };
 
+const noop = (): void => {};
+
 function app(runner = new MockRunner()) {
   const store = new MemoryStore();
   const runtime = new SessionRuntime(store, runner, () => NOW, tools);
@@ -674,4 +676,61 @@ test("a user terms 1.4 do not apply to gets the answers of Code switched off, an
   assert.equal(await code("GET", "/api/v1/code/sessions", ""), undefined);
   assert.notEqual(await code("POST", `/api/v1/code/sessions/${id}/stream/cancel`, ""), "CODE_UNAVAILABLE");
   assert.notEqual(await code("POST", `/internal/code/sessions/${id}/end`, JSON.stringify({ code: "CODE_KEY_DELETED" }), { audience: "internal" }), "CODE_UNAVAILABLE");
+});
+
+test("a repository name that is not owner/name is refused, and no session is made", async () => {
+  const api = app();
+  for (const repoFullName of ["push", "push/app/extra", "pu sh/app", "push/a?b", "/app", 7]) {
+    const res = await api.call(await signedRequest("POST", "/api/v1/code/sessions", JSON.stringify({ title: "Bad", repoFullName })));
+    assert.equal(res.status, 400, String(repoFullName));
+    assert.equal((await read<{ error: { code: string } }>(res)).error.code, "VALIDATION_ERROR");
+  }
+  const listed = await api.call(await signedRequest("GET", "/api/v1/code/sessions", ""));
+  assert.deepEqual((await read<{ data: Array<unknown> }>(listed)).data, []);
+});
+
+test("a path that does not exist, or a session id that is no UUID, is a 404", async () => {
+  const api = app();
+  const id = crypto.randomUUID();
+  const paths: Array<[string, string]> = [
+    ["GET", "/api/v1/code/nothing"],
+    ["GET", `/api/v1/code/sessions/${id}/publish/approve`],
+    ["GET", "/api/v1/code/sessions/not-an-id/stream/active"],
+    ["POST", "/api/v1/code/sessions/not-an-id/stream/cancel"],
+  ];
+  for (const [method, path] of paths) {
+    const res = await api.call(await signedRequest(method, path, ""));
+    assert.equal(res.status, 404, path);
+    assert.equal((await read<{ error: { code: string } }>(res)).error.code, "NOT_FOUND", path);
+  }
+});
+
+test("the active stream is read as the signed user: another person gets 404 and nothing of the run", async (t) => {
+  let finish = noop;
+  const runner = new MockRunner();
+  runner.run = async () => new Promise((resolve) => { finish = () => resolve("completed"); });
+  t.after(() => finish());
+  const api = app(runner);
+  const created = await api.call(await signedRequest("POST", "/api/v1/code/sessions", JSON.stringify({ title: "Mine", text: "my private task" })));
+  const { data } = await read<{ data: { id: string } }>(created);
+  const path = `/api/v1/code/sessions/${data.id}/stream/active`;
+  const own = await api.call(await signedRequest("GET", path, ""));
+  assert.equal(own.status, 200);
+  await own.body?.cancel();
+  const other = await api.call(await signedRequest("GET", path, "", { userId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" }));
+  assert.equal(other.status, 404);
+  const body = await text(other);
+  assert.match(body, /NOT_FOUND/);
+  assert.doesNotMatch(body, /private task/);
+});
+
+test("a body that is not a JSON object is a 400, and no session is made", async () => {
+  const api = app();
+  for (const raw of ["{not json", "[1]"]) {
+    const res = await api.call(await signedRequest("POST", "/api/v1/code/sessions", raw));
+    assert.equal(res.status, 400, raw);
+    assert.equal((await read<{ error: { code: string } }>(res)).error.code, "VALIDATION_ERROR");
+  }
+  const listed = await api.call(await signedRequest("GET", "/api/v1/code/sessions", ""));
+  assert.deepEqual((await read<{ data: Array<unknown> }>(listed)).data, []);
 });

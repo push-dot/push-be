@@ -814,3 +814,72 @@ function rows(value: Json): Array<Json> {
   if (!Array.isArray(value)) {throw new Error("not a list");}
   return value;
 }
+
+// ---- reads that fail ----
+
+test("one conversation and a bot's active job are a 500 when the database fails", async () => {
+  for (const path of [`/conversations/${CONV_A}`, "/bots/push/stream"]) {
+    resetLimits();
+    const e = env();
+    await warm(USER_A, e);
+    const res = await handle(get(path, USER_A), e, deps(fake([], { user: userRow(USER_A), data: boom })));
+    assert.equal(res.status, 500, path);
+    assert.equal(await errorCode(res), "INTERNAL", path);
+  }
+});
+
+test("a dev sign-in that cannot be read is a 500", async () => {
+  resetLimits();
+  const res = await handle(get("/conversations", USER_A), devEnv(USER_A), deps(async () => boom()));
+  assert.equal(res.status, 500);
+  assert.equal(await errorCode(res), "INTERNAL");
+});
+
+const messagesWith = async (data: (sql: string) => Rows): Promise<{ status: number; body: string }> => {
+  resetLimits();
+  const e = env();
+  await warm(USER_A, e);
+  const res = await handle(get(`/conversations/${CONV_A}/messages`, USER_A), e, deps(fake([], { user: userRow(USER_A), data })));
+  return { status: res.status, body: await res.text() };
+};
+
+const attached = (attachments: Json): Rows => [{ ...msgRows()[1], attachments }];
+
+test("a message page that cannot be parsed is served empty", async () => {
+  resetLimits();
+  const e = env();
+  await warm(USER_A, e);
+  const res = await handle(get(`/conversations/${CONV_A}/messages`, USER_A), e, deps(async (sql, params) =>
+    (sql.startsWith("WITH found") ? [{ conversation_id: CONV_A, rows: "{broken" }] : fake([], { user: userRow(USER_A) })(sql, params))));
+  assert.equal(res.status, 200);
+  assert.deepEqual(member(await readJson(res), "data"), []);
+});
+
+test("messages are served when the names of files and applications cannot be read", async () => {
+  for (const failing of ["FROM conversation_attachments", "document_titles"]) {
+    const page = await messagesWith((sql) => {
+      if (sql.includes(failing)) {return boom();}
+      return sql.includes("FROM messages") ? attached([{ type: "APPLICATION", id: APP }]) : [];
+    });
+    assert.equal(page.status, 200, failing);
+    assert.match(page.body, new RegExp(APP), failing);
+  }
+});
+
+test("unreadable document titles are an empty list", async () => {
+  const page = await messagesWith((sql) => {
+    if (sql.includes("document_titles")) {return [{ id: APP, display_name: "Backend", document_titles: "{broken" }];}
+    return sql.includes("FROM messages") ? attached([{ type: "APPLICATION", id: APP }]) : [];
+  });
+  assert.equal(page.status, 200);
+  assert.match(page.body, /"documentTitles": ?\[\]/);
+});
+
+test("a markdown attachment is not listed with a message", async () => {
+  const page = await messagesWith((sql) => (sql.includes("FROM messages")
+    ? attached([{ type: "FILE", id: APP, name: "notes.md" }, { type: "FILE", id: MSG_2, name: "cv.pdf" }])
+    : []));
+  assert.equal(page.status, 200);
+  assert.doesNotMatch(page.body, new RegExp(APP));
+  assert.match(page.body, new RegExp(MSG_2));
+});

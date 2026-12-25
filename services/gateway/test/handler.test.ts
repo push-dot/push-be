@@ -3,6 +3,8 @@ import { test } from "node:test";
 
 import { handle, releaseExpired, resetLimits } from '../src/handler.ts';
 import type { Deps, FrontEnv, Query } from '../src/handler.ts';
+import { createIsolateCache } from "../src/middleware/cache.ts";
+import { allow, allowShared } from "../src/middleware/ratelimit.ts";
 import type { Row } from '../src/types.ts';
 import { ownerOf } from "../src/routes/owner.ts";
 import { complete, STORED } from "./fakes.ts";
@@ -1381,4 +1383,74 @@ test("an active company job is visible to a teammate", async () => {
   const sql = seen.find((item) => item.includes("chat_jobs")) ?? "";
   assert.match(sql, /company_id = \(SELECT company_id FROM auth\)/);
   assert.match(sql, /company_id FROM found\) IS NOT NULL/);
+});
+
+const me = (): Request => new Request("https://push-be.example/api/v1/auth/me", { headers: { authorization: "Bearer secret-token" } });
+
+// A sign-in that ends `livesMs` from NOW, with a lease of 4 so the next request does not take a new one.
+const endingSignIn = (livesMs: number): Query => async (sql) => (sql.includes("access_tokens")
+  ? [{ id: USER, display_name: "Ada", locale: "ko", created_at: "2026-01-02T03:04:05Z", expires_at: new Date(NOW.getTime() + livesMs).toISOString(), hits: 4, granted: 4 }]
+  : []);
+
+// With AUTH_CACHE_TTL=0 nothing is cached, so the second request reads the token again.
+for (const [when, cacheTtl] of [["while it is still cached", "5"], ["when the token is read again", "0"]] as const) {
+  test(`a sign-in that expired is a 401 ${when}`, async () => {
+    resetLimits();
+    let now = NOW;
+    const d = deps(endingSignIn(2000), { now: () => now });
+    const settings = { ...env(), AUTH_CACHE_TTL: cacheTtl };
+    assert.equal((await handle(me(), settings, d)).status, 200);
+    now = new Date(NOW.getTime() + 3000);
+    const after = await handle(me(), settings, d);
+    assert.equal(after.status, 401);
+    assert.equal((await readJson<{ error: { code: string } }>(after)).error.code, "TOKEN_EXPIRED");
+  });
+}
+
+test("a database error while the token is read again is a 500, not a signed-in answer", async () => {
+  resetLimits();
+  const settings = { ...env(), AUTH_CACHE_TTL: "0" };
+  let down = false;
+  const ok = endingSignIn(3_600_000);
+  const d = deps(async (sql, params) => {
+    if (down) {throw new Error("db down");}
+    return ok(sql, params);
+  });
+  assert.equal((await handle(me(), settings, d)).status, 200);
+  down = true;
+  const failed = await handle(me(), settings, d);
+  assert.equal(failed.status, 500);
+  const body = await failed.text();
+  assert.match(body, /INTERNAL/);
+  assert.doesNotMatch(body, /Ada|db down/);
+});
+
+test("a full sign-in cache drops the oldest entry", () => {
+  const cache = createIsolateCache();
+  const user = { id: USER, displayName: "Ada", locale: "ko", createdAt: "", accountType: "PERSONAL", companyId: null, companyRole: null, email: "", provider: "", plan: "FREE", expiresAtMs: 0 } as const;
+  for (let i = 0; i <= 1024; i += 1) {cache.putAuth(`hash-${i}`, user, 0, 1000);}
+  assert.equal(cache.getAuth("hash-0", 1), undefined);
+  assert.equal(cache.getAuth("hash-1024", 1)?.id, USER);
+});
+
+test("when the shared counter cannot be read this isolate still stops at the limit", async () => {
+  resetLimits();
+  const d = deps(async () => { throw new Error("db down"); });
+  const ask = () => allowShared(d, "public", "1.2.3.4", 2, 60_000, NOW);
+  assert.deepEqual([await ask(), await ask(), await ask()], [true, true, false]);
+});
+
+test("clearing old limit keys keeps a full one full", () => {
+  resetLimits();
+  const at = NOW.getTime();
+  assert.equal(allow("full", 1, 60_000, at), true);
+  for (let i = 0; i <= 10_000; i += 1) {allow(`other-${i}`, 1, 60_000, at);}
+  assert.equal(allow("full", 1, 60_000, at), false);
+});
+
+test("a sign-in the shared counter grants nothing to is a 429", async () => {
+  resetLimits();
+  const res = await handle(me(), env(), deps(async (sql, params) => (await endingSignIn(3_600_000)(sql, params)).map((row) => ({ ...row, granted: 0 }))));
+  assert.equal(res.status, 429);
+  assert.equal((await readJson<{ error: { code: string } }>(res)).error.code, "RATE_LIMITED");
 });
