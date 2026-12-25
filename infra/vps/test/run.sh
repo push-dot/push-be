@@ -5,9 +5,11 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-scripts=(harden.sh install-push-logs.sh bin/check-compose bin/push-firewall bin/push-watchdog bin/push-deploy bin/service-healthy test/run.sh test/real-logrotate.sh test/real-push-logs.sh test/routes.sh test/keep-containers.sh)
+scripts=(harden.sh install-push-logs.sh bin/check-compose bin/push-firewall bin/push-watchdog bin/push-deploy bin/service-healthy test/run.sh test/real-logrotate.sh test/real-push-logs.sh test/routes.sh test/keep-containers.sh test/away.sh test/up.sh test/exchange.sh ../../.github/scripts/ssh-vps.sh)
 for s in "${scripts[@]}"; do bash -n "$s"; done
 python3 test/push-logs-test.py
+test/away.sh
+test/up.sh
 if command -v shellcheck >/dev/null; then
   shellcheck -x "${scripts[@]}"
 else
@@ -259,11 +261,12 @@ rm -rf "$root"
 # Which backend answers each host and path, with the real Traefik image. CI must run it.
 if docker info >/dev/null 2>&1; then
   PATH="$real_path" test/routes.sh
+  PATH="$real_path" test/exchange.sh
 elif [ -n "${CI:-}" ]; then
   echo "test/routes.sh needs a running Docker daemon" >&2
   exit 1
 else
-  echo "Docker is not running; test/routes.sh skipped" >&2
+  echo "Docker is not running; test/routes.sh and test/exchange.sh skipped" >&2
 fi
 # A new release folder alone replaces no container.
 test/keep-containers.sh

@@ -1,5 +1,6 @@
 """Process entrypoints (infra/vps/compose.yaml) wired with fakes: no Redis, Postgres or network."""
 import contextlib
+import socket
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from uuid import UUID
@@ -394,7 +395,7 @@ async def test_bot_worker_boots_app_then_runs_chat_and_document_queues(ai_env):
     await push_bot.worker.main()
     w, calls = ai_env["worker"], ai_env["calls"]
     assert calls[:2] == [("ready", ai_env["app"]), ("build_chat", ai_env["svc"])]
-    assert (w.group, w.consumer, w.concurrency) == ("ai", "ai-worker", 4)
+    assert (w.group, w.consumer, w.concurrency) == ("ai", f"ai-worker-{socket.gethostname()}", 4)
     assert w.queues == ["q:chat:priority", "q:chat", "q:document"] == push_bot.worker.QUEUES
     assert w.kwargs["fair_queue"] == "q:document"
     assert set(w.handlers) == {"chat", "document", "fit"}
@@ -414,7 +415,7 @@ async def test_agent_worker_runs_only_employer_turns_on_its_own_queues(ai_env):
     await push_agent.worker.main()
     w, calls = ai_env["worker"], ai_env["calls"]
     assert calls[:2] == [("ready", ai_env["app"]), ("build_chat", ai_env["svc"])]
-    assert (w.group, w.consumer, w.concurrency) == ("agent", "agent-worker", 4)
+    assert (w.group, w.consumer, w.concurrency) == ("agent", f"agent-worker-{socket.gethostname()}", 4)
     assert w.queues == ["q:agent:priority", "q:agent"] == push_agent.worker.QUEUES
     assert w.kwargs["fair_queue"] is None
     assert w.handlers == {"employer_ai": chat_mod.chat}
@@ -431,7 +432,7 @@ async def test_worker_group_and_consumer_come_from_the_environment(ai_env, monke
     monkeypatch.setenv("QUEUE_CONSUMER", "agent-2")
     await push_agent.worker.main()
     w = ai_env["worker"]
-    assert (w.group, w.consumer) == ("agent-blue", "agent-2")
+    assert (w.group, w.consumer) == ("agent-blue", f"agent-2-{socket.gethostname()}")
 
 
 async def test_ai_worker_serves_api_when_asked_and_closes_redis_on_crash(ai_env, monkeypatch):

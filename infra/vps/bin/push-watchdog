@@ -79,10 +79,12 @@ confold() {
 listeners() {
   ss -Hlntu | awk '{print $1, $5}'
 }
-# Running containers by name and image, with the host access each one holds.
+# Running containers by name and image, with the host access each one holds. A deploy starts the next
+# container of a service beside the old one, so compose's number at the end of our names is left out.
 containers() {
   docker ps -q | xargs -r docker inspect --format \
-    '{{.Name}} {{.Config.Image}} privileged={{.HostConfig.Privileged}} pid={{.HostConfig.PidMode}} net={{.HostConfig.NetworkMode}} caps={{.HostConfig.CapAdd}}'
+    '{{.Name}} {{.Config.Image}} privileged={{.HostConfig.Privileged}} pid={{.HostConfig.PidMode}} net={{.HostConfig.NetworkMode}} caps={{.HostConfig.CapAdd}}' \
+    | sed -E 's#^(/push-ai-[a-z-]+)-[0-9]+ #\1 #'
 }
 procs() {
   local p exe comm
