@@ -28,6 +28,11 @@ if TYPE_CHECKING:
 OptionalId = Annotated[UUID | None, BeforeValidator(lambda value: value or None)]
 
 
+# The sentence of packages/contracts/error-codes.json, repeated here because the AI image is built from services/ai
+# alone and does not hold that file. tests/test_apply_deadline.py keeps the two the same.
+SAID_TO_MODEL = {"POSTING_DEADLINE_PASSED": "지원 기간이 끝났어요."}
+
+
 @dataclass
 class ToolContext:
     user_id: str
@@ -176,7 +181,8 @@ async def run_tool(tool: ToolSpec, ctx: ToolContext, args: BaseModel) -> tuple[d
     except GraphBubbleUp:
         raise
     except (CoreError, DomainError) as err:
-        return {"error": err.code}, False
+        said = SAID_TO_MODEL.get(err.code)
+        return ({"error": err.code, "message": said} if said else {"error": err.code}), False
     except Exception:
         logging.getLogger(__name__).warning("tool %s failed", tool.name, exc_info=True)
         return {"error": "TOOL_FAILED"}, False

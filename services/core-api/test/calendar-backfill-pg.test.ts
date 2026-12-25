@@ -39,7 +39,7 @@ test("the backfill gives old bookmarks and applications their deadline event, on
   const applied = await posting("백필지원", 6);
   const both = await posting("백필둘다", 7);
   const pastMark = await posting("백필지난북마크", -2);
-  const pastApplied = await posting("백필지난지원", -2);
+  const pastApplied = await posting("백필지난지원", 8);
   const noDeadline = await posting("백필무마감", null);
 
   for (const id of [marked, both, pastMark, noDeadline]) {assert.equal((await db.call(user, "POST", `/postings/${id}/bookmark`)).status, 204);}
@@ -49,6 +49,8 @@ test("the backfill gives old bookmarks and applications their deadline event, on
     assert.equal(res.status, 201);
     apps.set(id, String(res.data.id));
   }
+  // Applied in time; the deadline has passed since.
+  await sql("UPDATE job_postings SET deadline = (now() AT TIME ZONE 'Asia/Seoul')::date - 2 WHERE id = $1::uuid", [pastApplied]);
   await db.call(user, "POST", "/calendar/events", {
     type: "CUSTOM", title: "직접 만든 일정", startsAt: new Date(Date.now() + 86_400_000).toISOString(), endsAt: new Date(Date.now() + 2 * 86_400_000).toISOString(),
   });
