@@ -1,8 +1,9 @@
 import { isUnique, one, query } from "../db.ts";
-import type { Row } from "../db.ts";
+import type { Query, Row } from "../db.ts";
 import { HttpError, clientIp, data, sha256Hex } from "../http.ts";
 import { allow, ipLimitKey } from "../ratelimit.ts";
 import type { Ctx } from "../types.ts";
+import { finishSignInStep } from "../sign-in-repeat.ts";
 import { emailTaken } from "./auth.ts";
 import { checkBusiness, readBusiness } from "./companies.ts";
 import { TERMS_VERSION } from "../terms-versions.ts";
@@ -95,13 +96,17 @@ const verifyPhone = async (ctx: Ctx): Promise<Response> => {
   if (!set(row.phone)) {throw stepRequired("PHONE");}
   if (String(row.phone) !== phone) {throw new HttpError(400, "PHONE_CODE_INVALID", "code is invalid");}
   const codeId = await checkPhoneCode(ctx, phone, code);
-  await consumePhoneCode(ctx, codeId);
-  await query(ctx.deps.query, PHONE_DONE, [String(row.signup_id), ctx.now.toISOString(), phone]);
+  await finishSignInStep(ctx, async (inner) => {
+    await consumePhoneCode(inner, codeId);
+    await query(inner.deps.query, PHONE_DONE, [String(row.signup_id), inner.now.toISOString(), phone]);
+    return {};
+  });
   return data(200, { phone }, ctx.rid);
 };
 
-/** Creates the EMPLOYER user, its verified company and the ADMIN membership from a finished signup row. Returns the user id. */
-export const createEmployer = async (ctx: Ctx, row: Row, passwordHash: string): Promise<string> => {
+/** Creates the EMPLOYER user, its verified company and the ADMIN membership from a finished signup row. Returns the user id.
+ * `outside` reads after a failed insert, which a transaction cannot. */
+export const createEmployer = async (ctx: Ctx, row: Row, passwordHash: string, outside: Query = ctx.deps.query): Promise<string> => {
   const userId = crypto.randomUUID();
   const email = String(row.email).toLowerCase();
   const now = ctx.now.toISOString();
@@ -113,9 +118,9 @@ export const createEmployer = async (ctx: Ctx, row: Row, passwordHash: string): 
     ]);
   } catch (error) {
     if (!isUnique(error)) {throw error;}
-    const user = await one(ctx.deps.query, USER_BY_EMAIL, [email]);
+    const user = await one(outside, USER_BY_EMAIL, [email]);
     if (user) {throw emailTaken(user);}
-    if (await one(ctx.deps.query, COMPANY_BY_BNO, [String(row.b_no)])) {throw new HttpError(409, "COMPANY_EXISTS", "company already exists");}
+    if (await one(outside, COMPANY_BY_BNO, [String(row.b_no)])) {throw new HttpError(409, "COMPANY_EXISTS", "company already exists");}
     throw error;
   }
   return userId;

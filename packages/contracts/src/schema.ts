@@ -10684,7 +10684,10 @@ export interface operations {
     postAuthEmailPasswordResetConfirm: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description UUID, one per entry. For 10 minutes after a success, the same key and body answer as the first try did (a session or token is a new one) without spending anything. Another body with that key, or a first try still running, is 409 IDEMPOTENCY_CONFLICT. A failed try keeps nothing. Without the header, or with one that is no UUID, a repeat is a new try. */
+                "Idempotency-Key"?: string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -10826,7 +10829,10 @@ export interface operations {
     postAuthEmailSignupCode: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description UUID, one per entry. For 10 minutes after a success, the same key and body answer as the first try did (a session or token is a new one) without spending anything. Another body with that key, or a first try still running, is 409 IDEMPOTENCY_CONFLICT. A failed try keeps nothing. Without the header, or with one that is no UUID, a repeat is a new try. */
+                "Idempotency-Key"?: string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -10859,7 +10865,10 @@ export interface operations {
     postAuthEmailSignupPhone: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description UUID, one per entry. For 10 minutes after a success, the same key and body answer as the first try did (a session or token is a new one) without spending anything. Another body with that key, or a first try still running, is 409 IDEMPOTENCY_CONFLICT. A failed try keeps nothing. Without the header, or with one that is no UUID, a repeat is a new try. */
+                "Idempotency-Key"?: string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -10926,7 +10935,10 @@ export interface operations {
     postAuthEmailVerify: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description UUID, one per entry. For 10 minutes after a success, the same key and body answer as the first try did (a session or token is a new one) without spending anything. Another body with that key, or a first try still running, is 409 IDEMPOTENCY_CONFLICT. A failed try keeps nothing. Without the header, or with one that is no UUID, a repeat is a new try. */
+                "Idempotency-Key"?: string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -11078,7 +11090,10 @@ export interface operations {
     postAuthPhoneVerify: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description UUID, one per entry. For 10 minutes after a success, the same key and body answer as the first try did (a session or token is a new one) without spending anything. Another body with that key, or a first try still running, is 409 IDEMPOTENCY_CONFLICT. A failed try keeps nothing. Without the header, or with one that is no UUID, a repeat is a new try. */
+                "Idempotency-Key"?: string;
+            };
             path?: never;
             cookie?: never;
         };

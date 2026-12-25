@@ -1,5 +1,5 @@
 import { isUnique, one, query } from "../db.ts";
-import type { Row } from "../db.ts";
+import type { Query, Row } from "../db.ts";
 import { requireCompanyMail } from "../free-mail.ts";
 import { HttpError, clientIp, asBool, data, fieldError, noContent, randomToken, sha256Hex } from "../http.ts";
 import { createMailer } from '../mail/mailer.ts';
@@ -9,10 +9,11 @@ import { allow, ipLimitKey } from "../ratelimit.ts";
 import { noteSignup } from "../signup-risk.ts";
 import type { JsonObject } from "../json.ts";
 import type { Ctx } from "../types.ts";
+import { finishSignInStep } from "../sign-in-repeat.ts";
 import { clearDeletion, emailTaken, issue, revokeAll } from "./auth.ts";
 import { TERMS_VERSION, agreedTermsVersion } from "../terms-versions.ts";
 import { SIGNUP_COLUMNS, createEmployer, dispatchEmployerSignup, missingStep } from "./employer-signup.ts";
-import { checkMailCode, sendMailCode } from "./mail-code.ts";
+import { consumeMailCode, matchMailCode, sendMailCode } from "./mail-code.ts";
 import { codeOf } from "./phone-auth.ts";
 import { readObject } from "./recruiting-shared.ts";
 
@@ -83,7 +84,7 @@ const sendResetLink = async (ctx: Ctx, to: string, token: string): Promise<void>
 // Issuing a link revokes the owner's unused links of the same kind, so only the newest one works.
 const ISSUE_EMAIL_TOKEN = "WITH revoked AS (DELETE FROM email_tokens WHERE kind = $4 AND used_at IS NULL AND (user_id = $2 OR signup_id = $3)) INSERT INTO email_tokens (id, user_id, signup_id, kind, token_hash, expires_at, used_at) VALUES ($1,$2,$3,$4,$5,$6,NULL)";
 
-const issueEmailToken = async (ctx: Ctx, kind: "VERIFY" | "RESET", userId: string | null, signupId: string | null): Promise<string> => {
+export const issueEmailToken = async (ctx: Ctx, kind: "VERIFY" | "RESET", userId: string | null, signupId: string | null): Promise<string> => {
   const token = randomToken();
   const hash = await sha256Hex(token);
   const expires = new Date(ctx.now.getTime() + (kind === "VERIFY" ? 24 * HOUR_MS : HOUR_MS)).toISOString();
@@ -159,13 +160,46 @@ const checkSignupCode = async (ctx: Ctx): Promise<Response> => {
   const email = requireEmail(body.email);
   const code = codeOf(body);
   await limitEmail(ctx, "signup-code-ip", await ipLimitKey(ctx.env.AI_SHARED_SECRET, clientIp(ctx.request)), SIGNUP_CODE_IP_PER_MINUTE);
-  const id = await checkMailCode(ctx, "SIGNUP", email, code);
-  const pending = await one(ctx.deps.query, "SELECT id FROM email_signups WHERE id = $1::uuid", [id]);
-  if (!pending) {throw new HttpError(400, "EMAIL_CODE_INVALID", "code is invalid");}
+  const id = await matchMailCode(ctx, "SIGNUP", email, code);
+  const { token } = await finishSignInStep(ctx, async (inner) => {
+    await consumeMailCode(inner, id);
+    const pending = await one(inner.deps.query, "SELECT id FROM email_signups WHERE id = $1::uuid", [id]);
+    if (!pending) {throw new HttpError(400, "EMAIL_CODE_INVALID", "code is invalid");}
+    const existing = await one(inner.deps.query, "SELECT id, is_employer FROM users WHERE lower(email) = lower($1)", [email]);
+    if (existing) {throw emailTaken(existing);}
+    await query(inner.deps.query, "UPDATE email_signups SET email_verified_at = $2 WHERE id = $1", [id, inner.now.toISOString()]);
+    return { signupId: id, token: await issueEmailToken(inner, "VERIFY", null, id) };
+  });
+  return data(200, { token }, ctx.rid);
+};
+
+// A link mailed before codes: the account alone. `outside` reads after a failed insert, which a transaction cannot.
+const createByLink = async (ctx: Ctx, row: Row, passwordHash: string, outside: Query): Promise<string> => {
+  const email = String(row.email).toLowerCase();
   const existing = await one(ctx.deps.query, "SELECT id, is_employer FROM users WHERE lower(email) = lower($1)", [email]);
   if (existing) {throw emailTaken(existing);}
-  await query(ctx.deps.query, "UPDATE email_signups SET email_verified_at = $2 WHERE id = $1", [id, ctx.now.toISOString()]);
-  return data(200, { token: await issueEmailToken(ctx, "VERIFY", null, id) }, ctx.rid);
+  const userId = crypto.randomUUID();
+  const now = ctx.now.toISOString();
+  const employer = asBool(row.is_employer);
+  try {
+    await query(ctx.deps.query,
+      "INSERT INTO users (id, provider, provider_subject, display_name, locale, created_at, email, email_verified_at, is_employer, password_hash) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
+      [userId, "email", email, String(row.display_name), "ko", now, email, now, employer, passwordHash]);
+  } catch (error) {
+    if (!isUnique(error)) {throw error;}
+    const taken = await one(outside, "SELECT id, is_employer FROM users WHERE lower(email) = lower($1)", [email]);
+    if (taken) {throw emailTaken(taken);}
+    throw error;
+  }
+  await Promise.all([
+    // agreeTerms: true means 만 14세 이상 + 이용약관 + 개인정보 처리방침, and the signup request (its created_at) is when.
+    // user_consents_terms_chk wants all four of terms_version and the three timestamps, or none.
+    query(ctx.deps.query,
+      "INSERT INTO user_consents (user_id, reference_data, updated_at, terms_version, age14_at, service_terms_at, privacy_at) VALUES ($1,$2,$3,$4,$5::timestamptz,$5::timestamptz,$5::timestamptz)",
+      [userId, false, now, row.terms_version ?? TERMS_VERSION, row.created_at]),
+    query(ctx.deps.query, "DELETE FROM email_signups WHERE lower(email) = lower($1)", [email]),
+  ]);
+  return userId;
 };
 
 // The token is the one /signup/code returns, once the business and phone steps are done; that creates the
@@ -187,37 +221,18 @@ const verify = async (ctx: Ctx): Promise<Response> => {
   const missing = wizard ? missingStep(row) : null;
   if (missing) {throw new HttpError(409, "SIGNUP_STEP_REQUIRED", "an earlier signup step is not done", { step: missing });}
   const passwordHash = chosen === null ? String(row.password_hash) : await hashPassword(chosen);
-  if (!(await consumeToken(ctx, String(row.id)))) {throw new HttpError(401, "UNAUTHENTICATED", "invalid token");}
   const email = String(row.email).toLowerCase();
-  if (wizard) {
-    const employerId = await createEmployer(ctx, row, passwordHash);
-    await query(ctx.deps.query, "DELETE FROM email_signups WHERE lower(email) = lower($1)", [email]);
-    return data(200, await issue(ctx, employerId), ctx.rid);
-  }
-  const existing = await one(ctx.deps.query, "SELECT id, is_employer FROM users WHERE lower(email) = lower($1)", [email]);
-  if (existing) {throw emailTaken(existing);}
-  const userId = crypto.randomUUID();
-  const now = ctx.now.toISOString();
-  const employer = asBool(row.is_employer);
-  try {
-    await query(ctx.deps.query,
-      "INSERT INTO users (id, provider, provider_subject, display_name, locale, created_at, email, email_verified_at, is_employer, password_hash) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
-      [userId, "email", email, String(row.display_name), "ko", now, email, now, employer, passwordHash]);
-  } catch (error) {
-    if (!isUnique(error)) {throw error;}
-    const taken = await one(ctx.deps.query, "SELECT id, is_employer FROM users WHERE lower(email) = lower($1)", [email]);
-    if (taken) {throw emailTaken(taken);}
-    throw error;
-  }
-  await noteSignup(ctx, userId, email);
-  await Promise.all([
-    // agreeTerms: true means 만 14세 이상 + 이용약관 + 개인정보 처리방침, and the signup request (its created_at) is when.
-    // user_consents_terms_chk wants all four of terms_version and the three timestamps, or none.
-    query(ctx.deps.query,
-      "INSERT INTO user_consents (user_id, reference_data, updated_at, terms_version, age14_at, service_terms_at, privacy_at) VALUES ($1,$2,$3,$4,$5::timestamptz,$5::timestamptz,$5::timestamptz)",
-      [userId, false, now, row.terms_version ?? TERMS_VERSION, row.created_at]),
-    query(ctx.deps.query, "DELETE FROM email_signups WHERE lower(email) = lower($1)", [email]),
-  ]);
+  const { userId } = await finishSignInStep(ctx, async (inner) => {
+    if (!(await consumeToken(inner, String(row.id)))) {throw new HttpError(401, "UNAUTHENTICATED", "invalid token");}
+    if (wizard) {
+      const employerId = await createEmployer(inner, row, passwordHash, ctx.deps.query);
+      await query(inner.deps.query, "DELETE FROM email_signups WHERE lower(email) = lower($1)", [email]);
+      return { userId: employerId };
+    }
+    return { userId: await createByLink(inner, row, passwordHash, ctx.deps.query) };
+  });
+  // Best effort and outside the transaction: it must not undo the account.
+  if (!wizard) {await noteSignup(ctx, userId, email);}
   return data(200, await issue(ctx, userId), ctx.rid);
 };
 
@@ -262,9 +277,14 @@ const confirmReset = async (ctx: Ctx): Promise<Response> => {
   const token = requireString(body, "token");
   const password = requirePassword(body.password);
   const row = await resetRow(ctx, token);
-  if (!(await consumeToken(ctx, String(row.id)))) {throw new HttpError(401, "UNAUTHENTICATED", "invalid token");}
-  await query(ctx.deps.query, "UPDATE users SET password_hash = $2 WHERE id = $1", [String(row.user_id), await hashPassword(password)]);
-  await revokeAll(ctx, String(row.user_id), "password_reset");
+  const userId = String(row.user_id);
+  const passwordHash = await hashPassword(password);
+  await finishSignInStep(ctx, async (inner) => {
+    if (!(await consumeToken(inner, String(row.id)))) {throw new HttpError(401, "UNAUTHENTICATED", "invalid token");}
+    await query(inner.deps.query, "UPDATE users SET password_hash = $2 WHERE id = $1", [userId, passwordHash]);
+    await revokeAll(inner, userId, "password_reset");
+    return { userId };
+  });
   return noContent(ctx.rid);
 };
 

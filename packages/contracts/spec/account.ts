@@ -44,6 +44,15 @@ const usageWindow = [
   query("bucket", { ...enumOf("day", "week", "month"), default: "month" }, "day and week buckets start in tz; month uses the periods billing uses"),
   query("tz", { type: "string", default: "Asia/Seoul" }, "IANA time zone for day and week buckets. bucket=month ignores it and uses the periods billing uses."),
 ];
+// Optional: the sign-in calls that spend a code or a token, so that a retry after a time-out gets the first answer.
+const signInKey = {
+  name: "Idempotency-Key",
+  in: "header",
+  required: false,
+  description: "UUID, one per entry. For 10 minutes after a success, the same key and body answer as the first try did (a session or token is a new one) without spending anything. Another body with that key, or a first try still running, is 409 IDEMPOTENCY_CONFLICT. A failed try keeps nothing. Without the header, or with one that is no UUID, a repeat is a new try.",
+  schema: { type: "string", format: "uuid" },
+};
+
 export const routes: Array<Route> = [
   get("gateway", "/health", {
     tag: "health",
@@ -184,6 +193,7 @@ export const routes: Array<Route> = [
     summary: "Check the signup code",
     auth: "public",
     description: "Spends the newest code mailed for this email and returns the signup token for the next steps: POST /auth/email/signup/business, /auth/email/signup/phone/send, /auth/email/signup/phone, then POST /auth/email/verify with the password. The token lasts 24 hours and is spent by verify. A newer code or another token for the same signup stops the older one. 400 EMAIL_CODE_INVALID (details.attemptsLeft on a wrong code), 400 EMAIL_CODE_EXPIRED, 429 RATE_LIMITED with details.reason TOO_MANY_ATTEMPTS after 5 wrong codes, or details.retryAfterSec 60 after 20 checks per minute from one IP. 409 EMAIL_TAKEN (details.accountType) if a user already has the email.",
+    params: [signInKey],
     body: body(obj({ email, code: { type: "string", pattern: String.raw`^\d{6}$` } }, ["email", "code"])),
     responses: { 200: ok(obj({ token: str })) },
   }),
@@ -215,6 +225,7 @@ export const routes: Array<Route> = [
     summary: "Signup step: check the representative phone code",
     auth: "public",
     description: "The phone must be the one the code was sent to. 400 PHONE_CODE_INVALID (details.attemptsLeft on a wrong code), 400 PHONE_CODE_EXPIRED, 429 RATE_LIMITED with details.reason TOO_MANY_ATTEMPTS, 409 SIGNUP_STEP_REQUIRED (details.step BUSINESS or PHONE).",
+    params: [signInKey],
     body: body(obj({
       token: str,
       phone: { type: "string", pattern: String.raw`^\+[1-9]\d{7,14}$` },
@@ -227,6 +238,7 @@ export const routes: Array<Route> = [
     summary: "Verify email and create the account",
     auth: "public",
     description: "Takes the token from POST /auth/email/signup/code and the password the person chooses. With the business and phone steps done it creates, in one statement, the EMPLOYER user (with the verified phone), its verified company and the ADMIN membership, and logs in; 409 SIGNUP_STEP_REQUIRED (details.step BUSINESS or PHONE) before that, and 409 COMPANY_EXISTS if the number was taken meanwhile. A link mailed before signup moved to codes (24 hours) still creates the employer account alone; it verifies the business later with POST /companies/verify. A password of 8 to 128 characters is required (400 VALIDATION_ERROR, details.field password, and the link stays usable); a signup made before this change may omit it and keeps the password it was made with. 409 EMAIL_TAKEN (details.accountType) if a user already has that email. 410 TOKEN_EXPIRED (details.email, the signup email) when the token is unused and past expiry. Unknown or used token is 401 UNAUTHENTICATED.",
+    params: [signInKey],
     body: body(obj({ token: str, password }, ["token"])),
     responses: { 200: ok(ref("AuthTokens")) },
   }),
@@ -251,6 +263,7 @@ export const routes: Array<Route> = [
     summary: "Set new password with reset token",
     auth: "public",
     description: "Revokes every session of the user. 410 TOKEN_EXPIRED (details.email, the account email) when the token is unused and past expiry. Unknown or used token is 401 UNAUTHENTICATED.",
+    params: [signInKey],
     body: body(obj({ token: str, password })),
     responses: { 204: noContent },
   }),
@@ -275,6 +288,7 @@ export const routes: Array<Route> = [
     summary: "Verify a phone code and sign in",
     auth: "optional",
     description: "Authorization is ignored. Logs into the personal account for this phone, or creates a phone-only account (created=true). In production only, BOT_REVIEW_PHONE logs in with BOT_REVIEW_CODE (App Review) and /auth/phone/send texts it nothing; every other phone still needs its SMS code. The review phone gets PHONE_CODE_MAX_ATTEMPTS tries an hour, right ones included, then 429 RATE_LIMITED (details.reason TOO_MANY_ATTEMPTS). It never links a social login; an unknown pendingToken field from older apps is ignored. 400 PHONE_CODE_INVALID, 400 PHONE_CODE_EXPIRED, 409 PHONE_TAKEN (details.conflict PHONE, details.provider phone) when the phone login is linked to another account. It never names the provider of the account that owns the number. A wrong code is 400 PHONE_CODE_INVALID with details.attemptsLeft. Reaching the attempt limit (default 5) makes the next try 429 RATE_LIMITED with details.reason TOO_MANY_ATTEMPTS and details.maxAttempts. Send does not reveal whether a phone is registered. Signup terms are not stored here.",
+    params: [signInKey],
     body: body(obj({
       phone: { type: "string", pattern: String.raw`^\+[1-9]\d{7,14}$` },
       code: { type: "string", pattern: String.raw`^\d{6}$` },
