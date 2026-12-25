@@ -102,14 +102,6 @@ def notice_payload(notice: Notice) -> dict:
     }
 
 
-def notice_from_payload(payload: dict) -> Notice:
-    raw = {key: payload[key] for key in ("key", "title", "body", "url", "userIds", "mail", "kind", "push")
-           if payload.get(key) is not None}
-    notice = parse_notice(raw)
-    publish_at = payload.get("publishAt")
-    return replace(notice, publish_at=_instant(publish_at, "publishAt")) if publish_at else notice
-
-
 def _row_payload(row) -> dict:
     payload = row.get("payload")
     if payload:

@@ -24,12 +24,6 @@ _COLS = (
 )
 
 
-class TaskError(Exception):
-    def __init__(self, payload: dict[str, Any]):
-        super().__init__(payload.get("error", "TASK_ERROR"))
-        self.payload = payload
-
-
 def other_active_jobs(asking_job: str) -> str:
     """SQL over ai_jobs: unfinished work other than a push send and the job that asks, if any."""
     return (
