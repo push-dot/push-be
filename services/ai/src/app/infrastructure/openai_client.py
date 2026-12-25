@@ -85,7 +85,7 @@ class OpenAIClient:
     async def chat(self, api_key: str, model: str, system: str,
                    user: str, reasoning: str = "",
                    extra_headers: dict | None = None,
-                   vision: bool = False) -> dict:
+                   vision: bool = False) -> ent.AICompletion:
         messages = ([{"role": "system", "content": system}] if system else []) + [
             {"role": "user", "content": user}]
         body = completion_body(model, messages, reasoning, vision=vision)

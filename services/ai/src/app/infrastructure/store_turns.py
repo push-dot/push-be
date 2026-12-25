@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from typing import cast
 from uuid import UUID
 
 from app.db import DB
@@ -98,4 +99,4 @@ class TurnStore:
             return {}
         rows = [dict(row) for row in await self.db.q().fetch(_TURN_MESSAGES, conversation_id, wanted)]
         await add_unread_reasons(self.db.q(), rows)
-        return {_uuid(row["id"]): row for row in rows}
+        return {cast("UUID", _uuid(row["id"])): row for row in rows}

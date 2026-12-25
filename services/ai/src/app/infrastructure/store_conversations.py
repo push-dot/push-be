@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from builtins import list as List
 from datetime import datetime
 from uuid import UUID
 
@@ -174,7 +175,7 @@ class ConversationStore(Store):
             ") recent ORDER BY created_at ASC, id ASC",
             conversation_id, shared_at)
 
-    async def list_artifacts(self, conversation_id: UUID) -> list[dict]:
+    async def list_artifacts(self, conversation_id: UUID) -> List[dict]:
         rows = await self.q().fetch(
             "SELECT id, attachments FROM messages "
             "WHERE conversation_id = $1 "
