@@ -326,9 +326,9 @@ class Chat:
         )
 
 
-async def chat(pool, url, *, kind="chat", redis=None, ids=None) -> Chat:
+async def chat(pool, url, *, kind="chat", redis=None, ids=None, app_pool=None) -> Chat:
     """A new person (and company for push-agent) with a balance and an empty conversation."""
-    app_pool = await asyncpg.create_pool(
+    app_pool = app_pool or await asyncpg.create_pool(
         os.environ["BILLING_PG_URL"], min_size=0, max_size=4, init=_init_conn
     )
     if ids is None:

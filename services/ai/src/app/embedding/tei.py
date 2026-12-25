@@ -1,4 +1,5 @@
 import asyncio
+from contextvars import ContextVar
 
 import httpx
 
@@ -9,6 +10,8 @@ _AT_ONCE = 3
 _RETRY_AFTER_S = (0.5, 1, 2, 4)
 _BUSY = (429, 503)
 _gate: tuple[asyncio.AbstractEventLoop, asyncio.Semaphore] | None = None
+# Set while a person waits for the answer: an unreachable server is then not asked again.
+leave_unreachable: ContextVar[bool] = ContextVar("leave_unreachable", default=False)
 
 
 def _places() -> asyncio.Semaphore:
@@ -42,7 +45,7 @@ class TeiEmbedder:
                 if wait is None or resp.status_code not in _BUSY:
                     break
             except (httpx.NetworkError, httpx.ConnectTimeout, httpx.RemoteProtocolError):
-                if wait is None:
+                if wait is None or leave_unreachable.get():
                     raise
             await asyncio.sleep(wait)
         resp.raise_for_status()

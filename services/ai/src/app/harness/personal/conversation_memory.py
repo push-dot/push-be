@@ -11,10 +11,12 @@ import logging
 import os
 from uuid import UUID, uuid4
 
+from app.embedding.tei import leave_unreachable
 from app.framework.log_event import MEMORY_SAVED, log_event
 from app.framework.turn_times import mark
 from app.harness.memory import estimate_tokens
 from app.harness.personal.memory_consent import is_on, switch_on
+from app.harness.status import current_run
 from app.rag.fusion import reciprocal_rank_fusion
 from app.rag.store import vector_literal
 
@@ -137,13 +139,15 @@ def _budget(texts: list[str]) -> list[str]:
 
 
 async def recall(
-    db, embedder, user_id, conversation_id, query: str, *, project: bool = False
+    db, embedder, user_id, conversation_id, query: str, *, project: bool = False,
+    allowed: bool = False,
 ) -> list[str]:
+    """`allowed`: the switch was already read as on for this turn. The searches check it again."""
     uid, cid = _uid(user_id), _uid(conversation_id)
     query = (query or "").strip()[:2000]
     if db is None or uid is None or cid is None or not query:
         return []
-    if not await consented(db, uid):
+    if not allowed and not await consented(db, uid):
         return []
     [vector] = await embedder.embed([query])
     mark("embedded")
@@ -175,9 +179,12 @@ async def recall_lines(db, state: dict) -> list[str]:
         ),
         "",
     )
-    if not self_hosted():
+    run = current_run.get()
+    on = run.memory_on if run is not None else None
+    if not self_hosted() or on is False:
         return []
     resume = state.get("resume") if isinstance(state.get("resume"), dict) else {}
+    token = leave_unreachable.set(True)
     try:
         async with asyncio.timeout(RECALL_TIMEOUT_S):
             return await recall(
@@ -187,7 +194,10 @@ async def recall_lines(db, state: dict) -> list[str]:
                 state.get("conversation_id"),
                 query,
                 project=resume.get("work_mode") == PROJECT_MODE,
+                allowed=on is True,
             )
     except Exception:
         logger.warning("conversation recall failed", exc_info=True)
         return []
+    finally:
+        leave_unreachable.reset(token)

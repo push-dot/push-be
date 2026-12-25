@@ -34,7 +34,8 @@ CONTAINER = {
 }
 EVENTS = {"http_request", "stream_expiry", "ai_balance", "expo.push", "turn.done", "tool.held", "tool.retried",
           "approval.consumed", "memory.saved", "stream.stalled", "model.refused", "turn.empty_reply", "audit.recorded",
-          "task.failed", "ai.cost_missing", "push.refused", "push.undelivered", "error"}
+          "task.failed", "ai.cost_missing", "push.refused", "push.undelivered", "error", "worker.load",
+          "turn.first_word"}
 ERRORS = {
     "ArithmeticError", "AssertionError", "AttributeError", "BaseException", "BrokenPipeError", "CancelledError",
     "ConnectionError", "ConnectionRefusedError", "ConnectionResetError", "Exception", "ExceptionGroup",
@@ -73,6 +74,8 @@ WORDS = {
     "step": {"done", "failed", "delayed", "cancelled", "lost", "skip", "forwarded"},
     "queue": QUEUES,
     "bot": {"push", "company"},
+    # A bot of a kind, or the harness of a conversation without one.
+    "botKind": {"push", "company", "personal", "employer"},
     "phase": {"first_chunk", "mid_stream"},
     "tier": {"READ", "WRITE", "EXTERNAL", "read", "write", "external"},
     "reason": {"content_filter", "TOOL_FAILED"},
@@ -87,10 +90,16 @@ WORDS = {
               "anthropic/claude-fable-5-1", "openai/gpt-6-luna", "openai/gpt-6.1-terra", "openai/text-embedding-3-small"},
 }
 NUMBERS = {"statusCode", "durationMs", "latencyMs", "ms", "model_calls", "stages", "attempt", "count", "emitted_chars",
-           "ungrounded", "deleted", "messages", "usd", "tokensIn", "tokensOut"}
+           "ungrounded", "deleted", "messages", "usd", "tokensIn", "tokensOut", "jobs", "cpuSeconds", "seconds", "memoryMb",
+           "memoryLimitMb", "queuedMs", "totalMs", "dbQueriesBeforeModel", "toolCalls"}
 FLAGS = {"ok", "capped", "dropped_tool_call"}
 JOBS = {"jobId", "job_id"}
 TRACES = {"trace_id", "requestId"}
+# The keys stepsMs of turn.first_word may show (services/ai framework/turn_times.py). _2 is the step a second time.
+STEPS = {f"{name}{again}" for again in ("", "_2") for name in (
+    "claimed", "locked", "opened", "consent_lang", "state_read", "account_reads", "turn_ready", "graph_started",
+    "embedded", "prompt_reads", "context_ready", "credits_booked", "model_request", "first_piece", "tool_call_known",
+    "tool_done", "first_word")}
 # Fixed sentences of lines that carry no event name. Only the name on the right comes out.
 SENTENCES = (
     (re.compile(r"no reported cost for \S+, the price table is used"), "ai.cost_missing"),
@@ -155,6 +164,14 @@ def clean(message):
                 hidden.append(field)
             else:
                 out[field] = shown
+        steps = fields.get("stepsMs")
+        if steps is not None:
+            shown_steps = {key: value for key, value in steps.items()
+                           if key in STEPS and value_of("ms", value) is not None} if isinstance(steps, dict) else {}
+            if shown_steps:
+                out["stepsMs"] = shown_steps
+            if not isinstance(steps, dict) or len(shown_steps) < len(steps):
+                hidden.append("stepsMs")
         if hidden:
             out["hidden"] = hidden
         return out

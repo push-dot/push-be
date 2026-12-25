@@ -21,7 +21,7 @@ from app.domain.errors import EMPTY_REPLY, FAILED_REPLY, INTERNAL, PROVIDER_ERRO
 from app.domain.ui_text import english, english_text
 from app.framework.log_event import TURN_DONE, log_event
 from app.framework.models import _content
-from app.framework.tasks import MEMORY_SAVE, spawn
+from app.framework.tasks import MEMORY_SAVE, side_by_side, spawn
 from app.framework.turn_times import mark, note
 from app.framework.untrusted import as_data, strip_exfil
 from app.harness.document_edits import env_core
@@ -74,7 +74,7 @@ _PLACEHOLDER_TITLES = {"새 채팅", "New chat", ""}
 _TEXT_GATES = ("RESUME_GATE", "EMPLOYER_GATE")
 _POSTING_TEXT_CAP = 6000
 _PAGES_PER_TURN = 2
-# The embed service is on the same host; a slower call skips the save instead of holding the done event.
+# The save runs after the answer, so this holds no one up; after this long it is given up.
 _REMEMBER_TIMEOUT_S = 60
 _INPUT_KEYS = ("pages", "attachments", "documentId", "postingId", "github", "links")
 
@@ -761,20 +761,23 @@ class HarnessRuntime:
         else:
             state = _state(payload, conversation)
             if spec.id == "personal":
-                state["unconnected"] = await unconnected(self.svc.db, payload.get("user_id"))
-                mark("connections")
-                state["memory_on"] = await switch_state(self.svc.db, payload.get("user_id"))
-                state["terms_new"] = await terms_apply(self.svc.db, payload.get("user_id"))
-                mark("memory_switch")
-            if (spec.id == "personal" and state["messages"]
-                        and str(state.get("origin") or "user_turn") == "user_turn"):
-                upcoming = await upcoming_context(
-                    self.svc.db,
-                    payload.get("user_id"),
-                    payload.get("conversation_id"),
-                    conversation,
+                asked = (state["messages"]
+                         and str(state.get("origin") or "user_turn") == "user_turn")
+                (state["unconnected"], state["memory_on"], state["terms_new"],
+                 upcoming) = await side_by_side(
+                    unconnected(self.svc.db, payload.get("user_id")),
+                    switch_state(self.svc.db, payload.get("user_id")),
+                    terms_apply(self.svc.db, payload.get("user_id")),
+                    upcoming_context(
+                        self.svc.db,
+                        payload.get("user_id"),
+                        payload.get("conversation_id"),
+                        conversation,
+                    ) if asked else asyncio.sleep(0),
                 )
-                mark("upcoming")
+                mark("account_reads")
+                if (run := current_run.get()) is not None:
+                    run.memory_on = state["memory_on"]
                 if upcoming:
                     state["messages"] = [
                         state["messages"][0],

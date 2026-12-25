@@ -26,13 +26,10 @@ PLAIN = [
     "opened",
     "consent_lang",
     "state_read",
-    "connections",
-    "memory_switch",
-    "upcoming",
+    "account_reads",
     "turn_ready",
     "graph_started",
-    "memories",
-    "recall",
+    "prompt_reads",
     "context_ready",
     "credits_booked",
     "model_request",
@@ -43,8 +40,7 @@ ONE_TOOL = [
     *PLAIN[:-1],
     "tool_call_known",
     "tool_done",
-    "memories_2",
-    "recall_2",
+    "prompt_reads_2",
     "context_ready_2",
     "credits_booked_2",
     "model_request_2",
@@ -155,7 +151,7 @@ async def test_the_search_for_past_talk_marks_the_embedding_on_its_own(pool, cap
         )
         line = await _turn(person, caplog)
     steps = list(line["stepsMs"])
-    assert steps[steps.index("memories") + 1 :][:2] == ["embedded", "recall"]
+    assert steps[steps.index("graph_started") + 1 :][:2] == ["embedded", "prompt_reads"]
 
 
 async def test_the_first_piece_is_written_at_once_and_the_rest_together(pool, caplog):

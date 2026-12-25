@@ -148,7 +148,9 @@ async def test_a_waiting_retry_holds_no_place(monkeypatch):
     assert served == ["first", "second", "first"]
 
 
-async def test_a_callers_time_limit_ends_the_retries_on_time():
+async def test_a_callers_time_limit_ends_the_retries_on_time(monkeypatch):
+    monkeypatch.setattr(tei, "_RETRY_AFTER_S", (0.5, 1, 2, 4))
+
     async def refuses(_request):
         return httpx.Response(429)
 
@@ -253,3 +255,33 @@ async def test_a_slow_recall_is_left_out_after_two_seconds(pool, monkeypatch):
     started = time.monotonic()
     assert await asyncio.wait_for(cm.recall_lines(DB(pool), state), 10) == []
     assert 1.9 < time.monotonic() - started < 3
+
+
+@pytest.mark.parametrize(("first", "asked_times"), [(httpx.ConnectError("down"), 1), (429, 2)])
+async def test_recall_asks_again_only_a_busy_server(pool, monkeypatch, first, asked_times):
+    """A person is waiting: an unreachable server is left at once. The save keeps its retries
+    (test_a_busy_or_unreachable_server_is_asked_again)."""
+    monkeypatch.setattr(tei, "_RETRY_AFTER_S", (0.5, 1, 2, 4))
+    asked = 0
+
+    async def server(request):
+        nonlocal asked
+        asked += 1
+        if isinstance(first, Exception):
+            raise first
+        return httpx.Response(first) if asked == 1 else _vectors(request)
+
+    embedder = _embedder(server)
+    monkeypatch.setattr(cm, "shared_embedder", lambda: embedder)
+    person = await chat(pool, "http://unused")
+    await _allow_memory(pool, person.user)
+    state = {
+        "messages": [HumanMessage(content="지난번 이야기")],
+        "user_id": str(person.user),
+        "conversation_id": str(person.conversation),
+    }
+
+    started = time.monotonic()
+    assert await cm.recall_lines(DB(pool), state) == []
+    assert asked == asked_times
+    assert time.monotonic() - started < (0.4 if asked_times == 1 else 1.5)
