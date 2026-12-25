@@ -553,10 +553,11 @@ export const finalizeDocument = async (ctx: Ctx, idRaw: string): Promise<Respons
   const hash = await hashJson({ kind: "DOCUMENT_FINALIZE", versionId, content: version.content, blocks });
   if (approval.payload_hash !== hash) {throw approvalStale("approved content has changed");}
   const now = ts(ctx.now);
+  // The document row is locked before the approval is used, so a change made meanwhile is seen and nothing is written.
   const done = await one(ctx.deps.query,
     `WITH ap AS (UPDATE approvals SET revision = revision + 1, status = 'CONSUMED', consumed_at = $3, updated_at = $3
        WHERE id = $1 AND user_id = $2 AND revision = $4
-         AND EXISTS (SELECT 1 FROM documents WHERE id = $5 AND user_id = $2 AND revision = $6) RETURNING id),
+         AND EXISTS (SELECT 1 FROM documents WHERE id = $5 AND user_id = $2 AND revision = $6 FOR NO KEY UPDATE) RETURNING id),
      doc AS (UPDATE documents SET revision = revision + 1, status = 'FINALIZED', finalized_version_id = $7, updated_at = $3
        FROM ap WHERE documents.id = $5 AND documents.user_id = $2 AND documents.revision = $6 RETURNING documents.id),
      ev AS (INSERT INTO application_events (id, user_id, application_id, type, payload, created_at)
@@ -832,7 +833,7 @@ const REPLACE_PROFILE = `WITH replaced AS (
     search_text = EXCLUDED.search_text,
     search_choseong = EXCLUDED.search_choseong,
     search_jamo = EXCLUDED.search_jamo,
-    updated_at = EXCLUDED.updated_at
+    updated_at = GREATEST(EXCLUDED.updated_at, profiles.updated_at + interval '1 millisecond')
   RETURNING user_id
 ), cleared AS (
   DELETE FROM user_links

@@ -27,7 +27,7 @@ export type Shape = { build: number | Array<number>; headers: Record<string, str
 export type Db = (text: string, params: Array<unknown>) => Promise<Array<Record<string, unknown>>>;
 export type Options = {
   fetch: typeof fetch; db: Db; origin: string; shapes: Array<Shape>; log: (line: string) => void;
-  expectTree?: string; treeOf?: (commit: string) => string; limitMs?: number; now?: () => number;
+  expectTree?: string; treeOf?: (commit: string) => string; differing?: (from: string, to: string) => Array<string>; limitMs?: number; now?: () => number;
 };
 
 const SUBJECT = "path-test-";
@@ -56,15 +56,45 @@ const fill = (text: string, vars: Record<string, string>): string =>
 const gitTree = (commit: string): string =>
   execFileSync("git", ["rev-parse", "--verify", `${commit}^{tree}`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
 
-async function runsContent(options: Options, signal: AbortSignal): Promise<boolean> {
+const gitDiffNames = (from: string, to: string): Array<string> =>
+  execFileSync("git", ["diff", "--name-only", from, to], { encoding: "utf8" }).split("\n").filter(Boolean);
+
+type Content = Pick<Options, "fetch" | "origin" | "log" | "expectTree" | "treeOf" | "differing">;
+const NAMES_SHOWN = 20;
+
+/** Whether staging's commit has the expected tree; on no, the log names the commit and the files that differ. */
+async function runsContent(options: Content, signal: AbortSignal): Promise<boolean> {
+  let version = "";
   try {
     const response = await options.fetch(`${options.origin}/health`, { signal });
-    const version = String(fieldOf(await response.json(), "version") ?? "");
-    // The value goes to git, so only a commit hash passes.
-    return /^[0-9a-f]{7,40}$/.test(version) && (options.treeOf ?? gitTree)(version) === options.expectTree;
+    version = String(fieldOf(await response.json(), "version") ?? "");
   } catch {
+    // Told below, like an answer without a commit.
+  }
+  // The value goes to git, so only a commit hash passes.
+  if (!/^[0-9a-f]{7,40}$/.test(version)) {
+    options.log("staging's /health names no commit");
     return false;
   }
+  try {
+    if ((options.treeOf ?? gitTree)(version) === options.expectTree) {return true;}
+    const names = (options.differing ?? gitDiffNames)(version, options.expectTree ?? "");
+    options.log([`staging runs ${version}; ${names.length} files differ, the first:`, ...names.slice(0, NAMES_SHOWN)].join("\n"));
+  } catch {
+    options.log(`staging runs ${version}, which cannot be compared in this checkout`);
+  }
+  return false;
+}
+
+/** --only-content: the comparison alone, for a release pull request. No account, no database. */
+export async function runContentCheck(options: Content, limitMs = 60_000): Promise<boolean> {
+  if (!options.origin.includes("staging")) {
+    options.log("refused: STAGING_GATEWAY_ORIGIN is not staging");
+    return false;
+  }
+  if (await runsContent(options, AbortSignal.timeout(limitMs))) {return true;}
+  options.log("staging does not run this content");
+  return false;
 }
 
 function headersOf(shape: Shape, request: PathRequest, vars: Record<string, string>): Headers {
@@ -247,18 +277,24 @@ export async function runPathTest(options: Options): Promise<boolean> {
 }
 
 async function main(): Promise<void> {
+  const at = process.argv.indexOf("--expect-tree");
+  // An empty value after the flag must not turn the check off.
+  const expectTree = at === -1 ? undefined : process.argv[at + 1] ?? "";
+  const origin = (process.env.STAGING_GATEWAY_ORIGIN ?? "").replace(/\/+$/, "");
+  const log = (line: string): void => console.log(line);
+  if (process.argv.includes("--only-content")) {
+    process.exit(await runContentCheck({ fetch, origin, log, expectTree: expectTree ?? "" }) ? 0 : 1);
+  }
   const databaseUrl = process.env.DATABASE_URL;
   if (!databaseUrl) {throw new Error("DATABASE_URL is not set");}
-  const at = process.argv.indexOf("--expect-tree");
   const sql = neon(databaseUrl);
   const green = await runPathTest({
     fetch,
     db: async (text, params) => await sql.query(text, params) as Array<Record<string, unknown>>,
-    origin: (process.env.STAGING_GATEWAY_ORIGIN ?? "").replace(/\/+$/, ""),
+    origin,
     shapes: JSON.parse(readFileSync(new URL("./path-shapes.json", import.meta.url), "utf8")) as Array<Shape>,
-    log: (line) => console.log(line),
-    // An empty value after the flag must not turn the check off.
-    expectTree: at === -1 ? undefined : process.argv[at + 1] ?? "",
+    log,
+    expectTree,
   });
   // Requests cut off by the limit must not keep the process alive.
   process.exit(green ? 0 : 1);

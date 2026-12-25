@@ -8,6 +8,7 @@ import { handle } from "../src/handler.ts";
 import { HttpError } from "../src/http.ts";
 import type { CoreEnv, Deps } from "../src/handler.ts";
 import { resetLimits } from "../src/ratelimit.ts";
+import { whileHeld } from "../test-support/held.ts";
 import { livePg } from "./parity/pg.ts";
 import type { LivePg } from "./parity/pg.ts";
 
@@ -218,6 +219,18 @@ test("notices for a replaced Play token leave the plan, the row and the credits 
   assert.deepEqual(await world.plan(), { plan: "ULTRA", subscription_status: "ACTIVE" });
   assert.equal(await world.notify("EXPIRED", "b"), 200);
   assert.deepEqual(await world.plan(), { plan: "FREE", subscription_status: "CANCELED" });
+});
+
+test("a renewal notice that runs with the upgrade leaves the replaced token retired", async (t) => {
+  const world = await playWorld(t, { a: { productId: "play.pro" }, b: { productId: "play.ultra", linked: "a" } });
+  if (!world) {return;}
+  assert.equal(await world.verify("a"), 200);
+  // The upgrade waits for the account first; the notice has read the old row by the time it waits.
+  const answers = await whileHeld(pg!, (q) => q("SELECT 1 FROM users WHERE id = $1 FOR UPDATE", [world.userId]),
+    [() => world.verify("b"), () => world.notify("RENEWAL", "a")]);
+  assert.deepEqual(answers, [200, 200]);
+  assert.deepEqual(await world.statuses(), { a: "REPLACED", b: "ACTIVE" });
+  assert.deepEqual(await world.plan(), { plan: "ULTRA", subscription_status: "ACTIVE" });
 });
 
 test("a store subscriber gets plan credits per paid period, not per calendar month, so an upgrade before the 1st and a deferred downgrade grant nothing extra", async (t) => {
