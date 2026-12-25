@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -13,21 +12,21 @@ from push_agent.harness.flow_values import agent_light_model
 @dataclass(frozen=True)
 class FlowRun:
     db: Any
-    generate_for: Callable | None
-    research_text: Callable | None
-    plan_of: Callable
+    generate_for: Any
+    research_text: Any
+    plan_of: Any
     store: Any
-    read_pdf: Callable
-    call_tool: Callable | None
-    model_for: Callable | None
-    claim_gate: Callable | None
+    read_pdf: Any
+    call_tool: Any
+    model_for: Any
+    claim_gate: Any
 
 
-def _chat(run: FlowRun, state):
+def _chat(run: FlowRun, state: Any) -> Any:
     return run.model_for(state) if run.model_for is not None else None
 
 
-def _light(run: FlowRun, state):
+def _light(run: FlowRun, state: Any) -> Any:
     chat = _chat(run, state)
     # shortcut: without the managed gate there is no light tier, so the turn model reads; fine for
     # BYO keys and tests, revisit if a non-gate model ever runs in production.

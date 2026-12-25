@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from functools import partial
+from typing import Any
 
 from push_agent.domain.fair_hiring import banned_in_posting
 from push_agent.harness.flow_run import FlowRun
@@ -29,7 +30,7 @@ from app.harness.tools import emit
 from push_agent.infrastructure.store_employer import posting_text
 
 
-async def sc_search(run: FlowRun, state):
+async def sc_search(run: FlowRun, state: Any) -> Any:
     flow = flow_of(state)
     posting = ""
     if flow.get("posting_id") and run.store:
@@ -66,7 +67,7 @@ async def sc_search(run: FlowRun, state):
     )
 
 
-async def sc_pick(run: FlowRun, state):
+async def sc_pick(run: FlowRun, state: Any) -> Any:
     people = flow_of(state).get("people") or []
     options = [
         {
@@ -88,7 +89,7 @@ async def sc_pick(run: FlowRun, state):
     return flow_update(state, step="draft_offers", chosen=chosen)
 
 
-async def sc_draft_offers(run: FlowRun, state):
+async def sc_draft_offers(run: FlowRun, state: Any) -> Any:
     """Offers are drafted together. Each is checked for banned wording and for numbers found in
     neither the person's profile nor the posting; a failing draft is redone once, then dropped."""
     flow = flow_of(state)
@@ -137,7 +138,7 @@ async def sc_draft_offers(run: FlowRun, state):
                        reply_job=job_of(state))
 
 
-async def sc_send(run: FlowRun, state):
+async def sc_send(run: FlowRun, state: Any) -> Any:
     call_tool = run.call_tool
     flow = flow_of(state)
     drafts = flow.get("drafts") or []

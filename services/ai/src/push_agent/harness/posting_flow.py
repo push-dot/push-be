@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from typing import Any
 
 from app.clock import utcnow
 from push_agent.harness import nodes
@@ -38,7 +39,7 @@ from push_agent.harness.tools import postings_off
 from push_agent.infrastructure.store_employer import posting_text
 
 
-async def pf_research(run: FlowRun, state):
+async def pf_research(run: FlowRun, state: Any) -> Any:
     company = await run.store.company(state.get("company_id")) if run.store else None
     name = (company or {}).get("name") or "우리 회사"
     cached = (company or {}).get("profile")
@@ -84,7 +85,7 @@ async def pf_research(run: FlowRun, state):
     )
 
 
-async def pf_role_options(run: FlowRun, state):
+async def pf_role_options(run: FlowRun, state: Any) -> Any:
     # Model work happens before the gate node: LangGraph replays a node from its start
     # when an interrupt resumes, so the gate node itself must not call the model.
     flow = flow_of(state)
@@ -101,7 +102,7 @@ async def pf_role_options(run: FlowRun, state):
     return flow_update(state, step="role", role_options=options)
 
 
-async def pf_role(run: FlowRun, state):
+async def pf_role(run: FlowRun, state: Any) -> Any:
     flow = flow_of(state)
     options = flow.get("role_options") or []
     answer = await gate(
@@ -119,7 +120,7 @@ async def pf_role(run: FlowRun, state):
     return flow_update(state, step="role_detail", need=need)
 
 
-async def pf_role_detail(run: FlowRun, state):
+async def pf_role_detail(run: FlowRun, state: Any) -> Any:
     flow = flow_of(state)
     profile = CompanyProfile.model_validate(flow["profile"])
     role = await run.generate_for(state)(
@@ -132,7 +133,7 @@ async def pf_role_detail(run: FlowRun, state):
     return flow_update(state, step="draft", role=role.model_dump())
 
 
-async def pf_draft(run: FlowRun, state):
+async def pf_draft(run: FlowRun, state: Any) -> Any:
     flow = flow_of(state)
     draft = await nodes.draft_posting(
         run.generate_for(state),
@@ -169,7 +170,7 @@ async def _objections(run: FlowRun, state, draft: PostingDraft, flow: dict) -> t
     return found, dropped
 
 
-async def pf_review(run: FlowRun, state):
+async def pf_review(run: FlowRun, state: Any) -> Any:
     flow = flow_of(state)
     draft = PostingDraft.model_validate(flow["draft"])
     role = RoleSpec.model_validate(flow["role"])
@@ -221,7 +222,7 @@ async def pf_review(run: FlowRun, state):
     )
 
 
-async def pf_confirm(run: FlowRun, state):
+async def pf_confirm(run: FlowRun, state: Any) -> Any:
     flow = flow_of(state)
     title = "이 초안으로 진행할까요?"
     if flow.get("ask_salary"):

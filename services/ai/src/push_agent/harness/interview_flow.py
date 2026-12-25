@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from typing import Any
 
 from push_agent.harness import nodes
 from push_agent.harness.flow_run import FlowRun
@@ -14,7 +15,7 @@ from app.harness.tools import emit
 from push_agent.infrastructure.store_employer import posting_text
 
 
-async def iv_start(run: FlowRun, state):
+async def iv_start(run: FlowRun, state: Any) -> Any:
     flow = flow_of(state)
     if not plan_allows(run.plan_of(state), "PRO"):
         reply = (
