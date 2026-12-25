@@ -9,11 +9,9 @@ from app.domain.a2ui import to_a2ui
 from app.harness.approvals import card_options
 from app.harness.personal.resume.answers import _apply_answer, _section_answer
 from app.harness.personal.resume.gates import _choice
-from app.harness.personal.resume.graph import (
+from app.harness.personal.resume.graph import _READ_FAILED_ASK, _advance, build_resume_graph
+from app.harness.personal.resume.phase_instructions import (
     _POSTING_PROVIDED_NOTE,
-    _READ_FAILED_ASK,
-    _advance,
-    build_resume_graph,
     phase_instructions,
 )
 from app.harness.personal.resume.progress import intake_panel

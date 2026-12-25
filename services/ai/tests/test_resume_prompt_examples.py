@@ -1,6 +1,6 @@
 import re
 
-from app.harness.personal.resume.graph import phase_instructions
+from app.harness.personal.resume.phase_instructions import phase_instructions
 
 
 def test_analyze_prompt_examples_name_only_the_placeholder_account():

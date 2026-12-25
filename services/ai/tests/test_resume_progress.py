@@ -369,7 +369,10 @@ async def test_a_failed_fit_marks_the_line_and_still_finishes_the_list(monkeypat
 
 
 def test_analyze_prompt_asks_for_three_improvements():
-    from app.harness.personal.resume.graph import _IMPROVEMENTS_NOTE, phase_instructions
+    from app.harness.personal.resume.phase_instructions import (
+        _IMPROVEMENTS_NOTE,
+        phase_instructions,
+    )
 
     assert _IMPROVEMENTS_NOTE in phase_instructions("analyze", {})
     assert _IMPROVEMENTS_NOTE not in phase_instructions("craft", {})

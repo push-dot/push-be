@@ -133,7 +133,7 @@ async def _present(db, store, *, document_svc=None, **extra):
 
 
 def test_external_publish_does_not_ask_for_a_pdf():
-    from app.harness.personal.resume.graph import phase_instructions
+    from app.harness.personal.resume.phase_instructions import phase_instructions
 
     external = phase_instructions("publish", {"inputs": {
         "attachments": [{"fileName": _FILE, "mimeType": "application/pdf"}],
