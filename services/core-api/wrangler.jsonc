@@ -49,7 +49,7 @@
     // Providers return here after sign-in and connect. The host is a custom domain of the gateway, set in Cloudflare. Every address must be entered at the provider first.
     "OAUTH_CALLBACK_ORIGIN": "https://api.push.devcyjoon.tech",
     // Which services return to that host: google, notion, github_app, github_login, apple. The others stay on the host of the request.
-    "OAUTH_CALLBACK_SERVICES": "google,notion,apple",
+    "OAUTH_CALLBACK_SERVICES": "google,notion,apple,github_app",
     "NOTION_ENABLED": "true",
     // Optional SMS send caps, unset means default: PHONE_SEND_IPV4_DAILY (200 per IPv4 address per UTC day), PHONE_SEND_IP_DAILY (20 per IPv6 /64 per UTC day), PHONE_SEND_GLOBAL_HOURLY (500 per hour).
     "QUEUE_BACKEND": "redis",
@@ -98,7 +98,7 @@
         // Providers return here after sign-in and connect. The host is a custom domain of the gateway, set in Cloudflare. Every address must be entered at the provider first.
         "OAUTH_CALLBACK_ORIGIN": "https://api-staging.push.devcyjoon.tech",
         // Which services return to that host: google, notion, github_app, github_login, apple. The others stay on the host of the request.
-        "OAUTH_CALLBACK_SERVICES": "google,notion,apple",
+        "OAUTH_CALLBACK_SERVICES": "google,notion,apple,github_app",
         "PAYMENTS_ENABLED": "1",
         // The AI service seeds this user at startup when DEV_AUTH_TOKEN is set.
         "DEV_USER_ID": "00000000-0000-4000-8000-000000000001",

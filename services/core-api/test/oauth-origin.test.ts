@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import type { CoreEnv } from "../src/handler.ts";
@@ -208,3 +209,20 @@ for (const flow of FLOWS) {
     }
   });
 }
+
+test("the settings of production and staging send the GitHub authorization to the API host, and sign-in stays", async () => {
+  const { githubAuthorize } = await import("../src/routes/github.ts");
+  const config = readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8");
+  const listed = [...config.matchAll(/"OAUTH_CALLBACK_SERVICES": "([^"]*)"/g)].map((found) => found[1] ?? "");
+  const hosts = [...config.matchAll(/"OAUTH_CALLBACK_ORIGIN": "([^"]*)"/g)].map((found) => found[1] ?? "");
+  assert.equal(listed.length, 2);
+  for (const [i, services] of listed.entries()) {
+    const { query } = recorder((sql) => (sql.includes("FROM github_installations") ? [{ installation_id: "1" }] : null));
+    const ctx = ctxFor({ query }, { ...FLOW_ENV, OAUTH_CALLBACK_ORIGIN: hosts[i], OAUTH_CALLBACK_SERVICES: services }, NOW);
+    ctx.request = new Request("https://core.example/api/v1/integrations/github/authorize", { method: "POST" });
+    ctx.url = new URL(ctx.request.url);
+    const body = parseJson<{ data: { authorizeUrl: string } }>(await (await githubAuthorize(ctx)).text());
+    assert.equal(new URL(body.data.authorizeUrl).searchParams.get("redirect_uri"), `${hosts[i]}/api/v1/integrations/github/app/callback`);
+    assert.equal(callbackOrigin(ctx, "github_login"), "https://core.example");
+  }
+});
