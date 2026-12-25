@@ -2,11 +2,10 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
-from typing import Any
+from typing import Any, NamedTuple
 from uuid import uuid4
 
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
+from langchain_core.messages import AIMessage, SystemMessage, ToolMessage
 
 from app.domain.errors import DomainError
 from app.domain.ui_text import english_text
@@ -14,17 +13,12 @@ from app.framework.log_event import TURN_EMPTY_REPLY, log_event
 from app.framework.models import _content
 from app.framework.provider_failure import is_context_overflow
 from app.framework.turn_times import mark, ran_tools
-from app.framework.untrusted import as_data
 from app.harness import rejection
 from app.harness.graph_deps import GraphDeps
 from app.harness.memory import drop_unanswered_calls, recovery_messages, shorten_tool_results
-from app.harness.message_order import provider_order
 from app.harness.model_call import _asks_in_text, _complete
-from app.harness.personal.google_tools import now_note
-from app.harness.personal.prompt import fixed_system_message
 from app.harness.policy import Origin
-from app.harness.prompt_messages import _prompt_reads
-from app.harness.quick_start_resume import _resume_dict
+from app.harness.prompt_messages import Reads, _prompt_reads, build_messages
 from app.harness.reply_lang import english_note, turn_lang
 from app.harness.status import thinking
 from app.harness.tools import emit
@@ -38,7 +32,6 @@ from app.harness.turn_notes import (
     _EMPTY_NOTE,
     _OVER_NOTE,
     _REPEAT_NOTE,
-    ATTACHED_NOTE,
     LENGTH_NOTICE,
     _blank,
     _short_of,
@@ -46,8 +39,16 @@ from app.harness.turn_notes import (
 from app.harness.write_gate import _origin
 
 
-async def agent(deps: GraphDeps, state: dict) -> dict:
-    messages = list(state.get("messages") or [])
+class Call(NamedTuple):
+    """The call the node is about to make."""
+    messages: list
+    shortened: list
+    target: Any
+    over: bool
+    plan_only: bool
+
+
+def _mark_start(messages: list) -> None:
     answered = 0
     while answered < len(messages) and isinstance(messages[-1 - answered], ToolMessage):
         answered += 1
@@ -56,9 +57,9 @@ async def agent(deps: GraphDeps, state: dict) -> dict:
         ran_tools(answered)
     else:
         mark("graph_started")
-    # O-143: a routine/check/briefing run sees only its own SQL candidates and
-    # recent decisions, not the user's memories, open questions or active work.
-    background = _origin(state) is not Origin.USER_TURN
+
+
+async def _read(deps: GraphDeps, state: dict, background: bool) -> Reads:
     lines: list[str] = []
     quick_block: SystemMessage | None = None
     kept: list[str] = []
@@ -73,110 +74,11 @@ async def agent(deps: GraphDeps, state: dict) -> dict:
             sheet = json.dumps(quick.get("inputs") or {}, ensure_ascii=False)
             quick_block = SystemMessage(
                 content=quick["instruction"] + "\n시트 입력: " + sheet)
-    chat = turn_model.get() or deps.model
-    model_name = str(getattr(getattr(chat, "ai", None), "model", "") or "")
-    fixed = fixed_system_message(
-        deps.spec.prompt, cache=model_name.startswith("anthropic/")
-    )
-    rest = (
-        messages[1:]
-        if messages and isinstance(messages[0], SystemMessage)
-        else messages
-    )
-    rest = provider_order(rest)
-    facts_block = topics_block = past_block = attached_block = None
-    if deps.spec.id == "personal" and not background:
-        if kept:
-            facts_block = SystemMessage(
-                content=as_data("\n".join(kept), "user_memories", None))
-        if titles:
-            # Titles only: the body is read on demand, so it never grows the fixed prompt.
-            listed = "\n".join(f"{t['slug']}: {t['title']}" for t in titles)
-            topics_block = SystemMessage(content=as_data(listed, "memory_topics", None))
-        from app.harness.personal.conversation_memory import PAST_NOTE
+    return Reads(lines, kept, titles, recalled, work, digest, asked, quick_block)
 
-        if recalled:
-            # Only on a hit, so a user without the consent pays no prompt tokens for it.
-            past_block = SystemMessage(
-                content=PAST_NOTE + as_data("\n\n".join(recalled), "past_conversations", None))
-        attached = (state.get("context") or {}).get("evidenceText")
-        if attached:
-            attached_block = SystemMessage(
-                content=ATTACHED_NOTE + as_data(attached, "attached_sources", None))
-    about = None if background else (deps.spec.context(state) if deps.spec.context is not None else None)
-    remembered = "" if background else (state.get("summary") or "").strip()
-    extras: list[SystemMessage] = []
-    if remembered:
-        extras.append(SystemMessage(content=as_data(remembered, "summary", None)))
-    # 시각은 분마다 바뀌니 고정 프롬프트 캐시를 깨지 않게 별도 메시지로 둬요.
-    extras.append(SystemMessage(content=now_note(datetime.now(UTC))))
-    if about:
-        extras.append(SystemMessage(content=about))
-    if deps.spec.id == "personal" and not background:
-        from app.harness.personal.prompt import made_for_note
 
-        if made_for := made_for_note(_resume_dict(state)):
-            extras.append(SystemMessage(content=made_for))
-    from app.harness.personal.code_session import code_off
-    from app.harness.personal.connections import unconnected_note
-    from app.harness.personal.terms import withheld_note, withheld_tools
-
-    # A service the terms withhold is named once, by withheld_note, not also as unconnected.
-    withheld = withheld_tools(state)
-    missing = unconnected_note(state.get("unconnected"), set(deps.structured) - withheld)
-    if missing:
-        extras.append(SystemMessage(content=missing))
-    # Only the personal Bot reads the agreement. open_code_session stays registered while Code is off.
-    if deps.spec.id == "personal":
-        switched_on = set(deps.structured) - ({"open_code_session"} if code_off() else set())
-        closed = withheld_note(state, switched_on)
-        if closed:
-            extras.append(SystemMessage(content=closed))
-    from app.harness.personal.memory_consent import switch_note
-
-    # Only where memory came up: the other prompts stay as they are.
-    about_memory = any(word in str(m.content).lower() for m in rest
-                       for word in ("메모리", "기억", "memory", "remember"))
-    memory = switch_note(state.get("memory_on")) if about_memory else None
-    if memory:
-        extras.append(SystemMessage(content=memory))
-    if attached_block is not None:
-        # Next to the message it came with, after the earlier turns.
-        asked_at = max((i for i, m in enumerate(rest) if isinstance(m, HumanMessage)), default=0)
-        rest = [*rest[:asked_at], attached_block, *rest[asked_at:]]
-    if past_block is not None:
-        extras.append(past_block)
-    if topics_block is not None:
-        extras.append(topics_block)
-    if facts_block is not None:
-        extras.append(facts_block)
-    if deps.spec.id == "personal" and not background:
-        # A-28: identity, quick start, reference samples and live context are variable blocks
-        # after the fixed prompt, never part of messages[0].
-        identity = deps.spec.identity(state.get("bot")) if deps.spec.identity is not None else None
-        if identity:
-            extras.append(SystemMessage(content=identity))
-        from app.harness.personal.prompt import reply_language_note
-
-        if turn_lang.get() != "en":
-            extras.append(SystemMessage(content=reply_language_note("ko")))
-        if quick_block is not None:
-            extras.append(quick_block)
-        if lines:
-            extras.append(
-                SystemMessage(
-                    content=as_data("\n".join(lines), "reference_samples")
-                )
-            )
-        if work:
-            extras.append(SystemMessage(content=work))
-        if digest:
-            extras.append(SystemMessage(content=digest))
-        if asked:
-            extras.append(SystemMessage(content=asked))
-    if turn_lang.get() == "en":
-        extras.append(SystemMessage(content=english_note()))
-    messages = [fixed, *extras, *rest]
+def _prepare(deps: GraphDeps, state: dict, messages: list, chat) -> Call:
+    """The closing note of a turn over a limit, the offered tools and the messages as sent."""
     stopped = int(state.get("declines") or 0) >= rejection.MAX_DECLINES
     repeated = bool(state.get("force_text"))
     over = (
@@ -209,80 +111,94 @@ async def agent(deps: GraphDeps, state: dict) -> dict:
     target = chat if over else chat.bind_tools(offered)
     thinking()
     mark("context_ready")
+    return Call(messages, shortened, target, over, plan_only)
 
-    async def call(run_messages: list[Any]) -> Any:
-        return await _complete(
-            target,
-            run_messages,
-            text_only=over,
-            quiet=plan_only,
-            user_id=str(state.get("user_id") or ""),
-            conversation_id=str(state.get("conversation_id") or ""),
-        )
 
+async def _ask(state: dict, turn: Call, run_messages: list[Any]) -> Any:
+    return await _complete(
+        turn.target,
+        run_messages,
+        text_only=turn.over,
+        quiet=turn.plan_only,
+        user_id=str(state.get("user_id") or ""),
+        conversation_id=str(state.get("conversation_id") or ""),
+    )
+
+
+async def _call_model(state: dict, turn: Call, chat, remembered: str) -> tuple[Any, str]:
+    """(the reply, why the credits ran short or ""); a too long context or short credits are answered."""
     short = ""
     try:
-        reply = await call(messages)
+        reply = await _ask(state, turn, turn.messages)
     except DomainError as err:
         short = _short_of(err) if hasattr(chat, "closing") else ""
         if not short and not is_context_overflow(err):
             raise
         reply = None
         if short:
-            closing = [*messages, SystemMessage(content=_CLOSING_NOTES[short] + _CLOSING_RULE)]
+            closing = [*turn.messages, SystemMessage(content=_CLOSING_NOTES[short] + _CLOSING_RULE)]
             if turn_lang.get() == "en":
                 closing.append(SystemMessage(content=english_note()))
             reply = await _complete(
-                chat.closing(), closing, text_only=True, quiet=plan_only,
+                chat.closing(), closing, text_only=True, quiet=turn.plan_only,
                 user_id=str(state.get("user_id") or ""),
                 conversation_id=str(state.get("conversation_id") or ""))
             text = _CLOSING_TEXTS[short]
             text = english_text(text) if turn_lang.get() == "en" else text
             said = "" if _blank(reply) or _content(reply) == LENGTH_NOTICE else _content(reply).rstrip()
-            emit({"token": f"\n\n{text}" if said and not plan_only else text})
+            emit({"token": f"\n\n{text}" if said and not turn.plan_only else text})
             reply = AIMessage(content=f"{said}\n\n{text}" if said else text)
         else:
-            async for retry_messages in recovery_messages(messages, remembered, chat):
+            async for retry_messages in recovery_messages(turn.messages, remembered, chat):
                 try:
-                    reply = await call(retry_messages)
+                    reply = await _ask(state, turn, retry_messages)
                     break
                 except DomainError as again:
                     if not is_context_overflow(again):
                         raise
             if reply is None:
                 raise
+    return reply, short
 
-    def log_empty(reply, attempt: int) -> None:
-        meta = getattr(reply, "response_metadata", None) or {}
-        log_event(
-            TURN_EMPTY_REPLY,
-            user_id=str(state.get("user_id") or ""),
-            conversation_id=str(state.get("conversation_id") or ""),
-            job_id=str(state.get("job_id") or ""),
-            capped=bool(over),
-            attempt=attempt,
-            finish_reason=str(meta.get("finish_reason") or ""),
-            dropped_tool_call=bool(meta.get("dropped_tool_call")),
-        )
 
-    if not plan_only and _blank(reply):
-        log_empty(reply, 1)
-        retry_messages = [*messages, SystemMessage(content=_EMPTY_NOTE)]
+def _log_empty(state: dict, over: bool, reply, attempt: int) -> None:
+    meta = getattr(reply, "response_metadata", None) or {}
+    log_event(
+        TURN_EMPTY_REPLY,
+        user_id=str(state.get("user_id") or ""),
+        conversation_id=str(state.get("conversation_id") or ""),
+        job_id=str(state.get("job_id") or ""),
+        capped=bool(over),
+        attempt=attempt,
+        finish_reason=str(meta.get("finish_reason") or ""),
+        dropped_tool_call=bool(meta.get("dropped_tool_call")),
+    )
+
+
+async def _settle(state: dict, turn: Call, reply, short: str) -> Any:
+    """The reply the turn keeps: a blank one retried, a question in text turned into its call."""
+    if not turn.plan_only and _blank(reply):
+        _log_empty(state, turn.over, reply, 1)
+        retry_messages = [*turn.messages, SystemMessage(content=_EMPTY_NOTE)]
         if turn_lang.get() == "en":
             retry_messages.append(SystemMessage(content=english_note()))
-        retry = await call(retry_messages)
+        retry = await _ask(state, turn, retry_messages)
         if _blank(retry):
-            log_empty(retry, 2)
+            _log_empty(state, turn.over, retry, 2)
         if retry is not None:
             reply = retry
-    if not over and not short and _asks_in_text(state, reply):
+    if not turn.over and not short and _asks_in_text(state, reply):
         # Not streamed: the question is already on screen, and only a card may follow it.
-        retry = await target.ainvoke([*messages, reply, SystemMessage(content=_CARD_NOTE)])
+        retry = await turn.target.ainvoke([*turn.messages, reply, SystemMessage(content=_CARD_NOTE)])
         if getattr(retry, "tool_calls", None):
             reply = AIMessage(content=_content(reply), tool_calls=retry.tool_calls)
-    if plan_only and reply is not None and not getattr(reply, "tool_calls", None):
+    if turn.plan_only and reply is not None and not getattr(reply, "tool_calls", None):
         # plan_card replaces this reply with the cleaned plan through add_messages' id match.
         reply.id = reply.id or uuid4().hex
+    return reply
+
+
+def _update(deps: GraphDeps, state: dict, reply, shortened: list, lines: list[str]) -> dict:
     update = (
         {"others_in_prompt": bool(lines), "code_request": False}
         if deps.spec.id == "personal" else {}
@@ -292,3 +208,18 @@ async def agent(deps: GraphDeps, state: dict) -> dict:
     # Shortened copies go back under their ids, so later calls see the same text.
     stored = [*shortened, reply] if reply is not None else list(shortened)
     return {"messages": stored, **update} if stored else update
+
+
+async def agent(deps: GraphDeps, state: dict) -> dict:
+    messages = list(state.get("messages") or [])
+    _mark_start(messages)
+    # O-143: a routine/check/briefing run sees only its own SQL candidates and
+    # recent decisions, not the user's memories, open questions or active work.
+    background = _origin(state) is not Origin.USER_TURN
+    reads = await _read(deps, state, background)
+    chat = turn_model.get() or deps.model
+    built, remembered = build_messages(deps, state, reads, messages, chat, background)
+    turn = _prepare(deps, state, built, chat)
+    reply, short = await _call_model(state, turn, chat, remembered)
+    reply = await _settle(state, turn, reply, short)
+    return _update(deps, state, reply, turn.shortened, reads.lines)
