@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { JsonObject } from "../src/http.ts";
-import { isoTimestamp, postgresStore } from "../src/postgres.ts";
+import { postgresStore } from "../src/postgres.ts";
+import { isoTimestamp } from "../src/postgres-rows.ts";
 import type { Sql } from "../src/postgres.ts";
 import { MemoryStore } from "../src/store.ts";
 
