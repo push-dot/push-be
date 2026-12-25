@@ -46,6 +46,11 @@ PURGE_SQL = (
     "WHERE user_id IN (SELECT id FROM gone) AND jsonb_typeof(image_keys) = 'array' "
     "UNION SELECT avatar_key FROM profiles "
     "WHERE user_id IN (SELECT id FROM gone) AND avatar_key IS NOT NULL), "
+    # The same statement as the delete, which takes the token with it: neither happens alone.
+    "apple AS (INSERT INTO oauth_revocations (id, user_id, provider, token_ciphertext, "
+    "token_nonce, attempts, next_attempt_at, created_at) "
+    "SELECT gen_random_uuid(), user_id, 'apple', token_ciphertext, token_nonce, 0, now(), now() "
+    "FROM apple_sign_in_tokens WHERE user_id IN (SELECT id FROM gone)), "
     "users_deleted AS (DELETE FROM users WHERE id IN (SELECT id FROM gone)) "
     "SELECT key FROM images"
 )

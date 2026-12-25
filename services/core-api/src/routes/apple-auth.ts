@@ -1,10 +1,11 @@
 import { outside } from "../outside.ts";
 import { HttpError, sha256Hex, withTrace } from "../http.ts";
 import { one, query } from "../db.ts";
+import type { Row } from "../db.ts";
 import type { JsonObject } from "../json.ts";
 import type { Ctx } from "../types.ts";
 import { ts } from "../page.ts";
-import { cipher, seal } from "../token-seal.ts";
+import { cipher, open, seal } from "../token-seal.ts";
 import { errorForLog } from "../error-log.ts";
 import { appleBundles } from "../billing/stores.ts";
 import { backToClient, completePersonalSocial } from "./auth.ts";
@@ -251,6 +252,7 @@ export const appleCallback = async (ctx: Ctx): Promise<Response> => {
     }
     step = "identity check";
     const identity = await verifyIdentity(ctx, idToken, [cfg.clientId], null);
+    const refresh = typeof answer.refresh_token === "string" ? answer.refresh_token : "";
     step = "sign-in";
     const display = nameFrom(form.get("user")) || PLACEHOLDER_NAME;
     const codeValue = crypto.randomUUID().replaceAll('-', "") + crypto.randomUUID().replaceAll('-', "");
@@ -258,6 +260,7 @@ export const appleCallback = async (ctx: Ctx): Promise<Response> => {
     await query(ctx.deps.query,
       "INSERT INTO exchange_codes (code, user_id, code_challenge, expires_at, used_at, created_at, provider, provider_subject, email, email_verified, display_name, account_type) VALUES ($1,$2,$3,$4,NULL,$5,$6,$7,$8,$9,$10,$11)",
       [codeValue, null, String(rec.code_challenge), expires, ctx.now.toISOString(), "apple", identity.sub, identity.email, identity.emailVerified, display, "PERSONAL"]);
+    if (refresh && keepsToken(ctx)) {await holdWebToken(ctx, codeValue, { clientId: cfg.clientId, token: refresh, hint: "refresh_token" });}
     return back("code", codeValue);
   } catch (error) {
     console.error(`oauth apple ${step} failed: ${errorForLog(error)}`);
@@ -296,8 +299,9 @@ const postForm = async (ctx: Pick<Ctx, "deps" | "traceId" | "rid">, url: string,
   });
 
 // App Store guideline 5.1.1(v): deleting an account revokes the Sign in with Apple grant the app made.
-// The app sends a fresh authorization code, so no Apple token is stored. Apple issues the code to the app's own bundle
-// id and takes it only with that app's key (D7): the key belongs to Push Bot (APPLE_BOT_BUNDLE_ID), so the caller
+// The app sends a fresh authorization code, so no token of the app is stored (the web has none to send: see
+// holdWebToken). Apple issues the code to the app's own bundle id and takes it only with that app's key (D7): the key
+// belongs to Push Bot (APPLE_BOT_BUNDLE_ID), so the caller
 // passes only a code that Push Bot sent.
 export const revokeAppleGrant = async (ctx: Ctx, code: string): Promise<void> => {
   const clientId = ctx.env.APPLE_BOT_BUNDLE_ID || "";
@@ -321,7 +325,7 @@ export const revokeAppleGrant = async (ctx: Ctx, code: string): Promise<void> =>
     await postRevoke(ctx, secret, grant);
   } catch (error) {
     // The code is spent, so only what it gave can be revoked later.
-    if (ctx.env.TOKEN_ENCRYPTION_KEY) {
+    if (keepsToken(ctx) && ctx.env.TOKEN_ENCRYPTION_KEY) {
       await keepForRetry(ctx, grant).catch((error_: unknown) => console.error(`apple grant not kept for a retry: ${errorForLog(error_)}`));
     }
     throw error;
@@ -331,6 +335,59 @@ export const revokeAppleGrant = async (ctx: Ctx, code: string): Promise<void> =>
 /** A token to revoke, with the client id it was issued for: Apple takes it with no other. */
 type AppleGrant = { clientId: string; token: string; hint: string };
 const APPLE_PURPOSE = "apple";
+
+/** APPLE_TOKEN_KEEP: off or absent, no Apple token is stored. */
+const keepsToken = (ctx: Ctx): boolean => ctx.env.APPLE_TOKEN_KEEP === "true";
+
+// The token of a web sign-in is kept for one thing: the purge of the account ends the permission with it (the app
+// sends a fresh code at deletion, the web has none). Nothing here may stop the sign-in.
+const notKept = (error: unknown): void => console.error(`apple web token not kept: ${errorForLog(error)}`);
+
+/** At the callback the account is not known, so the token waits on the exchange code, sealed with the code as its id. */
+const holdWebToken = async (ctx: Ctx, code: string, grant: AppleGrant): Promise<void> => {
+  try {
+    const sealed = await seal(await cipher(ctx), JSON.stringify(grant), code, APPLE_PURPOSE);
+    await query(ctx.deps.query,
+      "UPDATE exchange_codes SET apple_token_ciphertext = decode($2, 'base64'), apple_token_nonce = decode($3, 'base64') WHERE code = $1",
+      [code, sealed.ct, sealed.nonce]);
+  } catch (error) {
+    notKept(error);
+  }
+};
+
+const TAKE_WEB_TOKEN = `WITH held AS (SELECT code, encode(apple_token_ciphertext, 'base64') AS ct, encode(apple_token_nonce, 'base64') AS nonce
+    FROM exchange_codes WHERE code = $1 AND apple_token_ciphertext IS NOT NULL FOR UPDATE)
+  UPDATE exchange_codes e SET apple_token_ciphertext = NULL, apple_token_nonce = NULL FROM held WHERE e.code = held.code
+  RETURNING held.ct, held.nonce`;
+
+const nothing = async (): Promise<void> => {};
+
+/**
+ * Takes the waiting token off a used exchange code. The answer stores it for the account, sealed with the
+ * account as its id; with nothing waiting it does nothing.
+ */
+export const takeWebToken = async (ctx: Ctx, code: string): Promise<(userId: string) => Promise<void>> => {
+  if (!keepsToken(ctx)) {return nothing;}
+  let held: Row | null;
+  try {
+    held = await one(ctx.deps.query, TAKE_WEB_TOKEN, [code]);
+  } catch (error) {
+    notKept(error);
+    return nothing;
+  }
+  if (!held) {return nothing;}
+  return async (userId) => {
+    try {
+      const key = await cipher(ctx);
+      const sealed = await seal(key, await open(key, held.ct, held.nonce, code, APPLE_PURPOSE), userId, APPLE_PURPOSE);
+      await query(ctx.deps.query,
+        "INSERT INTO apple_sign_in_tokens (user_id, token_ciphertext, token_nonce, created_at, updated_at) VALUES ($1, decode($2, 'base64'), decode($3, 'base64'), $4, $4) ON CONFLICT (user_id) DO UPDATE SET token_ciphertext = EXCLUDED.token_ciphertext, token_nonce = EXCLUDED.token_nonce, updated_at = EXCLUDED.updated_at",
+        [userId, sealed.ct, sealed.nonce, ts(ctx.now)]);
+    } catch (error) {
+      notKept(error);
+    }
+  };
+};
 
 const postRevoke = async (ctx: Pick<Ctx, "deps" | "traceId" | "rid">, secret: string, grant: AppleGrant): Promise<void> => {
   const res = await postForm(ctx, APPLE_REVOKE, {
