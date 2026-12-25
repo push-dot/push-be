@@ -12,7 +12,7 @@ from app.domain.employer_chat import bind_employer_plan, reset_employer_plan
 from app.harness.graph import build_harness_graph
 from app.harness.registry import REGISTRY
 from app.harness.turn import turn_model
-from push_agent.harness import flows as flows_module
+from push_agent.harness import posting_flow
 from push_agent.harness.flow_values import Matches, RoleOption, RoleOptions
 from push_agent.harness.flows import build_flows
 from push_agent.harness.schemas import (
@@ -311,7 +311,7 @@ async def test_posting_reviewers_run_only_on_pro_and_above():
 
 
 async def test_late_research_continues_and_the_save_reply_says_so(monkeypatch):
-    monkeypatch.setattr(flows_module, "RESEARCH_SECONDS", 0.05)
+    monkeypatch.setattr(posting_flow, "RESEARCH_SECONDS", 0.05)
 
     async def slow(_state, _name):
         await asyncio.sleep(5)
