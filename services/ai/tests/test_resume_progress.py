@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
+
+import pytest
+
 from app.harness.personal.resume.progress import (
     analyze_steps,
     company_line,
@@ -11,6 +15,9 @@ from app.harness.personal.resume.progress import (
     todo_event,
     verify_text,
 )
+from app.harness.personal.tools import bound_services
+from tests.test_harness_resume import _Approvals, _base, _config, _graph, _PhaseModel
+from tests.test_resume_boost import _pull
 
 _PARTS = {
     "techStack": 7.5,
@@ -225,14 +232,6 @@ def test_done_summary_without_a_fit_says_what_was_fixed():
     }
     assert done_summary("profile", None, None, [])["summary"] == "다 됐어요! 프로필을 고쳤어요."
 
-
-from types import SimpleNamespace  # noqa: E402
-
-import pytest  # noqa: E402
-
-from app.harness.personal.tools import bound_services  # noqa: E402
-from tests.test_harness_resume import _Approvals, _base, _config, _graph, _PhaseModel  # noqa: E402
-from tests.test_resume_boost import _pull  # noqa: E402
 
 _ANALYSIS = {
     "message": "자료를 읽었어요.",

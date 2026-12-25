@@ -27,11 +27,11 @@ import httpx
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT)]
 
-from app.config import load_config  # noqa: E402
-from app.domain.plan_levers import levers_for  # noqa: E402
-from app.embedding.check import CHECKS, SchemaError  # noqa: E402
-from app.infrastructure.openai_client import completion_body  # noqa: E402
-from eval.safety import require_safe_eval_environment  # noqa: E402
+from app.config import load_config  # noqa: E402 - sys.path is set above
+from app.domain.plan_levers import levers_for  # noqa: E402 - sys.path is set above
+from app.embedding.check import CHECKS, SchemaError  # noqa: E402 - sys.path is set above
+from app.infrastructure.openai_client import completion_body  # noqa: E402 - sys.path is set above
+from eval.safety import require_safe_eval_environment  # noqa: E402 - sys.path is set above
 
 log = logging.getLogger("provider_check")
 

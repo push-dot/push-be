@@ -1,15 +1,28 @@
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import MemorySaver
+from langgraph.graph import START, StateGraph
 from langgraph.types import Command
 
 from app.domain.employer_chat import bind_employer_plan, reset_employer_plan
-from push_agent.harness.flows import RoleOption, RoleOptions
-from push_agent.harness.schemas import CompanyProfile, PostingDraft, PostingReview, RoleSpec
 from app.harness.graph import build_harness_graph, turn_model
 from app.harness.registry import REGISTRY
+from push_agent.harness import flows as flows_module
+from push_agent.harness.flows import Matches, RoleOption, RoleOptions, build_flows
+from push_agent.harness.schemas import (
+    CompanyProfile,
+    Flag,
+    Match,
+    PostingDraft,
+    PostingReview,
+    ReviewReport,
+    RoleSpec,
+)
+from tests.evidence_loop_fakes import RoleModel
 
 
 class FakeTurn:
@@ -161,15 +174,6 @@ def test_employer_start_reads_intent_and_conversation():
 
 
 # ---- evidence loop: stage one, reviewers, late research, final replies --------------------------
-import asyncio  # noqa: E402
-
-from langgraph.graph import START, StateGraph  # noqa: E402
-
-from push_agent.harness import flows as flows_module  # noqa: E402
-from push_agent.harness.flows import Matches, build_flows  # noqa: E402
-from push_agent.harness.schemas import Flag, Match, ReviewReport  # noqa: E402
-from tests.evidence_loop_fakes import RoleModel  # noqa: E402
-
 DOCS = "회사 A에서 주문 API를 3년 운영했어요. 장애 대응 문서를 직접 만들었어요."
 
 
