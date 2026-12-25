@@ -426,7 +426,10 @@ export const googleComplete = async (ctx: Ctx): Promise<Response> => {
 
 export const googleDisconnect = async (ctx: Ctx): Promise<Response> => {
   const gi = await loadIntegration(ctx);
-  if (!gi) {return noContent(ctx.rid);}
+  if (!gi) {
+    await withdrawConnectionConsent(ctx.deps.query, ctx.user.id, "calendar", ctx.now);
+    return noContent(ctx.rid);
+  }
   const sealed = gi.refresh_ciphertext && gi.refresh_nonce
     ? { ct: String(gi.refresh_ciphertext), nonce: String(gi.refresh_nonce) }
     : { ct: String(gi.access_ciphertext), nonce: String(gi.access_nonce) };

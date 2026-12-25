@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs the real Traefik image from compose.yaml with traefik/dynamic.yml (the production proxy) and
+# Runs the real Traefik image from traefik/Dockerfile with traefik/dynamic.yml (the production proxy) and
 # traefik/staging-front*.yml (the test server's front) in front of stub backends, then checks which
 # backend answers each host and path. The stubs are busybox httpd and answer with their own name.
 # Only TLS differs from production: the copy of dynamic.yml serves Traefik's default certificate
@@ -7,9 +7,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-traefik_image="$(grep -oE 'traefik:v[^[:space:]]+@sha256:[0-9a-f]{64}' compose.yaml | head -1)"
+traefik_image="$(grep -oE 'traefik:v[^[:space:]]+@sha256:[0-9a-f]{64}' traefik/Dockerfile | head -1)"
 busybox_image="$(grep -oE 'busybox:[^[:space:]]+@sha256:[0-9a-f]{64}' compose.yaml | head -1)"
-[ -n "$traefik_image" ] && [ -n "$busybox_image" ] || { echo "routes.sh: images not found in compose.yaml" >&2; exit 1; }
+[ -n "$traefik_image" ] && [ -n "$busybox_image" ] || { echo "routes.sh: images not found in compose.yaml or traefik/Dockerfile" >&2; exit 1; }
 
 run_id="push-routes-$$"
 work="$(mktemp -d)"
