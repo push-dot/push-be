@@ -4,7 +4,7 @@
  * core-api, gateway, code-api and browser-worker have the same file; a test in core-api compares them.
  */
 
-type ErrorDetail = { type: string; code: string; at: Array<string> };
+export type ErrorDetail = { type: string; code: string; at: Array<string> };
 
 const NAME = /^[A-Za-z_$][\w$]{0,63}$/;
 const SQLSTATE = /^[0-9A-Z]{5}$/;
@@ -24,11 +24,11 @@ const field = (error: unknown, key: keyof Fields, shape: RegExp): string => {
   return typeof value === "string" && shape.test(value) ? value : "";
 };
 
-const typeOf = (error: unknown): string =>
+export const typeOf = (error: unknown): string =>
   error instanceof Error ? field(error, "name", NAME) || "Error" : `thrown ${typeof error}`;
 
 /** The SQLSTATE with its constraint and table, or the error's own code word; else empty. */
-const codeOf = (error: unknown): string => {
+export const codeOf = (error: unknown): string => {
   const sqlstate = field(error, "code", SQLSTATE);
   if (!sqlstate) {return field(error, "code", CODE);}
   const [constraint, table] = [field(error, "constraint", SCHEMA_NAME), field(error, "table", SCHEMA_NAME)];
@@ -36,7 +36,7 @@ const codeOf = (error: unknown): string => {
 };
 
 /** The places of a stack. Its text comes before the frames and is cut off first, so a value that looks like a frame stays out. */
-const placesOf = (stack: string, text = ""): Array<string> => {
+export const placesOf = (stack: string, text = ""): Array<string> => {
   const start = text ? stack.indexOf(text) : -1;
   return stack.slice(start < 0 ? 0 : start + text.length).split("\n")
     .flatMap((line) => {
@@ -45,7 +45,7 @@ const placesOf = (stack: string, text = ""): Array<string> => {
     }).slice(0, MAX_FRAMES);
 };
 
-const errorDetail = (error: unknown): ErrorDetail => ({
+export const errorDetail = (error: unknown): ErrorDetail => ({
   type: typeOf(error),
   code: codeOf(error),
   at: error instanceof Error ? placesOf(error.stack ?? "", error.message) : [],
