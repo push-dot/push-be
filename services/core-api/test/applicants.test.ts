@@ -1533,9 +1533,8 @@ test("apply checks every document and source in one query each and writes in one
     ENV, { query, now: () => NOW });
   assert.equal(res.status, 201);
   const routeCalls = calls.filter((c) => !/rate_limits|access_tokens|idempotency_keys/.test(c.sql));
-  // The extra reads are the contact check every apply makes and the provider_blocks check before enqueue; the other two
-  // bound the wait and lock the user row before the write.
-  assert.equal(routeCalls.length, 10);
+  // The extra reads are the contact check every apply makes and the provider_blocks check before enqueue.
+  assert.equal(routeCalls.length, 8);
   assert.equal(routeCalls.filter((c) => c.sql.startsWith("WITH job AS")).length, 1);
   assert.equal(routeCalls.filter((c) => c.sql.includes("INSERT INTO ai_jobs")).length, 1);
 });

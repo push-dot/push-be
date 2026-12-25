@@ -47,11 +47,11 @@ from app.harness.personal.code_session import OpenCodeSessionArgs, code_card, op
 from app.harness.personal.connections import unconnected
 from app.harness.personal.memories import LIMITS
 from app.harness.personal.prompt import apply_on_web_only, tasks_off
-from app.harness.personal.resume.material import POSTING_LINK
 from app.harness.personal.terms import terms_apply
 from app.harness.personal.site_tools import SITE_TOOLS
 from app.harness.personal.vault import VAULT_TOOLS
 from app.harness.policy import ALWAYS_ASK_TOOLS, Decision, Exposure, Origin, Tier, decide
+from app.harness.reply_lang import named_document_language
 from app.harness.source_text import read_source_text
 from app.harness.status import waiting
 from app.harness.tools import OptionalId, ToolContext, ToolSpec, emit
@@ -1437,25 +1437,6 @@ async def _nothing_to_start_from(ctx: ToolContext) -> bool:
     return {"github", "notion", "drive"} <= set(await unconnected(ctx.db, ctx.user_id))
 
 
-async def _turn_start(ctx: ToolContext, args: StartDocumentArgs) -> dict:
-    """The material of this turn, as the quick start takes it. With no file attached and no
-    experience typed, the person's one uploaded résumé is taken too."""
-    from app.harness.personal.resume.material import turn_material, uploaded_resume
-    from app.harness.personal.resume.profile_document import resolve_uploaded_source
-
-    turn = ctx.turn
-    material = await turn_material(
-        ctx.db,
-        {"text": turn.get("text") or "", "context": turn.get("context"), "user_id": ctx.user_id},
-        turn.get("posting_id"),
-        turn.get("read"),
-    )
-    if not (material["attachments"] or material.get("documentId") or args.experience_in_message):
-        material["attachments"] = await uploaded_resume(ctx.db, ctx.user_id)
-    stamped = await resolve_uploaded_source(ctx.db, {"user_id": ctx.user_id, "inputs": material})
-    return stamped.get("inputs") or material
-
-
 async def _start_document(ctx: ToolContext, args: StartDocumentArgs) -> dict:
     saved = _resume_saved(await _resume_row(ctx))
     # The agent speaks once after a flow ends; the turn's old request must not restart it
@@ -1489,13 +1470,12 @@ async def _start_document(ctx: ToolContext, args: StartDocumentArgs) -> dict:
         waiting(choice["id"], "answer")
         emit(choice)
         return {"choice": choice}
-    material = await _turn_start(ctx, args)
-    if (not args.experience_in_message and not any(material.get(key) for key in _TURN_MATERIAL)
-            and await _nothing_to_start_from(ctx)):
+    if not args.experience_in_message and await _nothing_to_start_from(ctx):
         return {"error": "NOTHING_TO_START_FROM", "note": _NOTHING_NOTE}
     state: dict[str, Any] = {"status": "active", "phase": "mode_select"}
-    if any(material.get(key) for key in (*_TURN_MATERIAL, "document_language")):
-        state["inputs"] = material
+    named = named_document_language(ctx.user_text or "")
+    if named is not None:
+        state["inputs"] = {"document_language": named}
     if args.targets:
         state["output_targets"] = [item for item in _DOCUMENT_TARGETS if item in args.targets]
     if args.experience_in_message:
@@ -2244,7 +2224,7 @@ _TASK_TOOLS = frozenset({"list_tasks", "upsert_task", "suggest", "offer_check"})
 
 
 async def _apply_link(_ctx: ToolContext, args: PostingId) -> dict[str, Any]:
-    link = f"{POSTING_LINK}{args.posting_id}"
+    link = f"https://push.devcyjoon.tech/postings/{args.posting_id}"
     return {"link": link, "message": f"웹에서 지원해 주세요. {link}"}
 
 

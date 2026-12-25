@@ -1,6 +1,6 @@
 import { strictBody, strictObject } from "../body.ts";
 import { objectKeyOf, readFile } from "../files.ts";
-import type { DbValue, Query, QueryResult } from "../db.ts";
+import type { DbValue, QueryResult } from "../db.ts";
 import { isMissingRelation, isUnique, one, query } from "../db.ts";
 import { searchFields } from "../hangul.ts";
 import { blocksOf, codePointSlice, computeQuality, hunkEdits, lineDiff, qualityOf, replaced, validateDocumentContent } from '../document-content.ts';
@@ -553,11 +553,10 @@ export const finalizeDocument = async (ctx: Ctx, idRaw: string): Promise<Respons
   const hash = await hashJson({ kind: "DOCUMENT_FINALIZE", versionId, content: version.content, blocks });
   if (approval.payload_hash !== hash) {throw approvalStale("approved content has changed");}
   const now = ts(ctx.now);
-  // The document row is locked before the approval is used, so a change made meanwhile is seen and nothing is written.
   const done = await one(ctx.deps.query,
     `WITH ap AS (UPDATE approvals SET revision = revision + 1, status = 'CONSUMED', consumed_at = $3, updated_at = $3
        WHERE id = $1 AND user_id = $2 AND revision = $4
-         AND EXISTS (SELECT 1 FROM documents WHERE id = $5 AND user_id = $2 AND revision = $6 FOR NO KEY UPDATE) RETURNING id),
+         AND EXISTS (SELECT 1 FROM documents WHERE id = $5 AND user_id = $2 AND revision = $6) RETURNING id),
      doc AS (UPDATE documents SET revision = revision + 1, status = 'FINALIZED', finalized_version_id = $7, updated_at = $3
        FROM ap WHERE documents.id = $5 AND documents.user_id = $2 AND documents.revision = $6 RETURNING documents.id),
      ev AS (INSERT INTO application_events (id, user_id, application_id, type, payload, created_at)
@@ -833,7 +832,7 @@ const REPLACE_PROFILE = `WITH replaced AS (
     search_text = EXCLUDED.search_text,
     search_choseong = EXCLUDED.search_choseong,
     search_jamo = EXCLUDED.search_jamo,
-    updated_at = GREATEST(EXCLUDED.updated_at, profiles.updated_at + interval '1 millisecond')
+    updated_at = EXCLUDED.updated_at
   RETURNING user_id
 ), cleared AS (
   DELETE FROM user_links
@@ -845,10 +844,9 @@ SELECT link.id::uuid, replaced.user_id, link.kind, link.url, link.title, 'READ',
 FROM replaced
 JOIN jsonb_to_recordset($11::jsonb) AS link(id text, kind text, url text, title text) ON $10::boolean`;
 
-/** Locks the profile row and reads what the search words are made of. A new profile stores everything it is given. */
-const lockedSearchBasis = async (q: Query, userId: string): Promise<Row | null> => {
-  await query(q, "SELECT 1 FROM profiles WHERE user_id = $1 FOR UPDATE", [userId]);
-  return one(q, "SELECT u.display_name, p.headline, p.skills FROM profiles p JOIN users u ON u.id = p.user_id WHERE p.user_id = $1", [userId]);
+const profileSkills = async (ctx: Ctx): Promise<Array<string>> => {
+  const current = await one(ctx.deps.query, "SELECT skills FROM profiles WHERE user_id = $1", [ctx.user.id]);
+  return Array.isArray(current?.skills) ? current.skills.map(String) : [];
 };
 
 const PROFILE_SECTIONS = ["headline", "intro", "careers", "skills", "links"];
@@ -884,21 +882,13 @@ const copyOntoBaseProfile = async (ctx: Ctx, doc: Row, id: string, sections: Arr
   if (!applied.length) {return { documentId: id, profileUserId: ctx.user.id, applied };}
   const headline = clip(parsed.headline || String(doc.title), 120);
   const intro = clip(parsed.intro, 2000);
-  const write = async (q: Query): Promise<void> => {
-    const stored = await lockedSearchBasis(q, ctx.user.id);
-    const storedSkills = Array.isArray(stored?.skills) ? stored.skills.map(String) : [];
-    const fields = searchFields([
-      String(stored?.display_name ?? ctx.user.displayName),
-      replaceHeadline || !stored ? headline : String(stored.headline ?? ""),
-      (replaceSkills || !stored ? parsed.skills : storedSkills).join(" "),
-    ].join(" "));
-    await query(q, REPLACE_PROFILE, [
-      ctx.user.id, headline, intro, JSON.stringify(parsed.careers), JSON.stringify(parsed.skills),
-      fields.text, fields.choseong, fields.jamo, nowIso, replaceLinks, JSON.stringify(parsed.links),
-      replaceCareers, replaceSkills, replaceIntro, replaceHeadline,
-    ]);
-  };
-  await (ctx.deps.transaction ? ctx.deps.transaction(write) : write(ctx.deps.query));
+  const currentSkills = replaceSkills ? parsed.skills : await profileSkills(ctx);
+  const fields = searchFields([ctx.user.displayName, headline, currentSkills.join(" ")].join(" "));
+  await query(ctx.deps.query, REPLACE_PROFILE, [
+    ctx.user.id, headline, intro, JSON.stringify(parsed.careers), JSON.stringify(parsed.skills),
+    fields.text, fields.choseong, fields.jamo, nowIso, replaceLinks, JSON.stringify(parsed.links),
+    replaceCareers, replaceSkills, replaceIntro, replaceHeadline,
+  ]);
   return { documentId: id, profileUserId: ctx.user.id, applied };
 };
 

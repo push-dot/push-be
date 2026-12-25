@@ -160,15 +160,6 @@ async def test_stage_rows_are_limited_to_the_conversation_company():
                 "INSERT INTO applications (id, user_id, job_id, company, title, stage) "
                 "VALUES ($1, $2, $3, 'co', 'role', 'APPLIED')",
                 application, applicant, job)
-            await db.q().execute(
-                "INSERT INTO application_events (id, application_id, user_id, type) "
-                "VALUES ($1, $2, $3, 'APPLIED')",
-                uuid4(), application, applicant)
-        unsent = uuid4()
-        await db.q().execute(
-            "INSERT INTO applications (id, user_id, job_id, company, title, stage) "
-            "VALUES ($1, $2, $3, 'co', 'role', 'APPLIED')",
-            unsent, applicant, job_a)
         await db.q().execute(
             "INSERT INTO conversations (id, user_id, title, company_id) VALUES ($1, $2, 'a', $3)",
             conv_a, employer, company_a)
@@ -197,7 +188,7 @@ async def test_stage_rows_are_limited_to_the_conversation_company():
         }]
         for conversation, posting, application in (
             (conv_a, posting_b, app_b), (conv_b, posting_a, app_a),
-            (conv_personal, posting_a, app_a), (conv_a, posting_a, unsent),
+            (conv_personal, posting_a, app_a),
         ):
             with pytest.raises(MissingItem):
                 await rows(conversation, posting, application, "other")

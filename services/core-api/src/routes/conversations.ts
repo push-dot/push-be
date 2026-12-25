@@ -1,7 +1,7 @@
 import { requireAgentConsent } from "../agent-consent.ts";
 import { maskResidentNumbers } from "../../../../packages/contracts/src/resident-number.ts";
 import { QUEUED_STATUS, carriedSend, enqueueResumeJob } from "../ai-jobs.ts";
-import { aheadText, waitingText } from "../reply-lang.ts";
+import { aheadText, resolveLang, waitingText } from "../reply-lang.ts";
 import { VAULT_KINDS, scrubChatText } from "../vault/guards.ts";
 import { scheduleChatJob } from "../conversations/schedule-chat-job.ts";
 import type { Row } from "../db.ts";
@@ -23,7 +23,7 @@ import type { Ctx } from "../types.ts";
 import { DOCUMENT_MAX_BYTES, assertCompanyStorageRoom, declaredTooLarge, isPdf } from "../upload-rules.ts";
 import { langOf } from "./agenda.ts";
 import { rejectArchived } from "./documents.ts";
-import { readObject, sentByApply } from "./recruiting-shared.ts";
+import { readObject } from "./recruiting-shared.ts";
 
 const AI_PROVIDERS = new Set(["OPENAI", "OPENROUTER", "CLAUDE", "GEMINI", "GROK"]);
 const EFFORTS = new Set(["LOW", "MEDIUM", "HIGH", "MAX"]);
@@ -111,7 +111,7 @@ const memberOfCaller = (companyExpr: string, userParam: string): string =>
 const visibleConversation = (idParam: string, userParam: string): string =>
   `id = ${idParam} AND ((company_id IS NULL AND user_id = ${userParam}) OR (${memberOfCaller("company_id", userParam)}))`;
 
-const COMPANY_APPLICATION = "SELECT a.id FROM applications a JOIN jobs j ON j.id = a.job_id JOIN job_postings p ON p.id = j.source_posting_id WHERE a.id = $1 AND p.company_id = $2 AND " + sentByApply("a");
+const COMPANY_APPLICATION = "SELECT a.id FROM applications a JOIN jobs j ON j.id = a.job_id JOIN job_postings p ON p.id = j.source_posting_id WHERE a.id = $1 AND p.company_id = $2";
 
 const createEmployerConversation = async (ctx: Ctx, body: JsonObject): Promise<Response> => {
   forbidExtra(body, ["audience", "title", "postingId", "applicationId"]);
@@ -341,7 +341,7 @@ export const enqueueChatMessage = async (
   const guarded = scrubChatText(rawText);
   const text = guarded.text;
   const payload: JsonObject = typeof rawPayload.text === "string" ? { ...rawPayload, text: scrubChatText(rawPayload.text).text } : rawPayload;
-  const lang = payload.lang === "en" ? "en" : "ko";
+  const lang = resolveLang(text, payload.lang);
   const owned = await one(ctx.deps.query,
     "SELECT c.id, c.company_id, co.plan AS company_plan, u.plan AS user_plan FROM conversations c LEFT JOIN companies co ON co.id = c.company_id LEFT JOIN users u ON u.id = $2 WHERE c.id = $1 AND ((c.company_id IS NULL AND c.user_id = $2) OR (" + memberOfCaller("c.company_id", "$2") + "))",
     [conversationId, ctx.user.id]);
@@ -488,7 +488,7 @@ export async function postMessage(ctx: Ctx, idRaw: string): Promise<Response> {
   }
   const guarded = scrubChatText(body.text);
   const text = guarded.text;
-  const lang = draft.lang;
+  const lang = resolveLang(text, draft.lang);
   const payload = { ...draft, text };
   const jobId = crypto.randomUUID();
   const messageId = await uuid5Url("push:chat:" + jobId + ":user");

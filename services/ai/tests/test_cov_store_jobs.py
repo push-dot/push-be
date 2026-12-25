@@ -105,7 +105,7 @@ async def test_reference_sample_store(monkeypatch):
     assert await s.application_owner(app_id, company) == USER
     assert conn.last[2] == (app_id, company)
     assert "JOIN job_postings p ON p.id = j.source_posting_id" in conn.last[1]
-    assert "WHERE a.id = $1 AND p.company_id = $2 AND EXISTS" in conn.last[1]
+    assert conn.last[1].endswith("WHERE a.id = $1 AND p.company_id = $2")
     assert await s.latest_fit(app_id) == 70
     assert conn.last[2] == (app_id,)
     assert await s.list_for_prompt("be") == [

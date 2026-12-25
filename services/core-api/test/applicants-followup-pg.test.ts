@@ -149,10 +149,6 @@ test("isNew clears on open, and the detail keeps the profile from apply time", a
   await pg.query(
     "INSERT INTO applications (id, user_id, job_id, company, title, stage, applied_at, applicant_snapshot) VALUES ($1, $2, $3, 'followup co', 'backend', 'APPLIED', now(), NULL)",
     [oldApp, applicant, oldJob]);
-  // Every application that went through apply has this event, the old ones too.
-  await pg.query(
-    "INSERT INTO application_events (id, user_id, application_id, type, payload) VALUES ($1, $2, $3, 'APPLIED', '{}')",
-    [crypto.randomUUID(), applicant, oldApp]);
   const legacyList = await call<ListBody>(people, employer, "GET", `/api/v1/postings/${oldPosting}/applicants`);
   const legacyRow = legacyList.body.data.find((row) => row.applicationId === oldApp);
   assert.equal(legacyRow?.isNew, true);

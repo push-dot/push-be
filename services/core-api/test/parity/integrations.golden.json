@@ -745,12 +745,24 @@
   "status": 0,
   "body": [
    {
+    "code": "code-expired",
+    "used": "false"
+   },
+   {
     "code": "code-other",
     "used": "false"
    },
    {
+    "code": "code-used",
+    "used": "true"
+   },
+   {
+    "code": "code-valid",
+    "used": "true"
+   },
+   {
     "code": "new codes",
-    "used": "0"
+    "used": "2"
    }
   ]
  },

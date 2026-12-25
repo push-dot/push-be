@@ -1,5 +1,5 @@
 import type { Route } from "./shared.ts";
-import { get, post, put, patch, del, ok, okPage, obj, closed, arr, str, int, num, bool, uuid, dateTime, date, nullable, ref, body, pathParam, query, pageParams, enumOf, noContent, redirect, binary, any } from "./shared.ts";
+import { get, post, put, patch, del, ok, okPage, obj, closed, arr, str, int, num, bool, uuid, dateTime, date, nullable, ref, body, pathParam, query, pageParams, enumOf, noContent, redirect } from "./shared.ts";
 
 const stage = enumOf("DISCOVERED", "PREPARING", "READY", "APPLIED", "SCREENING", "INTERVIEW", "OFFER", "ACCEPTED", "REJECTED", "WITHDRAWN");
 const cliProvider = enumOf("CODEX", "CLAUDE_CODE", "GROK_BUILD");
@@ -60,20 +60,6 @@ export const routes: Array<Route> = [
     params: [pathParam("id")],
     body: body(closed({ expectedRevision: int, stage: nullable(stage), notes: nullable(str), nextActionAt: nullable(rfc3339) }, ["expectedRevision"])),
     responses: { 200: ok(ref("Application")) },
-  }),
-  get("core", "/api/v1/applications/{id}/sent", {
-    tag: "applications",
-    summary: "Read the copy of what an application was sent with",
-    description: "The applicant's own application only. copy is NONE when nothing was kept (a recorded or imported application, or one from before copies were made). Reading changes nothing.",
-    params: [pathParam("id")],
-    responses: { 200: ok(ref("ApplicationSent")) },
-  }),
-  get("core", "/api/v1/applications/{id}/sent/files/{fileId}", {
-    tag: "applications",
-    summary: "Download a file sent with the application",
-    description: "Content-Type is the stored MIME type of the file; Content-Disposition is attachment.",
-    params: [pathParam("id"), pathParam("fileId")],
-    responses: { 200: binary("application/octet-stream") },
   }),
   get("core", "/api/v1/applications/{id}/timeline", {
     tag: "applications",
@@ -858,17 +844,8 @@ export const schemas = {
     additionalProperties: false,
     description: "Client provider and model are ignored; the plan selects the managed model.",
   },
-  ApplicationSent: obj({
-    copy: enumOf("KEPT", "NONE"),
-    sentAt: nullable(dateTime),
-    documents: arr(obj({ id: uuid, title: str, kind: { ...nullable(str), description: "The kind of the document as it is now; null once it is deleted" }, content: str })),
-    files: arr(obj({ id: uuid, fileName: str, mimeType: str, size: int, pageCount: nullable(int) })),
-    profile: { ...nullable(obj({ headline: str, jobCategory: nullable(str), tenureYears: nullable(int), careers: arr(any), skills: arr(str), capturedAt: nullable(dateTime) })), description: "The profile as it was when sent" },
-    contact: { ...obj({ displayName: str, email: str }), description: "The present values, as the company sees them" },
-  }),
   Application: obj({
     id: uuid,
-    sentToCompany: { type: "boolean", description: "True when it was sent through POST /postings/{id}/apply and the posting is still there" },
     revision: int,
     jobId: { ...uuid, description: "The jobs row id, not a posting id. Use postingId to open the posting." },
     postingId: { ...nullable(uuid), description: "The posting this application came from (jobs.source_posting_id). Null for an application made from a pasted or imported job." },

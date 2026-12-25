@@ -83,8 +83,6 @@ async def drive(runtime, case: dict, *, user_id, conversation_id, stored=None) -
     thread = {"configurable": {"thread_id": str(conversation_id)}}
     base = {"user_id": user_id, "conversation_id": conversation_id,
             "access_mode": case.get("access_mode", "AUTO"), "ai": case.get("ai", MANAGED)}
-    if "lang" in case:  # the language of the app, as core puts it into every job
-        base["lang"] = case["lang"]
     message = {key: case[key] for key in ("text", "intent", "context") if key in case}
     rows: list[dict] = []
     for n in range(1, int(case.get("max_turns", 8)) + 1):

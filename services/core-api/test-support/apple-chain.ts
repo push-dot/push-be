@@ -62,10 +62,6 @@ export const derInt = (bytes: Uint8Array): Uint8Array => {
   return tag(0x02, body);
 };
 
-// BER's "length unknown" form, which OpenSSL reads and a DER walk does not.
-const wrap = (id: number, body: Uint8Array, indefinite: boolean): Uint8Array =>
-  indefinite ? concat(Uint8Array.from([id, 0x80]), body, Uint8Array.from([0, 0])) : tag(id, body);
-
 export const certDer = async (
   subjectKey: CryptoKey | Uint8Array,
   issuerKey: CryptoKey,
@@ -74,7 +70,6 @@ export const certDer = async (
   serial: number,
   extensions: Array<Uint8Array> = [],
   validity = ["260101000000Z", "361231235959Z"],
-  indefinite = false,
 ): Promise<Uint8Array> => {
   const alg = tag(0x30, oid("1.2.840.10045.4.3.2"));
   const dn = (cn: string): Uint8Array => tag(0x30, tag(0x31, tag(0x30, concat(oid("2.5.4.3"), tag(0x0c, new TextEncoder().encode(cn))))));
@@ -87,7 +82,7 @@ export const certDer = async (
     tag(0x30, concat(tag(0x17, new TextEncoder().encode(validity[0])), tag(0x17, new TextEncoder().encode(validity[1])))),
     dn(subject),
     spki,
-    ...(extensions.length ? [wrap(0xa3, tag(0x30, concat(...extensions)), indefinite)] : []),
+    ...(extensions.length ? [tag(0xa3, tag(0x30, concat(...extensions)))] : []),
   ));
   const signed = new ArrayBuffer(tbs.byteLength);
   new Uint8Array(signed).set(tbs);
@@ -102,7 +97,7 @@ export const CA = extension("2.5.29.19", tag(0x30, tag(0x01, Uint8Array.from([0x
 export const APPLE_LEAF = extension("1.2.840.113635.100.6.11.1", tag(0x05, new Uint8Array()));
 export const APPLE_MID = extension("1.2.840.113635.100.6.2.1", tag(0x05, new Uint8Array()));
 
-export type ChainShape = { mid?: Array<Uint8Array>; leaf?: Array<Uint8Array>; leafValidity?: Array<string>; midSpki?: Uint8Array; leafBer?: boolean };
+export type ChainShape = { mid?: Array<Uint8Array>; leaf?: Array<Uint8Array>; leafValidity?: Array<string>; midSpki?: Uint8Array };
 
 // Real App Store chains: a CA intermediate with the WWDR marker, a leaf with the receipt-signing marker.
 export const appleChain = async (shape: ChainShape = {}) => {
@@ -111,7 +106,7 @@ export const appleChain = async (shape: ChainShape = {}) => {
   const leaf = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
   const rootDer = await certDer(root.publicKey, root.privateKey, "root", "root", 1, [CA]);
   const midDer = await certDer(shape.midSpki ?? mid.publicKey, root.privateKey, "mid", "root", 2, shape.mid ?? [CA, APPLE_MID]);
-  const leafDer = await certDer(leaf.publicKey, mid.privateKey, "leaf", "mid", 3, shape.leaf ?? [APPLE_LEAF], shape.leafValidity, shape.leafBer);
+  const leafDer = await certDer(leaf.publicKey, mid.privateKey, "leaf", "mid", 3, shape.leaf ?? [APPLE_LEAF], shape.leafValidity);
   const spki = new Uint8Array(await crypto.subtle.exportKey("spki", leaf.publicKey));
   return {
     rootPem: `-----BEGIN CERTIFICATE-----\n${b64std(rootDer)}\n-----END CERTIFICATE-----`,

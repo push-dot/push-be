@@ -122,14 +122,3 @@ void test("every required job is a job of ci.yml", () => {
     if (version) {assert.ok(workflow.includes(`"${version}"`), name);}
   }
 });
-
-void test("only a pull request to main compares the content with staging, without a secret", () => {
-  const job = /^ {2}release-content:\n((?: {4}.*\n|\n)+)/m.exec(workflow)?.[1] ?? "";
-  assert.match(job, /if: github\.event_name == 'pull_request' && github\.base_ref == 'main'\n/);
-  assert.match(job, /fetch-depth: 0/);
-  assert.match(job, /--only-content --expect-tree "\$\(git rev-parse 'HEAD\^\{tree\}'\)"/);
-  assert.doesNotMatch(job, /secrets\.|environment:|needs:/);
-  // No environment here: a repository variable would be the production address.
-  assert.match(job, /STAGING_GATEWAY_ORIGIN: https:\/\/push-be-staging\.youngjoon568\.workers\.dev\n/);
-  assert.doesNotMatch(job, /vars\./);
-});

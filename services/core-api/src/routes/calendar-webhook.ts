@@ -23,14 +23,6 @@ export const watchOn = (ctx: Ctx): boolean =>
 const REFUSED = new Set([401, 403, 404, 410]);
 class WatchRefused extends HttpError {}
 
-/** Google answers 403 for a rate or quota limit too. That passes, so such an answer ends nothing. */
-const LIMITS = new Set(["rateLimitExceeded", "userRateLimitExceeded", "quotaExceeded", "dailyLimitExceeded", "RESOURCE_EXHAUSTED"]);
-const overLimit = async (res: Response): Promise<boolean> => {
-  const error = asJsonObject(asJsonObject(await res.json().catch(() => ({}))).error);
-  const items = [error.errors, error.details].flatMap((list) => (Array.isArray(list) ? list : []));
-  return [error.status, ...items.map((item) => asJsonObject(item).reason)].some((reason) => LIMITS.has(String(reason)));
-};
-
 const hashMatches = async (presented: string, expectedHash: string): Promise<boolean> => {
   const actual = await sha256Hex(presented);
   const left = Buffer.from(actual);
@@ -69,8 +61,7 @@ const openWatch = async (ctx: Ctx, address: string): Promise<{ channelId: string
     },
   );
   if (!res.ok) {
-    const refused = REFUSED.has(res.status) && !(res.status === 403 && await overLimit(res));
-    const Failure = refused ? WatchRefused : HttpError;
+    const Failure = REFUSED.has(res.status) ? WatchRefused : HttpError;
     throw new Failure(502, "PROVIDER_ERROR", "calendar watch registration failed");
   }
   const body = asJsonObject(await res.json().catch(() => ({})));

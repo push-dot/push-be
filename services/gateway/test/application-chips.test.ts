@@ -144,13 +144,6 @@ test("gateway chips stay inside the conversation's company", async (t) => {
     [id, applicant, jobId]);
   await insertApp(application, job);
   await insertApp(otherApplication, otherJob);
-  const unsent = crypto.randomUUID();
-  await insertApp(unsent, job);
-  const sent = (id: string) => db.query(
-    "INSERT INTO application_events (id, application_id, user_id, type) VALUES (gen_random_uuid(), $1, $2, 'APPLIED')",
-    [id, applicant]);
-  await sent(application);
-  await sent(otherApplication);
   await db.query(
     "INSERT INTO application_snapshots (id, application_id, title, content) VALUES (gen_random_uuid(), $1, '이력서', 'cv')",
     [application]);
@@ -170,7 +163,6 @@ test("gateway chips stay inside the conversation's company", async (t) => {
   await insertMsg(otherConv, outsider, application);
   await insertMsg(personalConv, member, application);
   await insertMsg(companyConv, member, otherApplication);
-  await insertMsg(companyConv, member, unsent);
 
   const read = async (userId: string, conversationId: string) => {
     resetLimits();
@@ -194,10 +186,6 @@ test("gateway chips stay inside the conversation's company", async (t) => {
   const foreignOnOwnBoard = own.find((item) => item.id === otherApplication);
   assert.equal(foreignOnOwnBoard?.title, undefined);
   assert.equal(Object.hasOwn(foreignOnOwnBoard ?? {}, "documentTitles"), false);
-
-  const record = own.find((item) => item.id === unsent);
-  assert.ok(record);
-  assert.equal(record.title, undefined);
 
   const other = await read(outsider, otherConv);
   assert.equal(other[0]?.title, undefined);

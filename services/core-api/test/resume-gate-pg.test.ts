@@ -144,8 +144,8 @@ test("a RESUME_GATE answer by optionIds stores the first id and queues resume.op
 
   const [resume] = await jobs(conversation);
   assert.equal(resume.id, jobId);
-  assert.deepEqual(resume.payload, { lang: "ko", text: "", resume: { approvalId: id, optionId: "stop", optionIds: ["stop", "continue"] } },
-    "with no earlier chat job only the language comes, from the account");
+  assert.deepEqual(resume.payload, { text: "", resume: { approvalId: id, optionId: "stop", optionIds: ["stop", "continue"] } },
+    "with no earlier chat job nothing is carried");
 
   assert.equal((await post(user, `/conversations/${conversation}/approvals/${id}`, { optionIds: ["continue"] })).status, 409);
   assert.equal((await post(user, `/conversations/${conversation}/approvals/${id}`, { optionIds: ["nope"] })).status, 400,

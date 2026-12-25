@@ -633,13 +633,13 @@ test("find in chat returns the matching messages newest first, each with its tur
   assert.equal((await call(await db.person("PRO"), "GET", `/bots/${bot.id}/transcript/matches?q=x`)).status, 404, "another user's bot");
 });
 
-test("a queued status speaks the language of the app, not of the message", async (t) => {
+test("a queued status speaks the language of the message", async (t) => {
   if (!db) {return t.skip(SKIP);}
   const user = await db.person("PRO");
   const cases = [
-    { text: "Hello there, please help me", accept: "ko", expected: "대기 중" },
-    { text: "안녕하세요", accept: "en-US", expected: "Waiting" },
-    { text: "할 일 추가해 줘. Reply in English.", accept: "ko", expected: "대기 중" },
+    { text: "Hello there, please help me", accept: "ko", expected: "Waiting" },
+    { text: "안녕하세요", accept: "en-US", expected: "대기 중" },
+    { text: "Apply to 토스 frontend role", accept: "ko", expected: "Waiting" },
   ];
   for (const item of cases) {
     const sent = await call(
@@ -650,48 +650,6 @@ test("a queued status speaks the language of the app, not of the message", async
     assert.equal(status.length, 1);
     assert.equal(viaJson<JsonObject>(status[0].payload).text, item.expected);
   }
-});
-
-test("a tap and a turn the server starts carry the app's language, else the account's", async (t) => {
-  if (!db) {return t.skip(SKIP);}
-  const user = await db.person("PRO");
-  await db.pg.query("UPDATE users SET locale = 'en-US' WHERE id = $1::uuid", [user.id]);
-  const conversationId = crypto.randomUUID();
-  await db.pg.query("INSERT INTO conversations (id, user_id, title) VALUES ($1::uuid, $2::uuid, 'lines')", [conversationId, user.id]);
-  const queued = async (payload: Record<string, string>, headers: Record<string, string> = {}) => {
-    const url = new URL("https://core.example/");
-    const jobId = await enqueueResumeJob({
-      request: new Request(url, { headers }), env: envFor(user), rid: "test", url, now: new Date(),
-      user: {
-        id: user.id, displayName: "", locale: "en-US", email: "", provider: "dev", plan: "PRO", subscriptionStatus: "NONE",
-        stripeCustomerId: null, periodEndsAt: null, createdAt: "", accountType: "PERSONAL", companyId: null, companyRole: null,
-      }, deps: { query: db!.pg.query, transaction: db!.pg.transaction },
-    }, { conversationId, userId: user.id, payload });
-    const [job] = await rows("SELECT payload FROM ai_jobs WHERE id = $1::uuid", [jobId]);
-    const status = await statusRows(jobId);
-    await db!.pg.query("UPDATE ai_jobs SET status = 'DONE' WHERE id = $1::uuid", [jobId]);
-    return [viaJson<{ lang: string }>(job.payload).lang, viaJson<JsonObject>(status[0].payload).text];
-  };
-  // No send before: the account's locale.
-  assert.deepEqual(await queued({ text: "확인해 줘", system_note: "true", origin: "routine" }), ["en", "Waiting"]);
-  // The tap says which app it is, and the next turn of the server's own follows it.
-  assert.deepEqual(await queued({ text: "" }, { "accept-language": "ko" }), ["ko", "대기 중"]);
-  assert.deepEqual(await queued({ text: "확인해 줘", system_note: "true" }, { "accept-language": "en" }), ["ko", "대기 중"]);
-  assert.deepEqual(await queued({ text: "" }), ["ko", "대기 중"]);
-});
-
-test("a retry says its lines in the language of the app that retries", async (t) => {
-  if (!db) {return t.skip(SKIP);}
-  const user = await db.person("PRO");
-  const bot = await companyBot(user, "Again");
-  const turn = await sendTurn(user, bot.id);
-  await db.pg.query("UPDATE ai_jobs SET status = 'FAILED' WHERE id = $1::uuid", [turn]);
-  const retried = await call(user, "POST", `/bots/${bot.id}/turns/${turn}/retry`, undefined, db.pg.query, crypto.randomUUID(), { "accept-language": "en" });
-  assert.equal(retried.status, 202);
-  const [job] = await rows("SELECT payload FROM ai_jobs WHERE id = $1::uuid", [turn]);
-  assert.equal(viaJson<{ lang: string }>(job.payload).lang, "en");
-  const [last] = await rows("SELECT payload FROM chat_events WHERE job_id = $1::uuid AND type = 'status' ORDER BY id DESC LIMIT 1", [turn]);
-  assert.equal(viaJson<JsonObject>(last.payload).text, "Waiting");
 });
 
 /** Leaves the user exactly `left` micro-credits; the month's plan credits are granted first. */

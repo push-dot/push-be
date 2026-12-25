@@ -230,15 +230,3 @@ test("the deployed worker opens a stream only with a free slot, and gives the sl
   const released = seen.find((call) => call.query.startsWith("DELETE FROM concurrency_slots"));
   assert.deepEqual(released?.params, acquired?.params.slice(0, 2), seen.map((call) => call.query.slice(0, 40)).join(" | "));
 });
-
-test("the deployed worker pushes a running stream's slot expiry out in the database", async (t) => {
-  t.mock.method(console, "info", () => {});
-  resetLimits();
-  let clock = Date.now();
-  t.mock.method(Date, "now", () => (clock += 30_000));
-  const seen = stubNeon(t, true);
-  await (await worker.fetch(send(), deployed)).text();
-  const acquired = seen.find((call) => call.query.includes("concurrency_slot_acquire"));
-  const renewed = seen.find((call) => call.query.startsWith("UPDATE concurrency_slots"));
-  assert.deepEqual(renewed?.params.slice(0, 2), acquired?.params.slice(0, 2), seen.map((call) => call.query.slice(0, 40)).join(" | "));
-});

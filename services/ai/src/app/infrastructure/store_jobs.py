@@ -5,7 +5,7 @@ from uuid import UUID
 
 from app.domain.entities import GapAnalysis, JobPosting
 from app.domain.pagination import Cursor, Page
-from app.infrastructure.store_common import SENT_BY_APPLY, Conds, Store, like_contains
+from app.infrastructure.store_common import Conds, Store, like_contains
 from app.jsonutil import dump
 
 _JOB_COLS = ("id, user_id, revision, company, title, source_kind, source_url, source_text, "
@@ -155,7 +155,7 @@ class ReferenceSampleStore(Store):
             "SELECT a.user_id FROM applications a "
             "JOIN jobs j ON j.id = a.job_id "
             "JOIN job_postings p ON p.id = j.source_posting_id "
-            "WHERE a.id = $1 AND p.company_id = $2 AND " + SENT_BY_APPLY,
+            "WHERE a.id = $1 AND p.company_id = $2",
             application_id, company_id)
 
     async def latest_fit(self, application_id):

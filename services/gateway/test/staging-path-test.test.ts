@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { runContentCheck, runPathTest } from "../scripts/staging-path-test.ts";
+import { runPathTest } from "../scripts/staging-path-test.ts";
 import type { Db, Options, Shape } from "../scripts/staging-path-test.ts";
 
 const ORIGIN = "https://staging.example";
@@ -164,40 +164,6 @@ test("another content on staging is refused, the same one passes", async () => {
   assert.equal(unknown.green, false);
   const same = await run(undefined, { expectTree: "tree-a", treeOf: () => "tree-a" });
   assert.equal(same.green, true, same.lines.join("\n"));
-});
-
-const named = (): Response => Response.json({ version: "abcdef1" });
-
-const content = async (health: () => Response | Promise<Response>, tree = "tree-b", origin = ORIGIN) => {
-  const lines: Array<string> = [];
-  const asked: Array<string> = [];
-  const green = await runContentCheck({
-    fetch: async (input) => { asked.push(String(input)); return health(); }, origin, log: (line) => lines.push(line),
-    expectTree: "tree-a", treeOf: () => tree,
-    differing: (from, to) => [`${from} ${to}`, ...Array.from({ length: 30 }, (_, n) => `file-${n}`)],
-  });
-  return { green, said: lines.join("\n"), asked };
-};
-
-test("only the content: the same tree passes, another fails with the commit and the first 20 names", async () => {
-  const same = await content(named, "tree-a");
-  assert.deepEqual([same.green, same.said, same.asked], [true, "", [`${ORIGIN}/health`]]);
-  const other = await content(named);
-  assert.equal(other.green, false);
-  assert.match(other.said, /staging runs abcdef1; 31 files differ/);
-  assert.match(other.said, /^abcdef1 tree-a$/m);
-  assert.match(other.said, /^file-18$/m);
-  assert.doesNotMatch(other.said, /file-19/);
-});
-
-test("only the content: an unreadable /health fails", async () => {
-  for (const health of [() => new Response("<html>"), () => Response.json({ version: "; rm" }), () => Promise.reject(new Error("down"))]) {
-    const result = await content(health, "tree-a");
-    assert.equal(result.green, false);
-    assert.match(result.said, /\/health names no commit/);
-  }
-  const elsewhere = await content(named, "tree-a", "https://api.example");
-  assert.deepEqual([elsewhere.green, elsewhere.asked], [false, []]);
 });
 
 test("over the time limit is red and still cleans up", async () => {

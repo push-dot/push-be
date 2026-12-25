@@ -217,46 +217,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/applications/{id}/sent": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Read the copy of what an application was sent with
-         * @description The applicant's own application only. copy is NONE when nothing was kept (a recorded or imported application, or one from before copies were made). Reading changes nothing.
-         */
-        get: operations["getApplicationsByIdSent"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/applications/{id}/sent/files/{fileId}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Download a file sent with the application
-         * @description Content-Type is the stored MIME type of the file; Content-Disposition is attachment.
-         */
-        get: operations["getApplicationsByIdSentFilesByFileId"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/applications/{id}/submission-drafts": {
         parameters: {
             query?: never;
@@ -6746,8 +6706,6 @@ export interface components {
             /** @description The posting this application came from (jobs.source_posting_id). Null for an application made from a pasted or imported job. */
             postingId: string | null;
             revision: number;
-            /** @description True when it was sent through POST /postings/{id}/apply and the posting is still there */
-            sentToCompany?: boolean;
             /** @description The job's original posting link, http(s) only. Null when the job has none (a pasted job, or one made by applying to a posting). */
             sourceUrl: string | null;
             /** @enum {string} */
@@ -6759,41 +6717,6 @@ export interface components {
             title: string;
             /** Format: date-time */
             updatedAt: string;
-        };
-        ApplicationSent: {
-            /** @description The present values, as the company sees them */
-            contact: {
-                displayName: string;
-                email: string;
-            };
-            /** @enum {string} */
-            copy: "KEPT" | "NONE";
-            documents: {
-                content: string;
-                /** Format: uuid */
-                id: string;
-                /** @description The kind of the document as it is now; null once it is deleted */
-                kind: string | null;
-                title: string;
-            }[];
-            files: {
-                fileName: string;
-                /** Format: uuid */
-                id: string;
-                mimeType: string;
-                pageCount: number | null;
-                size: number;
-            }[];
-            /** @description The profile as it was when sent */
-            profile: {
-                capturedAt: string | null;
-                careers: unknown[];
-                headline: string;
-                jobCategory: string | null;
-                skills: string[];
-                tenureYears: number | null;
-            } | null;
-            sentAt: string | null;
         };
         Approval: {
             applicationId: string | null;
@@ -8692,7 +8615,7 @@ export interface components {
         };
         Error: {
             error: {
-                /** @description Stable code; the full list with user sentences is packages/contracts/error-codes.json: ACCESS_PATH_LOCKED, ACCESS_PATH_REQUIRED, ACCOUNT_DELETING, ACTION_NOT_PENDING, ADMIN_TRANSFER_REQUIRED, AI_TRANSFER_UPDATE_REQUIRED, APPLICATION_WITHDRAWN, APPLY_CONSENT_REQUIRED, APPROVAL_ALREADY_RESOLVED, APPROVAL_EXPIRED, APPROVAL_REQUIRED, APPROVAL_STALE, APPROVAL_SUPERSEDED, ATTACHMENT_GONE, ATTACHMENT_IN_USE, BAD_SITE, BILLING_MISCONFIGURED, BLOCKED, BOT_ACCESS_REQUIRED, BOT_LIMIT, BRANCH_PROTECTED, BUSINESS_NOT_VERIFIED, BYOK_DAILY_LIMIT, CHECKS_FAILING, CODE_BUSY, CODE_KEY_CALL_LIMIT, CODE_KEY_CHECK_FAILED, CODE_KEY_DELETED, CODE_KEY_INVALID, CODE_KEY_NOT_ALLOWED, CODE_KEY_NO_FUNDS, CODE_KEY_RATE_LIMITED, CODE_KEY_REFUSED, CODE_KEY_REQUIRED, CODE_LIMIT_REACHED, CODE_UNAVAILABLE, COMPANY_EXISTS, COMPANY_NOT_VERIFIED, PROFILE_CHANGED, PURCHASE_OTHER_ACCOUNT, CONFLICT, CONNECTION_CONSENT_REQUIRED, CONSENT_REQUIRED, CONTACT_REQUIRED, DEFAULT_BOT_PROTECTED, DOCUMENT_NOT_FINALIZED, EMAIL_CODE_EXPIRED, EMAIL_CODE_INVALID, EMAIL_IN_USE, EMAIL_NOT_VERIFIED, EMAIL_TAKEN, FEATURE_DISABLED, FILES_UNAVAILABLE, FILE_NOT_CHECKED, FILE_ORIGINAL_REMOVED, FOLLOWUP_LIMIT, FORBIDDEN, FREE_MAIL_DOMAIN, GITHUB_API_ERROR, GITHUB_CALL_FAILED, GITHUB_NOT_CONNECTED, GITHUB_PERMISSION_REQUIRED, GITHUB_PUSH_FAILED, GITHUB_REPO_NOT_ALLOWED, GOOGLE_COOKIE_REFUSED, HANDOVER_EXPIRED, IDEMPOTENCY_CONFLICT, IDENTITY_NOT_ACCEPTED, INSUFFICIENT_CREDITS, INTEGRATION_REQUIRED, INTERNAL, INVALID_CREDENTIALS, INVALID_TRANSITION, INVITE_EXHAUSTED, INVITE_USED, TURN_INTERRUPTED, JOB_FAILED, KEY_PROXY_UNAVAILABLE, MODEL_KEY_ERROR, MODEL_NOT_ALLOWED, MODEL_REQUIRED, NEEDS_PERSON, NEEDS_REAUTH, NOTION_RECONNECT_REQUIRED, NOT_CONFIGURED, NOT_CONNECTED, NOT_FOUND, NOT_INSTALLED, NOT_RUNNING, NO_ACTIVE_STREAM, NO_PUBLISH, PAGE_NOT_SELECTED, PAYLOAD_TOO_LARGE, PAYMENTS_DISABLED, PAYMENT_FAILED, PAYMENT_IN_PROGRESS, PHONE_CODE_EXPIRED, PHONE_CODE_INVALID, PHONE_IS_LOGIN, PHONE_REQUIRED, PHONE_TAKEN, PLAN_REQUIRED, POSTING_DEADLINE_PASSED, POSTINGS_NOT_AVAILABLE, PROVIDER_ERROR, PR_NOT_FROM_SESSION, PR_NOT_MERGEABLE, PUBLISH_NOT_PENDING, PUBLISH_UNAVAILABLE, QUEUE_BUSY, RATE_LIMITED, READ_ONLY, REAUTH_REQUIRED, REFRESH_EXPIRED, REFRESH_REVOKED, REPLAYED, REPO_LOCKED, REPO_REQUIRED, REQUEST_EXPIRED, REQUEST_NOT_FOUND, REQUEST_NOT_PENDING, REVISION_CONFLICT, RUN_ALREADY_RESERVED, RUN_IN_PROGRESS, RUN_KEY_ISSUED, RUN_LOST, RUN_NOT_RESERVED, RUN_START_FAILED, SAMPLE_POSTING, SEAT_LIMIT, SECRET_KIND_REFUSED, SECRET_NOT_FOUND, SESSION_BUSY, SESSION_NOT_FOUND, SESSION_REPLACED, SHARING_UNAVAILABLE, SIGNUP_STEP_REQUIRED, SITE_NOT_CONNECTED, STORAGE_QUOTA_EXCEEDED, TASK_BLOCKED, TASK_CLOSED, TEMPORARILY_UNAVAILABLE, TERMS_REQUIRED, TERMS_UPDATE_REQUIRED, TOKEN_EXPIRED, TOO_MANY_FAILURES, TURN_ANSWERED, TURN_CANCELLED, TURN_NOT_LATEST, UNAUTHENTICATED, UNAUTHORIZED, UNREADABLE_SOURCE, UNSUPPORTED_CLAIM, UNSUPPORTED_FILE, UNSUPPORTED_MEDIA_TYPE, UPGRADE_REQUIRED, UPSTREAM, VALIDATION_ERROR */
+                /** @description Stable code; the full list with user sentences is packages/contracts/error-codes.json: ACCESS_PATH_LOCKED, ACCESS_PATH_REQUIRED, ACCOUNT_DELETING, ACTION_NOT_PENDING, ADMIN_TRANSFER_REQUIRED, AI_TRANSFER_UPDATE_REQUIRED, APPLICATION_WITHDRAWN, APPLY_CONSENT_REQUIRED, APPROVAL_ALREADY_RESOLVED, APPROVAL_EXPIRED, APPROVAL_REQUIRED, APPROVAL_STALE, APPROVAL_SUPERSEDED, ATTACHMENT_GONE, ATTACHMENT_IN_USE, BAD_SITE, BILLING_MISCONFIGURED, BLOCKED, BOT_ACCESS_REQUIRED, BOT_LIMIT, BRANCH_PROTECTED, BUSINESS_NOT_VERIFIED, BYOK_DAILY_LIMIT, CHECKS_FAILING, CODE_BUSY, CODE_KEY_CALL_LIMIT, CODE_KEY_CHECK_FAILED, CODE_KEY_DELETED, CODE_KEY_INVALID, CODE_KEY_NOT_ALLOWED, CODE_KEY_NO_FUNDS, CODE_KEY_RATE_LIMITED, CODE_KEY_REFUSED, CODE_KEY_REQUIRED, CODE_LIMIT_REACHED, CODE_UNAVAILABLE, COMPANY_EXISTS, COMPANY_NOT_VERIFIED, PURCHASE_OTHER_ACCOUNT, CONFLICT, CONNECTION_CONSENT_REQUIRED, CONSENT_REQUIRED, CONTACT_REQUIRED, DEFAULT_BOT_PROTECTED, DOCUMENT_NOT_FINALIZED, EMAIL_CODE_EXPIRED, EMAIL_CODE_INVALID, EMAIL_IN_USE, EMAIL_NOT_VERIFIED, EMAIL_TAKEN, FEATURE_DISABLED, FILES_UNAVAILABLE, FILE_NOT_CHECKED, FILE_ORIGINAL_REMOVED, FOLLOWUP_LIMIT, FORBIDDEN, FREE_MAIL_DOMAIN, GITHUB_API_ERROR, GITHUB_CALL_FAILED, GITHUB_NOT_CONNECTED, GITHUB_PERMISSION_REQUIRED, GITHUB_PUSH_FAILED, GITHUB_REPO_NOT_ALLOWED, GOOGLE_COOKIE_REFUSED, HANDOVER_EXPIRED, IDEMPOTENCY_CONFLICT, IDENTITY_NOT_ACCEPTED, INSUFFICIENT_CREDITS, INTEGRATION_REQUIRED, INTERNAL, INVALID_CREDENTIALS, INVALID_TRANSITION, INVITE_EXHAUSTED, INVITE_USED, TURN_INTERRUPTED, JOB_FAILED, KEY_PROXY_UNAVAILABLE, MODEL_KEY_ERROR, MODEL_NOT_ALLOWED, MODEL_REQUIRED, NEEDS_PERSON, NEEDS_REAUTH, NOTION_RECONNECT_REQUIRED, NOT_CONFIGURED, NOT_CONNECTED, NOT_FOUND, NOT_INSTALLED, NOT_RUNNING, NO_ACTIVE_STREAM, NO_PUBLISH, PAGE_NOT_SELECTED, PAYLOAD_TOO_LARGE, PAYMENTS_DISABLED, PAYMENT_FAILED, PAYMENT_IN_PROGRESS, PHONE_CODE_EXPIRED, PHONE_CODE_INVALID, PHONE_IS_LOGIN, PHONE_REQUIRED, PHONE_TAKEN, PLAN_REQUIRED, POSTING_DEADLINE_PASSED, POSTINGS_NOT_AVAILABLE, PROVIDER_ERROR, PR_NOT_FROM_SESSION, PR_NOT_MERGEABLE, PUBLISH_NOT_PENDING, PUBLISH_UNAVAILABLE, QUEUE_BUSY, RATE_LIMITED, READ_ONLY, REAUTH_REQUIRED, REFRESH_EXPIRED, REFRESH_REVOKED, REPLAYED, REPO_LOCKED, REPO_REQUIRED, REQUEST_EXPIRED, REQUEST_NOT_FOUND, REQUEST_NOT_PENDING, REVISION_CONFLICT, RUN_ALREADY_RESERVED, RUN_IN_PROGRESS, RUN_KEY_ISSUED, RUN_LOST, RUN_NOT_RESERVED, RUN_START_FAILED, SAMPLE_POSTING, SEAT_LIMIT, SECRET_KIND_REFUSED, SECRET_NOT_FOUND, SESSION_BUSY, SESSION_NOT_FOUND, SESSION_REPLACED, SHARING_UNAVAILABLE, SIGNUP_STEP_REQUIRED, SITE_NOT_CONNECTED, STORAGE_QUOTA_EXCEEDED, TASK_BLOCKED, TASK_CLOSED, TEMPORARILY_UNAVAILABLE, TERMS_REQUIRED, TERMS_UPDATE_REQUIRED, TOKEN_EXPIRED, TOO_MANY_FAILURES, TURN_ANSWERED, TURN_CANCELLED, TURN_NOT_LATEST, UNAUTHENTICATED, UNAUTHORIZED, UNREADABLE_SOURCE, UNSUPPORTED_CLAIM, UNSUPPORTED_FILE, UNSUPPORTED_MEDIA_TYPE, UPGRADE_REQUIRED, UPSTREAM, VALIDATION_ERROR */
                 code: string;
                 details: {
                     [key: string]: unknown;
@@ -10399,55 +10322,6 @@ export interface operations {
                     "application/json": {
                         data: components["schemas"]["Operation"];
                     };
-                };
-            };
-            default: components["responses"]["Error"];
-        };
-    };
-    getApplicationsByIdSent: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        data: components["schemas"]["ApplicationSent"];
-                    };
-                };
-            };
-            default: components["responses"]["Error"];
-        };
-    };
-    getApplicationsByIdSentFilesByFileId: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-                fileId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description File bytes */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/octet-stream": string;
                 };
             };
             default: components["responses"]["Error"];
@@ -19797,8 +19671,6 @@ export interface operations {
                     careers?: components["schemas"]["SocialProfileCareerInput"][];
                     contact?: string | null;
                     displayName?: string;
-                    /** @description The updatedAt that GET /me/profile answered. When the profile changed since, nothing is written and the answer is 409 PROFILE_CHANGED. Absent or null writes without the check. */
-                    expectedUpdatedAt?: string | null;
                     headline?: string | null;
                     intro?: string | null;
                     jobCategory?: ("dev" | "data" | "design" | "plan" | "marketing" | "sales" | "hr" | "ops" | "") | null;
@@ -19821,13 +19693,6 @@ export interface operations {
                         data: components["schemas"]["ProfileUpdated"];
                     };
                 };
-            };
-            /** @description PROFILE_CHANGED */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
             };
             default: components["responses"]["Error"];
         };

@@ -26,7 +26,6 @@ let recipientPublic: string | null = null;
 const repoPublicKey = async (): Promise<string> => {
   if (!recipientPublic) {
     const pair = await crypto.subtle.generateKey({ name: "X25519" }, true, ["deriveBits"]);
-    assert.ok("publicKey" in pair);
     recipientPublic = Buffer.from(new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey))).toString("base64");
   }
   return recipientPublic;

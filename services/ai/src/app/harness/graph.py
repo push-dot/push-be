@@ -186,13 +186,12 @@ class HarnessState(TypedDict, total=False):
     force_text: bool
     # The job's last retry: answer with what it has, no tools.
     final_attempt: bool
-    # What the turn attached; start_document reads it, so the tools node needs it too.
-    context: dict | None
 
 
 class PersonalState(HarnessState, ThreadMemory, total=False):
     resume: dict | None
     intent: str | None
+    context: dict | None
     quick_start: dict | None
     quick_start_done: bool
     # A website/app code build or an explicit Code-session request: the agent's open_code_session,
@@ -711,32 +710,6 @@ def _human_text(state: dict) -> str:
         if isinstance(message, HumanMessage):
             return _content(message)
     return ""
-
-
-def _pages_read(messages: list[Any]) -> dict[str, str]:
-    """The pages read_page returned since the user's last message, by the link asked for."""
-    asked: dict[str, str] = {}
-    pages: dict[str, str] = {}
-    for message in messages:
-        if isinstance(message, HumanMessage):
-            asked, pages = {}, {}
-        elif isinstance(message, AIMessage):
-            asked |= {
-                str(call["id"]): str(call["args"].get("url") or "")
-                for call in message.tool_calls if call["name"] == "read_page"
-            }
-        elif isinstance(message, ToolMessage) and message.tool_call_id in asked:
-            # The result sits between the two lines of its <data> wrapper.
-            body = message_text(message)
-            if body.startswith("<data "):
-                body = body.partition("\n")[2].rpartition("\n")[0]
-            try:
-                result = json.loads(body)
-            except ValueError:
-                continue
-            if isinstance(result, dict) and isinstance(result.get("text"), str):
-                pages[asked[message.tool_call_id]] = result["text"]
-    return pages
 
 
 _RESUME_FIX = ("고쳐", "고치", "맞춰", "맞추", "개선", "tailor", "improve")
@@ -1490,12 +1463,6 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
             original_results=_original_results(state.get("messages") or []),
             stored_results=_job_tool_results(
                 state.get("messages") or [], state.get("job_id")),
-            turn={
-                "text": _human_text(state),
-                "context": state.get("context") or {},
-                "posting_id": bot.get("postingId"),
-                "read": _pages_read(state.get("messages") or []),
-            },
         )
 
     def _callable(state: dict, name: str):

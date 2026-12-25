@@ -1,6 +1,5 @@
-import { boundTransaction, lockOwner } from "../billing/credits.ts";
-import { isLockTimeout, isUndefinedColumn, isUnique, one, query } from "../db.ts";
-import type { Query, Row } from "../db.ts";
+import { isUndefinedColumn, isUnique, one, query } from "../db.ts";
+import type { Row } from "../db.ts";
 import { requireCompanyMail } from "../free-mail.ts";
 import type { JsonObject } from "../json.ts";
 import { HttpError, codePoints, data, noContent, randomToken, sha256Hex } from "../http.ts";
@@ -202,24 +201,6 @@ const requireAdmin = async (ctx: Ctx): Promise<Row> => {
   return row;
 };
 
-/** Writes that rest on who is in the company take its row first, one at a time, and read under that lock. */
-const lockedCompany = async <T>(ctx: Ctx, companyId: string, work: (q: Query) => Promise<T>): Promise<T> => {
-  const run = async (q: Query): Promise<T> => {
-    await boundTransaction(q, "3s");
-    await lockOwner(q, "EMPLOYER", companyId);
-    return work(q);
-  };
-  try {
-    return await (ctx.deps.transaction ? ctx.deps.transaction(run) : run(ctx.deps.query));
-  } catch (error) {
-    // Nothing was written; the client retries.
-    if (isLockTimeout(error)) {throw new HttpError(429, "RATE_LIMITED", "too many requests", { retryAfterSec: 1 });}
-    throw error;
-  }
-};
-
-const asQuery = (ctx: Ctx, q: Query): Ctx => ({ ...ctx, deps: { ...ctx.deps, query: q } });
-
 // Only runs the legal_name statement when a value is given; a missing column (code before migration 0040) falls back to the old statement.
 const withLegalName = async <T>(legalName: string | null, withColumn: () => Promise<T>, without: () => Promise<T>): Promise<T> => {
   if ((legalName === null || legalName === undefined)) {return without();}
@@ -376,18 +357,18 @@ const insertInvite = async (
 ) => {
   const params = [inviteId, companyId, email, hash, expires, nowIso, limit, ctx.user.id];
   try {
-    return await lockedCompany(ctx, companyId, (q) => query(q,
+    return await query(ctx.deps.query,
       `INSERT INTO company_invites (id, company_id, email, token_hash, expires_at, accepted_at, inviter_user_id)
        SELECT $1, $2, $3, $4, $5, NULL, $8
        ${INVITE_SEAT}`,
-      params));
+      params);
   } catch (error) {
     if (!isUndefinedColumn(error)) {throw error;}
-    return await lockedCompany(ctx, companyId, (q) => query(q,
+    return await query(ctx.deps.query,
       `INSERT INTO company_invites (id, company_id, email, token_hash, expires_at, accepted_at)
        SELECT $1, $2, $3, $4, $5, NULL
        ${INVITE_SEAT}`,
-      params.slice(0, 7)));
+      params.slice(0, 7));
   }
 };
 
@@ -419,12 +400,12 @@ const claimResend = async (ctx: Ctx, id: string, companyId: string, hash: string
   const params = [id, companyId, hash, expires, cutoff, ctx.now.toISOString(), limit];
   let claimed;
   try {
-    claimed = await lockedCompany(ctx, companyId, (q) => query(q,
+    claimed = await query(ctx.deps.query,
       `UPDATE company_invites SET token_hash = $3, expires_at = $4, inviter_user_id = $8 ${RESEND_GUARD}`,
-      [...params, ctx.user.id]));
+      [...params, ctx.user.id]);
   } catch (error) {
     if (!isUndefinedColumn(error)) {throw error;}
-    claimed = await lockedCompany(ctx, companyId, (q) => query(q, `UPDATE company_invites SET token_hash = $3, expires_at = $4 ${RESEND_GUARD}`, params));
+    claimed = await query(ctx.deps.query, `UPDATE company_invites SET token_hash = $3, expires_at = $4 ${RESEND_GUARD}`, params);
   }
   return (claimed.rowCount ?? 0) > 0;
 };
@@ -449,20 +430,18 @@ const invite = async (ctx: Ctx): Promise<Response> => {
   if (member) {throw new HttpError(409, "CONFLICT", "already a member");}
   const nowIso = ctx.now.toISOString();
   const pending = await one(ctx.deps.query,
-    "SELECT id, token_hash, expires_at FROM company_invites WHERE company_id = $1 AND lower(email) = lower($2) AND accepted_at IS NULL AND expires_at > $3",
+    "SELECT id FROM company_invites WHERE company_id = $1 AND lower(email) = lower($2) AND accepted_at IS NULL AND expires_at > $3",
     [companyId, email, nowIso]);
   const raw = randomToken();
   const hash = await sha256Hex(raw);
   const expires = new Date(ctx.now.getTime() + INVITE_MS).toISOString();
   if (pending) {
-    // Stored before it is mailed, so no link goes out that does not work; a failed mail puts the earlier one back.
-    await updateInviteToken(ctx, String(pending.id), hash, expires);
     try {
       await sendInvite(ctx, email, raw);
     } catch {
-      await restoreInvite(ctx, String(pending.id), pending);
       throw new HttpError(502, "PROVIDER_ERROR", "invite mail failed");
     }
+    await updateInviteToken(ctx, String(pending.id), hash, expires);
     return data(201, { email }, ctx.rid);
   }
   const plan = planOf(mine.plan);
@@ -651,21 +630,17 @@ const acceptInvite = async (ctx: Ctx, token: string): Promise<Response> => {
 const removeMember = async (ctx: Ctx, userId: string): Promise<Response> => {
   const mine = await requireAdmin(ctx);
   const companyId = String(mine.id);
-  await lockedCompany(ctx, companyId, async (q) => {
-    // Again: a transfer that held the lock may have taken the caller's role.
-    await requireAdmin(asQuery(ctx, q));
-    const target = await one(q,
-      "SELECT role FROM company_members WHERE company_id = $1 AND user_id = $2",
-      [companyId, userId]);
-    if (!target) {throw notFound();}
-    if (String(target.role) === "ADMIN") {
-      const admins = await one(q,
-        "SELECT count(*) AS admins FROM company_members WHERE company_id = $1 AND role = 'ADMIN'",
-        [companyId]);
-      if (Number(admins?.admins ?? 0) <= 1) {throw new HttpError(409, "CONFLICT", "cannot remove the last admin");}
-    }
-    await query(q, "DELETE FROM company_members WHERE company_id = $1 AND user_id = $2", [companyId, userId]);
-  });
+  const target = await one(ctx.deps.query,
+    "SELECT role FROM company_members WHERE company_id = $1 AND user_id = $2",
+    [companyId, userId]);
+  if (!target) {throw notFound();}
+  if (String(target.role) === "ADMIN") {
+    const admins = await one(ctx.deps.query,
+      "SELECT count(*) AS admins FROM company_members WHERE company_id = $1 AND role = 'ADMIN'",
+      [companyId]);
+    if (Number(admins?.admins ?? 0) <= 1) {throw new HttpError(409, "CONFLICT", "cannot remove the last admin");}
+  }
+  await query(ctx.deps.query, "DELETE FROM company_members WHERE company_id = $1 AND user_id = $2", [companyId, userId]);
   return noContent(ctx.rid);
 };
 
@@ -677,14 +652,11 @@ const transferAdmin = async (ctx: Ctx, userId: string): Promise<Response> => {
   }
   const mine = await requireAdmin(ctx);
   const companyId = String(mine.id);
-  await lockedCompany(ctx, companyId, async (q) => {
-    await requireAdmin(asQuery(ctx, q));
-    const target = await one(q,
-      "SELECT user_id, role FROM company_members WHERE company_id = $1 AND user_id = $2",
-      [companyId, userId]);
-    if (!target) {throw notFound();}
-    if (String(target.role) !== "ADMIN") {await query(q, TRANSFER_ADMIN, [companyId, userId]);}
-  });
+  const target = await one(ctx.deps.query,
+    "SELECT user_id, role FROM company_members WHERE company_id = $1 AND user_id = $2",
+    [companyId, userId]);
+  if (!target) {throw notFound();}
+  if (String(target.role) !== "ADMIN") {await query(ctx.deps.query, TRANSFER_ADMIN, [companyId, userId]);}
   return noContent(ctx.rid);
 };
 

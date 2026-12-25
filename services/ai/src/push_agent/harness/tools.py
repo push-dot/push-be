@@ -15,7 +15,6 @@ from app.harness.approval import approval_conversation_id, approval_id_for
 from app.harness.core_client import CoreError, idempotency_key
 from app.harness.policy import ALWAYS_ASK_TOOLS, Tier
 from app.harness.tools import OptionalId, ToolContext, ToolSpec
-from app.infrastructure.store_common import SENT_BY_APPLY
 
 # Listing may filter on APPLIED; a stage change may not (core EMPLOYER_STAGES).
 ListStage = Literal["APPLIED", "SCREENING", "INTERVIEW", "OFFER", "REJECTED"]
@@ -189,7 +188,7 @@ _STAGE_DISPLAY_SQL = (
     "JOIN job_postings p ON p.id = j.source_posting_id "
     "JOIN conversations c ON c.id = $3::uuid "
     "AND c.company_id IS NOT NULL AND c.company_id = p.company_id "
-    "WHERE a.id = $1::uuid AND p.id = $2::uuid AND " + SENT_BY_APPLY
+    "WHERE a.id = $1::uuid AND p.id = $2::uuid"
 )
 
 

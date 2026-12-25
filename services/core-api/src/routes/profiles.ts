@@ -341,25 +341,8 @@ function careersOf(value: unknown): Array<unknown> {
   });
 }
 
-const PROFILE_SELECT = `SELECT u.display_name, p.headline, p.job_category, p.tenure_years, p.career_status, p.open_to_offers, p.intro, p.careers, p.skills, p.avatar_key, p.resume_source_id, p.updated_at
+const PROFILE_SELECT = `SELECT u.display_name, p.headline, p.job_category, p.tenure_years, p.career_status, p.open_to_offers, p.intro, p.careers, p.skills, p.avatar_key, p.resume_source_id
      FROM profiles p JOIN users u ON u.id = p.user_id WHERE p.user_id = $1`;
-
-/** Locks the row in its own statement: a PROFILE_SELECT that waited for the lock would still hold the old users.display_name. */
-const lockedProfile = async (q: Query, userId: string): Promise<Row | null> => {
-  await query(q, "SELECT 1 FROM profiles p WHERE p.user_id = $1 FOR UPDATE OF p", [userId]);
-  return one(q, PROFILE_SELECT, [userId]);
-};
-
-const UPDATED_AT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{6})?Z$/;
-
-/** The `updatedAt` a client read, in exactly the form this API writes it; null when the client sends none. */
-const expectedUpdatedAtOf = (value: unknown): string | null => {
-  if (value === null || value === undefined) {return null;}
-  if (typeof value !== "string" || !UPDATED_AT.test(value) || ts(value) !== value) {
-    throw fieldError("expectedUpdatedAt", "must be the updatedAt of the profile");
-  }
-  return value;
-};
 
 /** What a profile change can move. The Bot's update_my_profile and PATCH both write these; contact is a plain column the Bot's tool cannot send (ProfilePatch is displayName and headline), so it is not kept. */
 type ProfileValues = {
@@ -417,7 +400,7 @@ async function writeValues(ctx: Ctx, q: Query, v: ProfileValues): Promise<void> 
   const fields = searchFields([v.displayName, v.headline, v.skills.join(" ")].join(" "));
   await query(q, "UPDATE users SET display_name = $2 WHERE id = $1", [ctx.user.id, v.displayName]);
   await query(q,
-    `UPDATE profiles SET headline = $2, job_category = $3, tenure_years = $4, career_status = $5, open_to_offers = $6, intro = $7, careers = $8::jsonb, skills = $9::jsonb, avatar_key = $10, resume_source_id = $11, search_text = $12, search_choseong = $13, search_jamo = $14, updated_at = GREATEST($15::timestamptz, updated_at + interval '1 millisecond') WHERE user_id = $1`,
+    `UPDATE profiles SET headline = $2, job_category = $3, tenure_years = $4, career_status = $5, open_to_offers = $6, intro = $7, careers = $8::jsonb, skills = $9::jsonb, avatar_key = $10, resume_source_id = $11, search_text = $12, search_choseong = $13, search_jamo = $14, updated_at = $15 WHERE user_id = $1`,
     [ctx.user.id, v.headline, v.jobCategory, v.tenureYears, v.careerStatus, v.openToOffers, v.intro, JSON.stringify(v.careers), JSON.stringify(v.skills), v.avatarKey, v.resumeSourceId, fields.text, fields.choseong, fields.jamo, ctx.now.toISOString()]);
 }
 
@@ -431,10 +414,11 @@ async function myProfileResponse(ctx: Ctx, extra: { changeId?: string } = {}): P
 async function patchMyProfile(ctx: Ctx): Promise<Response> {
   const body = await readObject(ctx.request);
   rejectFields(body, ["userId", "createdAt", "updatedAt", "followerCount", "followingCount", "postCount", "following", "offered"]);
-  const expected = expectedUpdatedAtOf(body.expectedUpdatedAt);
   await ensureProfile(ctx);
-  // Only what the body sends; it is laid over the locked row inside the transaction.
-  const next: Partial<ProfileValues> = {};
+  const current = await one(ctx.deps.query, PROFILE_SELECT, [ctx.user.id]);
+  if (!current) {throw notFound();}
+  const was = valuesOf(current);
+  const next: ProfileValues = { ...was };
   if ("displayName" in body) {next.displayName = textOf(body.displayName, "displayName", 1, 80);}
   if ("headline" in body) {next.headline = textOf(body.headline ?? "", "headline", 0, 120);}
   if ("jobCategory" in body) {
@@ -463,23 +447,16 @@ async function patchMyProfile(ctx: Ctx): Promise<Response> {
   }
   // A Bot run sends its Idempotency-Key: the old values are kept under it in the same transaction as the write, so a change exists exactly when its write landed.
   const changeId = parseUuid(ctx.request.headers.get("idempotency-key") || "");
+  const nextByKey = new Map(Object.entries(next));
+  const before = Object.fromEntries(changeId ? Object.entries(was).filter(([key, value]) => JSON.stringify(value) !== JSON.stringify(nextByKey.get(key))) : []);
   const contact = "contact" in body ? textOf(body.contact ?? "", "contact", 0, 200) : null;
   await inOneTransaction(ctx, async (q) => {
-    const current = await lockedProfile(q, ctx.user.id);
-    if (!current) {throw notFound();}
-    if (expected !== null && expected !== ts(current.updated_at)) {
-      throw new HttpError(409, "PROFILE_CHANGED", "the profile changed since it was read");
-    }
-    const was = valuesOf(current);
-    const values: ProfileValues = { ...was, ...next };
-    const nextByKey = new Map(Object.entries(values));
-    const before = Object.fromEntries(changeId ? Object.entries(was).filter(([key, value]) => JSON.stringify(value) !== JSON.stringify(nextByKey.get(key))) : []);
     if (changeId && Object.keys(before).length) {
       await query(q,
         "INSERT INTO profile_changes (user_id, id, before, created_at) VALUES ($1,$2,$3::jsonb,$4) ON CONFLICT (user_id, id) DO NOTHING",
         [ctx.user.id, changeId, JSON.stringify(before), ctx.now.toISOString()]);
     }
-    await writeValues(ctx, q, values);
+    await writeValues(ctx, q, next);
     if (contact !== null) {
       // A failed statement aborts the transaction, so the old-schema fallback runs behind a savepoint.
       await query(q, "SAVEPOINT contact_write");
@@ -512,8 +489,6 @@ async function undoProfileChange(ctx: Ctx, idRaw: string): Promise<Response> {
   const id = requireUuid(idRaw, "id");
   // Claim, read and write are one transaction: a failed write rolls the claim back, so the person can try again and nothing is half put back.
   await inOneTransaction(ctx, async (q) => {
-    // Profile first, then the change row: the order PATCH takes them in.
-    const current = await lockedProfile(q, ctx.user.id);
     const claimed = await one(q,
       "UPDATE profile_changes SET undone_at = $3 WHERE user_id = $1 AND id = $2 AND undone_at IS NULL RETURNING before",
       [ctx.user.id, id, ctx.now.toISOString()]);
@@ -522,6 +497,7 @@ async function undoProfileChange(ctx: Ctx, idRaw: string): Promise<Response> {
       if (!exists) {throw notFound();}
       throw new HttpError(409, "CONFLICT", "change already undone");
     }
+    const current = await one(q, PROFILE_SELECT, [ctx.user.id]);
     if (!current) {throw notFound();}
     const values = restored(valuesOf(current), claimed.before);
     if (values.resumeSourceId && !(await one(q, "SELECT id FROM sources WHERE id = $1 AND user_id = $2", [values.resumeSourceId, ctx.user.id]))) {values.resumeSourceId = null;}

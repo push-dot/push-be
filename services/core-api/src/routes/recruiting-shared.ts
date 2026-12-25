@@ -187,17 +187,6 @@ export function postingDto(row: Row, detail: boolean, member = false): JsonObjec
 
 export const POSTING_COLS = "p.id, p.company, p.title, p.job_category, p.image_key, p.skills, p.career_min, p.career_max, p.location, p.employment_type, p.deadline, p.source_url, p.created_at, p.revision, p.preferred, p.closed_at, p.is_sample";
 
-/**
- * Only the apply route writes APPLIED. An application a person recorded or imported themselves is theirs alone,
- * even on a posting's job: no company sees it.
- */
-export const sentByApply = (app: string): string =>
-  `EXISTS (SELECT 1 FROM application_events ae WHERE ae.application_id = ${app}.id AND ae.type = 'APPLIED')`;
-
-// A posting always belongs to a company, and a deleted one leaves source_posting_id null.
-export const sentToCompany = (app: string): string => `(${sentByApply(app)} AND EXISTS (SELECT 1 FROM jobs sj
-  WHERE sj.id = ${app}.job_id AND sj.source_posting_id IS NOT NULL))`;
-
 /** The user's own application for the posting p: there is at most one. */
 export const applicationFlags = (userParam: string): string => {
   const mine = `SELECT 1 FROM jobs j JOIN applications a ON a.job_id = j.id AND a.user_id = ${userParam} WHERE j.source_posting_id = p.id`;
