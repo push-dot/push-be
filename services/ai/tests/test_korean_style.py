@@ -517,12 +517,12 @@ def test_reply_style_has_the_paragraph_rule():
     assert "빈 줄을 하나 둬요" in REPLY_STYLE
 
 
-def test_bot_prompt_has_the_paragraph_rule():
+def test_the_prompt_file_has_the_paragraph_rule():
     prompt = (Path(korean_style.__file__).parent / "harness" / "personal" / "prompt.md").read_text()
     assert "빈 줄을 하나 둬요" in prompt
 
 
-def test_questions_are_plain_text_in_reply_style_and_bot_prompt():
+def test_questions_are_plain_text_in_reply_style_and_the_prompt_file():
     prompt = (Path(korean_style.__file__).parent / "harness" / "personal" / "prompt.md").read_text()
     assert "굵은 글씨(**)는 쓰지 않아요" in REPLY_STYLE
     assert "굵은 글씨(**)는 쓰지 않아요" in prompt
