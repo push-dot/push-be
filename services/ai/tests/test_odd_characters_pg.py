@@ -49,6 +49,7 @@ async def test_text_and_json_are_stored_without_them():
 
 @needs_pg
 async def test_a_checkpoint_of_the_chat_graph_is_stored():
+    pytest.importorskip("langgraph.checkpoint.postgres")
     from langgraph.graph import END, START, StateGraph
 
     from app.db import open_chat_checkpointer

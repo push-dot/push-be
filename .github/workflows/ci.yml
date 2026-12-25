@@ -395,9 +395,10 @@ jobs:
         working-directory: services/ai
         env:
           RETENTION_PG_URL: postgres://push:push@localhost:5432/push
+          BILLING_PG_URL: postgres://push:push@localhost:5432/push
         run: |
           uv sync --locked --extra migrate --extra local --extra test --python 3.12
-          uv run --no-sync python -m pytest -q -rs tests/test_retention_pg.py tests/test_checkpoint_erase_pg.py
+          uv run --no-sync python -m pytest -q -rs tests/test_retention_pg.py tests/test_checkpoint_erase_pg.py tests/test_odd_characters_pg.py
       # Constant SQL is checked without a test. Every runtime-built call site and every
       # SQL-looking string must land in a checked statement, or the job fails.
       - name: Extract constant SQL and check coverage
