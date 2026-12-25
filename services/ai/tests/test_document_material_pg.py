@@ -243,7 +243,7 @@ async def test_a_page_the_turn_has_read_is_not_read_again(pool, fetched, monkeyp
         reads.append(url)
         return SimpleNamespace(url=url, text="읽은 공고 본문")
 
-    monkeypatch.setattr("app.harness.personal.tools.fetch_page", read)
+    monkeypatch.setattr("app.harness.personal.reading_tools.fetch_page", read)
     link = "https://jobs.example.com/1"
     async with Provider(*_script(tool_call("read_page", json.dumps({"url": link})))) as provider:
         person = await chat(pool, provider.url)

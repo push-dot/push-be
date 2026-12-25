@@ -199,7 +199,7 @@ async def test_whether_the_user_gave_the_link_is_decided_once_per_page_read(
     db, people, monkeypatch
 ):
     from app.harness import approval, graph
-    from app.harness.personal import tools
+    from app.harness.personal import reading_tools
 
     asked = []
 
@@ -208,7 +208,7 @@ async def test_whether_the_user_gave_the_link_is_decided_once_per_page_read(
         return await approval.user_supplied(*args)
 
     monkeypatch.setattr(graph, "user_supplied", counted)
-    monkeypatch.setattr(tools, "user_supplied", counted)
+    monkeypatch.setattr(reading_tools, "user_supplied", counted)
     fetched = fake_web(monkeypatch, {POSTING: "공고 본문"})
     c = await chat(db, people)
     await said(db, c, f"이 공고 읽어 줘 {POSTING}")

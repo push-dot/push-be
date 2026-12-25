@@ -4,10 +4,9 @@ from uuid import UUID
 
 import pytest
 
-import app.harness.personal.tools as personal
 from app.domain.errors import DomainError
 from app.harness import binding
-from app.harness.personal import document_tools, tool_args
+from app.harness.personal import document_tools, reading_tools, tool_args
 from app.harness.personal.resume import tools as resume_tools
 from app.harness.tools import ToolContext
 from tests.r2_fake import object_key
@@ -76,7 +75,7 @@ async def test_get_document_tells_the_model_an_unreadable_source():
 
 
 async def test_read_sources_opens_a_source_id():
-    out = await personal._read_sources(
+    out = await reading_tools._read_sources(
         _ctx(_Db(_row(TEXT))), tool_args.SourcesArgs(question="q", document_ids=[UUID(SOURCE)])
     )
     assert out["unread"] == []
@@ -84,7 +83,7 @@ async def test_read_sources_opens_a_source_id():
 
 
 async def test_read_sources_reports_an_unreadable_source():
-    out = await personal._read_sources(
+    out = await reading_tools._read_sources(
         _ctx(_Db(_row("짧음"))), tool_args.SourcesArgs(question="q", document_ids=[UUID(SOURCE)])
     )
     assert out["sources"] == []

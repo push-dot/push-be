@@ -1,8 +1,8 @@
 """Interview answers the fact check could not compare are not handed to the chat as if checked."""
 from types import SimpleNamespace
 
-from app.harness import binding
-from app.harness.personal import career_tools, tools
+from app.harness import binding, turn
+from app.harness.personal import career_tools
 from app.harness.reply_lang import turn_lang
 from tests.evidence_loop_fakes import RoleModel
 from tests.test_cov_svc_interview import A
@@ -24,7 +24,7 @@ async def _ask(lang: str, check) -> dict:
     if check is not None:
         script["면접 답변을 검사"] = check
     services = binding.bound_services.set(SimpleNamespace(interviews=s))
-    model = tools.turn_model.set(RoleModel(script))
+    model = turn.turn_model.set(RoleModel(script))
     language = turn_lang.set(lang)
     try:
         return await career_tools._prepare_interview(
@@ -32,7 +32,7 @@ async def _ask(lang: str, check) -> dict:
             SimpleNamespace(interview_id=iv.id, expected_revision=2))
     finally:
         turn_lang.reset(language)
-        tools.turn_model.reset(model)
+        turn.turn_model.reset(model)
         binding.bound_services.reset(services)
 
 
