@@ -370,7 +370,7 @@ class Worker:
             for scope in slots:
                 await release_slot(self.queue.redis, scope, member)
 
-    async def _open(self, job, msg: Message, member: str, slots: list[str]) -> bool:
+    async def _open(self, job: dict[str, Any], msg: Message, member: str, slots: list[str]) -> bool:
         """Take the job's fairness slots, noting each in `slots`. False: it was put back to wait."""
         provider = self._provider_of(job)
         if (provider is not None and await self.circuit.is_open(provider)
@@ -421,7 +421,7 @@ class Worker:
             beat.cancel()
         return None, result
 
-    async def _end_after_error(self, job, msg: Message, err: Exception, streamed: bool) -> str:
+    async def _end_after_error(self, job: dict[str, Any], msg: Message, err: Exception, streamed: bool) -> str:
         """An error no end above names: the provider's refusal, a missing key, or one worth a retry."""
         if provider_error_should_not_retry(err):
             error = provider_error(job, err)

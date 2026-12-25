@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import logging
-from datetime import timedelta
+from collections.abc import Awaitable, Callable
+from datetime import datetime, timedelta
 from typing import Any
 
 from app.api.errors import error_text
@@ -26,7 +27,10 @@ def provider_error(job: dict[str, Any], err: Exception) -> dict[str, Any]:
 
 
 class JobEnds:
-    def __init__(self, db, queue: StreamQueue, group: str, release, settle, core, now):
+    def __init__(
+        self, db: Any, queue: StreamQueue, group: str, release: Callable[..., Awaitable[object]],
+        settle: Callable[..., Awaitable[object]], core: Any, now: Callable[[], datetime],
+    ) -> None:
         self.db = db
         self.queue = queue
         self.group = group
@@ -40,7 +44,7 @@ class JobEnds:
             return self.core
         return core_from_env()
 
-    async def done(self, job, msg: Message, result) -> str:
+    async def done(self, job: dict[str, Any], msg: Message, result: Any) -> str:
         finished_at = self.now()
         if job.get("type") in BACKGROUND_TYPES and hasattr(self.db, "finish_background"):
             await self.db.finish_background(job, result, finished_at)
@@ -66,13 +70,13 @@ class JobEnds:
         await self.queue.ack(msg.queue, self.group, msg.id)
         return "lost"
 
-    async def cancelled(self, job, msg: Message) -> str:
+    async def cancelled(self, job: dict[str, Any], msg: Message) -> str:
         await self.db.cancel(job["id"], self.now())
         await self.release(self.db, job["id"])
         await self.queue.ack(msg.queue, self.group, msg.id)
         return "cancelled"
 
-    async def failed(self, job, msg: Message, error: dict) -> str:
+    async def failed(self, job: dict[str, Any], msg: Message, error: dict[str, Any]) -> str:
         """The handler gave the failure, and has said what there is to say about it."""
         await self.db.fail_final(job["id"], error, self.now())
         await self.release(self.db, job["id"])
@@ -80,7 +84,7 @@ class JobEnds:
         await self.queue.ack(msg.queue, self.group, msg.id)
         return "failed"
 
-    async def fail_now(self, job, msg: Message, error: dict) -> str:
+    async def fail_now(self, job: dict[str, Any], msg: Message, error: dict[str, Any]) -> str:
         """Failed for good by the worker: the error event goes out first."""
         try:
             await self.db.emit(job["id"], "error", {"error": error})
@@ -88,7 +92,7 @@ class JobEnds:
             logger.warning("error event of a failed job not sent: %s", type(exc).__name__)
         return await self.failed(job, msg, error)
 
-    async def retry(self, job, msg: Message, err: Exception, delay: float) -> str:
+    async def retry(self, job: dict[str, Any], msg: Message, err: Exception, delay: float) -> str:
         try:
             info = await self.db.fail(job["id"], {"message": error_text(err)}, self.now())
         except Exception as fail_err:
