@@ -120,16 +120,21 @@ test("an account made on the web is the one the app signs in to, and another sub
   assert.equal(await accounts(other), 1);
 });
 
+// Deletes a new account as an app would, with the authorization code Apple gave that app.
+const deleteWithCode = async (client: Record<string, string>): Promise<Response> => {
+  const { accessToken } = await signInInApp(subject(), mail());
+  asked.length = 0;
+  return call("/me", {
+    method: "DELETE",
+    headers: { authorization: `Bearer ${accessToken}`, "content-type": "application/json", ...client },
+    body: JSON.stringify({ appleAuthorizationCode: "from-the-app" }),
+  }, "/api/v1");
+};
+
 test("deleting the account revokes the grant of Push Bot, and a refusal does not stop the deletion", { skip: URL_ ? false : SKIP }, async () => {
   for (const status of [200, 400]) {
     revokeStatus = status;
-    const { accessToken } = await signInInApp(subject(), mail());
-    asked.length = 0;
-    const res = await call("/me", {
-      method: "DELETE",
-      headers: { authorization: `Bearer ${accessToken}`, "content-type": "application/json" },
-      body: JSON.stringify({ appleAuthorizationCode: "from-the-app" }),
-    }, "/api/v1");
+    const res = await deleteWithCode({ "x-client-app": " Push-Bot " });
     assert.equal(res.status, 204);
     assert.deepEqual(asked.map((one) => [one.url, one.form.get("client_id")]), [
       ["https://appleid.apple.com/auth/token", BOT],
@@ -138,4 +143,16 @@ test("deleting the account revokes the grant of Push Bot, and a refusal does not
     assert.equal(asked[0]?.form.get("code"), "from-the-app");
     assert.equal(asked[1]?.form.get("token"), "rt-1");
   }
+});
+
+test("a code from another app never reaches Apple, and the account is still deleted", { skip: URL_ ? false : SKIP }, async (t) => {
+  const logged: Array<string> = [];
+  t.mock.method(console, "warn", (line: string) => { logged.push(line); });
+  const others: Array<Record<string, string>> = [{}, { "x-client-app": "push" }];
+  for (const client of others) {
+    const res = await deleteWithCode(client);
+    assert.equal(res.status, 204);
+    assert.deepEqual(asked, []);
+  }
+  assert.deepEqual(logged, others.map(() => "auth: apple revoke skipped, not a push-bot request"));
 });

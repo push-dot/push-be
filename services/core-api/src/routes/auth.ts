@@ -587,7 +587,10 @@ export async function deleteAccount(ctx: Ctx): Promise<Response> {
   await markForDeletion(ctx);
   const appleCode = await appleCodeFrom(ctx.request);
   // Best effort: the account is already marked for deletion, so a failed Apple call must not undo it.
-  if (appleCode) {await revokeAppleGrant(ctx, appleCode).catch((error: unknown) => console.error(`auth: apple revoke failed for ${ctx.user.id}`, errorForLog(error)));}
+  // Only Push Bot's codes may go to Apple: our key is that app's, and Push Bot names itself on every request.
+  const fromPushBot = ctx.request.headers.get("x-client-app")?.trim().toLowerCase() === "push-bot";
+  if (appleCode && fromPushBot) {await revokeAppleGrant(ctx, appleCode).catch((error: unknown) => console.error(`auth: apple revoke failed for ${ctx.user.id}`, errorForLog(error)));}
+  if (appleCode && !fromPushBot) {console.warn("auth: apple revoke skipped, not a push-bot request");}
   return new Response(null, { status: 204, headers: { "x-request-id": ctx.rid } });
 }
 

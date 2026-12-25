@@ -294,7 +294,8 @@ const postForm = async (ctx: Ctx, url: string, form: Record<string, string>): Pr
 
 // App Store guideline 5.1.1(v): deleting an account revokes the Sign in with Apple grant the app made.
 // The app sends a fresh authorization code, so no Apple token is stored. Apple issues the code to the app's own bundle
-// id and takes it only with that app's key (D7): the key belongs to Push Bot (APPLE_BOT_BUNDLE_ID).
+// id and takes it only with that app's key (D7): the key belongs to Push Bot (APPLE_BOT_BUNDLE_ID), so the caller
+// passes only a code that Push Bot sent.
 export const revokeAppleGrant = async (ctx: Ctx, code: string): Promise<void> => {
   const clientId = ctx.env.APPLE_BOT_BUNDLE_ID || "";
   const teamId = ctx.env.APPLE_TEAM_ID || "";
