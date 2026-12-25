@@ -82,7 +82,7 @@
   "NEEDS_PERSON": {"status":[503],"retry":false,"ko":"지금은 작업을 시작할 수 없어요. 저희가 고치고 있어요.","en":"We can't start this right now. We're fixing it."},
   "NEEDS_REAUTH": {"status":[409],"ko":"다시 로그인해야 이어서 할 수 있어요. 로그인한 뒤 다시 해 주세요.","en":"Sign in again to continue."},
   "NOTION_RECONNECT_REQUIRED": {"status":[409],"ko":"Notion 연결이 끊겼어요. 다시 연결해 주세요.","en":"Your Notion connection ended. Connect it again."},
-  "NOT_CONFIGURED": {"status":[500,503],"ko":"아직 준비가 끝나지 않았어요. 설정을 마친 뒤 다시 해 주세요.","en":"Setup isn't finished yet. Complete setup and try again."},
+  "NOT_CONFIGURED": {"status":[500,503],"ko":"지금은 이 기능을 쓸 수 없어요. 잠시 뒤에 다시 해 주세요.","en":"This feature isn't available right now. Please try again later."},
   "NOT_CONNECTED": {"status":[403],"ko":"아직 연결되지 않았어요. 먼저 연결한 뒤 다시 해 주세요.","en":"Nothing is connected yet. Connect first."},
   "NOT_FOUND": {"status":[404],"ko":"찾는 내용이 없어요. 목록을 새로 고쳐 주세요.","en":"We couldn't find that. Refresh the list."},
   "NOT_INSTALLED": {"status":[409],"ko":"아직 설치되지 않았어요. 먼저 설치한 뒤 다시 해 주세요.","en":"It isn't installed yet. Install it first."},
