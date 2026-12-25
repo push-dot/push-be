@@ -75,7 +75,7 @@ test("notion connect keeps its callback on the host of the request when notion i
 });
 
 test("by default only Google login moves its callback to the configured origin", async () => {
-  const { oauthStart } = await import("../src/routes/auth.ts");
+  const { oauthStart } = await import("../src/routes/auth-oauth.ts");
   const env = {
     APP_ENV: "production",
     GOOGLE_CLIENT_ID: "g",
@@ -116,7 +116,7 @@ const post = (path: string, body: unknown): Request =>
   new Request("https://core.example" + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 const loginStart = (provider: string): Request => new Request(
   `https://core.example/api/v1/auth/${provider}/start?codeChallenge=x&codeChallengeMethod=S256&redirectUri=${encodeURIComponent("https://app.example/auth/callback")}`);
-const login = () => import("../src/routes/auth.ts");
+const login = () => import("../src/routes/auth-oauth.ts");
 
 const FLOWS: Array<Flow> = [
   {
