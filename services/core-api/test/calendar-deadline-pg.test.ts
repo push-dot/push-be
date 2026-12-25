@@ -113,6 +113,9 @@ test("a past deadline shows only when the user applied", async (t) => {
   const id = await posting("지난마감", -2);
   await db.call(user, "POST", `/postings/${id}/bookmark`);
   assert.deepEqual(await eventsOf(user), []);
+  // Only an accepted offer lets someone apply this late.
+  const sender = await db.employer("지난마감제안", `${crypto.randomUUID()}@offer.test`);
+  await sql("INSERT INTO offers (id, sender_id, profile_user_id, message, posting_id, status, created_at) VALUES (gen_random_uuid(), $1::uuid, $2::uuid, 'join', $3::uuid, 'ACCEPTED', now())", [sender.id, user.id, id]);
   assert.equal((await db.call(user, "POST", `/postings/${id}/apply`, {})).status, 201);
   assert.equal((await eventsOf(user)).length, 1);
 });

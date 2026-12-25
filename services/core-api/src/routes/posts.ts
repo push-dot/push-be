@@ -19,10 +19,13 @@ import {
   NOT_DELETING,
   notify,
   searchSortMode,
+  afterResponse,
+  koreanDay,
   assertSearchCursor,
   stampSearchCursor,
 } from "./recruiting-shared.ts";
 
+const GUEST_ID = "00000000-0000-0000-0000-000000000000";
 const POST_CATEGORIES = new Set(["work", "dev", "daily", "career", "talk", "coffeechat", "marketing"]);
 
 function appendTextSearch(sql: string, params: Array<unknown>, q: string, columns: Array<string>): string {
@@ -214,14 +217,26 @@ async function createPost(ctx: Ctx): Promise<Response> {
   }), ctx.rid);
 }
 
+// One reader once a Korean day, its author never. A guest has no user row.
+const recordPostView = async (ctx: Ctx, postId: string): Promise<void> => {
+  if (ctx.user.id === GUEST_ID) {return;}
+  try {
+    const inserted = await one(ctx.deps.query,
+      `INSERT INTO post_views (user_id, post_id, viewed_on) SELECT $1, p.id, $3::date FROM posts p WHERE p.id = $2 AND p.user_id <> $1
+       ON CONFLICT DO NOTHING RETURNING post_id`,
+      [ctx.user.id, postId, koreanDay(ctx.now)]);
+    if (inserted) {await query(ctx.deps.query, "UPDATE posts SET view_count = view_count + 1 WHERE id = $1", [postId]);}
+  } catch (error) {
+    if (!isMissingRelation(error)) {throw error;}
+  }
+};
+
 async function getPost(ctx: Ctx, idRaw: string): Promise<Response> {
   const id = requireUuid(idRaw, "id");
-  const row = await one(ctx.deps.query,
-    `UPDATE posts SET view_count = view_count + 1 WHERE id = $1 AND ${readable("$2", "posts")} RETURNING id`,
-    [id, ctx.user.id]);
-  if (!row) {throw notFound();}
   const full = await onePost(ctx, "SELECT " + postSql("$2") + " WHERE p.id = $1", [id, ctx.user.id]);
   if (!full) {throw notFound();}
+  // The answer carries the count as it was before this read.
+  await afterResponse(ctx, recordPostView(ctx, id));
   return data(200, postDto(full), ctx.rid);
 }
 

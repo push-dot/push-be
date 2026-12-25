@@ -25,6 +25,7 @@ RETENTION = {
     "search_query": "30 days",   # search_queries (term only, no user): after created_at
     "email_signup": "1 day",     # unverified email signups with no live verify mail left
     "payment": "5 years",        # payment records whose owner was purged (전자상거래법)
+    "post_view": "2 days",       # post_views (who read which post which day, to count once): after viewed_on
     "report": "3 years",         # offer_reports, message_reports, content_reports (전자상거래법 불만·분쟁 기록)
     "document": "30 days",      # deleted materials: archived documents and evidence, links, material_bin rows
     "finished_work": "30 days",  # contents of finished operations, project runs and Bot checks: after they ended
@@ -198,6 +199,10 @@ async def unhide(pool, push) -> None:
             logger.warning("unhide notice push failed")
 
 
+POST_VIEWS_SQL = (
+    "DELETE FROM post_views WHERE ctid IN (SELECT ctid FROM post_views "
+    "WHERE viewed_on < (now() AT TIME ZONE 'Asia/Seoul')::date - $1::text::interval LIMIT $2)"
+)
 # Archive (core-api documents.ts) only sets status = ARCHIVED. After the retention
 # period the row is hard-deleted. Versions, exports, shares and revision proposals
 # reference the document or its versions with ON DELETE CASCADE, so one parent
@@ -329,6 +334,7 @@ async def purge_deleted(pool, storage_dir: str | None) -> None:
     await _sweep(pool, REPORTS_SQL, "report")
     await _sweep(pool, MESSAGE_REPORTS_SQL, "report")
     await _sweep(pool, CONTENT_REPORTS_SQL, "report")
+    await _sweep(pool, POST_VIEWS_SQL, "post_view")
     await _sweep(pool, DOCUMENTS_SQL, "document")
     await _sweep(pool, EVIDENCE_SQL, "document")
     await _sweep(pool, OPERATIONS_SQL, "finished_work")

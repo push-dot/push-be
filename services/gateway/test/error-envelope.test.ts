@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import errorCodes from "../../../packages/contracts/error-codes.json" with { type: "json" };
-import { errorResponse, rateLimited } from "../src/http.ts";
+import { errorResponse, localizeError, rateLimited } from "../src/http.ts";
 import { proxy, proxyPython } from "../src/routes/proxy.ts";
 import type { Deps, FrontEnv } from "../src/types.ts";
 
@@ -84,4 +84,11 @@ test("an upstream JSON error without an error object passes through", async () =
   const res = await proxy(new Request("https://gw.example/api/v1/x"), binding, "rid");
   assert.equal(res.status, 404);
   assert.equal(await res.text(), '{"x":1}');
+});
+test("a deadline refusal carries exactly the Korean and the English sentence", async () => {
+  const answer = errorResponse(409, "POSTING_DEADLINE_PASSED", "x", "rid");
+  for (const [lang, sentence] of [["ko", "지원 기간이 끝났어요."], ["en", "The application period has ended."]] as const) {
+    const body = await readJson<{ error: { userMessage: string } }>(await localizeError(answer.clone(), lang));
+    assert.equal(body.error.userMessage, sentence);
+  }
 });
