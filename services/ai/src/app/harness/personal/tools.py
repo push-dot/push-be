@@ -1795,6 +1795,11 @@ async def _search_career(ctx: ToolContext, args: CareerQuery) -> dict:
 
 _GUIDES = Path(__file__).resolve().parents[1] / "guides"
 
+_APPLY_STEP = ("5. 지원하기 전에 list_applications로 지금 상태를 확인해요. "
+               "지원은 apply_to_posting으로 하고 항상 사용자 승인을 받아요.")
+_APPLY_STEP_WEB = ("5. 지원을 물으면 list_applications로 지금 상태를 확인해요. "
+                   "apply_link로 공고 링크를 주고, 지원은 사용자가 웹에서 직접 해요.")
+_APPLY_DOCUMENTS_SENTENCE = " 그 공고에 지원할 때는 공고용 사본을 document_ids로 넣어요."
 GUIDE_TOOLS_LINE = re.compile(r"\A<!-- tools: ([^>]*) -->\n")
 
 
@@ -1817,6 +1822,11 @@ async def _read_guide(ctx: ToolContext, args: ReadGuideArgs) -> dict[str, Any]:
         text = (_GUIDES / f"{args.name}.md").read_text(encoding="utf-8")
     except OSError:
         return {"error": "NOT_FOUND"}
+    if args.name == "job_search" and apply_on_web_only():
+        # apply_link only reads, so no tool is declared.
+        text = GUIDE_TOOLS_LINE.sub("", text, count=1).replace(_APPLY_STEP, _APPLY_STEP_WEB)
+    if args.name == "documents" and apply_on_web_only():
+        text = text.replace(_APPLY_DOCUMENTS_SENTENCE, "")
     tools = sorted(guide_tools(text))
     text = GUIDE_TOOLS_LINE.sub("", text, count=1)
     digest = hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]

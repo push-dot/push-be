@@ -76,6 +76,7 @@ WORDS = {
     "bot": {"push", "company"},
     # A bot of a kind, or the harness of a conversation without one.
     "botKind": {"push", "company", "personal", "employer"},
+    "modelConnection": {"open", "new"},
     "phase": {"first_chunk", "mid_stream"},
     "tier": {"READ", "WRITE", "EXTERNAL", "read", "write", "external"},
     "reason": {"content_filter", "TOOL_FAILED"},

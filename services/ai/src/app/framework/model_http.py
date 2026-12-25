@@ -1,0 +1,142 @@
+"""The one HTTP client the model requests of a process go through, and its connection opened early.
+
+It holds no key and no header of a request: the openai SDK adds those to each request.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import contextvars
+import logging
+import math
+import time
+import weakref
+from collections.abc import AsyncIterator
+from typing import Any
+
+import httpx
+
+from app.framework.tasks import spawn
+
+logger = logging.getLogger(__name__)
+
+# The SDK's default is 5 seconds, so almost every turn of a person opened a new connection first.
+KEEPALIVE_EXPIRY_S = 240
+WARM_EVERY_S = 200
+_WARM_TIMEOUT_S = 10
+# The end of a finished answer is on its way; a stream cut in the middle waits this long, no more.
+_REST_TIMEOUT_S = 0.25
+
+
+class _ReadToEnd(httpx.AsyncByteStream):
+    """The openai SDK stops reading a stream at `[DONE]`, and HTTP/1.1 can use a connection again
+    only after the whole body: closing reads what is left first."""
+
+    def __init__(self, stream: Any) -> None:
+        self._stream = stream
+        self._parts = stream.__aiter__()
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        async for part in self._parts:
+            yield part
+
+    async def aclose(self) -> None:
+        with contextlib.suppress(Exception):
+            async with asyncio.timeout(_REST_TIMEOUT_S):
+                async for _ in self._parts:
+                    pass
+        await self._stream.aclose()
+
+
+class _Transport(httpx.AsyncHTTPTransport):
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        response = await super().handle_async_request(request)
+        response.stream = _ReadToEnd(response.stream)
+        return response
+
+
+class _State:
+    def __init__(self, client: Any) -> None:
+        self.client = client
+        self.warmed_at = -math.inf
+        self.warming: asyncio.Task[None] | None = None
+
+
+# A client's connections belong to the event loop that opened them.
+_states: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, _State] = weakref.WeakKeyDictionary()
+
+
+def _build(timeout: float) -> Any:
+    """What langchain_openai builds when none is given, with a longer keepalive."""
+    import openai
+    from langchain_openai.chat_models import _client_utils as sdk
+
+    limits = httpx.Limits(
+        max_connections=1000, max_keepalive_connections=100, keepalive_expiry=KEEPALIVE_EXPIRY_S)
+    kwargs: dict[str, Any] = {
+        "timeout": timeout, "verify": sdk._default_ssl_context(), "limits": limits}
+    # With a proxy in the environment httpx picks the transport, as before.
+    if not sdk._proxy_env_detected():
+        kwargs["transport"] = _Transport(
+            verify=kwargs["verify"], limits=limits,
+            socket_options=list(sdk._resolve_socket_options(None)))
+    return openai.DefaultAsyncHttpxClient(**kwargs)
+
+
+def _state(timeout: float = 60) -> _State:
+    loop = asyncio.get_running_loop()
+    state = _states.get(loop)
+    if state is None or state.client.is_closed:
+        state = _states[loop] = _State(_build(timeout))
+    return state
+
+
+def shared_client(timeout: float) -> Any:
+    """None outside an event loop: a model built there gets the SDK's own client."""
+    if asyncio._get_running_loop() is None:
+        return None
+    return _state(timeout).client
+
+
+def connection_open() -> bool:
+    """Whether a request can leave now without opening a connection first."""
+    pool = getattr(getattr(_state().client, "_transport", None), "_pool", None)
+    return any(c.is_idle() and not c.has_expired() for c in getattr(pool, "connections", ()))
+
+
+def warm_soon(permit: Any, key: str, base_url: str) -> None:
+    """Open the connection beside the reads of a turn. The turn never waits for it."""
+    try:
+        state = _state()
+        if (connection_open() or time.monotonic() - state.warmed_at < WARM_EVERY_S
+                or (state.warming is not None and not state.warming.done())):
+            return
+        # A context of its own, so the permit read is not counted as a query of the turn.
+        state.warming = spawn(
+            _warm(state, permit, key, base_url), name="model_http.warm",
+            context=contextvars.Context())
+    except Exception:
+        logger.debug("model connection not opened", exc_info=True)
+
+
+async def _warm(state: _State, permit: Any, key: str, base_url: str) -> None:
+    try:
+        await permit.check()
+        state.warmed_at = time.monotonic()
+        # The key's own limits: free, no user and no text (queue/alerts.py reads it too).
+        await state.client.get(
+            base_url.rstrip("/") + "/key", headers={"authorization": f"Bearer {key}"},
+            timeout=_WARM_TIMEOUT_S)
+    except Exception:
+        logger.debug("model connection not opened", exc_info=True)
+
+
+async def aclose() -> None:
+    state = _states.pop(asyncio.get_running_loop(), None)
+    if state is None:
+        return
+    if state.warming is not None:
+        state.warming.cancel()
+        await asyncio.gather(state.warming, return_exceptions=True)
+    await state.client.aclose()

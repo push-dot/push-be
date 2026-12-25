@@ -64,6 +64,13 @@ def note(**values) -> None:
         logger.debug("turn note failed", exc_info=True)
 
 
+def model_connection(is_open: bool) -> None:
+    """Whether the first model request of the turn found a connection."""
+    turn = _turn.get()
+    if turn is not None:
+        turn.setdefault("connection", "open" if is_open else "new")
+
+
 def ran_tools(count: int) -> None:
     turn = _turn.get()
     if turn is not None:
@@ -104,6 +111,7 @@ def log_first_word(job: dict) -> None:
                     # asyncpg only: checkpoint reads and writes go over psycopg and are not counted.
                     "dbQueriesBeforeModel": turn["before_model"],
                     "toolCalls": turn["tools"],
+                    "modelConnection": turn.get("connection"),
                 }
             )
         )

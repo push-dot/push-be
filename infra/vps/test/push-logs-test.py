@@ -59,7 +59,8 @@ class Clean(unittest.TestCase):
         self.assertEqual(logs.clean(json.dumps(load)), load)
         first = {"event": "turn.first_word", "jobId": JOB, "botKind": "push", "queuedMs": 6,
                  "stepsMs": {"claimed": 1, "prompt_reads": 4, "first_piece_2": 5}, "totalMs": 155,
-                 "dbQueriesBeforeModel": 44, "toolCalls": 1}
+                 "dbQueriesBeforeModel": 44, "toolCalls": 1,
+                 "modelConnection": "open"}
         self.assertEqual(logs.clean(json.dumps(first)), first)
         out = logs.clean(json.dumps({**first, "botKind": NAME, "memoryLimitMb": None}, ensure_ascii=False))
         self.assertEqual(out, {**{key: first[key] for key in first if key != "botKind"}, "hidden": ["botKind"]})

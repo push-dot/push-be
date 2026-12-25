@@ -1257,6 +1257,11 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
         extras.append(SystemMessage(content=now_note(datetime.now(UTC))))
         if about:
             extras.append(SystemMessage(content=about))
+        if spec.id == "personal" and not background:
+            from app.harness.personal.prompt import made_for_note
+
+            if made_for := made_for_note(_resume_dict(state)):
+                extras.append(SystemMessage(content=made_for))
         from app.harness.personal.connections import unconnected_note
 
         from app.harness.personal.code_session import code_off
