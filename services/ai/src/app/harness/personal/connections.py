@@ -20,7 +20,7 @@ _CONNECTED = """SELECT
   EXISTS (SELECT 1 FROM google_integrations WHERE user_id = $1
           AND scopes ? 'https://www.googleapis.com/auth/gmail.readonly') AS gmail,
   EXISTS (SELECT 1 FROM google_integrations WHERE user_id = $1
-          AND scopes ? 'https://www.googleapis.com/auth/calendar.events') AS calendar,
+          AND scopes ? 'https://www.googleapis.com/auth/calendar.events.owned') AS calendar,
   EXISTS (SELECT 1 FROM google_drive_connections WHERE user_id = $1) AS drive,
   EXISTS (SELECT 1 FROM notion_connections WHERE user_id = $1) AS notion,
   EXISTS (SELECT 1 FROM github_installations WHERE user_id = $1 AND deleted_at IS NULL) AS github"""

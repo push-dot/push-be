@@ -176,7 +176,7 @@ const fakeFetch = (fake: FakeGoogle) => async (input: RequestInfo | URL, init?: 
       access_token: "fake-access-token",
       refresh_token: "fake-refresh-token",
       expires_in: 3600,
-      scope: "gmail.readonly calendar.events",
+      scope: "gmail.readonly calendar.events.owned",
     });
   }
   if (url.hostname === "oauth2.googleapis.com" && url.pathname === "/revoke") {

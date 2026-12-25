@@ -9,7 +9,7 @@ import { USER, recorder } from "../test-support/recorder.ts";
 
 const NOW = new Date("2026-12-22T00:00:00Z");
 const MASTER = "disconnect-master-key";
-const CALENDAR = "https://www.googleapis.com/auth/calendar.events";
+const CALENDAR = "https://www.googleapis.com/auth/calendar.events.owned";
 
 const sealedFor = async (text: string) => {
   const sealed = await encryptAes(await masterKey(MASTER), text, USER, "google");

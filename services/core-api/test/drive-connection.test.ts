@@ -13,7 +13,7 @@ import { USER, parseJson, recorder } from "../test-support/recorder.ts";
 const NOW = new Date("2026-12-22T00:00:00Z");
 const MASTER = "drive-master-key";
 const DRIVE = "https://www.googleapis.com/auth/drive.file";
-const CALENDAR = "https://www.googleapis.com/auth/calendar.events";
+const CALENDAR = "https://www.googleapis.com/auth/calendar.events.owned";
 const APP_REDIRECT = "push://integrations/drive/callback";
 const CALLBACK = "/integrations/drive/callback";
 const CALLBACK_PATH = "/api/v1/integrations/drive/callback";

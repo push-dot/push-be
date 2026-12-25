@@ -11,7 +11,7 @@ import type { FakeGoogleEvent } from "../test-support/fake-google.ts";
 
 const URL_ = process.env.BILLING_PG_URL;
 const skip = URL_ ? false : "set BILLING_PG_URL to a migrated Postgres";
-const CALENDAR = "https://www.googleapis.com/auth/calendar.events";
+const CALENDAR = "https://www.googleapis.com/auth/calendar.events.owned";
 const MASTER = "calendar-window-master-key";
 const ENV = { GOOGLE_CLIENT_ID: "c", GOOGLE_CLIENT_SECRET: "s", TOKEN_ENCRYPTION_KEY: MASTER, GOOGLE_CALENDAR_ENABLED: "true" };
 

@@ -6,13 +6,14 @@ export const BOT_SERVICES = ["GMAIL", "GOOGLE_CALENDAR", "GOOGLE_DRIVE", "EMAIL"
 export type BotService = (typeof BOT_SERVICES)[number];
 
 const SCOPE_GMAIL = "https://www.googleapis.com/auth/gmail.readonly";
-const SCOPE_CALENDAR = "https://www.googleapis.com/auth/calendar.events";
+const SCOPE_CALENDAR = "https://www.googleapis.com/auth/calendar.events.owned";
 
 export const isService = (value: string): value is BotService =>
   (BOT_SERVICES as ReadonlyArray<string>).includes(value);
 
 /** `applies`: terms 1.4 apply to the user asked about (switches.ts); Calendar and Drive are off without it. */
 export const serviceFeature = (env: Ctx["env"], service: BotService, applies: boolean): boolean => ({
+  // Turn on only after the agreement text and the privacy policy name Gmail again.
   GMAIL: env.GOOGLE_GMAIL_BETA_ENABLED === "true",
   GOOGLE_CALENDAR: applies && env.GOOGLE_CALENDAR_ENABLED === "true",
   GOOGLE_DRIVE: applies && env.GOOGLE_DRIVE_ENABLED === "true",

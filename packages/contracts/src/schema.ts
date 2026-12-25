@@ -3205,7 +3205,7 @@ export interface paths {
         put?: never;
         /**
          * Start Google OAuth connection
-         * @description Returns the Google authorization URL. It asks for calendar.events only; gmail.readonly is added only while the Gmail beta flag is on. 403 CONNECTION_CONSENT_REQUIRED (details.service, details.version) until the user agrees to this connection. State expires in 10 minutes. 503 NOT_CONFIGURED when the client credentials or the token cipher are missing.
+         * @description Returns the Google authorization URL. It asks for calendar.events.owned only; gmail.readonly is added only while the Gmail beta flag is on. 403 CONNECTION_CONSENT_REQUIRED (details.service, details.version) until the user agrees to this connection. State expires in 10 minutes. 503 NOT_CONFIGURED when the client credentials or the token cipher are missing.
          */
         post: operations["postIntegrationsGoogleConnect"];
         delete?: never;
