@@ -5,7 +5,7 @@ import { after, before, test } from "node:test";
 import type { Query } from "../src/db.ts";
 import { botsPg } from "../test-support/bots-pg.ts";
 import type { BotsPg, Person } from "../test-support/bots-pg.ts";
-import { whileHeld } from "../test-support/held.ts";
+import { patient, whileHeld } from "../test-support/held.ts";
 import { livePg } from "./parity/pg.ts";
 import type { LivePg } from "./parity/pg.ts";
 
@@ -26,7 +26,7 @@ const member = async (admin: Person): Promise<string> => {
 };
 
 const call = (admin: Person, method: string, path: string, body?: unknown) =>
-  db!.call(admin, method, "/companies/me" + path, body, { mailer: { send: async () => {} } });
+  db!.call(admin, method, "/companies/me" + path, body, { mailer: { send: async () => {} }, transaction: patient(db!.pg) });
 
 const admins = async (admin: Person): Promise<number> =>
   (await db!.pg.query("SELECT 1 FROM company_members WHERE company_id = $1::uuid AND role = 'ADMIN'", [admin.companyId])).rows.length;
