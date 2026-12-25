@@ -39,11 +39,13 @@
     "APP_WEB_ORIGIN": "https://push-fo-web.youngjoon568.workers.dev",
     // The web page of a Push Bot invite, <origin>/invite/<code>.
     "BOT_INVITE_WEB_ORIGIN": "https://push.devcyjoon.tech",
+    // Posting links open <origin>/postings/<id>. The AI service has the same setting (compose files).
+    "PERSONAL_WEB_ORIGIN": "https://push.devcyjoon.tech",
     "APPLY_CONSENT_REQUIRED": "true",
     "BOT_CHECKS_ENABLED": "true",
     "COMPANY_MAIL_ENABLED": "true",
     // Web origins OAuth login may return to at <origin>/auth/callback (comma list).
-    "OAUTH_REDIRECT_ORIGINS": "https://push-fo-web.youngjoon568.workers.dev,https://push.devcyjoon.tech",
+    "OAUTH_REDIRECT_ORIGINS": "https://push-fo-web.youngjoon568.workers.dev,https://push.devcyjoon.tech,https://personal.push.devcyjoon.tech,https://company.push.devcyjoon.tech",
     // Providers return here after sign-in and connect. The host is a custom domain of the gateway, set in Cloudflare. Every address must be entered at the provider first.
     "OAUTH_CALLBACK_ORIGIN": "https://api.push.devcyjoon.tech",
     // Which services return to that host: google, notion, github_app, github_login, apple. The others stay on the host of the request.
@@ -105,6 +107,7 @@
         "ACCESS_LOG_DAYS": "730",
         "MANAGED_AI": "1",
         "BOT_INVITE_WEB_ORIGIN": "https://push.devcyjoon.tech",
+        "PERSONAL_WEB_ORIGIN": "https://push.devcyjoon.tech",
         // Bots and Code link to the job page instead of applying.
         "APPLY_ON_WEB_ONLY": "true",
         "APPLY_CONSENT_REQUIRED": "true",

@@ -47,7 +47,7 @@ from app.harness.personal.code_session import OpenCodeSessionArgs, code_card, op
 from app.harness.personal.connections import unconnected
 from app.harness.personal.memories import LIMITS
 from app.harness.personal.prompt import apply_on_web_only, tasks_off
-from app.harness.personal.resume.material import POSTING_LINK
+from app.harness.personal.resume.material import posting_link
 from app.harness.personal.terms import terms_apply
 from app.harness.personal.site_tools import SITE_TOOLS
 from app.harness.personal.vault import VAULT_TOOLS
@@ -2244,7 +2244,7 @@ _TASK_TOOLS = frozenset({"list_tasks", "upsert_task", "suggest", "offer_check"})
 
 
 async def _apply_link(_ctx: ToolContext, args: PostingId) -> dict[str, Any]:
-    link = f"{POSTING_LINK}{args.posting_id}"
+    link = posting_link(args.posting_id)
     return {"link": link, "message": f"웹에서 지원해 주세요. {link}"}
 
 

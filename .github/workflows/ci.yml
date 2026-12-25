@@ -692,6 +692,34 @@ jobs:
           STAGING_GATEWAY_ORIGIN: https://push-be-staging.youngjoon568.workers.dev
         run: node --experimental-strip-types services/gateway/scripts/staging-path-test.ts --only-content --expect-tree "$(git rev-parse 'HEAD^{tree}')"
 
+  # The one check a branch rule names. GitHub counts a skipped job as passed, also one skipped because the job
+  # before it failed, so this job always runs and reads the results. Nothing waits for it.
+  merge-ok:
+    name: merge-ok (${{ github.event_name }})
+    needs: [changes, test-ai, lint-ai, lint-ts, test-gateway, test-db, test-core, test-code-api, test-sms-api, test-vps, test-vps-logs, bundle-core, bundle-gateway, bundle-code-api, release-content]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Every job passed or had nothing to do
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          bad="$(jq -r --arg event "$EVENT_NAME" --arg base "$BASE_REF" '
+            to_entries[]
+            | .key as $job | .value.result as $result
+            | select(($result != "success" and ($result != "skipped" or $job == "changes"))
+                or ($job == "release-content" and $event == "pull_request" and $base == "main" and $result != "success"))
+            | "\($job): \($result)"' <<<"$NEEDS")" || exit 1
+          if [ -n "$bad" ]; then
+            echo "Not in order:"
+            echo "$bad"
+            exit 1
+          fi
+          echo "All in order."
+
   # Before production: the released app's paths on staging, which must run the same content as this commit.
   path-test-before-production:
     needs: changes

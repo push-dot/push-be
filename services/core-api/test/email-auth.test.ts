@@ -686,10 +686,10 @@ test("password reset does not reveal unknown emails", async () => {
   resetLimits();
   await handle(post("/api/v1/auth/email/verify", { token: await ready(db, sent[0]), password: PASSWORD }), env(), deps(db, mailer));
   resetLimits();
-  const known = await handle(post("/api/v1/auth/email/password-reset", { email: EMAIL }), env(), deps(db, mailer));
+  const known = await handle(post("/api/v1/auth/email/password-reset", { email: EMAIL }), env({ APP_WEB_ORIGIN: "https://company.push.devcyjoon.tech/" }), deps(db, mailer));
   assert.equal(known.status, 202);
   assert.equal(sent.length, 2);
-  assert.match(sent[1].text, /\/auth\/reset\?token=/);
+  assert.match(sent[1].text, /https:\/\/company\.push\.devcyjoon\.tech\/auth\/reset\?token=/);
   const reset = db.sqls.find((call) => call.sql.includes("INSERT INTO email_tokens") && call.params[3] === "RESET");
   assert.ok(reset);
   assert.equal(reset.params[1], db.users[0].id);
