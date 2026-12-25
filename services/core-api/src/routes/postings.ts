@@ -41,6 +41,7 @@ import {
   POSTING_COLS,
   openClause,
   liveClause,
+  deadlineOpen,
   withPublicStatus,
   countWhere,
   relevance,
@@ -556,12 +557,21 @@ const idList = (value: unknown, field: string): Array<string> => {
  * when the caller has no application for the posting yet, which closes most of the double-apply window.
  */
 
+/** An application is taken until the deadline, and after it from whoever accepted the company's offer for this posting. */
+const takesApplication = (now: string, userId: string, postingId: string): string =>
+  `(${deadlineOpen(`(${now}::timestamptz AT TIME ZONE 'Asia/Seoul')::date`)} OR EXISTS (SELECT 1 FROM offers o
+    WHERE o.profile_user_id = ${userId} AND o.posting_id = ${postingId} AND o.status = 'ACCEPTED'))`;
+
+const deadlinePassed = (language: string): HttpError => new HttpError(409, "POSTING_DEADLINE_PASSED",
+  language === "en" ? "The application period has ended." : "지원 기간이 끝났어요.");
+
 type ApplyTier = { calendar: boolean; stamp: boolean; snapshot: boolean };
 
 const applySql = ({ calendar, stamp, snapshot }: ApplyTier): string => `WITH job AS (
     INSERT INTO jobs (id, user_id, revision, company, title, source_kind, source_url, source_text, requirements, preferred, keywords, risks, deadline, language, archived, created_at, updated_at, source_posting_id, search_choseong, search_jamo)
     SELECT $1, $2, 1, $4, $5, 'TEXT', NULL, $6, $7::jsonb, '[]'::jsonb, '[]'::jsonb, '[]'::jsonb, $8, '', false, $9, $9, $3, $10, $11
     WHERE NOT EXISTS (SELECT 1 FROM applications a JOIN jobs j ON j.id = a.job_id WHERE a.user_id = $2 AND j.source_posting_id = $3)
+      AND EXISTS (SELECT 1 FROM job_postings p WHERE p.id = $3 AND ${takesApplication("$9", "$2", "$3")})
     RETURNING id
   ), app AS (
     INSERT INTO applications (id, user_id, revision, job_id, company, title, stage, notes, applied_at, next_action_at, imported, created_at, updated_at, company_consent_version, company_consented_at${stamp ? ", stage_entered_at" : ""}${snapshot ? ", applicant_snapshot" : ""})
@@ -621,8 +631,9 @@ async function applyPosting(ctx: Ctx, idRaw: string): Promise<Response> {
   const id = requireUuid(idRaw, "id");
   const language = langOf(ctx.request.headers.get("accept-language"), ctx.user.locale);
   const posting = await withPublicStatus((withStatus) => one(ctx.deps.query,
-    `SELECT p.company, p.title, p.description, p.requirements, p.deadline, p.is_sample FROM job_postings p WHERE p.id = $1 AND ${openClause(withStatus)}`,
-    [id]));
+    `SELECT p.company, p.title, p.description, p.requirements, p.deadline, p.is_sample, NOT ${takesApplication("$2", "$3", "$1")} AS too_late
+     FROM job_postings p WHERE p.id = $1 AND ${openClause(withStatus)}`,
+    [id, ctx.now.toISOString(), ctx.user.id]));
   if (!posting) {throw notFound();}
   if (asBool(posting.is_sample)) {
     throw new HttpError(409, "SAMPLE_POSTING", language === "en"
@@ -652,6 +663,8 @@ async function applyPosting(ctx: Ctx, idRaw: string): Promise<Response> {
   const ownedSources = new Set((sources?.rows ?? []).map((row) => String(row.id)));
   if (sourceIds.some((sourceId) => !ownedSources.has(sourceId))) {throw notFound();}
   if (existing) {return data(201, applicationDto(notWithdrawn(existing, language)), ctx.rid);}
+  // After the search for the application: whoever applied in time still gets that answer.
+  if (asBool(posting.too_late)) {throw deadlinePassed(language);}
   refuseUncheckedFiles(sources?.rows ?? [], language);
   const consent = applyConsentOf(body.companyConsent, ctx.env, id, language);
   const fields = searchFields(`${String(posting.title)} ${String(posting.company)}`);
@@ -694,7 +707,12 @@ async function applyPosting(ctx: Ctx, idRaw: string): Promise<Response> {
   if (!created) {
     // A concurrent apply for the same posting won; answer with its application.
     const winner = await existingApplication(ctx, id);
-    if (!winner) {throw new HttpError(500, "INTERNAL", "internal error");}
+    if (!winner) {
+      // The write takes the same condition: the deadline passed or moved since the check.
+      const late = await one(ctx.deps.query, `SELECT 1 AS late FROM job_postings p WHERE p.id = $1 AND NOT ${takesApplication("$2", "$3", "$1")}`,
+        [id, now, ctx.user.id]);
+      throw late ? deadlinePassed(language) : new HttpError(500, "INTERNAL", "internal error");
+    }
     return data(201, applicationDto(notWithdrawn(winner, language)), ctx.rid);
   }
   await enqueueIngest(ctx, { jobId });

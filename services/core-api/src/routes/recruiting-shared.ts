@@ -196,8 +196,11 @@ export const applicationFlags = (userParam: string): string => {
 export const openClause = (withStatus: boolean): string =>
   withStatus ? "p.status = 'OPEN' AND p.closed_at IS NULL" : "p.closed_at IS NULL";
 
+/** The last day counts until its end in Korea. `today` is the SQL of the Korean date. */
+export const deadlineOpen = (today: string): string => `(p.deadline IS NULL OR p.deadline >= ${today})`;
+
 export const liveClause = (withStatus: boolean): string =>
-  `${openClause(withStatus)} AND (p.deadline IS NULL OR p.deadline >= (now() AT TIME ZONE 'Asia/Seoul')::date)`;
+  `${openClause(withStatus)} AND ${deadlineOpen("(now() AT TIME ZONE 'Asia/Seoul')::date")}`;
 
 export const withPublicStatus = async <T>(run: (withStatus: boolean) => Promise<T>): Promise<T> => {
   try {
