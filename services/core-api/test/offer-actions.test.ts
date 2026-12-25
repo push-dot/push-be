@@ -208,35 +208,35 @@ test("the block list is newest first, paginates and reports the total", async ()
   assert.match(w.seen.at(-1)!.sql, /AND \(b\.created_at, b\.blocked_id\) < \(\$2, \$3\)/);
 });
 
-test("sending an offer to a user who blocked the sender is 403 BLOCKED and inserts nothing", async () => {
+test("sending an offer across a block is the 404 of an unknown profile and inserts nothing", async () => {
   const w = world((sql, params) => {
     if (sql.includes("FROM profiles p LEFT JOIN user_settings")) {return [{ user_id: OTHER, open_to_offers: true, profile_public: true }];}
-    if (sql.includes("FROM user_blocks")) {return params[0] === OTHER && params[1] === ME ? [{ blocked: 1 }] : [];}
+    if (sql.startsWith("SELECT 1 AS blocked")) {return params.includes(OTHER) && params.includes(ME) ? [{ blocked: 1 }] : [];}
     if (sql.includes("FROM personal_company_verifications")) {return [{ verified: 1 }];}
     return undefined;
   });
   const res = await w.call("POST", `/api/v1/profiles/${OTHER}/offer`, { message: "hi" });
-  assert.equal(res.status, 403);
-  assert.equal(res.body.error?.code, "BLOCKED");
+  assert.equal(res.status, 404);
+  assert.equal(res.body.error?.code, "NOT_FOUND");
   assert.equal(w.seen.some((c) => c.sql.startsWith("INSERT INTO offers")), false);
 });
 
-const messageWorld = (blockedBy: string | null) => world((sql, params) => {
+const messageWorld = (blocked: boolean) => world((sql) => {
   if (sql.startsWith("SELECT oa.archived_at, o.id")) {return [offerRow({ status: "ACCEPTED" })];}
-  if (sql.includes("FROM user_blocks")) {return params[0] === blockedBy && params[1] === ME ? [{ blocked: 1 }] : [];}
+  if (sql.startsWith("SELECT 1 AS blocked")) {return blocked ? [{ blocked: 1 }] : [];}
   return undefined;
 });
 
-test("messaging a user who blocked the sender is 403 BLOCKED and inserts nothing", async () => {
-  const w = messageWorld(OTHER);
+test("messaging across a block is 403 FORBIDDEN, names no block and inserts nothing", async () => {
+  const w = messageWorld(true);
   const res = await w.call("POST", `/api/v1/me/offers/${OFFER}/messages`, { body: "hi" });
   assert.equal(res.status, 403);
-  assert.equal(res.body.error?.code, "BLOCKED");
+  assert.deepEqual([res.body.error?.code, res.body.error?.message], ["FORBIDDEN", "messages cannot be sent on this offer"]);
   assert.equal(w.seen.some((c) => c.sql.startsWith("INSERT INTO offer_messages")), false);
 });
 
-test("messaging still works when only the sender blocked the other user", async () => {
-  const res = await messageWorld(null).call("POST", `/api/v1/me/offers/${OFFER}/messages`, { body: "hi" });
+test("messaging works without a block", async () => {
+  const res = await messageWorld(false).call("POST", `/api/v1/me/offers/${OFFER}/messages`, { body: "hi" });
   assert.equal(res.status, 201);
 });
 
@@ -272,7 +272,7 @@ test("offer detail reports respondedAt and predicts the message POST in canSend"
     assert.equal(res.body.data.respondedAt, "2026-10-21T01:02:03Z");
     const select = w.seen.find((c) => c.sql.startsWith("SELECT oa.archived_at, o.id"))!;
     assert.match(select.sql, /to_jsonb\(o\)->>'responded_at' AS responded_at/);
-    assert.match(select.sql, /bm\.blocked_id = \$2 AND bm\.blocker_id = CASE WHEN o\.sender_id = \$2 THEN o\.profile_user_id ELSE o\.sender_id END/);
+    assert.match(select.sql, /ub\.blocker_id = \$2 AND ub\.blocked_id = CASE WHEN o\.sender_id = \$2 THEN o\.profile_user_id ELSE o\.sender_id END/);
   }
 });
 
@@ -282,7 +282,7 @@ test("offer lists compute canSend per caller in the same query and give a null r
   assert.deepEqual(res.body.data.map((o) => [o.canSend, o.respondedAt]), [[false, null], [true, null]]);
   const list = w.seen.filter((c) => c.sql.startsWith("SELECT oa.archived_at, o.id"));
   assert.equal(list.length, 1);
-  assert.match(list[0].sql, /bm\.blocked_id = \$1/);
+  assert.match(list[0].sql, /ub\.blocked_id = \$1\)/);
 });
 
 test("accepting or declining stamps responded_at with the request time", async () => {

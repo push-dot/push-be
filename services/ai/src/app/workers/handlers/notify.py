@@ -278,6 +278,12 @@ def make_notify(query, push):
         if comment_id and not await query().fetchval(
                 "SELECT 1 FROM post_comments WHERE id = $1 AND deleted_at IS NULL", UUID(comment_id)):
             return {"notificationId": str(note_id), "pushed": 0}
+        # A block made after this job was queued stops it: no row, no push.
+        actor = payload.get("actorId")
+        if actor and await query().fetchval(
+                "SELECT 1 FROM user_blocks WHERE (blocker_id = $1 AND blocked_id = $2) OR (blocker_id = $2 AND blocked_id = $1)",
+                user_id, UUID(actor)):
+            return {"notificationId": str(note_id), "pushed": 0}
         try:
             inserted = await query().fetchval(
                 "INSERT INTO notifications (id, user_id, type, title, body, target, read_at, created_at, conversation_id, source) "

@@ -3760,7 +3760,7 @@ export interface paths {
         put?: never;
         /**
          * Block a user
-         * @description 400 when userId is the caller, 404 when the user does not exist. Idempotent. A blocked user cannot send the caller offers (403 BLOCKED), and offers between the two leave the caller's offer lists.
+         * @description 400 when userId is the caller, 404 when the user does not exist. Idempotent. A block works both ways until it is taken back: neither reads the other's posts, comments or profile, finds them, follows them, offers to them or notifies them (404 as for something that does not exist). The follows between the two are deleted and do not come back. The caller alone still gets GET /profiles/{id} of the blocked user, with blocked true. Offers between the two leave the caller's offer lists. Applications between a company and a person are not touched.
          */
         post: operations["postMeBlocks"];
         delete?: never;
@@ -4726,7 +4726,7 @@ export interface paths {
         put?: never;
         /**
          * Send an offer message
-         * @description 409 unless the offer is ACCEPTED. 403 BLOCKED when the other party blocked the caller; existing messages stay visible.
+         * @description 409 unless the offer is ACCEPTED. 403 FORBIDDEN when messages cannot be sent on the offer; existing messages stay visible.
          */
         post: operations["postMeOffersByIdMessages"];
         delete?: never;
@@ -5599,7 +5599,7 @@ export interface paths {
         put?: never;
         /**
          * Send an offer to a profile
-         * @description 403 when the profile is not open to offers, 409 when an offer was already sent. postingId must belong to the sender's company and have closed_at null. A DRAFT with no closed_at is accepted. A private profile is 404. 403 BLOCKED when the profile owner blocked the sender. 403 COMPANY_NOT_VERIFIED when a personal sender outside a company has no live company mail verification; this check runs before the profile, block and open-to-offers checks.
+         * @description 403 when the profile is not open to offers, 409 when an offer was already sent. postingId must belong to the sender's company and have closed_at null. A DRAFT with no closed_at is accepted. A private profile is 404, and so is one behind a block, whichever side made it. 403 COMPANY_NOT_VERIFIED when a personal sender outside a company has no live company mail verification; this check runs before the profile and open-to-offers checks.
          */
         post: operations["postProfilesByIdOffer"];
         delete?: never;
@@ -8917,7 +8917,7 @@ export interface components {
         Offer: {
             /** @description When the caller archived this offer. Null when not archived. Per caller. */
             archivedAt?: string | null;
-            /** @description Whether POST /me/offers/{id}/messages would succeed for the caller: status ACCEPTED and the other party has not blocked the caller. */
+            /** @description Whether POST /me/offers/{id}/messages would succeed for the caller: status ACCEPTED and messages can be sent on this offer. */
             canSend: boolean;
             /** Format: date-time */
             createdAt: string;
@@ -9149,6 +9149,8 @@ export interface components {
         };
         ProfileDetail: {
             avatarUrl: string | null;
+            /** @description Whether the caller blocked this user. */
+            blocked: boolean;
             careerStatus: ("satisfied" | "seeking" | "feedback") | null;
             careers: components["schemas"]["SocialProfileCareer"][];
             contact: string | null;
@@ -9189,6 +9191,7 @@ export interface components {
         };
         ProfileUpdated: {
             avatarUrl: string | null;
+            blocked: boolean;
             careerStatus: ("satisfied" | "seeking" | "feedback") | null;
             careers: components["schemas"]["SocialProfileCareer"][];
             /**

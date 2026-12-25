@@ -1,3 +1,4 @@
+import { blockedBetween } from "../blocks.ts";
 import { errorInfo, isMissingRelation, isUndefinedColumn, one, query } from "../db.ts";
 import type { Row } from "../db.ts";
 import type { JsonObject } from "../json.ts";
@@ -200,10 +201,16 @@ function sourceFilter(url: URL): "bot" | "push" | null {
   return source;
 }
 
+// A comment notice behind a block is left out, as one of a deleted comment is gone. The row stays, so an unblock brings it back.
+const readableNotice = `NOT EXISTS (SELECT 1 FROM posts np WHERE np.id = CASE WHEN notifications.target->>'kind' = 'post' THEN (notifications.target->>'id')::uuid END
+    AND ${blockedBetween("$1", "np.user_id")})
+  AND NOT EXISTS (SELECT 1 FROM post_comments nc WHERE nc.id = CASE WHEN notifications.target->>'kind' = 'post' THEN (notifications.target->>'commentId')::uuid END
+    AND ${blockedBetween("$1", "nc.user_id")})`;
+
 const unreadNotifications = async (ctx: Ctx): Promise<Response> => {
   const source = sourceFilter(ctx.url);
   const row = await one(ctx.deps.query,
-    "SELECT count(*)::int AS count FROM notifications WHERE user_id = $1 AND read_at IS NULL AND ($2::text IS NULL OR source = $2::text OR type = 'NOTICE')",
+    "SELECT count(*)::int AS count FROM notifications WHERE user_id = $1 AND read_at IS NULL AND ($2::text IS NULL OR source = $2::text OR type = 'NOTICE') AND " + readableNotice,
     [ctx.user.id, source]);
   return data(200, { count: Number(row?.count ?? 0) }, ctx.rid);
 };
@@ -212,7 +219,7 @@ async function listNotifications(ctx: Ctx): Promise<Response> {
   const page = pageOf(ctx.url);
   const source = sourceFilter(ctx.url);
   const params: Array<unknown> = [ctx.user.id, source];
-  let sql = "SELECT id, type, title, body, source, target, conversation_id, read_at, created_at FROM notifications WHERE user_id = $1 AND ($2::text IS NULL OR source = $2::text OR type = 'NOTICE')";
+  let sql = "SELECT id, type, title, body, source, target, conversation_id, read_at, created_at FROM notifications WHERE user_id = $1 AND ($2::text IS NULL OR source = $2::text OR type = 'NOTICE') AND " + readableNotice;
   if (page.cursor) {
     params.push(page.cursor.createdAt, page.cursor.id);
     sql += ` AND (created_at, id) < ($${params.length - 1}, $${params.length})`;

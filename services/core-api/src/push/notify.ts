@@ -1,3 +1,4 @@
+import { isBlockedBetween } from "../blocks.ts";
 import { query } from "../db.ts";
 import type { JsonObject } from "../json.ts";
 import { enqueueJob, kickDispatcher, withDispatcher } from "../jobs/enqueue.ts";
@@ -23,9 +24,12 @@ export type Notice = {
   source?: NotificationSource;
   /** Push only this app's devices (user_devices.app). Unset: every device the source allows. */
   app?: string;
+  /** The person whose act this notice reports. A block between the two stops it. */
+  actorId?: string;
 };
 
 interface NotifyPayload {
+  actorId?: string;
   notificationId: string;
   userId: string;
   kind: string;
@@ -43,6 +47,7 @@ export const queued = (ctx: Ctx): boolean => (ctx.env.QUEUE_BACKEND || "").trim(
 
 export const sendNotification = async (ctx: Ctx, notice: Notice): Promise<string> => {
   const id = notice.id ?? crypto.randomUUID();
+  if (notice.actorId && await isBlockedBetween(ctx.deps.query, notice.userId, notice.actorId)) {return id;}
   const payload: NotifyPayload = {
     notificationId: id,
     userId: notice.userId,
@@ -55,6 +60,7 @@ export const sendNotification = async (ctx: Ctx, notice: Notice): Promise<string
   };
   const app = notice.app ?? appForTarget(notice.target);
   if (app) {payload.app = app;}
+  if (notice.actorId) {payload.actorId = notice.actorId;}
   if (notice.pushBody !== null && notice.pushBody !== undefined) {payload.pushBody = notice.pushBody;}
   if (notice.conversationId !== null && notice.conversationId !== undefined) {payload.conversationId = notice.conversationId;}
   if (queued(ctx)) {

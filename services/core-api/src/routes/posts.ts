@@ -1,3 +1,4 @@
+import { blockedBetween, noBlockBetween } from "../blocks.ts";
 import { isMissingRelation, isUndefinedColumn, one, query } from "../db.ts";
 import { queryForms, searchFields } from "../hangul.ts";
 import { asBool, codePoints, data, fieldError, HttpError, jsonList, noContent, pageBody, requireUuid } from "../http.ts";
@@ -80,9 +81,9 @@ function postDto(row: Row) {
 
 // viewer is the SQL placeholder of the reading user; a guest id matches no post_saves row, so saved is false.
 const postSql = (viewer: string): string => `p.id, p.user_id, ${AUTHOR_COLS}, p.category, p.title, p.body, p.image_keys, p.view_count, p.created_at,
-  (SELECT count(*)::int FROM post_comments c WHERE c.post_id = p.id AND c.deleted_at IS NULL) AS comment_count,
+  (SELECT count(*)::int FROM post_comments c WHERE c.post_id = p.id AND c.deleted_at IS NULL AND ${noBlockBetween(viewer, "c.user_id")}) AS comment_count,
   EXISTS (SELECT 1 FROM post_saves ps WHERE ps.post_id = p.id AND ps.user_id = ${viewer}) AS saved
-  FROM posts p JOIN users u ON u.id = p.user_id AND ${NOT_DELETING}${AUTHOR_JOINS}`;
+  FROM posts p JOIN users u ON u.id = p.user_id AND ${NOT_DELETING} AND ${noBlockBetween(viewer, "p.user_id")}${AUTHOR_JOINS}`;
 
 const AUTHOR_SQL = `SELECT u.id AS user_id, ${AUTHOR_COLS} FROM users u${AUTHOR_JOINS} WHERE u.id = $1`;
 
@@ -201,17 +202,24 @@ async function createPost(ctx: Ctx): Promise<Response> {
 async function getPost(ctx: Ctx, idRaw: string): Promise<Response> {
   const id = requireUuid(idRaw, "id");
   const row = await one(ctx.deps.query,
-    `UPDATE posts SET view_count = view_count + 1 WHERE id = $1 RETURNING id`,
-    [id]);
+    `UPDATE posts SET view_count = view_count + 1 WHERE id = $1 AND ${noBlockBetween("$2", "posts.user_id")} RETURNING id`,
+    [id, ctx.user.id]);
   if (!row) {throw notFound();}
   const full = await onePost(ctx, "SELECT " + postSql("$2") + " WHERE p.id = $1", [id, ctx.user.id]);
   if (!full) {throw notFound();}
   return data(200, postDto(full), ctx.rid);
 }
 
+// Something further down the thread that this reader can still read.
+const readableBelow = (reader: string): string => `EXISTS (
+  WITH RECURSIVE under(id, user_id, deleted_at) AS (
+    SELECT r.id, r.user_id, r.deleted_at FROM post_comments r WHERE r.parent_id = c.id
+    UNION ALL SELECT r.id, r.user_id, r.deleted_at FROM post_comments r JOIN under ON r.parent_id = under.id)
+  SELECT 1 FROM under WHERE under.deleted_at IS NULL AND ${noBlockBetween(reader, "under.user_id")})`;
+
 // A deleted comment with replies stays as a place for them; nothing about who wrote it leaves the server.
 function commentDto(row: Row) {
-  const deleted = row.deleted_at !== null && row.deleted_at !== undefined;
+  const deleted = (row.deleted_at !== null && row.deleted_at !== undefined) || asBool(row.hidden);
   return {
     id: String(row.id),
     author: authorDto(deleted ? {} : row),
@@ -224,12 +232,14 @@ function commentDto(row: Row) {
 
 async function listComments(ctx: Ctx, idRaw: string): Promise<Response> {
   const id = requireUuid(idRaw, "id");
-  const post = await one(ctx.deps.query, "SELECT id FROM posts WHERE id = $1", [id]);
+  const post = await one(ctx.deps.query, `SELECT id FROM posts WHERE id = $1 AND ${noBlockBetween("$2", "posts.user_id")}`, [id, ctx.user.id]);
   if (!post) {throw notFound();}
   const page = pageOf(ctx.url);
-  const params: Array<unknown> = [id];
-  let sql = `SELECT c.id, c.user_id, ${AUTHOR_COLS}, c.body, c.created_at, c.deleted_at, to_jsonb(c) ->> 'parent_id' AS parent_id
-    FROM post_comments c JOIN users u ON u.id = c.user_id${AUTHOR_JOINS} WHERE c.post_id = $1`;
+  const params: Array<unknown> = [id, ctx.user.id];
+  let sql = `SELECT c.id, c.user_id, ${AUTHOR_COLS}, c.body, c.created_at, c.deleted_at, to_jsonb(c) ->> 'parent_id' AS parent_id,
+      ${blockedBetween("$2", "c.user_id")} AS hidden
+    FROM post_comments c JOIN users u ON u.id = c.user_id${AUTHOR_JOINS} WHERE c.post_id = $1
+      AND (${noBlockBetween("$2", "c.user_id")} OR ${readableBelow("$2")})`;
   if (page.cursor) {
     params.push(page.cursor.createdAt, page.cursor.id);
     sql += ` AND (c.created_at, c.id) < ($${params.length - 1}, $${params.length})`;
@@ -248,7 +258,7 @@ async function listComments(ctx: Ctx, idRaw: string): Promise<Response> {
 
 async function createComment(ctx: Ctx, idRaw: string): Promise<Response> {
   const id = requireUuid(idRaw, "id");
-  const post = await one(ctx.deps.query, "SELECT id, user_id, title FROM posts WHERE id = $1", [id]);
+  const post = await one(ctx.deps.query, `SELECT id, user_id, title FROM posts WHERE id = $1 AND ${noBlockBetween("$2", "posts.user_id")}`, [id, ctx.user.id]);
   if (!post) {throw notFound();}
   const body = await readObject(ctx.request);
   const text = textOf(body.body, "body", 1, 1000);
@@ -264,8 +274,8 @@ async function createComment(ctx: Ctx, idRaw: string): Promise<Response> {
     let author = "";
     if (parentId) {
       const parent = await one(q,
-        "SELECT id, user_id FROM post_comments WHERE id = $1 AND post_id = $2 AND deleted_at IS NULL",
-        [parentId, id]);
+        `SELECT id, user_id FROM post_comments WHERE id = $1 AND post_id = $2 AND deleted_at IS NULL AND ${noBlockBetween("$3", "post_comments.user_id")}`,
+        [parentId, id, ctx.user.id]);
       if (!parent) {throw notFound();}
       author = String(parent.user_id);
     }
@@ -408,10 +418,10 @@ async function listOwnedPosts(ctx: Ctx, list: OwnedList): Promise<Response> {
 async function savePost(ctx: Ctx, idRaw: string): Promise<Response> {
   const id = requireUuid(idRaw, "id");
   const saved = await one(ctx.deps.query,
-    `INSERT INTO post_saves (user_id, post_id, created_at) SELECT $1, p.id, $3 FROM posts p WHERE p.id = $2
+    `INSERT INTO post_saves (user_id, post_id, created_at) SELECT $1, p.id, $3 FROM posts p WHERE p.id = $2 AND ${noBlockBetween("$1", "p.user_id")}
      ON CONFLICT (user_id, post_id) DO NOTHING RETURNING post_id`,
     [ctx.user.id, id, ctx.now.toISOString()]);
-  if (!saved && !await one(ctx.deps.query, "SELECT id FROM posts WHERE id = $1", [id])) {throw notFound();}
+  if (!saved && !await one(ctx.deps.query, `SELECT id FROM posts WHERE id = $1 AND ${noBlockBetween("$2", "posts.user_id")}`, [id, ctx.user.id])) {throw notFound();}
   return noContent(ctx.rid);
 }
 

@@ -1,3 +1,4 @@
+import { blockedBetween, isBlockedBetween, notBlockedBy } from "../blocks.ts";
 import { isUndefinedColumn, one, query } from "../db.ts";
 import type { QueryResult } from "../db.ts";
 import { HttpError, data, fieldError, noContent, pageBody, requireUuid } from "../http.ts";
@@ -8,9 +9,9 @@ import { notFound, readObject, textOf, countWhere, person, offerDto, OFFER_COLS,
 type Row = QueryResult["rows"][number];
 type Body = Awaited<ReturnType<typeof readObject>>;
 
-// Mirrors the block check of POST /me/offers/{id}/messages: the other party blocked the caller.
+// Mirrors the block check of POST /me/offers/{id}/messages: it decides canSend, and no answer names it.
 const offerSelect = (user: string): string => "SELECT oa.archived_at, " + OFFER_COLS
-  + `, EXISTS (SELECT 1 FROM user_blocks bm WHERE bm.blocked_id = ${user} AND bm.blocker_id = CASE WHEN o.sender_id = ${user} THEN o.profile_user_id ELSE o.sender_id END) AS blocked_me`
+  + `, ${blockedBetween(user, `CASE WHEN o.sender_id = ${user} THEN o.profile_user_id ELSE o.sender_id END`)} AS blocked_me`
   + OFFER_FROM;
 
 const withArchive = (user: string): string => " LEFT JOIN offer_archives oa ON oa.offer_id = o.id AND oa.user_id = " + user;
@@ -25,7 +26,7 @@ async function listOffers(ctx: Ctx): Promise<Response> {
   const mine = box === "received" ? "o.profile_user_id" : "o.sender_id";
   const other = box === "received" ? "o.sender_id" : "o.profile_user_id";
   let sql = offerSelect("$1") + withArchive("$1") + ` WHERE ${mine} = $1 AND oa.offer_id IS ${archived === "1" ? "NOT NULL" : "NULL"}`
-    + ` AND NOT EXISTS (SELECT 1 FROM user_blocks b WHERE b.blocker_id = $1 AND b.blocked_id = ${other})`;
+    + ` AND ${notBlockedBy("$1", other)}`;
   const total = await countWhere(ctx, sql, " FROM offers o", params.slice());
   if (page.cursor) {
     params.push(page.cursor.createdAt, page.cursor.id);
@@ -149,8 +150,7 @@ async function postOfferMessage(ctx: Ctx, idRaw: string): Promise<Response> {
   const offer = await offerFor(ctx, idRaw);
   if (String(offer.status) !== "ACCEPTED") {throw new HttpError(409, "CONFLICT", "offer is not accepted");}
   const other = String(offer.sender_id) === ctx.user.id ? String(offer.profile_user_id) : String(offer.sender_id);
-  const blocked = await one(ctx.deps.query, "SELECT 1 AS blocked FROM user_blocks WHERE blocker_id = $1 AND blocked_id = $2", [other, ctx.user.id]);
-  if (blocked) {throw new HttpError(403, "BLOCKED", "this user is not accepting messages from you");}
+  if (await isBlockedBetween(ctx.deps.query, ctx.user.id, other)) {throw new HttpError(403, "FORBIDDEN", "messages cannot be sent on this offer");}
   const body = await readObject(ctx.request);
   const text = textOf(body.body, "body", 1, 2000);
   const id = crypto.randomUUID();
