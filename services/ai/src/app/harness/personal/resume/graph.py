@@ -343,6 +343,8 @@ class ResumeGraphState(TypedDict, total=False):
     boost_stopped: str
     profile_document_id: str
     profile_unsaved: bool
+    attachment_left_out: bool
+    evidence_left_out: bool
     source_saved: bool | None
     intake_asks: int
     gate_epoch: int
@@ -1395,17 +1397,21 @@ _OBJECT_ONLY = "JSON 객체 하나로만 다시 답해 주세요. 배열이나 �
 async def _attached_source_text(db, state: dict) -> str:
     inputs = state.get("inputs") if isinstance(state.get("inputs"), dict) else {}
     parts = []
+    # The closing message says so; a later read that gets every file takes it back.
+    state["attachment_left_out"] = False
     for item in inputs.get("attachments") or []:
         try:
             found = await read_source_text(db, state.get("user_id"), item)
         except Exception as exc:
             logging.getLogger(__name__).warning(
                 "attached file left out of the resume: %s", type(exc).__name__)
+            state["attachment_left_out"] = True
             continue
         if not found or found.get("error"):
             logging.getLogger(__name__).warning(
                 "attached file left out of the resume: %s",
                 found.get("error") if found else "not found")
+            state["attachment_left_out"] = True
             continue
         text = str(found.get("text") or "").strip()
         if text:
@@ -1433,9 +1439,11 @@ async def resume_source_for(
     _name, profile = await load_profile_resume(db, state.get("user_id"))
     if profile.strip():
         return "profile", profile
+    state["evidence_left_out"] = False
     try:
         evidence = await _fit_document(ctx or _context(db, state), FitArgs())
     except Exception as exc:
+        state["evidence_left_out"] = True
         logging.getLogger(__name__).warning(
             "evidence left out of the resume: %s", type(exc).__name__)
         evidence = ""
@@ -1688,6 +1696,16 @@ def _stage_label(name: str) -> str:
     return _LATE_LABELS.get(name, name)
 
 
+def _left_out_lines(view: dict[str, object]) -> list[str]:
+    """What the résumé was written without, and what helps."""
+    lines = []
+    if view.get("attachment_left_out"):
+        lines.append("첨부 파일을 읽지 못해 빼고 썼는데, 다시 첨부하면 넣을 수 있어요.")
+    if view.get("evidence_left_out"):
+        lines.append("근거 자료를 불러오지 못해 빼고 썼는데, 자료를 다시 첨부하면 넣을 수 있어요.")
+    return lines
+
+
 def present_message(view: dict, notes, *, extras: bool, saved: str = "") -> str:
     """The fixed closing message: made, decided for the user, left to check, one next step.
     `saved` says where the document was saved (a file name, the Push profile); "" when it failed."""
@@ -1701,6 +1719,7 @@ def present_message(view: dict, notes, *, extras: bool, saved: str = "") -> str:
     left = verify_items([item for item in drafts.get("verify_left") or [] if isinstance(item, dict)])
     if drafted and not saved:
         left.append("저장하지 못했어요. 다시 시도해 주세요.")
+    left += _left_out_lines(view)
     left += late_lines([_stage_label(str(item)) for item in analysis.get("stage_late") or []], {})
     failed = dict.fromkeys(_stage_label(str(item)) for item in analysis.get("stage_failed") or [])
     left += [f"{label}: 끝내지 못해 빼고 진행했어요" for label in failed]
@@ -2018,6 +2037,10 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
             if phase == "analyze":
                 output = normalize_analysis(current.get("inputs") or {}, output)
             stored = await _store_output(db, current, phase, output)
+            # Set on `current` by resume_source_for while this phase read its sources.
+            for key in ("attachment_left_out", "evidence_left_out"):
+                if key in current:
+                    stored[key] = current[key]
             if phase == "publish" and _draft_bodies(output):
                 # The final body replaces the draft's findings: the closing message lists its own.
                 stored["drafts"] = {**(current.get("drafts") or {}), "verify_left": findings}
@@ -2076,7 +2099,7 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
                              or current.get("profile_document_id") or ""),
                     kind=paper_kind(_targets(current)[0]),
                 ) or reply
-                left = verify_text(findings)
+                left = verify_text(findings, _left_out_lines(current))
                 if left:
                     reply = f"{reply}\n\n{left}"
             if phase == "blueprints":

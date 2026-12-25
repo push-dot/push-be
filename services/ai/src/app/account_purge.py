@@ -274,10 +274,19 @@ CONVERSATION_MEMORIES_SQL = (
 
 
 def remove_images(storage_dir: str, keys) -> None:
+    """Removes the image files of deleted accounts. A file that stays is listed for the next pass,
+    since nothing else names it once its account is gone."""
     # shortcut: only clears this host's disk; delete from R2 too when images move there.
     directory = image_dir(storage_dir)
+    waiting = os.path.join(storage_dir, "images-to-remove")
+    try:
+        with open(waiting, encoding="utf-8") as listed:
+            earlier = listed.read().split()
+    except FileNotFoundError:
+        earlier = []
+    left: list[str] = []
     failed: Counter[str] = Counter()
-    for key in keys:
+    for key in dict.fromkeys([*earlier, *keys]):
         if os.path.basename(key) != key:
             continue
         try:
@@ -285,9 +294,16 @@ def remove_images(storage_dir: str, keys) -> None:
         except FileNotFoundError:
             pass
         except OSError as exc:
+            left.append(key)
             failed[type(exc).__name__] += 1
     for name, count in failed.items():
         logger.warning("%s images of deleted accounts not removed: %s", count, name)
+    if left:
+        with open(waiting + ".new", "w", encoding="utf-8") as listed:
+            listed.write("\n".join(left))
+        os.replace(waiting + ".new", waiting)
+    elif earlier:
+        os.remove(waiting)
 
 
 async def _purge(pool, sql: str, period: str) -> list[str]:
@@ -352,6 +368,6 @@ async def purge_deleted(pool, storage_dir: str | None) -> None:
     await _sweep(pool, MEMORY_TOMBSTONES_SQL, "memory_tombstone")
     await _sweep(pool, CHECK_FEEDBACK_SQL, "hidden_suggestion")
     await _sweep(pool, CONVERSATION_MEMORIES_SQL, "conversation_memory")
-    if storage_dir and keys:
+    if storage_dir:
         # Up to 50 users' files: keep the unlinks off the event loop.
         await asyncio.to_thread(remove_images, storage_dir, keys)

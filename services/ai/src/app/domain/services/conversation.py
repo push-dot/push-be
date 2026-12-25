@@ -83,25 +83,29 @@ def _live_event(chunk: dict, job_id):
 
 async def store_failed_reply(svc, job, text: str | None = None) -> None:
     """Leave the reply of a failed turn (fallback, or what was read before a cut), once per job."""
-    try:
-        conversations = getattr(svc, "conversations", None)
-        if conversations is None:
+    # Twice: the person would otherwise see no answer at all.
+    for last in (False, True):
+        try:
+            conversations = getattr(svc, "conversations", None)
+            if conversations is None:
+                return
+            message_id = assistant_message_id(job["id"])
+            exists = getattr(conversations, "message_exists", None)
+            if exists is not None and await exists(message_id):
+                return
+            if text is None:
+                payload = job.get("payload") or {}
+                text = FAILED_REPLY
+                if resolve_lang(str(payload.get("text") or ""), payload.get("lang")) == "en":
+                    text = english_text(text)
+            await conversations.create_message(ent.Message(
+                id=message_id, user_id=job["user_id"], conversation_id=job["conversation_id"],
+                role="ASSISTANT", text=text, attachments=[], operation_id=None,
+                created_at=utcnow()))
             return
-        message_id = assistant_message_id(job["id"])
-        exists = getattr(conversations, "message_exists", None)
-        if exists is not None and await exists(message_id):
-            return
-        if text is None:
-            payload = job.get("payload") or {}
-            text = FAILED_REPLY
-            if resolve_lang(str(payload.get("text") or ""), payload.get("lang")) == "en":
-                text = english_text(text)
-        await conversations.create_message(ent.Message(
-            id=message_id, user_id=job["user_id"], conversation_id=job["conversation_id"],
-            role="ASSISTANT", text=text, attachments=[], operation_id=None,
-            created_at=utcnow()))
-    except Exception:
-        logging.getLogger(__name__).exception("failed reply save failed")
+        except Exception:
+            if last:
+                logging.getLogger(__name__).exception("failed reply save failed")
 
 
 IDLE_MIN_S = 1.0

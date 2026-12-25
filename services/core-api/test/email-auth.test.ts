@@ -1322,19 +1322,25 @@ test("a new reset link revokes the previous unused one", async () => {
   assert.equal(fresh.status, 204);
 });
 
-test("an unknown email still pays the password hash cost", async () => {
+test("an unknown email still pays the password hash cost", async (t) => {
   resetLimits();
   const db = createDb();
   db.users.push(userRow({ password_hash: "pbkdf2$100000$AAAAAAAAAAAAAAAAAAAAAA==$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" }));
-  const time = async (email: string): Promise<number> => {
-    const start = performance.now();
-    await handle(post("/api/v1/auth/email/login", { email, password: "wrong1234" }), env(), deps(db));
-    return performance.now() - start;
+  const logIn = (email: string) => handle(post("/api/v1/auth/email/login", { email, password: "wrong1234" }), env(), deps(db));
+  // The first unknown address also makes the decoy hash.
+  await logIn("warm@push.app");
+  const derive = t.mock.method(crypto.subtle, "deriveBits");
+  const paid = async (email: string): Promise<Array<unknown>> => {
+    const before = derive.mock.callCount();
+    await logIn(email);
+    return derive.mock.calls.slice(before).map((call) => {
+      const algorithm = call.arguments[0];
+      return typeof algorithm === "object" && "iterations" in algorithm ? Number(algorithm.iterations) : 0;
+    });
   };
-  await time("warm@push.app");
-  const known = await time(EMAIL);
-  const unknown = await time("nobody@push.app");
-  assert.ok(unknown > known * 0.3, `unknown ${unknown}ms vs known ${known}ms`);
+  const known = await paid(EMAIL);
+  assert.equal(known.length, 1);
+  assert.deepEqual(await paid("nobody@push.app"), known);
 });
 
 const resetSetup = async () => {

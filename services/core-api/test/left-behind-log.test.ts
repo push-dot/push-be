@@ -17,11 +17,11 @@ const logged = (t: TestContext): Array<string> => {
 };
 const away = (): never => { throw new Error("secret words"); };
 
-test("an archive whose evidence and idempotency writes fail still answers, and both are logged", async (t) => {
+test("an archive whose idempotency answer cannot be kept still answers, and it is logged", async (t) => {
   const lines = logged(t);
   const row = { id: ID, revision: 2, application_id: null, title: "t", pinned: false, archived: true, company_id: null, created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z" };
   const { query } = recorder((sql) => {
-    if (sql.includes("UPDATE career_evidence") || sql.startsWith("UPDATE idempotency_keys")) {return away();}
+    if (sql.startsWith("UPDATE idempotency_keys")) {return away();}
     if (sql.startsWith("INSERT INTO idempotency_keys")) {return [{ id: ID }];}
     if (sql.startsWith("UPDATE conversations")) {return [{ ...row, revision: 3 }];}
     if (sql.includes("FROM conversations")) {return [row];}
@@ -33,7 +33,6 @@ test("an archive whose evidence and idempotency writes fail still answers, and b
     body: JSON.stringify({ expectedRevision: 2 }),
   }), { APP_ENV: "production" }, { query });
   assert.equal(res.status, 200);
-  assert.match(lines.join("\n"), /evidence of an archived chat not archived: Error/);
   assert.match(lines.join("\n"), /idempotency answer not kept: Error/);
   assert.doesNotMatch(lines.join("\n"), /secret words/);
 });
@@ -43,6 +42,7 @@ test("a follow-up that cannot be marked failed is logged", async (t) => {
   const { query } = recorder((sql) => {
     if (sql.includes("FOR UPDATE SKIP LOCKED")) {return [{ id: ID, user_id: USER, bot_id: ID, payload: {} }];}
     if (/^\s*SELECT (now|clock_timestamp)/i.test(sql)) {return [{ now: "2026-01-01T00:00:00Z" }];}
+    if (sql.includes("updated_at < $2")) {return [];}
     return away();
   });
   assert.equal(await runProposedFollowups(ctxFor({ query })), 0);

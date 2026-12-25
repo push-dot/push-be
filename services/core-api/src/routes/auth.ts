@@ -452,9 +452,10 @@ export const completePersonalSocial = async (ctx: Ctx, rec: Row): Promise<Respon
   const rawEmail = (rec.email === null || rec.email === undefined) || String(rec.email).trim() === "" ? null : String(rec.email).trim().toLowerCase();
   const verified = asBool(rec.email_verified) && (rawEmail !== null && rawEmail !== undefined);
   if (provider !== "apple" && !verified) {throw new HttpError(400, "EMAIL_NOT_VERIFIED", "email is not verified");}
-  const res = await createSocialAccount(ctx, { provider, subject, email: verified ? rawEmail : null });
+  const res = await createSocialAccount(ctx, { provider, subject, email: verified ? rawEmail : null, name: profile.name });
   const created = await one(ctx.deps.query, IDENTITY_USER, [provider, subject]);
-  if (created) {await fillProviderProfile(ctx, String(created.id), profile);}
+  // The name went in with the account; only the photo is left.
+  if (created) {await fillProviderProfile(ctx, String(created.id), { ...profile, name: "" });}
   return res;
 };
 
