@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { after, before, test } from "node:test";
 
 import { handle } from '../src/handler.ts';
 import type { CoreEnv, Deps } from '../src/handler.ts';
 import { clearDeletion } from "../src/routes/auth.ts";
 import { resetLimits } from "../src/ratelimit.ts";
+import { sha256Hex } from "../src/http.ts";
 import { ctxFor, readJson } from "../test-support/recorder.ts";
+import { botsPg } from "../test-support/bots-pg.ts";
+import type { BotsPg } from "../test-support/bots-pg.ts";
 import type { Row } from "../test-support/recorder.ts";
 
 const NOW = new Date("2026-10-21T00:00:00Z");
@@ -240,4 +243,271 @@ test("refresh keeps the original sign-in time", async () => {
   );
   assert.equal(res.status, 200);
   assert.equal(inserted[8], loginAt);
+});
+
+// Sign-in on a migrated Postgres (BILLING_PG_URL): every statement is real except the rate limit.
+const PG_URL = process.env.BILLING_PG_URL;
+const PG_SKIP = PG_URL ? false : "set BILLING_PG_URL to a migrated Postgres";
+const RUN = crypto.randomUUID().slice(0, 8);
+const DOMAIN = `work-${RUN}.example`;
+const VERIFIER = "v".repeat(43);
+const CHALLENGE = Buffer.from(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(VERIFIER))).toString("base64url");
+const OAUTH: CoreEnv = {
+  APP_ENV: "production", GOOGLE_CLIENT_ID: "id", GOOGLE_CLIENT_SECRET: "[REDACTED-SECRET-oauth]",
+  GITHUB_CLIENT_ID: "id", GITHUB_CLIENT_SECRET: "[REDACTED-SECRET-oauth]",
+};
+
+let db: BotsPg | undefined;
+before(async () => { if (PG_URL) {db = await botsPg(PG_URL);} });
+after(async () => {
+  await db?.pg.query("DELETE FROM users WHERE provider_subject LIKE $1", [`%${RUN}`]);
+  await db?.close();
+});
+
+type Identity = { sub: string; email?: string; verified?: boolean; hd?: string };
+
+const provider = (who: Identity, broken: "" | "token" | "identity" | "mails" = ""): typeof fetch => async (input) => {
+  const url = String(input);
+  if (url.includes("token")) {return broken === "token" ? Response.json({ error: "bad" }, { status: 400 }) : Response.json({ access_token: "at" });}
+  if (url.endsWith("/user/emails")) {
+    if (broken === "mails") {throw new Error("down");}
+    return Response.json([{ email: who.email, primary: true, verified: true }]);
+  }
+  return Response.json({ sub: who.sub, id: who.sub, name: "Ada", email: who.email, email_verified: who.verified ?? true, hd: who.hd }, { status: broken === "identity" ? 401 : 200 });
+};
+
+const send = (path: string, init: RequestInit = {}, extra: Partial<Deps> = {}, env: CoreEnv = OAUTH): Promise<Response> => {
+  resetLimits();
+  return handle(new Request("https://core.example/api/v1" + path, init), env, {
+    query: async (sql, params) => (sql.includes("rate_limits") ? { rows: [{ hits: 1 }], rowCount: 1 } : db!.pg.query(sql, params)),
+    transaction: db!.pg.transaction,
+    now: () => new Date(),
+    ...extra,
+  });
+};
+
+const start = (name: string, query: Record<string, string> = {}, env: CoreEnv = OAUTH): Promise<Response> =>
+  send(`/auth/${name}/start?${new URLSearchParams({ codeChallenge: CHALLENGE, codeChallengeMethod: "S256", redirectUri: "push://auth/callback", ...query })}`, {}, {}, env);
+
+const startState = async (name: string, accountType = "PERSONAL"): Promise<string> =>
+  (await readJson<{ data: { state: string } }>(await start(name, { accountType }))).data.state;
+
+const callback = (name: string, state: string, fetchImpl: typeof fetch, at = new Date()): Promise<Response> =>
+  send(`/auth/${name}/callback?code=c&state=${state}`, {}, { fetch: fetchImpl, now: () => at });
+
+const codeFrom = (res: Response): string => new URL(res.headers.get("location") ?? "").searchParams.get("code") ?? "";
+
+const codeFor = async (name: string, who: Identity, accountType = "PERSONAL"): Promise<string> =>
+  codeFrom(await callback(name, await startState(name, accountType), provider(who)));
+
+type Session = { status: number; userId: string; accountType: string; code: string; detail: string; accessToken: string };
+
+const exchange = async (code: string, codeVerifier = VERIFIER, query?: Deps["query"]): Promise<Session> => {
+  const res = await send("/auth/exchange", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code, codeVerifier }) }, query ? { query } : {});
+  const body = await readJson<{ data?: { accessToken: string; user: { id: string; accountType: string } }; error?: { code: string; details: { accountType?: string } } }>(res);
+  return {
+    status: res.status, userId: body.data?.user.id ?? "", accountType: body.data?.user.accountType ?? "",
+    code: body.error?.code ?? "", detail: body.error?.details?.accountType ?? "", accessToken: body.data?.accessToken ?? "",
+  };
+};
+
+const signIn = async (name: string, who: Identity, accountType = "PERSONAL"): Promise<Session> =>
+  exchange(await codeFor(name, who, accountType));
+
+const accounts = async (email: string): Promise<Array<Row>> =>
+  (await db!.pg.query("SELECT id, is_employer FROM users WHERE lower(email) = $1", [email])).rows;
+
+const tokensOf = async (sub: string): Promise<number> => Number((await db!.pg.query(
+  "SELECT count(*)::int AS n FROM refresh_tokens t JOIN users u ON u.id = t.user_id WHERE u.provider_subject = $1", [sub])).rows[0]?.n);
+
+test("a second sign-in of the same person gives the same account, personal and employer", { skip: PG_SKIP }, async () => {
+  for (const [accountType, who] of [
+    ["PERSONAL", { sub: `p-${RUN}`, email: `p-${RUN}@mail.example` }],
+    ["EMPLOYER", { sub: `e-${RUN}`, email: `e@${DOMAIN}`, hd: DOMAIN }],
+  ] as const) {
+    const first = await signIn("google", who, accountType);
+    const again = await signIn("google", who, accountType);
+    assert.equal(first.status, 200);
+    assert.equal(first.accountType, accountType);
+    assert.equal(again.userId, first.userId);
+    assert.equal((await accounts(who.email)).length, 1);
+  }
+});
+
+test("an employer keeps the account after the provider's mail changes, by its linked identity or its first sign-in", { skip: PG_SKIP }, async () => {
+  const sub = `moved-${RUN}`;
+  const first = await signIn("google", { sub, email: `old@${DOMAIN}`, hd: DOMAIN }, "EMPLOYER");
+  assert.equal((await signIn("google", { sub, email: `new@${DOMAIN}`, hd: DOMAIN }, "EMPLOYER")).userId, first.userId);
+
+  const linked = crypto.randomUUID();
+  await db!.pg.query("INSERT INTO users (id, provider, provider_subject, display_name, is_employer, email) VALUES ($1, 'email', $2, 'HR', true, $3)", [linked, `linked-mail-${RUN}`, `linked@${DOMAIN}`]);
+  await db!.pg.query("INSERT INTO user_identities (provider, provider_subject, user_id) VALUES ('google', $1, $2)", [`linked-${RUN}`, linked]);
+  assert.equal((await signIn("google", { sub: `linked-${RUN}`, email: `elsewhere@${DOMAIN}`, hd: DOMAIN }, "EMPLOYER")).userId, linked);
+});
+
+test("an employer account made with this mail during the sign-in is joined, not doubled", { skip: PG_SKIP }, async () => {
+  const email = `late@${DOMAIN}`;
+  const code = await codeFor("google", { sub: `late-${RUN}`, email, hd: DOMAIN }, "EMPLOYER");
+  const id = crypto.randomUUID();
+  await db!.pg.query("INSERT INTO users (id, provider, provider_subject, display_name, is_employer, email) VALUES ($1, 'email', $2, 'HR', true, $3)", [id, `late-mail-${RUN}`, email]);
+  let missed = false;
+  const session = await exchange(code, VERIFIER, async (sql, params) => {
+    if (sql.includes("rate_limits")) {return { rows: [{ hits: 1 }], rowCount: 1 };}
+    // The first look for the mail ran before the other account was saved.
+    if (!missed && sql.includes("lower(email) = lower($1)")) {
+      missed = true;
+      return { rows: [], rowCount: 0 };
+    }
+    return db!.pg.query(sql, params);
+  });
+  assert.equal(session.status, 200);
+  assert.equal(session.userId, id);
+  assert.equal((await accounts(email)).length, 1);
+});
+
+test("a personal sign-in from another provider with the same mail makes its own account without the mail", { skip: PG_SKIP }, async () => {
+  const email = `same-${RUN}@mail.example`;
+  const google = await signIn("google", { sub: `g-${RUN}`, email });
+  const github = await signIn("github", { sub: `h-${RUN}`, email });
+  assert.equal(github.status, 200);
+  assert.notEqual(github.userId, google.userId);
+  assert.deepEqual((await accounts(email)).map((row) => row.id), [google.userId]);
+});
+
+test("an employer sign-in never returns a personal account, by mail or by identity", { skip: PG_SKIP }, async () => {
+  const email = `boss@${DOMAIN}`;
+  const personal = await signIn("google", { sub: `own-${RUN}`, email });
+  for (const sub of [`own-${RUN}`, `other-${RUN}`]) {
+    const refused = await signIn("google", { sub, email, hd: DOMAIN }, "EMPLOYER");
+    assert.equal(refused.status, 409, sub);
+    assert.equal(refused.code, "EMAIL_TAKEN");
+    assert.equal(refused.detail, "PERSONAL");
+    assert.equal(refused.accessToken, "");
+  }
+  assert.deepEqual(await accounts(email), [{ id: personal.userId, is_employer: false }]);
+});
+
+test("an employer sign-in joins the employer account that has its mail, and a personal sign-in does not", { skip: PG_SKIP }, async () => {
+  const email = `hr@${DOMAIN}`;
+  const id = crypto.randomUUID();
+  await db!.pg.query("INSERT INTO users (id, provider, provider_subject, display_name, is_employer, email) VALUES ($1, 'email', $2, 'HR', true, $3)", [id, `mail-${RUN}`, email]);
+  assert.equal((await signIn("google", { sub: `hr-${RUN}`, email, hd: DOMAIN }, "EMPLOYER")).userId, id);
+  const personal = await signIn("google", { sub: `hr2-${RUN}`, email });
+  assert.equal(personal.status, 200);
+  assert.notEqual(personal.userId, id);
+});
+
+test("an employer sign-in with an unverified mail gets no session and no account", { skip: PG_SKIP }, async () => {
+  const email = `unverified@${DOMAIN}`;
+  const refused = await signIn("google", { sub: `u-${RUN}`, email, verified: false, hd: DOMAIN }, "EMPLOYER");
+  assert.equal(refused.code, "EMAIL_NOT_VERIFIED");
+  assert.deepEqual(await accounts(email), []);
+});
+
+test("an expired or used sign-in code, or a wrong verifier, gives no token", { skip: PG_SKIP }, async () => {
+  const who = { sub: `code-${RUN}`, email: `code-${RUN}@mail.example` };
+  assert.equal((await signIn("google", who)).status, 200);
+  const issued = await tokensOf(who.sub);
+
+  const used = await codeFor("google", who);
+  assert.equal((await exchange(used)).status, 200);
+  const expired = await codeFor("google", who);
+  await db!.pg.query("UPDATE exchange_codes SET expires_at = now() - interval '1 second' WHERE code = $1", [expired]);
+  const guessed = await codeFor("google", who);
+  for (const [name, refused] of [["used", await exchange(used)], ["expired", await exchange(expired)], ["verifier", await exchange(guessed, "w".repeat(43))]] as const) {
+    assert.equal(refused.status, 401, name);
+    assert.equal(refused.code, "UNAUTHENTICATED", name);
+    assert.equal(refused.accessToken, "", name);
+  }
+  assert.equal(await tokensOf(who.sub), issued + 1, "only the first use of a code issued a token");
+});
+
+test("two exchanges of one code at the same moment give one session", { skip: PG_SKIP }, async () => {
+  const who = { sub: `race-${RUN}`, email: `race-${RUN}@mail.example` };
+  assert.equal((await signIn("google", who)).status, 200);
+  const code = await codeFor("google", who);
+  const both = await Promise.all([exchange(code), exchange(code)]);
+  assert.deepEqual(both.map((res) => res.status).sort((a, b) => a - b), [200, 401]);
+  assert.equal(await tokensOf(who.sub), 2);
+});
+
+const refusal = async (res: Response): Promise<string> => {
+  assert.equal(res.headers.get("location"), null);
+  return (await readJson<{ error: { code: string } }>(res)).error.code;
+};
+
+const codes = async (): Promise<number> => Number((await db!.pg.query(
+  "SELECT count(*)::int AS n FROM exchange_codes WHERE provider_subject = $1", [`state-${RUN}`])).rows[0]?.n);
+
+test("an expired, used or other provider's state gives no sign-in code", { skip: PG_SKIP }, async () => {
+  const who = { sub: `state-${RUN}`, email: `state-${RUN}@mail.example` };
+  const used = await startState("google");
+  assert.equal((await callback("google", used, provider(who))).status, 302);
+  const later = new Date(Date.now() + 86_400_000);
+  for (const [name, res] of [
+    ["used", await callback("google", used, provider(who))],
+    ["expired", await callback("google", await startState("google"), provider(who), later)],
+    ["provider", await callback("github", await startState("google"), provider(who))],
+  ] as const) {
+    assert.equal(res.status, 401, name);
+    assert.equal(await refusal(res), "UNAUTHENTICATED", name);
+  }
+  assert.equal(await codes(), 1);
+});
+
+test("a provider that fails gives a 502 and no sign-in code", { skip: PG_SKIP }, async () => {
+  const who = { sub: `state-${RUN}`, email: `state-${RUN}@mail.example` };
+  const before = await codes();
+  for (const broken of ["token", "identity"] as const) {
+    const res = await callback("google", await startState("google"), provider(who, broken));
+    assert.equal(res.status, 502, broken);
+    assert.equal(await refusal(res), "PROVIDER_ERROR", broken);
+  }
+  assert.equal(await codes(), before);
+});
+
+test("a GitHub mail that cannot be read is not trusted", { skip: PG_SKIP }, async () => {
+  const who = { sub: `gh-${RUN}`, email: `gh-${RUN}@mail.example` };
+  const res = await callback("github", await startState("github"), provider(who, "mails"));
+  assert.equal(res.status, 302);
+  const refused = await exchange(codeFrom(res));
+  assert.equal(refused.status, 400);
+  assert.equal(refused.code, "EMAIL_NOT_VERIFIED");
+  assert.deepEqual(await accounts(who.email), []);
+});
+
+test("an expired access token is a 401", { skip: PG_SKIP }, async () => {
+  const session = await signIn("google", { sub: `old-${RUN}`, email: `old-${RUN}@mail.example` });
+  const me = () => send("/me/code-limits", { headers: { authorization: `Bearer ${session.accessToken}` } });
+  assert.notEqual((await me()).status, 401);
+  await db!.pg.query("UPDATE access_tokens SET expires_at = now() - interval '1 second' WHERE token_hash = $1", [await sha256Hex(session.accessToken)]);
+  const res = await me();
+  assert.equal(res.status, 401);
+  assert.equal(await refusal(res), "TOKEN_EXPIRED");
+});
+
+test("sign-in starts only for an allowed redirect and account type", { skip: PG_SKIP }, async () => {
+  const env: CoreEnv = { ...OAUTH, OAUTH_REDIRECT_ORIGINS: "not an origin,https://app.example" };
+  assert.equal((await start("google", { redirectUri: "https://app.example/auth/callback" }, env)).status, 200);
+  for (const [field, query] of [
+    ["redirectUri", { redirectUri: "https://evil.example/auth/callback" }],
+    ["accountType", { accountType: "ADMIN" }],
+  ] as const) {
+    const res = await start("google", query, env);
+    assert.equal(res.status, 400, field);
+    const body = await readJson<{ error: { code: string; details: { field: string } } }>(res);
+    assert.equal(body.error.code, "VALIDATION_ERROR");
+    assert.equal(body.error.details.field, field);
+  }
+});
+
+test("an unreadable delete body still deletes the account and sends nothing to Apple", { skip: PG_SKIP }, async () => {
+  const session = await signIn("google", { sub: `del-${RUN}`, email: `del-${RUN}@mail.example` });
+  const calls: Array<string> = [];
+  const res = await send("/me", { method: "DELETE", headers: { authorization: `Bearer ${session.accessToken}` }, body: "{broken" },
+    { fetch: async (input) => { calls.push(String(input)); return Response.json({}); } });
+  assert.equal(res.status, 204);
+  assert.equal(calls.some((url) => url.includes("apple")), false);
+  const row = (await db!.pg.query("SELECT deletion_requested_at IS NOT NULL AS gone FROM users WHERE id = $1", [session.userId])).rows[0];
+  assert.equal(row?.gone, true);
 });

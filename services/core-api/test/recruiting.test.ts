@@ -5,6 +5,7 @@ import { handle } from '../src/handler.ts';
 import type { CoreEnv, Deps } from '../src/handler.ts';
 import type { JsonObject } from "../src/json.ts";
 import { resetLimits } from "../src/ratelimit.ts";
+import { dateOf, imageKeyOf, intOf } from "../src/routes/recruiting-shared.ts";
 
 const jsonOf = <T>(res: Response): Promise<T> => res.json();
 
@@ -379,4 +380,17 @@ test("patch link rejects an unsupported kind", async () => {
   assert.equal(body.error.code, "VALIDATION_ERROR");
   assert.equal(body.error.details.field, "kind");
   assert.equal(seen.some((call) => call.sql.includes("UPDATE user_links") || call.sql.includes("INSERT INTO user_links")), false);
+});
+
+type Parsed = number | string | null;
+
+test("a number, a date or an image key out of shape is refused with its field", () => {
+  const cases: Array<[string, () => Parsed]> = [
+    ...([1.5, "3", 0, 11] as const).map((value): [string, () => Parsed] => ["years", () => intOf(value, "years", 1, 10)]),
+    ...(["2026-1-1", "tomorrow", 20_260_101] as const).map((value): [string, () => Parsed] => ["deadline", () => dateOf(value, "deadline")]),
+    ...(["a/../b", "a b", 7] as const).map((value): [string, () => Parsed] => ["imageKey", () => imageKeyOf(value, "imageKey")]),
+  ];
+  for (const [field, parse] of cases) {
+    assert.throws(parse, (error: { status?: number; details?: { field?: string } }) => error.status === 400 && error.details?.field === field, String(parse));
+  }
 });

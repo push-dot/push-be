@@ -88,3 +88,18 @@ test("an unknown kid is refused", async () => {
   const token = await issueSessionToken({ userId: USER, sessionId: SESSION, kid: "v2", secret: OTHER, now: NOW });
   await rejects(verifySessionToken(token, { v1: SECRET }, NOW), "UNKNOWN_KID");
 });
+test("a key list or map picks the key by the token's kid", async () => {
+  const keys = [{ kid: "old", secret: "old-secret" }, { kid: "v2", secret: SECRET }];
+  const token = await issueSessionToken({ userId: USER, sessionId: SESSION, kid: "v2", keys, now: NOW });
+  assert.equal((await verifySessionToken(token, keys, NOW)).kid, "v2");
+  assert.equal((await verifySessionToken(token, { v2: SECRET }, NOW)).userId, USER);
+  await rejects(verifySessionToken(token, [keys[0]], NOW), "UNKNOWN_KID");
+  await rejects(verifySessionToken(token, { old: "old-secret" }, NOW), "UNKNOWN_KID");
+});
+
+test("a token whose parts cannot be decoded is refused with a token code", async () => {
+  const token = await issueSessionToken({ userId: USER, sessionId: SESSION, kid: "v1", secret: SECRET, now: NOW });
+  const [body] = token.split(".");
+  await rejects(verifySessionToken("bm90IGpzb24.sig", SECRET, NOW), "MALFORMED");
+  await rejects(verifySessionToken(`${body}.!!!`, SECRET, NOW), "BAD_SIGNATURE");
+});

@@ -765,3 +765,47 @@ test("requesting account deletion clears the vault at once", async (t) => {
     assert.deepEqual(await rows(`SELECT user_id FROM ${table} WHERE user_id = $1::uuid`, [s.user.id]), [], table);
   }
 });
+
+const noWake: Deps["query"] = async (sql, params) => {
+  if (sql.includes("FROM conversations c LEFT JOIN companies")) {throw new Error("down");}
+  return db!.pg.query(sql, params);
+};
+const cardState = async (requestId: string): Promise<Row> =>
+  ({ ...(await rows("SELECT status, option_id, decided_at FROM approvals WHERE id = $1::uuid", [requestId]))[0] });
+const OPEN_CARD = { status: "PENDING", option_id: null, decided_at: null };
+
+test("a run that cannot wake up reopens the card and keeps no answer", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const s = await scene();
+  const requestId = await secureCard(s, LOGIN);
+  const body = { requestId, kind: "login", site: { domain: "saramin.co.kr" }, mode: "persistent", fields: { username: USERNAME, password: PASSWORD } };
+  assert.equal((await call(s.user, "POST", "/vault/secrets", body, { key: null, deps: { query: noWake } })).status, 500);
+  assert.deepEqual(await cardState(requestId), OPEN_CARD);
+  assert.deepEqual(await rows("SELECT id FROM vault_secrets WHERE user_id = $1::uuid", [s.user.id]), []);
+
+  const { secretRef } = await saveLogin(s, "saramin.co.kr", requestId);
+  const use = await openCard(s, "SECRET_USE", { secretRef });
+  const answer = { requestId: use.data.requestId, approved: true };
+  assert.equal((await call(s.user, "POST", "/vault/secret-use", answer, { deps: { query: noWake } })).status, 500);
+  assert.deepEqual(await cardState(String(use.data.requestId)), OPEN_CARD);
+  const resumes = await rows("SELECT payload FROM ai_jobs WHERE conversation_id = $1::uuid AND payload ? 'resume'", [s.conversation]);
+  assert.deepEqual(resumeOf(resumes), [{ approvalId: requestId, optionId: "done", secretRef }], "only the save that worked woke the run");
+});
+
+test("open cards are rebuilt from the stored rows", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const s = await scene();
+  const { secretRef } = await saveLogin(s);
+  const use = String((await openCard(s, "SECRET_USE", { secretRef })).data.requestId);
+  const asText = await secureCard(s, LOGIN);
+  const broken = await secureCard(s, LOGIN);
+  // Older rows hold the card as a JSON text, not as an object.
+  await rows("UPDATE approvals SET tool_args = to_jsonb(tool_args::text) WHERE id = $1::uuid", [asText]);
+  await rows("UPDATE approvals SET tool_args = to_jsonb('not json'::text) WHERE id = $1::uuid", [broken]);
+  const listed = await call(s.user, "GET", "/vault/requests?status=pending");
+  assert.equal(listed.status, 200, listed.text);
+  const frames = new Map(items(listed.data.items).map(({ expiresAt: _at, requestId, ...frame }) => [requestId, frame]));
+  assert.deepEqual(frames.get(use), { type: "request_secret_use", secretRef, site: { domain: "saramin.co.kr", name: "saramin.co.kr" }, label: "사람인 로그인", status: "pending" });
+  assert.deepEqual(frames.get(asText), { type: "request_secure_input", kind: "login", label: "사람인 로그인", site: { domain: "saramin.co.kr", name: "사람인" }, mode: "persistent", identity: false, status: "pending" });
+  assert.deepEqual(frames.get(broken), { type: "request_secure_input", kind: null, label: "", site: null, mode: "persistent", identity: false, status: "pending" });
+});

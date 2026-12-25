@@ -71,6 +71,8 @@ test("a login binds to a normalised domain", () => {
   assert.equal(normalizeDomain("사람인.kr"), "xn--4i2b16ogtf.kr");
   assert.equal(normalizeDomain("co.kr"), null, "a public suffix");
   assert.equal(normalizeDomain("localhost"), null);
+  assert.equal(normalizeDomain("https://[bad"), null, "not a URL");
+  assert.equal(normalizeDomain("sara min.co.kr"), null, "a space");
   assert.equal(normalizeDomain("10.0.0.1"), null);
   assert.equal(normalizeDomain("https://user:pw@saramin.co.kr"), null, "userinfo");
   assert.equal(isRegistrable("saramin.co.kr"), true);
