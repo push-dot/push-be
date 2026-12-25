@@ -5,7 +5,7 @@ import { after, before, test } from "node:test";
 
 import { handle } from "../src/handler.ts";
 import { sha256Hex } from "../src/http.ts";
-import { ipLimitKey, resetLimits } from "../src/ratelimit.ts";
+import { resetLimits } from "../src/ratelimit.ts";
 import { readJson } from "../test-support/recorder.ts";
 import { livePg } from './parity/pg.ts';
 import type { LivePg } from './parity/pg.ts';
@@ -41,9 +41,8 @@ const reviewsFor = async (userIds: Array<string>) => {
   return rows;
 };
 
-const clearBucket = async (bucket: string) => {
-  await pg!.query("DELETE FROM rate_limits WHERE bucket LIKE $1", [`signup-risk:${await ipLimitKey(undefined, bucket)}:%`]);
-};
+// The counts stay in the shared database and other files sign up too, so every test takes addresses of its own.
+const ownV4 = (): string => `10.${randomInt(256)}.${randomInt(256)}`;
 
 const clearRequest = (id: string, token: string | null = "job-secret"): Request =>
   new Request(`https://core.example/api/v1/internal/signup-reviews/${id}/clear`, {
@@ -53,20 +52,20 @@ const clearRequest = (id: string, token: string | null = "job-secret"): Request 
 
 test("four signups from one IPv4 /24 in the window create no review rows", { skip: URL_ ? false : SKIP }, async () => {
   resetLimits();
-  await clearBucket("1.2.3");
+  const net = ownV4();
   const now = new Date();
   const users: Array<string> = [];
-  for (let i = 1; i <= 4; i += 1) {users.push(await phoneSignup(`1.2.3.${i}`, now));}
+  for (let i = 1; i <= 4; i += 1) {users.push(await phoneSignup(`${net}.${i}`, now));}
   assert.equal((await reviewsFor(users)).length, 0);
 });
 
 test("the fifth signup from the same IPv4 /24 is flagged but still created, with an audit row", { skip: URL_ ? false : SKIP }, async () => {
   resetLimits();
-  await clearBucket("1.2.3");
+  const net = ownV4();
   const now = new Date();
   const users: Array<string> = [];
-  for (let i = 1; i <= 4; i += 1) {users.push(await phoneSignup(`1.2.3.${i}`, now));}
-  const fifth = await phoneSignup("1.2.3.9", now);
+  for (let i = 1; i <= 4; i += 1) {users.push(await phoneSignup(`${net}.${i}`, now));}
+  const fifth = await phoneSignup(`${net}.9`, now);
   users.push(fifth);
 
   const reviews = await reviewsFor(users);
@@ -88,14 +87,16 @@ test("the fifth signup from the same IPv4 /24 is flagged but still created, with
 test("five different IPv6 /64s and one IPv4 spread 11 minutes apart create no review rows", { skip: URL_ ? false : SKIP }, async () => {
   resetLimits();
   const now = new Date();
+  const site = randomInt(0x10000).toString(16);
   const v6: Array<string> = [];
-  for (let i = 1; i <= 5; i += 1) {v6.push(await phoneSignup(`2001:db8:${i}:${i}::1`, now));}
+  for (let i = 1; i <= 5; i += 1) {v6.push(await phoneSignup(`2001:db8:${site}:${i}::1`, now));}
   assert.equal((await reviewsFor(v6)).length, 0);
 
+  const net = ownV4();
   const v4: Array<string> = [];
   let at = now.getTime();
   for (let i = 1; i <= 5; i += 1) {
-    v4.push(await phoneSignup(`198.51.100.${i}`, new Date(at)));
+    v4.push(await phoneSignup(`${net}.${i}`, new Date(at)));
     at += 11 * 60_000;
   }
   assert.equal((await reviewsFor(v4)).length, 0);

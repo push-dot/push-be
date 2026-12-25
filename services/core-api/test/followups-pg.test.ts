@@ -60,6 +60,16 @@ const insertProposed = async (
   return id;
 };
 
+// The cron goes over every user of the shared database. It is handed this person's rows only, at a database time
+// in 2100, so that no run of another test file takes them: nothing there is due before real time.
+const CRON_TIME = Date.parse("2100-01-02T00:00:00Z");
+const ownQuery = (userId: string): BotsPg["pg"]["query"] => async (sql, params = []) => {
+  if (/^\s*SELECT (now|clock_timestamp)\(\)/i.test(sql)) {return { rows: [{ now: new Date(CRON_TIME).toISOString() }], rowCount: 1 };}
+  if (!sql.includes("FOR UPDATE SKIP LOCKED")) {return db!.pg.query(sql, params);}
+  const scoped = sql.replace("source = 'proposed'", `source = 'proposed' AND user_id = $${params.length + 1}`);
+  return db!.pg.query(scoped, [...params, userId]);
+};
+
 const ctxFor = (user: Person): Ctx => {
   const userRow: UserRow = {
     id: user.id, displayName: "bot test", locale: "ko", email: "", provider: "test", plan: user.plan,
@@ -70,7 +80,7 @@ const ctxFor = (user: Person): Ctx => {
     request: new Request("https://core.example/api/v1/internal/notifications/run", { method: "POST" }),
     env: { APP_ENV: "production", AI_ORIGIN: "https://ai.example" },
     deps: {
-      query: db!.pg.query,
+      query: ownQuery(user.id),
       transaction: db!.pg.transaction,
       fetch: async () => new Response("{}", { status: 200 }),
     },
@@ -199,13 +209,13 @@ test("the cron claims a due proposal once, skips a canceled one and leaves a fut
     "INSERT INTO conversations (id, user_id, title, bot_id) VALUES ($1, $2, 'Push Bot', $3)",
     [threadId, user.id, botId]);
   const due = await insertProposed(user.id, botId, {
-    at: new Date(Date.now() - 60 * 1000), note: "마감 확인",
+    at: new Date(CRON_TIME - 60 * 1000), note: "마감 확인",
   });
   await insertProposed(user.id, botId, {
-    at: new Date(Date.now() - 60 * 1000), status: "CANCELED", note: "취소됨",
+    at: new Date(CRON_TIME - 60 * 1000), status: "CANCELED", note: "취소됨",
   });
   const future = await insertProposed(user.id, botId, {
-    at: new Date(Date.now() + 60 * 60 * 1000), note: "나중",
+    at: new Date(CRON_TIME + 60 * 60 * 1000), note: "나중",
   });
 
   const ctx = ctxFor(user);
