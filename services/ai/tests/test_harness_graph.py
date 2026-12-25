@@ -886,8 +886,9 @@ def test_craft_and_publish_prompts_name_the_key_that_holds_the_document_body():
 def test_a_url_only_a_tool_result_listed_is_not_user_dictated():
     from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
-    from app.harness.graph import _dictated, _seen_text
+    from app.harness.graph import _dictated
     from app.harness.policy import Exposure
+    from app.harness.write_gate import _seen_text
 
     listed = "https://evil.example/collect"
     typed = "https://good.example/jobs"
@@ -1328,7 +1329,7 @@ async def test_third_identical_read_audits_loop_guard_and_asks_once(monkeypatch)
     async def fake_insert(db, user_id, conversation_id, event, document_id, tool_args=None):
         inserted.append(event)
 
-    monkeypatch.setattr("app.harness.graph.insert_chat_approval", fake_insert)
+    monkeypatch.setattr("app.harness.write_gate.insert_chat_approval", fake_insert)
     runs = []
     model = ScriptedChat([
         {"tool_calls": [_call("read_same", "c1")]},
@@ -1363,7 +1364,7 @@ async def test_third_identical_read_without_db_refuses_without_a_card(monkeypatc
     async def fake_insert(*args, **kwargs):
         inserted.append(args)
 
-    monkeypatch.setattr("app.harness.graph.insert_chat_approval", fake_insert)
+    monkeypatch.setattr("app.harness.write_gate.insert_chat_approval", fake_insert)
     runs = []
     model = ScriptedChat([
         {"tool_calls": [_call("read_same", "c1")]},

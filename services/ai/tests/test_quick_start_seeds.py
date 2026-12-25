@@ -6,8 +6,9 @@ from app.domain.access_mode import AccessMode
 from app.domain.employer_chat import known_intent
 from app.domain.errors import DomainError
 from app.domain.quick_starts import TOOL_INTENTS, quick_start_seed
-from app.harness.graph import quick_start_resume, write_needs_approval
+from app.harness.graph import quick_start_resume
 from app.harness.policy import ALWAYS_ASK_TOOLS, OFFER_FIRST
+from app.harness.write_gate import write_needs_approval
 
 _FIND = (
     "개발 · 백엔드 · 경력 4–6년 · 서울 · Kotlin · Spring Boot "
