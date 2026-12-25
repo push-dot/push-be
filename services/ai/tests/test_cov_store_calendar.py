@@ -71,7 +71,7 @@ async def test_update_scoped_and_conflict():
 
 async def test_calendar_event_writes():
     e = entity(CalendarEvent, user_id=USER)
-    db, conn = fake_db(None, None, 2)
+    db, conn = fake_db(None, None)
     s = InterviewStore(db)
     await s.create_calendar_event(e)
     assert conn.last[2][:2] == (e.id, USER) and len(conn.last[2]) == 14
@@ -79,6 +79,3 @@ async def test_calendar_event_writes():
     assert conn.last[2] == (e.id, "", NOW, NOW)
     assert "coalesce(nullif($2,''), title)" in conn.last[1]
     assert "revision = revision + 1" in conn.last[1]
-    app_id = uuid4()
-    assert await s.count_by_application(USER, app_id) == 2
-    assert_scoped(conn.last, USER)

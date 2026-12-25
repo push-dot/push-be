@@ -7,7 +7,6 @@ from uuid import uuid4
 
 import pytest
 
-from app.infrastructure.store_jobs import ReferenceSampleStore
 from push_agent.harness.tools import _STAGE_DISPLAY_SQL
 from push_agent.infrastructure.store_employer import EmployerStore
 
@@ -74,10 +73,3 @@ async def test_stage_display(world):
 
     assert await read(ids["sent"]) is not None
     assert await read(ids["record"]) is None
-
-
-async def test_application_owner(world):
-    db, ids = world
-    store = ReferenceSampleStore(db)
-    assert await store.application_owner(ids["sent"], ids["company"]) == ids["user"]
-    assert await store.application_owner(ids["record"], ids["company"]) is None

@@ -90,12 +90,6 @@ class StubConversationStore:
     async def list_messages(self, user_id, conversation_id, page):
         return self.messages
 
-    async def evidence_ids_in(self, user_id, conversation_id):
-        return getattr(self, "cascade_ids", [])
-
-    async def evidence_refs_elsewhere(self, user_id, conversation_id, evidence_id):
-        return getattr(self, "elsewhere", {}).get(evidence_id, 0)
-
 
 class StubDocumentStore:
     def __init__(self, doc=None, version=None):
@@ -210,10 +204,6 @@ class StubChatJobStore:
     async def emit(self, job_id: UUID, type_: str, payload: dict):
         self.events.append({"id": len(self.events) + 1, "type": type_,
                             "payload": payload})
-
-    async def delete_events_after(self, job_id: UUID, event_id: int) -> None:
-        keep = int(event_id)
-        self.events = [event for event in self.events if event["id"] <= keep]
 
     async def enqueue_started(self, user_id: UUID, conversation_id: UUID,
                               payload: dict, status_text: str = "대기 중"):

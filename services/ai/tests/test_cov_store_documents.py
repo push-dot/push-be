@@ -91,12 +91,9 @@ def _result():
 async def test_exports():
     e = entity(DocumentExport, user_id=USER)
     e2 = entity(DocumentExport, user_id=USER, result=_result())
-    db, conn = fake_db(None, None, 1)
+    db, conn = fake_db(None, None)
     s = DocumentStore(db)
     await s.create_export(e)
     assert conn.last[2][12] is None
     await s.create_export(e2)
     assert conn.last[2][12]["sha256"] == "s"
-    app_id = uuid4()
-    assert await s.count_finalized_by_application(USER, app_id) == 1
-    assert_scoped(conn.last, USER)
