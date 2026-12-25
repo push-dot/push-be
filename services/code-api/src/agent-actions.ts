@@ -1,7 +1,11 @@
+import { MAX_PROPOSALS } from "./actions.ts";
 import type { ActionDraft } from "./actions.ts";
 import { isJsonObject } from "./http.ts";
+import type { RunInput, RunnerEvent } from "./runner.ts";
+import type { Sandbox } from "./sandbox.ts";
 import { AGENT_CONFIG } from "./agent-config.ts";
-import { WORKSPACE } from "./agent-output.ts";
+import { RunError } from "./agent-error.ts";
+import { WORKSPACE, PATH, collect, lastLines } from "./agent-output.ts";
 
 /** Where `push-action` lives and where it writes proposals. Outside the repository, so nothing commits them. */
 export const ACTION_BIN = `${WORKSPACE}/.push/bin`;
@@ -85,4 +89,39 @@ export function actionDraftOf(line: string): ActionDraft | null {
     body: typeof raw.body === "string" ? raw.body : null,
     target: kind ? { kind, number } : null,
   };
+}
+
+export async function placeActionTool(sandbox: Sandbox, signal: AbortSignal, scrub: (text: string) => string, rules: string): Promise<void> {
+  const proc = await sandbox.exec(["node", "-e", PLACE_ACTION_TOOL], {
+    cwd: WORKSPACE, env: { PATH, HOME: "/home/agent" }, signal, stdin: JSON.stringify({ tool: PUSH_ACTION, rules }),
+  });
+  const lines: Array<string> = [];
+  for await (const line of proc.lines) {lines.push(scrub(line));}
+  if (await proc.exitCode !== 0) {throw new RunError("ACTION_TOOL_FAILED", lastLines(lines));}
+}
+
+/**
+ * The proposals push-action left, scrubbed like every event (the model could copy its key into one), as
+ * pending actions. A refused one is reported, not fatal: the run's work stands.
+ */
+export async function proposeActions(sandbox: Sandbox, input: RunInput, signal: AbortSignal, scrub: (text: string) => string, emit: (event: RunnerEvent) => Promise<void>): Promise<number> {
+  const propose = input.proposeAction;
+  if (!propose) {return 0;}
+  const read = await collect(sandbox,["bash", "-c", `test -f ${ACTIONS_FILE} && cat ${ACTIONS_FILE} || true`], { cwd: WORKSPACE, env: { PATH }, signal }, scrub);
+  const drafts = read.lines.map(actionDraftOf).filter((draft): draft is ActionDraft => draft !== null).slice(0, MAX_PROPOSALS);
+  let created = 0;
+  for (const draft of drafts) {
+    const proposal = await propose(draft);
+    if ("refused" in proposal) {
+      await emit({ kind: "status", payload: { phase: "action_refused", actionType: draft.type, code: proposal.refused } });
+    } else if (proposal.created) {
+      created += 1;
+      const { action } = proposal;
+      await emit({
+        kind: "action_pending",
+        payload: { actionId: action.id, actionType: action.type, repo: action.repo, target: { ...action.target }, title: action.title },
+      });
+    }
+  }
+  return created;
 }

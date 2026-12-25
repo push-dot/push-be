@@ -23,31 +23,25 @@
  * the user approves or discards. The agent holds no GitHub token and calls nothing itself.
  */
 
-import { changesFiles, Checkpointer, DEFAULT_CHECKPOINT_TIMING } from "./checkpoint.ts";
-import type { CheckpointTiming } from "./checkpoint.ts";
-import { MAX_PROPOSALS } from "./actions.ts";
-import type { ActionDraft } from "./actions.ts";
-import { workspaceName } from "./attachments.ts";
+import { changesFiles, DEFAULT_CHECKPOINT_TIMING } from "./checkpoint.ts";
+import type { Checkpointer, CheckpointTiming } from "./checkpoint.ts";
 import { isEnglish, runLost } from "./run-lost.ts";
-import { HttpError, base64Of } from "./http.ts";
+import { HttpError } from "./http.ts";
 import type { JsonObject } from "./http.ts";
 import type { CoreRuns, RunUsage } from "./core-runs.ts";
 import { NO_FUNDS_MARK } from "./egress.ts";
 import { keyCompanyOf } from "./models.ts";
 import type { KeyCompany } from "./models.ts";
-import type { ResolvedPlugin } from "./plugins.ts";
 import { pluginSnapshot } from "./runner.ts";
-import { DiffTally, MAX_BUNDLE, totalsOf } from "./publish.ts";
-import type { AgentRunner, CheckpointStore, PublishJob, PublishResult, RunInput, RunOutcome, RunnerEvent } from "./runner.ts";
+import type { AgentRunner, PublishJob, PublishResult, RunInput, RunOutcome, RunnerEvent } from "./runner.ts";
 import { CA_ENV, CA_SOURCE, SandboxError } from "./sandbox.ts";
-import type { ReadyTiming, Sandbox, SandboxProcess, StartWhy } from "./sandbox.ts";
-import type { AttachmentFile } from "./types.ts";
-import { PROXIED_KEY, TOKEN_ENV, OPENROUTER_MODEL, opencodeConfig, companyModel, ownKeyConfig, pluginFiles, INSTALL_PLUGINS } from "./agent-config.ts";
-import { ACTION_BIN, ACTIONS_FILE, PUSH_ACTION, ACTION_RULES, REPLY_RULES, PLACE_ACTION_TOOL, actionDraftOf } from "./agent-actions.ts";
-import { ATTACHMENT_DIR, PLACE_ATTACHMENTS, promptWithAttachments } from "./agent-files.ts";
-import { branchOf, titleOf, blankReply, gitAuthEnv, BUNDLE_FILE, PREPARE_REPO, placeBundleScript, PACK, CHECKPOINT_FILE, CHECKPOINT, RESTORE, EMPTY_TREE, PREPARE_SCRATCH, COMMIT, GIT_IDENTITY } from "./agent-git.ts";
+import type { ReadyTiming, Sandbox, StartWhy } from "./sandbox.ts";
+import { ACTION_BIN, ACTION_RULES, REPLY_RULES, placeActionTool, proposeActions } from "./agent-actions.ts";
+import { PROXIED_KEY, TOKEN_ENV, OPENROUTER_MODEL, opencodeConfig, companyModel, ownKeyConfig, installPlugins } from "./agent-config.ts";
 import { RunError, codeOf, failureOf } from "./agent-error.ts";
-import { WORKSPACE, PATH, redactor, clip, emptyUsage, parseAgentLine, addUsage, diffEvents, valueOf, lastLines } from "./agent-output.ts";
+import { promptWithAttachments, placeAttachments } from "./agent-files.ts";
+import { branchOf, blankReply, gitAuthEnv, PREPARE_REPO, PREPARE_SCRATCH, GIT_IDENTITY, placeBundle, stage, checkpointerOf, restore } from "./agent-git.ts";
+import { WORKSPACE, PATH, redactor, clip, emptyUsage, parseAgentLine, addUsage, diffEvents, valueOf, lastLines, collect } from "./agent-output.ts";
 
 /** A host name the status event may carry, and how many a run reports. */
 const HOST_NAME = /^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$/;
@@ -74,11 +68,6 @@ const MAX_TEXT = 4000;
 interface Launch {
   model: string;
   env: Record<string, string>;
-}
-
-interface Collected {
-  lines: Array<string>;
-  exitCode: number;
 }
 
 export interface ContainerRunnerDeps {
@@ -272,7 +261,7 @@ export class ContainerRunner implements AgentRunner {
         launch = { model: routed, env: { OPENROUTER_API_KEY: PROXIED_KEY, OPENCODE_CONFIG_CONTENT: opencodeConfig(routed) } };
         await proxy.setKey(secret, runId);
       }
-      const checkpointer = repo && input.checkpoint ? this.checkpointer(input.checkpoint, cwd, stop, () => scrub) : null;
+      const checkpointer = repo && input.checkpoint ? checkpointerOf(this.sandbox, this.checkpointTiming, this.nowMs, input.checkpoint, cwd, stop, () => scrub) : null;
       let agentError: string | null = null;
       let ended = false;
       try {
@@ -290,7 +279,7 @@ export class ContainerRunner implements AgentRunner {
         throw new RunError("AGENT_FAILED", isEnglish(input.prompt) ? "I can't answer right now. Please try again later." : "지금은 답을 만들 수 없어요. 잠시 뒤 다시 해 주세요.");
       }
       if (agentError) {throw new RunError("AGENT_FAILED", agentError);}
-      const diff = await this.collect(["bash", "-c", "git add -A && git -c core.quotepath=off diff --cached --no-color --no-ext-diff"], { cwd, env: { PATH }, signal: stop }, scrub);
+      const diff = await collect(this.sandbox,["bash", "-c", "git add -A && git -c core.quotepath=off diff --cached --no-color --no-ext-diff"], { cwd, env: { PATH }, signal: stop }, scrub);
       const changes = diff.exitCode === 0 ? diffEvents(diff.lines.join("\n"), scrub) : [];
       for (const event of changes) {await emit(event);}
       let summary = clip(texts.join("\n\n").trim(), MAX_TEXT);
@@ -298,9 +287,9 @@ export class ContainerRunner implements AgentRunner {
         hasChanges = true;
         await core.changes(runId, true).catch(() => { console.error(`code run ${runId} could not report its changes`); });
       };
-      const publishId = repo ? await this.stage(input, { runId, repo, branch, base, cwd, model, summary, stop, scrub, emit, saved }) : null;
+      const publishId = repo ? await stage(this.sandbox, input,{ runId, repo, branch, base, cwd, model, summary, stop, scrub, emit, saved }) : null;
       if (repo) {await input.checkpoint?.clear().catch(() => { console.error(`code run ${runId} checkpoint clear failed`); });}
-      const proposed = repo ? await this.proposeActions(input, stop, scrub, emit) : 0;
+      const proposed = repo ? await proposeActions(this.sandbox, input,stop, scrub, emit) : 0;
       if (!summary) {
         const changedFiles = changes.filter((event) => event.kind === "diff").length;
         if (changedFiles === 0 && !publishId && proposed === 0) {
@@ -369,8 +358,8 @@ export class ContainerRunner implements AgentRunner {
     }
     const repo = input.repoFullName;
     const cloning = this.nowMs();
-    if (repo) {await this.placeBundle(input.pending ?? null, stop, scrub);}
-    const prepared = await this.collect(["bash", "-c", repo ? PREPARE_REPO : PREPARE_SCRATCH], {
+    if (repo) {await placeBundle(this.sandbox, input.pending ?? null,stop, scrub);}
+    const prepared = await collect(this.sandbox, ["bash", "-c", repo ? PREPARE_REPO : PREPARE_SCRATCH], {
       cwd: WORKSPACE,
       env: run.githubToken
         ? { PATH, PUSH_REPO: repo ?? "", PUSH_BRANCH: run.branch, ...this.net(), ...gitAuthEnv(run.githubToken) }
@@ -380,11 +369,11 @@ export class ContainerRunner implements AgentRunner {
     const cloned = this.nowMs();
     ms.clone = cloned - cloning;
     if (prepared.exitCode !== 0) {throw new RunError("REPO_CHECKOUT_FAILED", lastLines(prepared.lines));}
-    await this.installPlugins(input.plugins, stop, scrub);
-    await this.placeActionTool(stop, scrub, repo ? `${REPLY_RULES}\n${ACTION_RULES}` : REPLY_RULES);
-    if (repo && input.checkpoint) {await this.restore(input.checkpoint, valueOf(prepared.lines, "head"), run.cwd, stop, scrub, emit);}
+    await installPlugins(this.sandbox,input.plugins, stop, scrub);
+    await placeActionTool(this.sandbox,stop, scrub, repo ? `${REPLY_RULES}\n${ACTION_RULES}` : REPLY_RULES);
+    if (repo && input.checkpoint) {await restore(this.sandbox,input.checkpoint, valueOf(prepared.lines, "head"), run.cwd, stop, scrub, emit);}
     if (input.plugins.length) {await emit({ kind: "status", payload: { phase: "plugins", plugins: pluginSnapshot(input.plugins) } });}
-    const files = await this.placeAttachments(input.attachments ?? [], run.cwd, stop, scrub);
+    const files = await placeAttachments(this.sandbox,input.attachments ?? [], run.cwd, stop, scrub);
     ms.setup = this.nowMs() - cloned;
     return { base: valueOf(prepared.lines, "base"), files };
   }
@@ -464,95 +453,6 @@ export class ContainerRunner implements AgentRunner {
     }
   }
 
-  /**
-   * Commits the run's edits and leaves them for approval: a bundle of the commits the remote lacks, and
-   * their diff against the base branch. Pushes nothing. Returns the publish id, or null with no new commits.
-   */
-  private async stage(input: RunInput, run: {
-    runId: string; repo: string; branch: string; base: string; cwd: string; model: string; summary: string;
-    stop: AbortSignal; scrub: (text: string) => string; emit: (event: RunnerEvent) => Promise<void>; saved: () => Promise<void>;
-  }): Promise<string | null> {
-    const title = titleOf(input.prompt);
-    const committed = await this.collect(["bash", "-c", COMMIT], {
-      cwd: run.cwd,
-      env: { PATH, PUSH_MESSAGE: `${title}\n\nModel: ${run.model}`, ...GIT_IDENTITY },
-      signal: run.stop,
-    }, run.scrub);
-    if (committed.exitCode !== 0) {throw new RunError("COMMIT_FAILED", lastLines(committed.lines));}
-    if (Number(valueOf(committed.lines, "ahead")) <= 0) {return null;}
-    if (!input.savePublish) {throw new RunError("PUBLISH_UNAVAILABLE", "changes cannot be kept for approval here");}
-    const packed = await this.collect(["bash", "-c", PACK], { cwd: run.cwd, env: { PATH }, signal: run.stop }, run.scrub);
-    if (packed.exitCode !== 0) {throw new RunError("PUBLISH_FAILED", lastLines(packed.lines));}
-    if (Number(valueOf(packed.lines, "size")) > MAX_BUNDLE) {throw new RunError("PUBLISH_TOO_LARGE", "the changes are larger than 10 MiB");}
-    const bundle = await this.readBundle(run.cwd, run.stop);
-    const tally = new DiffTally();
-    const range = run.base ? [`origin/${run.base}...HEAD`] : [EMPTY_TREE, "HEAD"];
-    const diff = await this.sandbox.exec(["git", "-c", "core.quotepath=off", "diff", "--no-color", "--no-ext-diff", "-M", ...range], {
-      cwd: run.cwd, env: { PATH }, signal: run.stop,
-    });
-    for await (const line of diff.lines) {tally.add(run.scrub(line));}
-    if (await diff.exitCode !== 0) {throw new RunError("PUBLISH_FAILED", "could not compute the diff");}
-    const saved = await input.savePublish({
-      runId: run.runId, repo: run.repo, branch: run.branch, baseBranch: run.base, commitSha: valueOf(packed.lines, "sha"),
-      title, summary: run.summary, files: tally.files, diff: tally.diff, diffTruncated: tally.truncated, bundle,
-    });
-    await run.saved();
-    await run.emit({
-      kind: "publish_pending",
-      payload: { publishId: saved.id, files: saved.files.map((file) => ({ ...file })), totals: { ...totalsOf(saved.files) } },
-    });
-    return saved.id;
-  }
-
-  /** Takes a checkpoint now and then while the agent works. `scrub` is read at each use: the run's secrets are not all known at the start. */
-  private checkpointer(store: CheckpointStore, cwd: string, stop: AbortSignal, scrub: () => (text: string) => string): Checkpointer {
-    let lastTree = "";
-    const take = async (signal: AbortSignal): Promise<void> => {
-      const taken = await this.collect(["bash", "-c", CHECKPOINT], { cwd, env: { PATH, PUSH_LAST_TREE: lastTree, ...GIT_IDENTITY }, signal }, scrub());
-      if (taken.exitCode !== 0) {throw new RunError("CHECKPOINT_FAILED", lastLines(taken.lines));}
-      const tree = valueOf(taken.lines, "tree");
-      if (valueOf(taken.lines, "same")) {return;}
-      if (Number(valueOf(taken.lines, "size")) > MAX_BUNDLE) {
-        lastTree = tree;
-        console.error("code checkpoint skipped: CHECKPOINT_TOO_LARGE");
-        return;
-      }
-      const bytes = await this.readBundle(cwd, signal, CHECKPOINT_FILE);
-      await store.put(bytes, { parent: valueOf(taken.lines, "parent") });
-      lastTree = tree;
-    };
-    return new Checkpointer(take, this.checkpointTiming, this.nowMs, stop);
-  }
-
-  /**
-   * Puts the session's checkpoint back as uncommitted changes when it was taken on the commit the checkout is
-   * now on; a checkpoint of another commit (a publish was approved or discarded since) is dropped. A checkpoint
-   * that cannot be restored is only logged: the run starts from the clean checkout.
-   */
-  private async restore(
-    store: CheckpointStore, head: string, cwd: string, stop: AbortSignal, scrub: (text: string) => string, emit: (event: RunnerEvent) => Promise<void>,
-  ): Promise<void> {
-    try {
-      const found = await store.get();
-      if (!found) {return;}
-      if (!head) {
-        await store.clear();
-        return;
-      }
-      await this.placeBundle(found.bytes, stop, scrub, CHECKPOINT_FILE);
-      const restored = await this.collect(["bash", "-c", RESTORE], { cwd, env: { PATH, PUSH_HEAD: head, PUSH_PARENT: found.parent }, signal: stop }, scrub);
-      if (restored.exitCode !== 0) {throw new RunError("CHECKPOINT_RESTORE_FAILED", lastLines(restored.lines));}
-      if (valueOf(restored.lines, "refused")) {
-        await store.clear();
-        return;
-      }
-      await emit({ kind: "status", payload: { phase: "restored", at: found.createdAt } });
-    } catch (error) {
-      if (stop.aborted) {throw error;}
-      console.error(`code checkpoint restore failed: ${error instanceof RunError ? error.code : "error"}`);
-    }
-  }
-
   /** Pushes an approved publish: the branch is rebuilt from its bundle, so a container that slept since the run is fine. */
   async publish(job: PublishJob, signal: AbortSignal): Promise<PublishResult> {
     const { publish } = job;
@@ -563,14 +463,14 @@ export class ContainerRunner implements AgentRunner {
     const { token, as } = await core.pushToken(publish.runId);
     const scrub = redactor([token]);
     if ((await this.ready(signal, { sessionId: job.sessionId, reason: "publish" })).boot) {this.agentSession = null;}
-    await this.placeBundle(job.bundle, signal, scrub);
+    await placeBundle(this.sandbox, job.bundle,signal, scrub);
     const cwd = `${WORKSPACE}/repo`;
-    const prepared = await this.collect(["bash", "-c", PREPARE_REPO], {
+    const prepared = await collect(this.sandbox, ["bash", "-c", PREPARE_REPO], {
       cwd: WORKSPACE, env: { PATH, PUSH_REPO: publish.repo, PUSH_BRANCH: publish.branch, ...this.net(), ...gitAuthEnv(token) }, signal,
     }, scrub);
     if (prepared.exitCode !== 0) {throw new RunError("REPO_CHECKOUT_FAILED", lastLines(prepared.lines));}
     if (valueOf(prepared.lines, "head") !== publish.commitSha) {throw new RunError("PUBLISH_STALE", "the approved commits could not be restored");}
-    const pushed = await this.collect(["git", "push", "--quiet", "origin", `${publish.commitSha}:refs/heads/${publish.branch}`], {
+    const pushed = await collect(this.sandbox,["git", "push", "--quiet", "origin", `${publish.commitSha}:refs/heads/${publish.branch}`], {
       cwd, env: { PATH, ...this.net(), ...gitAuthEnv(token) }, signal,
     }, scrub);
     if (pushed.exitCode !== 0) {throw new RunError("PUSH_FAILED", lastLines(pushed.lines));}
@@ -585,97 +485,6 @@ export class ContainerRunner implements AgentRunner {
     return { prUrl, publishedAs: as };
   }
 
-  private async placeActionTool(signal: AbortSignal, scrub: (text: string) => string, rules: string): Promise<void> {
-    const proc = await this.sandbox.exec(["node", "-e", PLACE_ACTION_TOOL], {
-      cwd: WORKSPACE, env: { PATH, HOME: "/home/agent" }, signal, stdin: JSON.stringify({ tool: PUSH_ACTION, rules }),
-    });
-    const lines: Array<string> = [];
-    for await (const line of proc.lines) {lines.push(scrub(line));}
-    if (await proc.exitCode !== 0) {throw new RunError("ACTION_TOOL_FAILED", lastLines(lines));}
-  }
-
-  /**
-   * The proposals push-action left, scrubbed like every event (the model could copy its key into one), as
-   * pending actions. A refused one is reported, not fatal: the run's work stands.
-   */
-  private async proposeActions(input: RunInput, signal: AbortSignal, scrub: (text: string) => string, emit: (event: RunnerEvent) => Promise<void>): Promise<number> {
-    const propose = input.proposeAction;
-    if (!propose) {return 0;}
-    const read = await this.collect(["bash", "-c", `test -f ${ACTIONS_FILE} && cat ${ACTIONS_FILE} || true`], { cwd: WORKSPACE, env: { PATH }, signal }, scrub);
-    const drafts = read.lines.map(actionDraftOf).filter((draft): draft is ActionDraft => draft !== null).slice(0, MAX_PROPOSALS);
-    let created = 0;
-    for (const draft of drafts) {
-      const proposal = await propose(draft);
-      if ("refused" in proposal) {
-        await emit({ kind: "status", payload: { phase: "action_refused", actionType: draft.type, code: proposal.refused } });
-      } else if (proposal.created) {
-        created += 1;
-        const { action } = proposal;
-        await emit({
-          kind: "action_pending",
-          payload: { actionId: action.id, actionType: action.type, repo: action.repo, target: { ...action.target }, title: action.title },
-        });
-      }
-    }
-    return created;
-  }
-
-  private async placeBundle(bundle: Uint8Array | null, signal: AbortSignal, scrub: (text: string) => string, file = BUNDLE_FILE): Promise<void> {
-    const proc = await this.sandbox.exec(["node", "-e", placeBundleScript(file)], {
-      cwd: WORKSPACE, env: { PATH }, signal, stdin: bundle ? base64Of(bundle) : "",
-    });
-    const lines: Array<string> = [];
-    for await (const line of proc.lines) {lines.push(scrub(line));}
-    if (await proc.exitCode !== 0) {throw new RunError("REPO_CHECKOUT_FAILED", lastLines(lines));}
-  }
-
-  /** The packed bundle's bytes. Read raw: base64 has nothing a scrub would match. */
-  private async readBundle(cwd: string, signal: AbortSignal, file = `${BUNDLE_FILE}.out`): Promise<Uint8Array> {
-    const proc = await this.sandbox.exec(["base64", file], { cwd, env: { PATH }, signal });
-    const parts: Array<string> = [];
-    for await (const line of proc.lines) {parts.push(line.trim());}
-    if (await proc.exitCode !== 0) {throw new RunError("PUBLISH_FAILED", "could not read the bundle");}
-    return Uint8Array.from(atob(parts.join("")), (char) => char.codePointAt(0) ?? 0);
-  }
-
-  private async placeAttachments(
-    files: Array<AttachmentFile>, cwd: string, signal: AbortSignal, scrub: (text: string) => string,
-  ): Promise<Array<{ name: string; mediaType: string; kind: string; path: string }>> {
-    const placed = files.map((file, index) => ({ file, name: workspaceName(file.name, index) }));
-    const proc = await this.sandbox.exec(["node", "-e", PLACE_ATTACHMENTS], {
-      cwd, env: { PATH }, signal,
-      stdin: JSON.stringify(placed.map((item) => ({ name: item.name, body: base64Of(item.file.content) }))),
-    });
-    const lines: Array<string> = [];
-    for await (const line of proc.lines) {lines.push(scrub(line));}
-    if (await proc.exitCode !== 0) {throw new RunError("ATTACHMENTS_FAILED", lastLines(lines));}
-    return placed.map((item) => ({
-      name: item.file.name, mediaType: item.file.mediaType, kind: item.file.kind, path: `${ATTACHMENT_DIR}/${item.name}`,
-    }));
-  }
-
-  private async installPlugins(plugins: Array<ResolvedPlugin>, signal: AbortSignal, scrub: (text: string) => string): Promise<void> {
-    const proc = await this.sandbox.exec(["node", "-e", INSTALL_PLUGINS], {
-      cwd: WORKSPACE, env: { PATH, HOME: "/home/agent" }, signal, stdin: JSON.stringify(pluginFiles(plugins)),
-    });
-    const lines: Array<string> = [];
-    for await (const line of proc.lines) {lines.push(scrub(line));}
-    if (await proc.exitCode !== 0) {throw new RunError("PLUGIN_INSTALL_FAILED", lastLines(lines));}
-  }
-
-  private async collect(
-    argv: Array<string>, options: { cwd: string; env: Record<string, string>; signal: AbortSignal }, scrub: (text: string) => string,
-  ): Promise<Collected> {
-    const proc: SandboxProcess = await this.sandbox.exec(argv, options);
-    const lines: Array<string> = [];
-    let size = 0;
-    for await (const line of proc.lines) {
-      if (size > 2_000_000) {continue;}
-      size += line.length;
-      lines.push(scrub(line));
-    }
-    return { lines, exitCode: await proc.exitCode };
-  }
 }
 
 /** The token the container gets in place of the user's key. It works only from this container and until the run ends. */

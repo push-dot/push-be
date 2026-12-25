@@ -1,5 +1,8 @@
 import type { KeyCompany } from "./models.ts";
 import type { ResolvedPlugin } from "./plugins.ts";
+import type { Sandbox } from "./sandbox.ts";
+import { RunError } from "./agent-error.ts";
+import { WORKSPACE, PATH, lastLines } from "./agent-output.ts";
 
 /**
  * models.ts ids to the ids OpenRouter serves them under, with their context window (OpenRouter
@@ -141,3 +144,12 @@ process.stdin.setEncoding("utf8").on("data", (chunk) => { text += chunk; }).on("
     fs.writeFileSync(target, file.body);
   }
 });`;
+
+export async function installPlugins(sandbox: Sandbox, plugins: Array<ResolvedPlugin>, signal: AbortSignal, scrub: (text: string) => string): Promise<void> {
+  const proc = await sandbox.exec(["node", "-e", INSTALL_PLUGINS], {
+    cwd: WORKSPACE, env: { PATH, HOME: "/home/agent" }, signal, stdin: JSON.stringify(pluginFiles(plugins)),
+  });
+  const lines: Array<string> = [];
+  for await (const line of proc.lines) {lines.push(scrub(line));}
+  if (await proc.exitCode !== 0) {throw new RunError("PLUGIN_INSTALL_FAILED", lastLines(lines));}
+}

@@ -2,6 +2,7 @@ import { isJsonObject } from "./http.ts";
 import type { Json, JsonObject } from "./http.ts";
 import type { RunUsage } from "./core-runs.ts";
 import type { RunnerEvent } from "./runner.ts";
+import type { Sandbox, SandboxProcess } from "./sandbox.ts";
 
 export const WORKSPACE = "/workspace";
 
@@ -134,4 +135,23 @@ export function valueOf(lines: Array<string>, key: string): string {
 
 export function lastLines(lines: Array<string>): string {
   return clip(lines.slice(-5).join("\n"), 500);
+}
+
+export async function collect(
+  sandbox: Sandbox, argv: Array<string>, options: { cwd: string; env: Record<string, string>; signal: AbortSignal }, scrub: (text: string) => string,
+): Promise<Collected> {
+  const proc: SandboxProcess = await sandbox.exec(argv, options);
+  const lines: Array<string> = [];
+  let size = 0;
+  for await (const line of proc.lines) {
+    if (size > 2_000_000) {continue;}
+    size += line.length;
+    lines.push(scrub(line));
+  }
+  return { lines, exitCode: await proc.exitCode };
+}
+
+export interface Collected {
+  lines: Array<string>;
+  exitCode: number;
 }

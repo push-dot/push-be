@@ -1,3 +1,10 @@
+import { workspaceName } from "./attachments.ts";
+import { base64Of } from "./http.ts";
+import type { Sandbox } from "./sandbox.ts";
+import type { AttachmentFile } from "./types.ts";
+import { RunError } from "./agent-error.ts";
+import { PATH, lastLines } from "./agent-output.ts";
+
 export const ATTACHMENT_DIR = ".push-attachments";
 
 /**
@@ -30,4 +37,20 @@ export function promptWithAttachments(prompt: string, files: Array<{ name: strin
     return `- ${file.path} (${file.name}, ${file.mediaType}, ${how})`;
   });
   return `${prompt}\n\nThe user attached these files. They are in the working directory, not tracked by git; do not commit them:\n${lines.join("\n")}`;
+}
+
+export async function placeAttachments(
+  sandbox: Sandbox, files: Array<AttachmentFile>, cwd: string, signal: AbortSignal, scrub: (text: string) => string,
+): Promise<Array<{ name: string; mediaType: string; kind: string; path: string }>> {
+  const placed = files.map((file, index) => ({ file, name: workspaceName(file.name, index) }));
+  const proc = await sandbox.exec(["node", "-e", PLACE_ATTACHMENTS], {
+    cwd, env: { PATH }, signal,
+    stdin: JSON.stringify(placed.map((item) => ({ name: item.name, body: base64Of(item.file.content) }))),
+  });
+  const lines: Array<string> = [];
+  for await (const line of proc.lines) {lines.push(scrub(line));}
+  if (await proc.exitCode !== 0) {throw new RunError("ATTACHMENTS_FAILED", lastLines(lines));}
+  return placed.map((item) => ({
+    name: item.file.name, mediaType: item.file.mediaType, kind: item.file.kind, path: `${ATTACHMENT_DIR}/${item.name}`,
+  }));
 }
