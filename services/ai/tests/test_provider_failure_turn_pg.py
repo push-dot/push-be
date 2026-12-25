@@ -10,7 +10,6 @@ import signal
 import sys
 from datetime import timedelta
 
-import asyncpg
 import pytest
 from fakeredis.aioredis import FakeRedis
 
@@ -20,7 +19,10 @@ from app.harness import graph as graph_module
 from app.queue import circuit
 from app.queue.circuit import FAIL_THRESHOLD, ProviderCircuit
 from app.queue.dispatcher import PgJobs
-from tests.provider_turn import (
+
+asyncpg = pytest.importorskip("asyncpg")
+
+from tests.provider_turn import (  # noqa: E402
     ANSWER,
     COST,
     EMPTY,
