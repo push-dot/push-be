@@ -1,6 +1,6 @@
 import { strictBody, strictObject } from "../body.ts";
 import { objectKeyOf, readFile } from "../files.ts";
-import type { DbValue, QueryResult } from "../db.ts";
+import type { DbValue, Query, QueryResult } from "../db.ts";
 import { isMissingRelation, isUnique, one, query } from "../db.ts";
 import { searchFields } from "../hangul.ts";
 import { blocksOf, codePointSlice, computeQuality, hunkEdits, lineDiff, qualityOf, replaced, validateDocumentContent } from '../document-content.ts';
@@ -845,9 +845,10 @@ SELECT link.id::uuid, replaced.user_id, link.kind, link.url, link.title, 'READ',
 FROM replaced
 JOIN jsonb_to_recordset($11::jsonb) AS link(id text, kind text, url text, title text) ON $10::boolean`;
 
-const profileSkills = async (ctx: Ctx): Promise<Array<string>> => {
-  const current = await one(ctx.deps.query, "SELECT skills FROM profiles WHERE user_id = $1", [ctx.user.id]);
-  return Array.isArray(current?.skills) ? current.skills.map(String) : [];
+/** Locks the profile row and reads what the search words are made of. A new profile stores everything it is given. */
+const lockedSearchBasis = async (q: Query, userId: string): Promise<Row | null> => {
+  await query(q, "SELECT 1 FROM profiles WHERE user_id = $1 FOR UPDATE", [userId]);
+  return one(q, "SELECT u.display_name, p.headline, p.skills FROM profiles p JOIN users u ON u.id = p.user_id WHERE p.user_id = $1", [userId]);
 };
 
 const PROFILE_SECTIONS = ["headline", "intro", "careers", "skills", "links"];
@@ -883,13 +884,21 @@ const copyOntoBaseProfile = async (ctx: Ctx, doc: Row, id: string, sections: Arr
   if (!applied.length) {return { documentId: id, profileUserId: ctx.user.id, applied };}
   const headline = clip(parsed.headline || String(doc.title), 120);
   const intro = clip(parsed.intro, 2000);
-  const currentSkills = replaceSkills ? parsed.skills : await profileSkills(ctx);
-  const fields = searchFields([ctx.user.displayName, headline, currentSkills.join(" ")].join(" "));
-  await query(ctx.deps.query, REPLACE_PROFILE, [
-    ctx.user.id, headline, intro, JSON.stringify(parsed.careers), JSON.stringify(parsed.skills),
-    fields.text, fields.choseong, fields.jamo, nowIso, replaceLinks, JSON.stringify(parsed.links),
-    replaceCareers, replaceSkills, replaceIntro, replaceHeadline,
-  ]);
+  const write = async (q: Query): Promise<void> => {
+    const stored = await lockedSearchBasis(q, ctx.user.id);
+    const storedSkills = Array.isArray(stored?.skills) ? stored.skills.map(String) : [];
+    const fields = searchFields([
+      String(stored?.display_name ?? ctx.user.displayName),
+      replaceHeadline || !stored ? headline : String(stored.headline ?? ""),
+      (replaceSkills || !stored ? parsed.skills : storedSkills).join(" "),
+    ].join(" "));
+    await query(q, REPLACE_PROFILE, [
+      ctx.user.id, headline, intro, JSON.stringify(parsed.careers), JSON.stringify(parsed.skills),
+      fields.text, fields.choseong, fields.jamo, nowIso, replaceLinks, JSON.stringify(parsed.links),
+      replaceCareers, replaceSkills, replaceIntro, replaceHeadline,
+    ]);
+  };
+  await (ctx.deps.transaction ? ctx.deps.transaction(write) : write(ctx.deps.query));
   return { documentId: id, profileUserId: ctx.user.id, applied };
 };
 

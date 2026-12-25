@@ -1,5 +1,5 @@
 import { boundTransaction, lockOwner } from "../billing/credits.ts";
-import { isUndefinedColumn, isUnique, one, query } from "../db.ts";
+import { isLockTimeout, isUndefinedColumn, isUnique, one, query } from "../db.ts";
 import type { Query, Row } from "../db.ts";
 import { requireCompanyMail } from "../free-mail.ts";
 import type { JsonObject } from "../json.ts";
@@ -203,13 +203,19 @@ const requireAdmin = async (ctx: Ctx): Promise<Row> => {
 };
 
 /** Writes that rest on who is in the company take its row first, one at a time, and read under that lock. */
-const lockedCompany = <T>(ctx: Ctx, companyId: string, work: (q: Query) => Promise<T>): Promise<T> => {
+const lockedCompany = async <T>(ctx: Ctx, companyId: string, work: (q: Query) => Promise<T>): Promise<T> => {
   const run = async (q: Query): Promise<T> => {
     await boundTransaction(q, "3s");
     await lockOwner(q, "EMPLOYER", companyId);
     return work(q);
   };
-  return ctx.deps.transaction ? ctx.deps.transaction(run) : run(ctx.deps.query);
+  try {
+    return await (ctx.deps.transaction ? ctx.deps.transaction(run) : run(ctx.deps.query));
+  } catch (error) {
+    // Nothing was written; the client retries.
+    if (isLockTimeout(error)) {throw new HttpError(429, "RATE_LIMITED", "too many requests", { retryAfterSec: 1 });}
+    throw error;
+  }
 };
 
 const asQuery = (ctx: Ctx, q: Query): Ctx => ({ ...ctx, deps: { ...ctx.deps, query: q } });
@@ -443,18 +449,20 @@ const invite = async (ctx: Ctx): Promise<Response> => {
   if (member) {throw new HttpError(409, "CONFLICT", "already a member");}
   const nowIso = ctx.now.toISOString();
   const pending = await one(ctx.deps.query,
-    "SELECT id FROM company_invites WHERE company_id = $1 AND lower(email) = lower($2) AND accepted_at IS NULL AND expires_at > $3",
+    "SELECT id, token_hash, expires_at FROM company_invites WHERE company_id = $1 AND lower(email) = lower($2) AND accepted_at IS NULL AND expires_at > $3",
     [companyId, email, nowIso]);
   const raw = randomToken();
   const hash = await sha256Hex(raw);
   const expires = new Date(ctx.now.getTime() + INVITE_MS).toISOString();
   if (pending) {
+    // Stored before it is mailed, so no link goes out that does not work; a failed mail puts the earlier one back.
+    await updateInviteToken(ctx, String(pending.id), hash, expires);
     try {
       await sendInvite(ctx, email, raw);
     } catch {
+      await restoreInvite(ctx, String(pending.id), pending);
       throw new HttpError(502, "PROVIDER_ERROR", "invite mail failed");
     }
-    await updateInviteToken(ctx, String(pending.id), hash, expires);
     return data(201, { email }, ctx.rid);
   }
   const plan = planOf(mine.plan);

@@ -8,7 +8,7 @@ import { handle } from "../src/handler.ts";
 import { HttpError } from "../src/http.ts";
 import type { CoreEnv, Deps } from "../src/handler.ts";
 import { resetLimits } from "../src/ratelimit.ts";
-import { whileHeld } from "../test-support/held.ts";
+import { patient, whileHeld } from "../test-support/held.ts";
 import { livePg } from "./parity/pg.ts";
 import type { LivePg } from "./parity/pg.ts";
 
@@ -62,7 +62,7 @@ const playWorld = async (t: TestContext, purchases: Record<string, Purchase>, sh
   let clock = NOW;
   const deps: Deps = {
     query: authed(userId), now: () => new Date(clock),
-    transaction: (work) => pg!.transaction!(work),
+    transaction: (work) => patient(pg!)(work),
     stores: {
       verifyApple: async () => { throw new Error("apple"); },
       verifyGoogle: async (purchaseToken) => {

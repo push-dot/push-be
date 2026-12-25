@@ -1,4 +1,4 @@
-import { isMissingRelation, isUndefinedColumn, isUnique, namesUndefinedColumn, one, query, withCalendar } from '../db.ts';
+import { isLockTimeout, isMissingRelation, isUndefinedColumn, isUnique, namesUndefinedColumn, one, query, withCalendar } from '../db.ts';
 import type { Query } from "../db.ts";
 import { boundTransaction, lockOwner } from "../billing/credits.ts";
 import { applyConsentOf } from "../apply-consent.ts";
@@ -695,6 +695,8 @@ async function applyPosting(ctx: Ctx, idRaw: string): Promise<Response> {
       });
     } catch (error) {
       if (isUnique(error)) {return null;}
+      // Nothing was written; the client retries.
+      if (isLockTimeout(error)) {throw new HttpError(429, "RATE_LIMITED", "too many requests", { retryAfterSec: 1 });}
       throw error;
     }
   };

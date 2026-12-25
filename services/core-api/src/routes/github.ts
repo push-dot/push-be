@@ -2,7 +2,7 @@ import { usageFromArtifact } from "../artifact-usage.ts";
 import { auditActorFromRequest, recordAuditEvent } from "../audit.ts";
 import { base64ToBytes, hmacSha256Hex } from "../crypto.ts";
 import { one, query } from "../db.ts";
-import type { Row } from "../db.ts";
+import type { Query, Row } from "../db.ts";
 import { deleteRunSecret } from "../github-secrets.ts";
 import { revokeUserAuthorization, storeUserAuthorization, userAuthorization } from "../github-user.ts";
 import { HttpError, data, noContent, randomToken } from "../http.ts";
@@ -407,11 +407,16 @@ const handleWorkflowRun = async (ctx: Ctx, payload: JsonObject): Promise<void> =
       closeSoon(ctx, "project_run", String(run.id));
     }
   }
-  await query(ctx.deps.query,
-    `INSERT INTO project_evidence (id, user_id, revision, project_id, run_id, commit_url, commit_sha, test_results, metrics, summary, status, verification_method, verified_at, career_evidence_id, created_at, updated_at, run_url, artifact_id, artifact_sha256)
-     SELECT $1, $2, 1, $3, $4, $5, $6, '{}'::jsonb, '[]'::jsonb, $7, 'VERIFIED', 'GITHUB_ACTIONS', $8, NULL, $9, $9, $10, $11, $12
-     WHERE NOT EXISTS (SELECT 1 FROM project_evidence WHERE run_id = $4 AND verification_method = 'GITHUB_ACTIONS')`,
-    [crypto.randomUUID(), run.user_id, run.project_id, run.id, commitUrl, headSha, "GitHub Actions run " + (conclusion || "completed"), now, now, runUrl, artifactId, artifactSha]);
+  // The run row first: a second delivery of this result waits, then finds the evidence.
+  const record = async (q: Query): Promise<void> => {
+    await query(q, "SELECT 1 FROM cli_runs WHERE id = $1 FOR NO KEY UPDATE", [run.id]);
+    await query(q,
+      `INSERT INTO project_evidence (id, user_id, revision, project_id, run_id, commit_url, commit_sha, test_results, metrics, summary, status, verification_method, verified_at, career_evidence_id, created_at, updated_at, run_url, artifact_id, artifact_sha256)
+       SELECT $1, $2, 1, $3, $4, $5, $6, '{}'::jsonb, '[]'::jsonb, $7, 'VERIFIED', 'GITHUB_ACTIONS', $8, NULL, $9, $9, $10, $11, $12
+       WHERE NOT EXISTS (SELECT 1 FROM project_evidence WHERE run_id = $4 AND verification_method = 'GITHUB_ACTIONS')`,
+      [crypto.randomUUID(), run.user_id, run.project_id, run.id, commitUrl, headSha, "GitHub Actions run " + (conclusion || "completed"), now, now, runUrl, artifactId, artifactSha]);
+  };
+  await (ctx.deps.transaction ? ctx.deps.transaction(record) : record(ctx.deps.query));
   await query(ctx.deps.query,
     "UPDATE project_blueprints SET revision = revision + 1, state = 'VERIFIED', updated_at = $2 WHERE id = $1 AND state = 'IN_PROGRESS'",
     [run.project_id, now]);

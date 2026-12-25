@@ -5,7 +5,7 @@ import { after, before, test } from "node:test";
 import { hashJson } from "../src/http.ts";
 import { botsPg } from "../test-support/bots-pg.ts";
 import type { BotsPg, Person } from "../test-support/bots-pg.ts";
-import { whileHeld } from "../test-support/held.ts";
+import { patient, whileHeld } from "../test-support/held.ts";
 import { livePg } from "./parity/pg.ts";
 import type { LivePg } from "./parity/pg.ts";
 
@@ -24,7 +24,7 @@ test("two applies at once for one posting make one application", async (t) => {
   const user = await db.person("FREE");
   await db.pg.query("UPDATE users SET email = contact_email WHERE id = $1::uuid", [user.id]);
   const posting = await db.posting("두 번");
-  const apply = () => db!.call(user, "POST", `/postings/${posting}/apply`, { companyConsent: { agreed: true, version: "1.0" } });
+  const apply = () => db!.call(user, "POST", `/postings/${posting}/apply`, { companyConsent: { agreed: true, version: "1.0" } }, { transaction: patient(db!.pg) });
 
   const answers = await whileHeld(other!, (q) => q("SELECT 1 FROM job_postings WHERE id = $1::uuid FOR UPDATE", [posting]), [apply, apply]);
 
@@ -83,4 +83,14 @@ test("an edit of the document during a finalize refuses the finalize and keeps i
 
   assert.equal(answer.status, 409);
   assert.equal(await statusOf(approval), "APPROVED");
+});
+
+test("a request that ends while the lock is held is reported at once, with its answer", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const user = await db.person("FREE");
+
+  await assert.rejects(
+    whileHeld(other!, (q) => q("SELECT 1 FROM users WHERE id = $1::uuid FOR UPDATE", [user.id]),
+      [() => db!.call(user, "POST", `/postings/${crypto.randomUUID()}/apply`, {})]),
+    /request 1 ended while the lock was held: .*404/);
 });
