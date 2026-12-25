@@ -390,10 +390,12 @@ async function getSession(store: SessionStore, userId: string, rawId: string, ur
     : await store.eventsAfter(session.id, after ?? 0, { before: before ?? undefined, limit });
   const messages = await store.listMessages(session.id, limit);
   const attached = await store.sessionAttachments(session.id);
+  const usedOwnKey = await store.usedOwnKey(session.id);
   const filesOf = (messageId: string): Array<ReturnType<typeof presentAttachment>> =>
     attached.filter((item) => item.messageId === messageId).map(presentAttachment);
   return data(200, {
     ...present(session),
+    usedOwnKey,
     messages: messages.map((message) => ({
       id: message.id, role: message.role, body: message.body, attachments: filesOf(message.id), createdAt: message.createdAt,
     })),

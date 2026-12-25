@@ -567,6 +567,26 @@ test("Code is off on production until CODE_ENABLED: nothing starts, reading stil
   assert.deepEqual((await read<{ data: Array<unknown> }>(listed)).data, []);
 });
 
+test("reading a session says whether a run used the person's own key, to its owner only", async () => {
+  const api = app();
+  const created = await api.call(await signedRequest("POST", "/api/v1/code/sessions", JSON.stringify({ title: "Key" })));
+  const id = (await read<{ data: { id: string } }>(created)).data.id;
+  const get = async (path: string, extra: Parameters<typeof signedRequest>[3] = {}) => {
+    const res = await api.call(await signedRequest("GET", path, "", extra));
+    return { status: res.status, body: await read<{ data?: { usedOwnKey?: boolean; keySource?: string } }>(res) };
+  };
+  assert.equal((await get(`/api/v1/code/sessions/${id}`)).body.data?.usedOwnKey, false);
+  api.store.ownKeySessions.add(id);
+  const used = (await get(`/api/v1/code/sessions/${id}`)).body.data;
+  // The session is on credits, and the earlier run on the own key still counts.
+  assert.deepEqual([used?.usedOwnKey, used?.keySource], [true, "CREDITS"]);
+  const stranger = await get(`/api/v1/code/sessions/${id}`, { userId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" });
+  assert.deepEqual([stranger.status, stranger.body.data], [404, undefined]);
+  const list = await read<{ data: Array<object> }>(await api.call(await signedRequest("GET", "/api/v1/code/sessions", "")));
+  assert.equal(list.data.length, 1);
+  assert.equal("usedOwnKey" in (list.data[0] ?? {}), false);
+});
+
 test("own key: the source is chosen like the model, needs a saved key of the model's company, and never falls back", async () => {
   const store = new MemoryStore();
   const runner = new MockRunner();
