@@ -521,7 +521,8 @@ class HarnessRuntime:
             return None
         try:
             return await self.svc.conversations.company_plan(company_id)
-        except Exception:
+        except Exception as exc:
+            logging.getLogger(__name__).warning("company plan not read: %s", type(exc).__name__)
             return None
 
     def _ai(self, payload: dict, spec, plan) -> ent.AiOptions | None:
@@ -928,11 +929,9 @@ class HarnessRuntime:
     async def _stored_gate(self, approval_id) -> str:
         if not approval_id:
             return ""
-        try:
-            row = await self.svc.db.q().fetchrow(
-                "SELECT tool_args FROM approvals WHERE id = $1", UUID(str(approval_id)))
-        except Exception:
-            return ""
+        # A failed read is raised: the job is tried again, never run as if the card were another one.
+        row = await self.svc.db.q().fetchrow(
+            "SELECT tool_args FROM approvals WHERE id = $1", UUID(str(approval_id)))
         if not row:
             return ""
         try:
@@ -951,11 +950,9 @@ class HarnessRuntime:
     async def _stored_card(self, approval_id) -> tuple[str, dict]:
         if not approval_id:
             return "", {}
-        try:
-            row = await self.svc.db.q().fetchrow(
-                "SELECT kind, tool_args FROM approvals WHERE id = $1", UUID(str(approval_id)))
-        except Exception:
-            return "", {}
+        # A failed read is raised: the job is tried again, never run as if the card were another one.
+        row = await self.svc.db.q().fetchrow(
+            "SELECT kind, tool_args FROM approvals WHERE id = $1", UUID(str(approval_id)))
         if not row:
             return "", {}
         try:

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import os
 
 from app.framework.flag import use_langchain
@@ -68,7 +69,8 @@ async def _index_evidence(svc, state) -> None:
         embedder = _retriever(svc).embedder
         missing = await store.evidence_ids_missing_for_user(
             user_id, embedder.model, limit=10)
-    except Exception:
+    except Exception as exc:
+        logging.getLogger(__name__).warning("unindexed evidence not listed: %s", type(exc).__name__)
         return
     from app.rag.pipeline import Ingestor
     from app.rag.tenant import Tenant
@@ -82,7 +84,8 @@ async def _index_evidence(svc, state) -> None:
                 continue
             await ingestor.ingest_text(
                 Tenant(user_id=user_id), "evidence", evidence_id, text)
-        except Exception:
+        except Exception as exc:
+            logging.getLogger(__name__).warning("evidence not indexed: %s", type(exc).__name__)
             continue
 
 

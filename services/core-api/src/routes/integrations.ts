@@ -1,3 +1,4 @@
+import { outside } from "../outside.ts";
 import { maskResidentNumbers } from "../../../../packages/contracts/src/resident-number.ts";
 import { auditActorFromRequest, recordAuditEvent } from "../audit.ts";
 import { parseTimeField, strictBody, strictObject } from "../body.ts";
@@ -70,7 +71,7 @@ const configured = (ctx: Ctx): boolean => Boolean(ctx.env.GOOGLE_CLIENT_ID && ct
 const connectable = (ctx: Ctx): boolean => configured(ctx) && ctx.env.GOOGLE_CALENDAR_ENABLED === "true" && termsApply(ctx);
 // Turn on only after the agreement text and the privacy policy name Gmail again.
 const gmailBeta = (ctx: Ctx): boolean => ctx.env.GOOGLE_GMAIL_BETA_ENABLED === "true";
-const http = (ctx: Ctx): typeof fetch => withTrace(ctx.traceId ?? ctx.rid, ctx.deps.fetch ?? fetch);
+const http = (ctx: Ctx): typeof fetch => withTrace(ctx.traceId ?? ctx.rid, outside(ctx.deps.fetch ?? fetch, "google"));
 const addMs = (ctx: Ctx, ms: number): string => formatJsonTimestamp(new Date(ctx.now.getTime() + ms));
 
 const routerCheck = (ctx: Ctx): void => {

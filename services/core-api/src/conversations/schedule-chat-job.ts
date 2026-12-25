@@ -1,8 +1,9 @@
 import { HttpError } from "../http.ts";
 import type { Ctx } from "../types.ts";
+import { outside } from "../outside.ts";
 
 async function wakeVps(ctx: Ctx, origin: string, jobId: string): Promise<void> {
-  const fetchImpl = ctx.deps.fetch ?? fetch;
+  const fetchImpl = outside(ctx.deps.fetch ?? fetch, "wake");
   const base = {
     "content-type": "application/json",
     "x-push-internal": "1",

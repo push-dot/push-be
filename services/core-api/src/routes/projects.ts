@@ -1,3 +1,4 @@
+import { github } from "../outside.ts";
 import { requireAgentConsent } from "../agent-consent.ts";
 import { parseTimeField, strictBody, strictObject } from "../body.ts";
 import { one, query } from "../db.ts";
@@ -522,7 +523,7 @@ const base64 = (value: string): string => {
 };
 
 const githubApi = async (ctx: Ctx, token: string, url: string, init: RequestInit = {}): Promise<Response> =>
-  (ctx.deps.fetch ?? fetch)(url, {
+  github(ctx)(url, {
     ...init,
     headers: {
       authorization: `Bearer ${token}`,

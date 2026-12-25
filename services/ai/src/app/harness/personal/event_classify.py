@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from app.domain import entities as ent
@@ -72,6 +73,7 @@ async def classify_events(
     }
     try:
         answer = await single_call(light, SYSTEM, brief)
-    except Exception:
+    except Exception as exc:
+        logging.getLogger(__name__).warning("event classification failed: %s", type(exc).__name__)
         return None
     return parse_decisions(answer, {event["id"] for event in brief["events"]})

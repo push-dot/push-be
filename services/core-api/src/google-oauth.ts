@@ -1,4 +1,5 @@
-import { withTrace } from "./http.ts";
+import { outside } from "./outside.ts";
+import { HttpError, withTrace } from "./http.ts";
 import { asJsonObject } from "./json.ts";
 import type { JsonObject } from "./json.ts";
 import type { Ctx } from "./types.ts";
@@ -12,7 +13,7 @@ export class InvalidGrant extends Error {}
 
 /** Google's OAuth token endpoint, used by Calendar/Gmail and by the Drive connection. */
 export const tokenRequest = async (ctx: Ctx, form: Record<string, string>): Promise<Tokens> => {
-  const http = withTrace(ctx.traceId ?? ctx.rid, ctx.deps.fetch ?? fetch);
+  const http = withTrace(ctx.traceId ?? ctx.rid, outside(ctx.deps.fetch ?? fetch, "google"));
   const res = await http("https://oauth2.googleapis.com/token", {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
@@ -20,7 +21,10 @@ export const tokenRequest = async (ctx: Ctx, form: Record<string, string>): Prom
   });
   const body = objectOf(await res.json().catch(() => ({})));
   if (body.error === "invalid_grant") {throw new InvalidGrant();}
-  if (res.status !== 200 || !body.access_token) {throw new Error(`google token request failed: status ${res.status}`);}
+  if (res.status !== 200 || !body.access_token) {
+    // 429 or 5xx here is Google's fault, not ours.
+    throw new HttpError(502, "PROVIDER_ERROR", `google token request failed: status ${res.status}`);
+  }
   return {
     accessToken: String(body.access_token),
     refreshToken: String(body.refresh_token ?? ""),

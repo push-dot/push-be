@@ -1,4 +1,5 @@
 import json
+import time
 from datetime import timedelta
 
 from app.domain.chat_turns import compaction
@@ -20,11 +21,16 @@ CHECKPOINT_SWEEP_BATCH = 500
 # A bot's turns are its chat history: they stay until the bot is deleted or its chat is cleared, which
 # cascade from the thread. Only bot turns are compacted, so a compacted job is one of them. Notify jobs
 # of a bot thread and every other job keep the 30-day rule.
+PURGE_PART = 5000
+PURGE_SECONDS = 30
+# One part per statement, so that no run holds its locks for long. FOR UPDATE reads each row again as it is now:
+# a job that an admin retries meanwhile is not deleted.
 _PURGE_FINISHED = (
-    "DELETE FROM ai_jobs j WHERE j.status IN ('DONE', 'FAILED', 'DEAD', 'CANCELLED') "
+    "DELETE FROM ai_jobs WHERE id IN (SELECT j.id FROM ai_jobs j WHERE j.status IN ('DONE', 'FAILED', 'DEAD', 'CANCELLED') "
     "AND NOT (j.checkpoint ? 'compacted') AND j.updated_at < $1 "
     "AND NOT (j.type = 'chat' AND EXISTS (SELECT 1 FROM conversations c "
-    "WHERE c.id = j.conversation_id AND c.bot_id IS NOT NULL))"
+    "WHERE c.id = j.conversation_id AND c.bot_id IS NOT NULL)) "
+    "LIMIT $2 FOR UPDATE OF j SKIP LOCKED)"
 )
 _UNCOMPACTED_BOT_TURNS = (
     "SELECT j.id FROM ai_jobs j WHERE j.status IN ('DONE', 'FAILED', 'DEAD', 'CANCELLED') "
@@ -269,10 +275,16 @@ class AdminJobs:
         return int(tag.split()[-1])
 
     async def purge_finished(self, now) -> int:
-        tag = await self.conn.execute(_PURGE_FINISHED, now - RETENTION)
+        stop_at = time.monotonic() + PURGE_SECONDS
+        deleted, part = 0, PURGE_PART
+        while part == PURGE_PART:
+            part = int((await self.conn.execute(_PURGE_FINISHED, now - RETENTION, PURGE_PART)).split()[-1])
+            deleted += part
+            if time.monotonic() >= stop_at:
+                break
         await self.conn.execute(
             "DELETE FROM outbox WHERE dispatched_at IS NOT NULL AND dispatched_at < $1", now - RETENTION)
-        return int(tag.split()[-1])
+        return deleted
 
     async def compact_finished(self, now) -> int:
         """Rewrites finished bot turns to the rows a reader needs (chat_turns.compaction), once each."""

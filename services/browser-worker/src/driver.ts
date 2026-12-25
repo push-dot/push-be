@@ -122,7 +122,8 @@ export class CloudflareBrowserDriver implements BrowserDriver {
 
   async open(options: DriverOpenOptions): Promise<void> {
     const { launch } = await import("@cloudflare/playwright");
-    // No userAgent option: the browser keeps its default, and Browser Run identifies itself.
+    // No userAgent option: a person signs in in these sessions, so the browser keeps its default and Browser Run
+    // identifies itself. Only the page reader (render.ts) goes by PushBot's name.
     this.browser = await launch(this.binding, {
       keep_alive: options.keepAliveMs,
       guardrails: { allowedDomains: options.allowedDomains },

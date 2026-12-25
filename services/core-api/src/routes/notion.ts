@@ -1,3 +1,4 @@
+import { outside } from "../outside.ts";
 import { recordAuditEvent } from "../audit.ts";
 import { strictBody } from "../body.ts";
 import { bytesToBase64, masterKey } from "../crypto.ts";
@@ -118,7 +119,7 @@ const notionRequest = (
     headers.set("content-type", "application/json");
     init.body = JSON.stringify(body);
   }
-  return (ctx.deps.fetch ?? fetch)(API + path, init);
+  return outside(ctx.deps.fetch ?? fetch, "notion")(API + path, init);
 };
 
 /** K-07: the only Notion reads the connector may make, always GET. */
@@ -180,7 +181,7 @@ export const notionFetch = async (
   const basic = bytesToBase64(new TextEncoder().encode(`${ctx.env.NOTION_CLIENT_ID}:${ctx.env.NOTION_CLIENT_SECRET}`));
   let refreshed: Response;
   try {
-    refreshed = await (ctx.deps.fetch ?? fetch)(TOKEN_URL, {
+    refreshed = await outside(ctx.deps.fetch ?? fetch, "tokenChange")(TOKEN_URL, {
       method: "POST",
       headers: {
         authorization: "Basic " + basic,
@@ -280,7 +281,7 @@ export const notionCallback = async (ctx: Ctx): Promise<Response> => {
   const basic = bytesToBase64(new TextEncoder().encode(`${ctx.env.NOTION_CLIENT_ID}:${ctx.env.NOTION_CLIENT_SECRET}`));
   let tokenRes: Response;
   try {
-    tokenRes = await (ctx.deps.fetch ?? fetch)(TOKEN_URL, {
+    tokenRes = await outside(ctx.deps.fetch ?? fetch, "tokenChange")(TOKEN_URL, {
       method: "POST",
       headers: {
         authorization: "Basic " + basic,

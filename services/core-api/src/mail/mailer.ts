@@ -1,3 +1,6 @@
+import { HttpError } from "../http.ts";
+import { outside } from "../outside.ts";
+
 export type Mail = {
   to: string;
   subject: string;
@@ -23,7 +26,7 @@ export const createMailer = (env: MailEnv, fetchImpl?: typeof fetch): Mailer => 
   send: async (mail) => {
     const key = (env.RESEND_API_KEY ?? "").trim();
     if (key) {
-      const res = await (fetchImpl ?? fetch)("https://api.resend.com/emails", {
+      const res = await outside(fetchImpl ?? fetch, "mail")("https://api.resend.com/emails", {
         method: "POST",
         headers: {
           Authorization: `Bearer ${key}`,
@@ -43,7 +46,7 @@ export const createMailer = (env: MailEnv, fetchImpl?: typeof fetch): Mailer => 
         const name = body && typeof body === "object" && "name" in body && typeof body.name === "string" ? body.name : "unknown";
         // Only Resend's error name: its message can echo the recipient address.
         console.info(`[mail] resend status ${res.status} ${name}`);
-        throw new Error("resend failed");
+        throw new HttpError(502, "PROVIDER_ERROR", "resend failed");
       }
       return;
     }

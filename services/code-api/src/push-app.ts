@@ -189,6 +189,9 @@ export async function callPushAppTool(caller: PushAppCaller, toolName: string, a
   return sendCore({ ...caller, secret, origin }, call, { company, approval: tool.tier === "READ" ? "" : approval });
 }
 
+/** Longer than the longest wait of a core call behind it (a PDF check, 40 s), so core's own error arrives. Tests lower it. */
+export const CORE = { limitMs: 60_000 };
+
 /** Signs one core-api call as `caller.userId` and returns `data` of the answer. A non-2xx answer throws its error code. */
 export async function sendCore(caller: PushAppCaller, call: CoreCall, extra: { company?: string; approval?: string } = {}): Promise<Json> {
   const secret = caller.secret.trim();
@@ -213,11 +216,20 @@ export async function sendCore(caller: PushAppCaller, call: CoreCall, extra: { c
   const url = `${origin || "https://core.internal"}${call.path}${call.query ? `?${call.query}` : ""}`;
   const init: RequestInit & { duplex?: "half" } = { method: call.method, headers };
   if (call.body.byteLength) {init.body = new TextDecoder().decode(call.body);}
-  const response = caller.binding && !origin
-    ? await caller.binding.fetch(new Request(url, init))
-    : await (caller.fetchImpl ?? fetch)(url, init);
+  init.signal = AbortSignal.timeout(CORE.limitMs);
+  let response: Response;
+  let text: string;
+  try {
+    response = caller.binding && !origin
+      ? await caller.binding.fetch(new Request(url, init))
+      : await (caller.fetchImpl ?? fetch)(url, init);
+    text = await response.text();
+  } catch {
+    throw new HttpError(502, "PROVIDER_ERROR", "Push did not answer");
+  }
   if (response.status === 204) {return {};}
-  const payload: unknown = await response.json().catch(() => null);
+  // Not JSON: an error answer still carries its status.
+  const payload: unknown = await new Response(text).json().catch(() => null);
   if (!response.ok) {
     const err = isJsonObject(payload) && isJsonObject(payload.error) ? payload.error : null;
     const code = err && typeof err.code === "string" ? err.code : "TOOL_FAILED";

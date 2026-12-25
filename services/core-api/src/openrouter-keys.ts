@@ -1,3 +1,4 @@
+import { outside } from "./outside.ts";
 import { requireAgentConsent } from "./agent-consent.ts";
 import { runModelCostCoveredBy } from "./credit-multiplier.ts";
 import { query } from "./db.ts";
@@ -12,13 +13,16 @@ const DEFAULT_ORIGIN = "https://openrouter.ai";
 
 const origin = (ctx: KeyCtx): string => (ctx.env.OPENROUTER_API_ORIGIN || DEFAULT_ORIGIN).replace(/\/+$/, "");
 
+/** OpenRouter's key endpoints. */
+const keyApi = (ctx: { deps: { fetch?: typeof fetch } }): typeof fetch => outside(ctx.deps.fetch ?? fetch, "modelKey", "MODEL_KEY_ERROR");
+
 /** Keys under this guardrail reach only the providers it lists; it is set up on the OpenRouter account. */
 const PROJECT_GUARDRAIL = "push-project-runs";
 const PROJECT_PROVIDERS = ["anthropic"];
 
 /** The workflow picks its own requests, so only the key itself can hold a project run to the promised provider. */
 const pinProjectKey = async (ctx: Ctx, provisioning: string, hash: string): Promise<void> => {
-  const call = ctx.deps.fetch ?? fetch;
+  const call = keyApi(ctx);
   const headers = { authorization: `Bearer ${provisioning}`, "content-type": "application/json" };
   const listed = await call(`${origin(ctx)}/api/v1/guardrails`, { headers });
   const guardrails = listed.ok ? asJsonObject(await listed.json()).data : [];
@@ -40,7 +44,7 @@ export const issueRunKey = async (ctx: Ctx, runId: string, amountMicro: bigint, 
   const provisioning = ctx.env.OPENROUTER_PROVISIONING_KEY;
   if (!provisioning) {throw new HttpError(503, "NOT_CONFIGURED", "the credit path is not configured");}
   const limit = Number(runModelCostCoveredBy(amountMicro)) / 1_000_000;
-  const res = await (ctx.deps.fetch ?? fetch)(`${origin(ctx)}/api/v1/keys`, {
+  const res = await keyApi(ctx)(`${origin(ctx)}/api/v1/keys`, {
     method: "POST",
     headers: { authorization: `Bearer ${provisioning}`, "content-type": "application/json" },
     body: JSON.stringify({ name: `push-run-${runId}`, limit }),
@@ -63,7 +67,7 @@ export const disableRunKey = async (ctx: KeyCtx, hash: string): Promise<boolean>
   const provisioning = ctx.env.OPENROUTER_PROVISIONING_KEY;
   if (!provisioning) {return false;}
   for (let attempt = 0; attempt < 2; attempt++) {
-    const res = await (ctx.deps.fetch ?? fetch)(`${origin(ctx)}/api/v1/keys/${encodeURIComponent(hash)}`, {
+    const res = await keyApi(ctx)(`${origin(ctx)}/api/v1/keys/${encodeURIComponent(hash)}`, {
       method: "PATCH",
       headers: { authorization: `Bearer ${provisioning}`, "content-type": "application/json" },
       body: JSON.stringify({ disabled: true }),
@@ -89,7 +93,7 @@ export const revokeRunKey = async (ctx: KeyCtx, hash: string): Promise<boolean> 
   const provisioning = ctx.env.OPENROUTER_PROVISIONING_KEY;
   if (!provisioning) {return false;}
   for (let attempt = 0; attempt < 2; attempt++) {
-    const res = await (ctx.deps.fetch ?? fetch)(`${origin(ctx)}/api/v1/keys/${encodeURIComponent(hash)}`, {
+    const res = await keyApi(ctx)(`${origin(ctx)}/api/v1/keys/${encodeURIComponent(hash)}`, {
       method: "DELETE",
       headers: { authorization: `Bearer ${provisioning}` },
     });
@@ -102,7 +106,7 @@ export const revokeRunKey = async (ctx: KeyCtx, hash: string): Promise<boolean> 
 export const runKeyUsageMicro = async (ctx: KeyCtx, hash: string): Promise<bigint | null> => {
   const provisioning = ctx.env.OPENROUTER_PROVISIONING_KEY;
   if (!provisioning) {return null;}
-  const res = await (ctx.deps.fetch ?? fetch)(`${origin(ctx)}/api/v1/keys/${encodeURIComponent(hash)}`, {
+  const res = await keyApi(ctx)(`${origin(ctx)}/api/v1/keys/${encodeURIComponent(hash)}`, {
     headers: { authorization: `Bearer ${provisioning}` },
   });
   if (!res.ok) {return null;}

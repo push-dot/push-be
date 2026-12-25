@@ -145,7 +145,7 @@ export async function proxyCode(
       ? await env.CODE.fetch(new Request(target, init))
       : await (deps.fetch ?? fetch)(target, init);
   } catch {
-    return errorResponse(500, "INTERNAL", "internal error", rid);
+    return unavailable(rid);
   }
   const out = new Headers(res.headers);
   if (!out.has("x-request-id")) {out.set("x-request-id", rid);}

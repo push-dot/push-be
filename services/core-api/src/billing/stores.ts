@@ -1,3 +1,4 @@
+import { outside } from "../outside.ts";
 import { X509Certificate } from "node:crypto";
 
 import { HttpError } from "../http.ts";
@@ -554,7 +555,11 @@ const playApp = (pkg: string): string => "https://androidpublisher.googleapis.co
 const linkedOf = (body: JsonObject): string | undefined =>
   typeof body.linkedPurchaseToken === "string" && body.linkedPurchaseToken ? body.linkedPurchaseToken : undefined;
 
-export const createStoreReceipts = (env: CoreEnv, fetchImpl: typeof fetch, now: Date): StoreReceipts => ({
+/** Every call to Apple and Google Play has a time limit and fails as PROVIDER_ERROR. */
+export const createStoreReceipts = (env: CoreEnv, fetchImpl: typeof fetch, now: Date): StoreReceipts =>
+  receiptsOver(env, outside(fetchImpl, "store"), now);
+
+const receiptsOver = (env: CoreEnv, fetchImpl: typeof fetch, now: Date): StoreReceipts => ({
   verifyApple: async (signedTransaction) => {
     if (!appleBundles(env).length) {throw notConfigured("app store is not configured");}
     const { payload } = await appleVerified(signedTransaction, appleRootPem(env), now);

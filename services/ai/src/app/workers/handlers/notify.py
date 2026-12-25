@@ -116,7 +116,8 @@ async def check_receipts(token: str, client: httpx.AsyncClient, redis,
         res = await client.post(EXPO_RECEIPTS, json={"ids": list(tokens)}, headers={
             **_auth(token), "accept": "application/json", **trace_headers()})
         receipts = res.json().get("data") if res.status_code == 200 else None
-    except (httpx.HTTPError, ValueError, AttributeError):
+    except (httpx.HTTPError, ValueError, AttributeError) as exc:
+        logger.warning("expo receipts not read: %s", type(exc).__name__)
         return 0
     if not isinstance(receipts, dict):
         logger.warning("expo receipts rejected: %s", res.status_code)

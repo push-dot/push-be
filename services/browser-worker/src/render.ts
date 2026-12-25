@@ -38,6 +38,13 @@ export const mayLoad = (target: string, mainNavigation: boolean, host: string): 
   return url !== null && (!mainNavigation || url.hostname === host);
 };
 
+/** The name the AI service reads pages with (services/ai ingest/web_page.py `_UA`). */
+const READER_UA = "PushBot/1.0 (+https://push.devcyjoon.tech/bot)";
+
+/** A page of the reader, under its name. Sessions where a person signs in (driver.ts) do not use this. */
+export const readerPage = <P>(browser: { newPage: (options: { locale: string; userAgent: string }) => Promise<P> }): Promise<P> =>
+  browser.newPage({ locale: "ko-KR", userAgent: READER_UA });
+
 const renderPage: Renderer = async (binding, url, meter) => {
   const { launch } = await import("@cloudflare/playwright");
   // No keep_alive: Cloudflare ends an abandoned browser after 60 seconds.
@@ -46,7 +53,7 @@ const renderPage: Renderer = async (binding, url, meter) => {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const read = async (): Promise<Rendered> => {
-      const page = await browser.newPage({ locale: "ko-KR" });
+      const page = await readerPage(browser);
       const host = new URL(url).hostname;
       await page.route("**/*", (route) => {
         const request = route.request();

@@ -6,7 +6,7 @@ from uuid import uuid4
 
 from app.clock import utcnow
 from app.framework.provider_failure import RATE_LIMIT, UPSTREAM, category_of
-from app.harness.personal.memories import TEXT_MAX, _uid
+from app.harness.personal.memories import LIMITS, TEXT_MAX, _uid
 from app.harness.personal.memory_consent import switch_on
 
 MAX_FAILURES = 3
@@ -197,6 +197,7 @@ async def apply_operations(db, user_id, operations: list[dict], *, expected: dic
                 raise TidyConflict("updated_at changed")
             if row["pinned"] or str(row["kind"]) == "rule":
                 raise TidyRejected("pinned/rule memory")
+        skipped = 0
         for op in operations:
             if op["op"] == "merge":
                 target = _uid(op["ids"][0])
@@ -223,24 +224,31 @@ async def apply_operations(db, user_id, operations: list[dict], *, expected: dic
                 for memory_id in op["ids"]:
                     await _archive_one(q, uid, _uid(memory_id), str(by_id[memory_id]["text"]))
             else:
-                await q.execute(
+                written = await q.fetchrow(
                     "INSERT INTO user_memory_topics (id, user_id, bot_id, slug, title, body) "
                     "VALUES ($1, $2, $3, $4, $5, $6) "
                     "ON CONFLICT (user_id, COALESCE(bot_id, "
                     "'00000000-0000-0000-0000-000000000000'::uuid), slug) "
                     "DO UPDATE SET title = EXCLUDED.title, "
                     "body = user_memory_topics.body || E'\\n' || EXCLUDED.body, "
-                    "updated_at = now()",
+                    "updated_at = now() "
+                    # A topic with no room stays as it is, and so do the memories meant for it.
+                    "WHERE char_length(user_memory_topics.body) + 1 + char_length(EXCLUDED.body) <= $7 "
+                    "RETURNING id",
                     uuid4(),
                     uid,
                     _uid(op.get("bot_id")),
                     op["slug"],
                     op["title"],
                     op["body"],
+                    LIMITS["topic_body"],
                 )
+                if written is None:
+                    skipped += 1
+                    continue
                 for memory_id in op["ids"]:
                     await _archive_one(q, uid, _uid(memory_id), str(by_id[memory_id]["text"]))
-        return len(operations)
+        return len(operations) - skipped
 
     return await db.do(work)
 

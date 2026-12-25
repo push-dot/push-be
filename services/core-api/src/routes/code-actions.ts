@@ -12,6 +12,7 @@
  * The repository is always the session's. Only the session's own pull request can be merged.
  */
 
+import { github } from "../outside.ts";
 import { strictBody } from "../body.ts";
 import { one } from "../db.ts";
 import { HttpError, data, fieldError, requireUuid } from "../http.ts";
@@ -148,7 +149,7 @@ export const checksOf = (runs: Array<unknown>, statuses: Array<unknown>): Checks
 };
 
 const getJson = async (ctx: Ctx, url: string, token: string, what: string): Promise<JsonObject> => {
-  const res = await (ctx.deps.fetch ?? fetch)(url, { headers: githubHeaders(token) });
+  const res = await github(ctx)(url, { headers: githubHeaders(token) });
   if (res.status === 404) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
   if (!res.ok) {throw await failure(res, token, what);}
   const body: unknown = await res.json();
@@ -220,7 +221,7 @@ const merge = async (ctx: Ctx, sessionId: string): Promise<Response> => {
   const request: JsonObject = { merge_method: "squash", sha: state.headSha };
   if (title?.trim()) {request.commit_title = title;}
   if (message !== null) {request.commit_message = message;}
-  const res = await (ctx.deps.fetch ?? fetch)(`https://api.github.com/repos/${session.repo}/pulls/${number}/merge`, {
+  const res = await github(ctx)(`https://api.github.com/repos/${session.repo}/pulls/${number}/merge`, {
     method: "PUT", headers: githubHeaders(write.token), body: JSON.stringify(request),
   });
   if (res.ok) {
@@ -245,7 +246,7 @@ const openIssue = async (ctx: Ctx, sessionId: string): Promise<Response> => {
   const text = textOf(body.values.body, "body", MAX_BODY, false) ?? "";
   const session = await sessionOf(ctx, sessionId);
   const { token, as } = await tokenFor(ctx, session.repo, ISSUE_WRITE);
-  const res = await (ctx.deps.fetch ?? fetch)(`https://api.github.com/repos/${session.repo}/issues`, {
+  const res = await github(ctx)(`https://api.github.com/repos/${session.repo}/issues`, {
     method: "POST", headers: githubHeaders(token), body: JSON.stringify({ title, body: text }),
   });
   if (!res.ok) {throw await failure(res, token, "open the issue");}
@@ -268,7 +269,7 @@ const comment = async (ctx: Ctx, sessionId: string): Promise<Response> => {
   const text = textOf(body.values.body, "body", MAX_BODY, true) ?? "";
   const session = await sessionOf(ctx, sessionId);
   const { token, as } = await tokenFor(ctx, session.repo, kind === "pull_request" ? PULL_COMMENT_WRITE : ISSUE_WRITE);
-  const res = await (ctx.deps.fetch ?? fetch)(`https://api.github.com/repos/${session.repo}/issues/${number}/comments`, {
+  const res = await github(ctx)(`https://api.github.com/repos/${session.repo}/issues/${number}/comments`, {
     method: "POST", headers: githubHeaders(token), body: JSON.stringify({ body: text }),
   });
   if (!res.ok) {throw await failure(res, token, "post the comment");}

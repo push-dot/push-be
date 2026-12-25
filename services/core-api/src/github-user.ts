@@ -4,6 +4,7 @@
  * the push-token and pull-request internal routes code-api calls for one approved publish.
  */
 
+import { github, outside } from "./outside.ts";
 import { base64ToBytes, bytesToBase64, decryptAes, encryptAes, masterKey } from "./crypto.ts";
 import { one, query } from "./db.ts";
 import type { Row } from "./db.ts";
@@ -11,6 +12,7 @@ import type { JsonObject } from "./json.ts";
 import { ts } from "./page.ts";
 import { formatJsonTimestamp } from "./time.ts";
 import type { Ctx } from "./types.ts";
+import { errorForLog } from "./error-log.ts";
 
 export const GITHUB_USER_PURPOSE = "github_user";
 const PURPOSE = GITHUB_USER_PURPOSE;
@@ -84,7 +86,7 @@ const open = (key: CryptoKey, ct: unknown, nonce: unknown, userId: string): Prom
  * with `error`, e.g. bad_verification_code or bad_refresh_token); throws on any other failure.
  */
 const tokenRequest = async (ctx: Api, params: Readonly<Record<string, string>>): Promise<UserGrant | null> => {
-  const res = await (ctx.deps.fetch ?? fetch)("https://github.com/login/oauth/access_token", {
+  const res = await outside(ctx.deps.fetch ?? fetch, "tokenChange", "GITHUB_API_ERROR")("https://github.com/login/oauth/access_token", {
     method: "POST",
     headers: { accept: "application/json", "content-type": "application/json", "user-agent": "push-core" },
     body: JSON.stringify({
@@ -105,7 +107,7 @@ const tokenRequest = async (ctx: Api, params: Readonly<Record<string, string>>):
 
 const loginOf = async (ctx: Ctx, token: string): Promise<string | null> => {
   try {
-    const res = await (ctx.deps.fetch ?? fetch)("https://api.github.com/user", { headers: githubHeaders(token) });
+    const res = await github(ctx)("https://api.github.com/user", { headers: githubHeaders(token) });
     if (!res.ok) {return null;}
     const body: unknown = await res.json();
     return isJsonObject(body) && typeof body.login === "string" && body.login ? body.login : null;
@@ -167,8 +169,9 @@ export const userAccessToken = async (ctx: Ctx, userId: string): Promise<string 
   let access: string;
   try {
     access = await open(key, row.access_ciphertext, row.access_nonce, userId);
-  } catch {
-    // Sealed under another key or for another user: unusable, so it goes.
+  } catch (error) {
+    // Sealed under another key or for another user: unusable, so it goes. A wrong key would drop every one.
+    console.error(`stored GitHub token could not be opened, dropped: ${errorForLog(error)}`);
     await query(ctx.deps.query, DELETE, [userId]);
     return null;
   }
@@ -194,7 +197,7 @@ export const userAccessToken = async (ctx: Ctx, userId: string): Promise<string 
 
 const deleteAtGithub = (ctx: Api, what: "token" | "grant", accessToken: string): Promise<Response> => {
   const clientId = String(ctx.env.GITHUB_APP_CLIENT_ID);
-  return (ctx.deps.fetch ?? fetch)(`https://api.github.com/applications/${encodeURIComponent(clientId)}/${what}`, {
+  return github(ctx)(`https://api.github.com/applications/${encodeURIComponent(clientId)}/${what}`, {
     method: "DELETE",
     headers: {
       authorization: `Basic ${btoa(`${clientId}:${String(ctx.env.GITHUB_APP_CLIENT_SECRET)}`)}`,

@@ -18,6 +18,7 @@
  * (code-actions.ts uses it too, but inside core: the token never leaves it).
  */
 
+import { github } from "../outside.ts";
 import { requireAgentConsent } from "../agent-consent.ts";
 import { strictBody, strictObject } from "../body.ts";
 import type { Body } from "../body.ts";
@@ -345,7 +346,7 @@ const openPullRequest = async (ctx: Ctx, runId: string): Promise<Response> => {
   const repo = row.repo_full_name ? String(row.repo_full_name) : "";
   if (!repo) {throw new HttpError(409, "REPO_REQUIRED", "this session has no repository");}
   const { token, as } = await publishToken(ctx, repo, PULL_REQUEST_WRITE);
-  const http = ctx.deps.fetch ?? fetch;
+  const http = github(ctx);
   const res = await http(`https://api.github.com/repos/${repo}/pulls`, {
     method: "POST",
     headers: githubHeaders(token),

@@ -4,6 +4,11 @@ name: Provider check
 
 on:
   workflow_dispatch:
+    inputs:
+      fail_on_purpose:
+        type: boolean
+        default: false
+        description: Fail before the check, to see that the alert arrives
   schedule:
     - cron: "0 0 * * *" # 09:00 KST
 
@@ -21,6 +26,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Fail on purpose
+        if: inputs.fail_on_purpose
+        run: |
+          echo "failing on purpose: the alert step is tried, nothing at the provider is asked"
+          exit 1
 
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
@@ -49,4 +60,5 @@ jobs:
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
           ALERT_EMAIL_TO: ${{ secrets.ALERT_EMAIL_TO }}
           ALERT_EMAIL_FROM: ${{ vars.ALERT_EMAIL_FROM }}
-        run: scripts/alert-operators.sh "provider check"
+          CHECK_NAME: ${{ inputs.fail_on_purpose && 'provider check (test)' || 'provider check' }}
+        run: scripts/alert-operators.sh "$CHECK_NAME"

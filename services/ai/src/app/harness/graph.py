@@ -354,7 +354,8 @@ async def _audit_refusal(db: Any, state: HarnessState, tool_name: str, args: Any
             args=payload,
             refusal_reason=reason,
         )
-    except Exception:
+    except Exception as exc:
+        logging.getLogger(__name__).warning("refusal audit not written: %s", type(exc).__name__)
         return
 
 
@@ -378,7 +379,8 @@ async def _loop_guard_card(db: Any, state: HarnessState) -> None:
     try:
         await insert_chat_approval(
             db, state["user_id"], state["conversation_id"], card, None)
-    except Exception:
+    except Exception as exc:
+        logging.getLogger(__name__).warning("loop guard card not saved: %s", type(exc).__name__)
         return
     waiting(card["id"], "answer")
     emit(card)
@@ -1177,7 +1179,8 @@ async def _or_nothing(read) -> list:
     """A read the prompt can do without."""
     try:
         return await read
-    except Exception:
+    except Exception as exc:
+        logging.getLogger(__name__).warning("prompt read failed: %s", type(exc).__name__)
         return []
 
 

@@ -21,6 +21,7 @@ type Plan = keyof typeof COMPANY_LIMIT;
 const PUSH_LABEL = "Push Bot";
 const PUSH_ADDRESS = "push";
 const DISPLAY_NAME_MAX = 120;
+const COMPANY_NAME_MAX = 200;
 const SEARCH_Q_MAX = 200;
 const SEARCH_LIMIT = { default: 20, max: 50 };
 const SNIPPET = { before: 30, after: 60 };
@@ -234,10 +235,13 @@ const botPosting = async (q: Query, where: string, params: Array<unknown>): Prom
   return row && company ? { ...row, company } : null;
 };
 
+// A business registry name can be longer than bots.company_name takes.
+const botCompany = (company: string): string => Array.from(company).slice(0, COMPANY_NAME_MAX).join("");
+
 const companyBotId = async (q: Query, userId: string, company: string): Promise<string | null> => {
   const row = await one(q,
     "SELECT id FROM bots WHERE user_id = $1 AND kind = 'company' AND deleted_at IS NULL AND company_key = bot_company_key($2)",
-    [userId, company]);
+    [userId, botCompany(company)]);
   return row ? String(row.id) : null;
 };
 
@@ -277,7 +281,7 @@ const createBot = async (ctx: Ctx): Promise<Response> => {
     const made = await inTransactionOf(ctx)(async (q) => {
       const posting = await botPosting(q, "p.id = $1", [postingId]);
       if (!posting) {throw notFound();}
-      const company = String(posting.company);
+      const company = botCompany(String(posting.company));
       if ((limit !== null && limit !== undefined)) {
         await boundTransaction(q, "3s");
         await lockOwner(q, "PERSONAL", ctx.user.id);

@@ -1,3 +1,4 @@
+import { outside } from "../outside.ts";
 import { createSocialAccount } from "./phone-auth.ts";
 import { endAllConnections } from "../connections-off.ts";
 import { stopCalendarWatches } from "./integrations.ts";
@@ -314,7 +315,7 @@ export async function oauthCallback(ctx: Ctx): Promise<Response> {
   };
   const denied = ctx.url.searchParams.get("error");
   if (denied || !code) {return back("error", denied === "access_denied" ? "SIGN_IN_CANCELLED" : "PROVIDER_ERROR");}
-  const fetchImpl = withTrace(ctx.traceId ?? ctx.rid, ctx.deps.fetch ?? fetch);
+  const fetchImpl = withTrace(ctx.traceId ?? ctx.rid, outside(ctx.deps.fetch ?? fetch, "signIn"));
   let access: string;
   try {
     const form = new URLSearchParams({

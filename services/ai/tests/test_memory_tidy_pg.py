@@ -297,3 +297,57 @@ async def test_run_due_skips_a_user_who_opted_out_or_is_leaving(db, change):
     asked = []
     await memory_tidy.run_due(db, propose_factory=lambda uid: asked.append(uid), now=utcnow())
     assert user not in asked
+
+
+async def test_a_topic_over_its_limit_is_skipped_and_the_others_go_on(db):
+    user = await person(db)
+    bot = await company_bot(db, user)
+    kept = await memories.remember(db, user, "원격 근무가 좋아요", bot_id=bot)
+    moved = await memories.remember(db, user, "연봉은 6천 이상", bot_id=bot)
+    await db.q().execute(
+        "INSERT INTO user_memory_topics (id, user_id, bot_id, slug, title, body) "
+        "VALUES ($1, $2, $3, 'full', '꽉 찬 주제', $4)",
+        uuid4(), user, bot, "가" * 19_990,
+    )
+
+    async def propose(_brief):
+        return {"operations": [
+            {"op": "move_topic", "ids": [kept["memory_id"]],
+             "topic": {"slug": "full", "title": "새 제목", "body": "나" * 10}},
+            {"op": "move_topic", "ids": [moved["memory_id"]],
+             "topic": {"slug": "money", "title": "연봉", "body": "6천 이상"}},
+        ]}
+
+    result = await memory_tidy.run_for_user(db, user, propose=propose)
+
+    assert result == {"status": "ok", "applied": 1}
+    full = await db.q().fetchrow(
+        "SELECT title, body FROM user_memory_topics WHERE user_id = $1 AND slug = 'full'", user)
+    assert (full["title"], full["body"]) == ("꽉 찬 주제", "가" * 19_990)
+    rows = await db.q().fetch(
+        "SELECT id, archived_at FROM user_memories WHERE user_id = $1", user)
+    archived = {str(row["id"]): row["archived_at"] is not None for row in rows}
+    assert archived == {kept["memory_id"]: False, moved["memory_id"]: True}
+
+
+async def test_a_topic_that_ends_at_its_limit_is_written(db):
+    user = await person(db)
+    bot = await company_bot(db, user)
+    note = await memories.remember(db, user, "원격 근무가 좋아요", bot_id=bot)
+    await db.q().execute(
+        "INSERT INTO user_memory_topics (id, user_id, bot_id, slug, title, body) "
+        "VALUES ($1, $2, $3, 'full', '주제', $4)",
+        uuid4(), user, bot, "가" * 19_989,
+    )
+
+    async def propose(_brief):
+        return {"operations": [
+            {"op": "move_topic", "ids": [note["memory_id"]],
+             "topic": {"slug": "full", "title": "주제", "body": "나" * 10}},
+        ]}
+
+    result = await memory_tidy.run_for_user(db, user, propose=propose)
+
+    assert result == {"status": "ok", "applied": 1}
+    assert await db.q().fetchval(
+        "SELECT char_length(body) FROM user_memory_topics WHERE user_id = $1", user) == 20_000

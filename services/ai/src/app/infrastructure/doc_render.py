@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import logging
 import zipfile
 from xml.sax.saxutils import escape
 
@@ -104,16 +105,17 @@ def render_pdf(md_lines: list[str], template: str | None = None,
         return data
     try:
         stamped = _stamp_photo(data, photo_bytes)
-    except Exception:
+    except Exception as exc:
+        logging.getLogger(__name__).warning("photo left off a PDF: %s", type(exc).__name__)
         return data
     return stamped if stamped is not None else data
 
 
 def _stamp_photo(pdf: bytes, photo: bytes) -> bytes | None:
+    from pypdf import PdfReader, PdfWriter
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.utils import ImageReader
     from reportlab.pdfgen import canvas
-    from pypdf import PdfReader, PdfWriter
 
     overlay = io.BytesIO()
     sheet = canvas.Canvas(overlay, pagesize=A4)

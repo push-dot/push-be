@@ -249,5 +249,6 @@ async def sweep(pool) -> None:
         return
     try:
         await pool.execute("DELETE FROM rate_limits WHERE expires_at < now()")
-    except Exception:
+    except Exception as exc:
+        logger.warning("old rate limit rows not deleted: %s", type(exc).__name__)
         return
