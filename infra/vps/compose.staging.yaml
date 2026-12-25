@@ -29,7 +29,8 @@ x-bot-image: &bot-image
     context: ../../services/ai
     dockerfile: Dockerfile
     target: push-bot
-    provenance: false
+    # "false" is dropped by compose's bake path; this value reaches the builder. A build record would give every build a new image.
+    provenance: "disabled=true"
     sbom: false
   image: push-bot:staging
   user: "10001:10001"
@@ -44,7 +45,7 @@ x-agent-image: &agent-image
     context: ../../services/ai
     dockerfile: Dockerfile
     target: push-agent
-    provenance: false
+    provenance: "disabled=true"
     sbom: false
   image: push-agent:staging
   user: "10001:10001"
@@ -181,7 +182,7 @@ services:
     build:
       context: ./traefik
       target: staging-front
-      provenance: false
+      provenance: "disabled=true"
       sbom: false
     user: "65532:65532"
     command: ["--configFile=/etc/traefik/staging-front.yml"]
@@ -206,7 +207,7 @@ services:
     <<: *hardened
     build:
       context: ../../services/sms-api
-      provenance: false
+      provenance: "disabled=true"
       sbom: false
     image: sms-api:staging
     user: "10001:10001"
