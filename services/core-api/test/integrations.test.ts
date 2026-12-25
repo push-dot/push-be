@@ -43,7 +43,7 @@ test("google sync fetches gmail in parallel batches and writes every row in one 
       return [{
         user_id: USER, access_ciphertext: bytesToBase64(sealed.ciphertext), access_nonce: bytesToBase64(sealed.nonce),
         refresh_ciphertext: null, refresh_nonce: null, token_expires_at: null, created_at: "2026-10-01T00:00:00Z", updated_at: "2026-10-01T00:00:00Z",
-        scopes: ["https://www.googleapis.com/auth/gmail.readonly", "https://www.googleapis.com/auth/calendar.events"],
+        scopes: ["https://www.googleapis.com/auth/gmail.readonly", "https://www.googleapis.com/auth/calendar.events.owned"],
       }];
     }
     return null;
@@ -99,7 +99,7 @@ const syncWith = async (opts: { pages: Record<string, { count: number; next?: st
 };
 
 const GMAIL = "https://www.googleapis.com/auth/gmail.readonly";
-const CALENDAR = "https://www.googleapis.com/auth/calendar.events";
+const CALENDAR = "https://www.googleapis.com/auth/calendar.events.owned";
 
 test("google sync reads gmail pages until the subrequest budget, then hands back the next page token", async () => {
   const out = await syncWith({
@@ -212,7 +212,7 @@ test("google connect asks for gmail only while the gmail beta flag is on (D5)", 
     return new URL(body.data.authorizationUrl).searchParams.get("scope") ?? "";
   };
   assert.equal((await scopeOf(off)).includes("gmail"), false);
-  assert.equal((await scopeOf(off)).includes("calendar"), true);
+  assert.equal(await scopeOf(off), "https://www.googleapis.com/auth/calendar.events.owned");
   assert.equal((await scopeOf(on)).includes("gmail.readonly"), true);
 });
 

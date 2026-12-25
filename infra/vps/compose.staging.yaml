@@ -244,7 +244,9 @@ services:
       <<: *ai-env
       SERVE_API: "1"
       QUEUE_GROUP: ai
-      QUEUE_CONCURRENCY: "2"
+      QUEUE_CONCURRENCY: "24"
+      # One pool slot per concurrent job; an explicit DB_POOL_MAX_SIZE below the concurrency would starve jobs.
+      DB_POOL_MAX_SIZE: "24"
     volumes:
       - staging-ai-data:/data
     depends_on:

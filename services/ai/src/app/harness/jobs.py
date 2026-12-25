@@ -7,10 +7,20 @@ from contextlib import aclosing
 from time import monotonic
 from typing import Final, NoReturn
 
-from app.domain.errors import FAILED_REPLY, NOT_CHARGED, NOT_CONFIGURED, UNAVAILABLE_REPLY, DomainError
+from app.domain.errors import (
+    CUT_REPLY,
+    FAILED_REPLY,
+    NOT_CHARGED,
+    NOT_CONFIGURED,
+    RESTART_REPLY,
+    TURN_INTERRUPTED,
+    UNAVAILABLE_REPLY,
+    DomainError,
+)
 from app.domain.ui_text import english_text
 from app.framework.provider_failure import (
     CREDIT,
+    PROVIDER_CAUSES,
     ProviderHttpError,
     provider_error_should_not_retry,
     provider_failure,
@@ -33,6 +43,7 @@ class BackgroundRetry(Exception):
 async def run_queue_turn(svc, ctx, cancelled) -> dict:
     from app.domain.employer_chat import turn_from_payload
     from app.domain.services.conversation import _live_event, done_payload, store_failed_reply
+    from app.harness.graph import StreamStalled
     from app.queue.worker import JobCancelled, JobFailed
 
     job = ctx.job
@@ -65,8 +76,25 @@ async def run_queue_turn(svc, ctx, cancelled) -> dict:
     pending_chars = 0
     pending_at = 0.0
     streamed = False
+    # What the person has read so far; a reply the provider cuts off is stored with it.
+    read: list[str] = []
+
+    english = resolve_lang(str(payload.get("text") or ""), payload.get("lang")) == "en"
+    # Goes once before this run's first text, if the person already read part of an older answer.
+    # `attempts` cannot tell: a worker stopped by a deploy hands the job back without counting one.
+    restart = ""
+    if job.get("ran_before") and not unasked and await svc.db.q().fetchval(
+            "SELECT 1 FROM chat_events WHERE job_id = $1 AND type = 'token' LIMIT 1", job["id"]):
+        said = english_text(RESTART_REPLY) if english else RESTART_REPLY
+        restart = f"\n\n{said}\n\n"
 
     writing = asyncio.Lock()
+
+    async def say(text: str) -> None:
+        nonlocal restart
+        async with writing:
+            before, restart = restart, ""
+            await ctx.emit("token", {"text": before + text})
 
     async def flush() -> None:
         nonlocal pending, pending_chars, streamed
@@ -74,16 +102,15 @@ async def run_queue_turn(svc, ctx, cancelled) -> dict:
             text = "".join(pending)
             pending, pending_chars = [], 0
             streamed = True
-            async with writing:
-                await ctx.emit("token", {"text": text})
+            read.append(text)
+            await say(text)
 
     async def fallback(text: str) -> str | None:
         """Flush the turn's own tokens; if it said nothing, stream the fallback reply instead and return it."""
         await flush()
         if streamed:
             return None
-        async with writing:
-            await ctx.emit("token", {"text": text})
+        await say(text)
         return text
 
     async def end_failed(err: DomainError) -> NoReturn:
@@ -98,7 +125,6 @@ async def run_queue_turn(svc, ctx, cancelled) -> dict:
             if retry:
                 raise BackgroundRetry(err.code) from None
             raise JobFailed(error) from None
-        english = resolve_lang(str(payload.get("text") or ""), payload.get("lang")) == "en"
         said = FAILED_REPLY
         refused = (err.details or {}).get("cause") == CREDIT
         if refused:
@@ -108,7 +134,17 @@ async def run_queue_turn(svc, ctx, cancelled) -> dict:
             said = english_text(said)
         if refused:
             error["message"] = said
-        fresh = await fallback(said)
+        await flush()
+        # A provider failure names its cause; any other error after some text has its own words already.
+        cut = streamed and (err.details or {}).get("cause") in PROVIDER_CAUSES
+        if cut:
+            said = english_text(CUT_REPLY) if english else CUT_REPLY
+            error.update(code=TURN_INTERRUPTED, message=said)
+            pending.append("\n\n" + said)
+            await flush()
+            fresh = "".join(read)
+        else:
+            fresh = await fallback(said)
         await emit("error", {"error": error})
         if fresh:
             await store_failed_reply(svc, job, fresh)
@@ -168,6 +204,11 @@ async def run_queue_turn(svc, ctx, cancelled) -> dict:
         await end_failed(err)
     except JobCancelled:
         raise
+    except StreamStalled:
+        # The second silence: the person is told now; a queue retry would only be silent for longer.
+        ai = state.get("ai") or {}
+        await end_failed(provider_failure(
+            TimeoutError(), str(ai.get("provider") or "OPENAI"), str(ai.get("model") or "unknown")))
     except Exception as err:
         await flush()
         if isinstance(err, ProviderHttpError):

@@ -196,6 +196,7 @@ EOF
 printf '#!/bin/sh\n' >"$fake/sleep"
 chmod +x "$fake/logrotate" "$fake/systemctl" "$fake/sleep"
 export FAKE_ROOT="$root"
+real_path="$PATH"
 PATH="$fake:$PATH"
 mkdir -p "$root/var/log/audit" "$root/etc/logrotate.d"
 touch "$root/etc/logrotate.d/rsyslog" "$root/etc/logrotate.d/wtmp"
@@ -257,7 +258,7 @@ FAKE_AUDIT_INACTIVE=1 purge_pre_14d_logs "$root"
 rm -rf "$root"
 # Which backend answers each host and path, with the real Traefik image. CI must run it.
 if docker info >/dev/null 2>&1; then
-  test/routes.sh
+  PATH="$real_path" test/routes.sh
 elif [ -n "${CI:-}" ]; then
   echo "test/routes.sh needs a running Docker daemon" >&2
   exit 1

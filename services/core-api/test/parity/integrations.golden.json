@@ -8,7 +8,7 @@
     "connected": true,
     "scopes": [
      "https://www.googleapis.com/auth/gmail.readonly",
-     "https://www.googleapis.com/auth/calendar.events"
+     "https://www.googleapis.com/auth/calendar.events.owned"
     ],
     "gmailStatus": "CONNECTED",
     "calendarStatus": "CONNECTED",
@@ -268,7 +268,7 @@
   "status": 200,
   "body": {
    "data": {
-    "authorizationUrl": "https://accounts.google.com/o/oauth2/v2/auth?client_id=gid&redirect_uri=http%3A%2F%2Ftestserver%2Fapi%2Fv1%2Fintegrations%2Fgoogle%2Fcallback&response_type=code&state=ZQ_4Z6QyzJ6ZYXjB2Iiniw_DDmYSH25OIlv8p1F2zqw&scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fgmail.readonly+https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fcalendar.events&access_type=offline&prompt=consent",
+    "authorizationUrl": "https://accounts.google.com/o/oauth2/v2/auth?client_id=gid&redirect_uri=http%3A%2F%2Ftestserver%2Fapi%2Fv1%2Fintegrations%2Fgoogle%2Fcallback&response_type=code&state=ZQ_4Z6QyzJ6ZYXjB2Iiniw_DDmYSH25OIlv8p1F2zqw&scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fgmail.readonly+https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fcalendar.events.owned&access_type=offline&prompt=consent",
     "state": "ZQ_4Z6QyzJ6ZYXjB2Iiniw_DDmYSH25OIlv8p1F2zqw",
     "expiresAt": "2026-10-22T12:10:00Z"
    }
@@ -279,7 +279,7 @@
   "status": 200,
   "body": {
    "data": {
-    "authorizationUrl": "https://accounts.google.com/o/oauth2/v2/auth?client_id=gid&redirect_uri=http%3A%2F%2Ftestserver%2Fapi%2Fv1%2Fintegrations%2Fgoogle%2Fcallback&response_type=code&state=ZsVSxvZLrKkAGi29FFM1jq6Y9Hhiv2n81VmZBppe880&scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fgmail.readonly+https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fcalendar.events&access_type=offline&prompt=consent",
+    "authorizationUrl": "https://accounts.google.com/o/oauth2/v2/auth?client_id=gid&redirect_uri=http%3A%2F%2Ftestserver%2Fapi%2Fv1%2Fintegrations%2Fgoogle%2Fcallback&response_type=code&state=ZsVSxvZLrKkAGi29FFM1jq6Y9Hhiv2n81VmZBppe880&scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fgmail.readonly+https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fcalendar.events.owned&access_type=offline&prompt=consent",
     "state": "ZsVSxvZLrKkAGi29FFM1jq6Y9Hhiv2n81VmZBppe880",
     "expiresAt": "2026-10-22T12:10:00Z"
    }
@@ -412,7 +412,7 @@
     "connected": true,
     "scopes": [
      "https://www.googleapis.com/auth/gmail.readonly",
-     "https://www.googleapis.com/auth/calendar.events"
+     "https://www.googleapis.com/auth/calendar.events.owned"
     ],
     "gmailStatus": "CONNECTED",
     "calendarStatus": "CONNECTED",
@@ -443,7 +443,7 @@
     "connected": true,
     "scopes": [
      "https://www.googleapis.com/auth/gmail.readonly",
-     "https://www.googleapis.com/auth/calendar.events"
+     "https://www.googleapis.com/auth/calendar.events.owned"
     ],
     "gmailStatus": "CONNECTED",
     "calendarStatus": "CONNECTED",
@@ -458,7 +458,7 @@
   "status": 0,
   "body": [
    {
-    "scopes": "[\"https://www.googleapis.com/auth/gmail.readonly\", \"https://www.googleapis.com/auth/calendar.events\"]",
+    "scopes": "[\"https://www.googleapis.com/auth/gmail.readonly\", \"https://www.googleapis.com/auth/calendar.events.owned\"]",
     "token_expires_at": "2026-10-22 13:00:00+00",
     "has_refresh": "true",
     "gmail_history_id": null,
@@ -680,7 +680,7 @@
     "connected": true,
     "scopes": [
      "https://www.googleapis.com/auth/gmail.readonly",
-     "https://www.googleapis.com/auth/calendar.events"
+     "https://www.googleapis.com/auth/calendar.events.owned"
     ],
     "gmailStatus": "CONNECTED",
     "calendarStatus": "CONNECTED",
