@@ -135,9 +135,11 @@ def _init_sentry(settings: ObservabilitySettings, *, fastapi: bool) -> None:
     try:
         from sentry_sdk.integrations.openai import OpenAIIntegration
     except (ImportError, DidNotEnable):
-        pass
+        integration = None
     else:
-        disabled_integrations.append(OpenAIIntegration())
+        integration = OpenAIIntegration()
+    if integration:
+        disabled_integrations.append(integration)
 
     integrations = [
         HttpxIntegration(),

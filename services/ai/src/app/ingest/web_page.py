@@ -274,13 +274,12 @@ async def _pipe(reader, writer):
         while data := await reader.read(65536):
             writer.write(data)
             await writer.drain()
-    except (ConnectionError, asyncio.IncompleteReadError):
-        pass
+    except (ConnectionError, asyncio.IncompleteReadError) as exc:
+        # The normal end of a tunnel: one side hung up.
+        logging.getLogger(__name__).debug("tunnel side ended: %s", type(exc).__name__)
+        return
     finally:
-        try:
-            writer.close()
-        except Exception:
-            pass
+        writer.close()
 
 
 def _parse_connect_target(line: bytes) -> tuple[str, int] | None:
@@ -330,13 +329,10 @@ async def _start_egress_proxy() -> tuple[asyncio.AbstractServer, int]:
             await writer.drain()
             r2, w2 = remote
             await asyncio.gather(_pipe(reader, w2), _pipe(r2, writer))
-        except Exception:
-            pass
+        except Exception as exc:
+            logging.getLogger(__name__).warning("tunnel failed: %s", type(exc).__name__)
         finally:
-            try:
-                writer.close()
-            except Exception:
-                pass
+            writer.close()
 
     server = await asyncio.start_server(handle, "127.0.0.1", 0)
     port = server.sockets[0].getsockname()[1]
@@ -469,6 +465,7 @@ async def _render_text(url: str, allow_hop: AllowHop = None,
 
 async def _render_with_browser(
         url: str, guard, arrived: Callable[[str], Awaitable[bool]] | None = None) -> str:
+    from playwright.async_api import TimeoutError as PlaywrightTimeoutError
     from playwright.async_api import async_playwright
 
     proxy_server, proxy_port = await _start_egress_proxy()
@@ -487,8 +484,8 @@ async def _render_with_browser(
                 await page.goto(url, wait_until="domcontentloaded", timeout=30000)
                 try:
                     await page.wait_for_load_state("networkidle", timeout=10000)
-                except Exception:
-                    pass
+                except PlaywrightTimeoutError:
+                    logging.getLogger(__name__).info("page still loading, read as it is")
                 text = await page.evaluate("document.body.innerText")
                 if arrived is not None and not await arrived(page.url):
                     return ""

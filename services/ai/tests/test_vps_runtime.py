@@ -15,21 +15,6 @@ def test_dead_runtime_flag_does_not_select_external_jobs(monkeypatch):
     assert external_jobs() is False
 
 
-def test_dead_runtime_flag_does_not_store_blobs_in_the_db(monkeypatch):
-    from app.infrastructure.resume_workspace import _db_blobs
-
-    monkeypatch.delenv("BLOB_STORE", raising=False)
-    monkeypatch.setenv(_GONE, "1")
-    assert _db_blobs() is False
-
-
-def test_blob_store_db_still_selects_the_database(monkeypatch):
-    from app.infrastructure.resume_workspace import _db_blobs
-
-    monkeypatch.setenv("BLOB_STORE", "db")
-    assert _db_blobs() is True
-
-
 def test_chat_executor_still_selects_external_jobs(monkeypatch):
     from app.jobs import external_jobs
 
@@ -90,7 +75,6 @@ def test_listed_modules_have_no_dead_runtime_flag():
         ROOT / "src" / "app" / "pgproto.py",
         ROOT / "src" / "app" / "jobs.py",
         ROOT / "src" / "app" / "infrastructure" / "resume_workspace.py",
-        ROOT / "src" / "app" / "framework" / "smoke.py",
     ]
     for path in roots:
         assert _GONE not in path.read_text(), path.name

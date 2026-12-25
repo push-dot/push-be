@@ -43,7 +43,11 @@ def hits(name, text):
     }
     if test:
         return found
-    silent = at(r"\bcatch\s*(\([^)]*\))?\s*\{\s*\}", code) + (at(r"\bexcept\b[^:]*:\s*pass\b", code) if kind == "py" else [])
+    silent = at(r"\bcatch\s*(\([^)]*\))?\s*\{\s*\}", code)
+    if kind == "py":
+        # A suppress is silent unless its own line says why nothing is lost.
+        said = set(at(r"#\s*\w", comments))
+        silent += at(r"\bexcept\b[^:]*:\s*pass\b", code) + [line for line in at(r"\bsuppress\(", code) if line not in said]
     if kind in ("ts", "tsx", "js", "mjs"):
         silent += at(r"\.catch\(\s*(async\s+)?(\([^()]*\)|\w+)\s*=>\s*(\{\s*\}|undefined\b)\s*,?\s*\)", code)
     found.update(silent_catch=sorted(silent), files_over_500=[501] * (total > 500), files_over_1000=[1001] * (total > 1000),
@@ -154,6 +158,8 @@ def test():
     assert one("a.py", "@pytest.mark.skipif(not x, reason='no x')\n") == {}
     silent = "try:\n    a()\nexcept A as e:\n    pass\ntry:\n    a()\nexcept (B,\n        C):  # why\n    pass\n"
     assert one("a.py", silent) == {"silent_catch": 2} and one("a.py", "try:\n    a()\nexcept A:\n    log()\n") == {}
+    assert one("a.py", "with suppress(A):\n    a()\nwith contextlib.suppress(B):  #\n    b()\n") == {"silent_catch": 2}
+    assert one("a.py", "with suppress(A):  # nothing is lost\n    a()\nfrom contextlib import suppress\n") == {}
     assert one("a.ts", "try { a() } catch {}\np.catch(() => {});\np.catch(() => undefined);\ntry {} catch (e) { /* no */ }\n") == {"silent_catch": 4}
     assert one("a.ts", "p.catch(() => null);\n") == {} and one("a.swift", "do { try a() } catch {}\n") == {"silent_catch": 1}
     with tempfile.TemporaryDirectory() as folder:

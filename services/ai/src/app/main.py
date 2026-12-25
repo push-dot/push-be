@@ -164,7 +164,7 @@ async def _redis_ready(app: FastAPI) -> bool:
         return False
     finally:
         if owned:
-            with contextlib.suppress(Exception):
+            with contextlib.suppress(Exception):  # a probe's client, answer decided
                 await client.aclose()
 
 

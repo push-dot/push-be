@@ -215,7 +215,7 @@ test("a report that fails still hands the answer to the container, on every path
     new Request("https://openrouter.ai/api/v1/messages", { method: "POST" }), KEY, async () => new Response("upstream"), () => Promise.reject(new Error("no object")),
   );
   assert.equal(await unpinned.text(), "upstream");
-  assert.deepEqual(logged.mock.calls.map((call) => call.arguments), [["code model answer not recorded"], ["code model answer not recorded"]]);
+  assert.deepEqual(logged.mock.calls.map((call) => call.arguments), [["code model answer not recorded"], ["code model refusal not recorded"], ["code model answer not recorded"]]);
 });
 
 test("the session's object takes the key proxy's report before anything else", async () => {

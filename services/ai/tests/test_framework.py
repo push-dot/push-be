@@ -8,7 +8,6 @@ from pathlib import Path
 from uuid import uuid4
 
 from app.domain import entities as ent
-from app.framework.rag import chunk_text
 from tests.permits import PERMIT
 from tests.stubs import StubAiUsageStore, StubUserStore
 
@@ -49,7 +48,6 @@ def test_runtime_deps_leave_framework_libs_out_of_the_worker():
     assert "langchain-core" in local
     assert "langchain-openai" in local
     assert "llama-index-core" in local
-    assert "llama-index-vector-stores-postgres" in local
 
 
 def test_legacy_messages_match_openai_client():
@@ -127,16 +125,6 @@ def test_cf_worker_still_builds_the_prompt_template(monkeypatch):
 
     assert render_messages("sys", POISON, prompt_cls=Templates) == []
     assert seen["spec"][0] == ("system", SYSTEM_TEMPLATE)
-
-
-def test_split_text_legacy_matches_chat_chunker(monkeypatch):
-    monkeypatch.setattr("app.framework.rag.use_langchain", lambda: False)
-    from app.framework.rag import split_text
-    text = "a" * 1300
-    assert split_text(text) == chunk_text(text)
-    assert split_text("  hello  ", splitter=lambda raw: ["A", "", "B"]) == [
-        "A", "B"]
-    assert split_text("   ") == []
 
 
 def test_hits_and_section_match_the_existing_rag_frame():

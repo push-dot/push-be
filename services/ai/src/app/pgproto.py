@@ -15,6 +15,7 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import os
 import socket
 import ssl
@@ -25,6 +26,8 @@ from typing import Any, Optional
 from urllib.parse import parse_qs, unquote, urlparse
 from uuid import UUID
 import contextvars
+
+from websockets.exceptions import ConnectionClosed
 
 
 class PgError(Exception):
@@ -313,8 +316,9 @@ class _ReaderStream(ByteStream):
         self._writer.close()
         try:
             await self._writer.wait_closed()
-        except Exception:
-            pass
+        except OSError as exc:  # ssl.SSLError and the TLS shutdown timeout are OSError too
+            logging.getLogger(__name__).debug(
+                "database connection not closed cleanly: %s", type(exc).__name__)
 
 
 class BufferedStream(ByteStream):
@@ -665,8 +669,9 @@ class PgConnection:
             self.closed = True
             try:
                 await self.stream.write(b"X" + _frame(b""))
-            except Exception:
-                pass
+            except (OSError, ConnectionClosed) as exc:
+                logging.getLogger(__name__).debug(
+                    "database connection not said goodbye: %s", type(exc).__name__)
         await self.stream.close()
 
 

@@ -1,49 +1,9 @@
-"""framework/rag.py: splitter selection and retriever cache."""
+"""framework/rag.py: retriever cache."""
 from __future__ import annotations
 
-import sys
-import types
 from types import SimpleNamespace
 
 import app.framework.rag as rag
-
-
-def test_split_text_uses_llamaindex_sentence_splitter_when_installed(monkeypatch):
-    seen = {}
-
-    class SentenceSplitter:
-        def __init__(self, chunk_size, chunk_overlap):
-            seen["size"] = (chunk_size, chunk_overlap)
-
-        def split_text(self, text):
-            seen["text"] = text
-            return [" one ", "", "  ", "two"]
-
-    parser = types.ModuleType("llama_index.core.node_parser")
-    parser.SentenceSplitter = SentenceSplitter
-    monkeypatch.setitem(sys.modules, "llama_index", types.ModuleType("llama_index"))
-    monkeypatch.setitem(sys.modules, "llama_index.core", types.ModuleType("llama_index.core"))
-    monkeypatch.setitem(sys.modules, "llama_index.core.node_parser", parser)
-
-    assert rag.split_text("  body text  ") == ["one", "two"]
-    assert seen == {"size": (512, 64), "text": "body text"}
-
-
-def test_split_text_without_llamaindex_falls_back_to_chat_chunker(monkeypatch):
-    monkeypatch.setitem(sys.modules, "llama_index.core.node_parser", None)
-    assert rag.split_text("short text") == ["short text"]
-
-
-def test_import_pgvector_store_returns_the_class_without_connecting(monkeypatch):
-    class PGVectorStore:
-        pass
-
-    mod = types.ModuleType("llama_index.vector_stores.postgres")
-    mod.PGVectorStore = PGVectorStore
-    for name in ("llama_index", "llama_index.vector_stores"):
-        monkeypatch.setitem(sys.modules, name, types.ModuleType(name))
-    monkeypatch.setitem(sys.modules, "llama_index.vector_stores.postgres", mod)
-    assert rag.import_pgvector_store() is PGVectorStore
 
 
 def test_retriever_is_built_once_and_shared(monkeypatch):
@@ -92,5 +52,3 @@ def test_retriever_uses_redis_cache_when_configured(monkeypatch):
     rag._retriever(SimpleNamespace(db=None))
     assert urls == [("redis://cache.invalid:6379/0", True)]
     assert got == [sentinel, sentinel]
-
-

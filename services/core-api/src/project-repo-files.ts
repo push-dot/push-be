@@ -90,7 +90,7 @@ const WORKFLOW = [
   "          node -e '",
   "          const fs = require(\"fs\");",
   "          let usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };",
-  "          try { usage = JSON.parse(fs.readFileSync(\"push-usage.json\", \"utf8\")).usage || usage; } catch (error) {}",
+  "          try { usage = JSON.parse(fs.readFileSync(\"push-usage.json\", \"utf8\")).usage || usage; } catch (error) { console.error(\"usage file not read: \" + error.name); }",
   "          const evidence = { runId: process.env.RUN_ID, conclusion: \"${{ job.status }}\", usage };",
   "          fs.writeFileSync(\"push-evidence.json\", JSON.stringify(evidence) + String.fromCharCode(10));",
   "          '",

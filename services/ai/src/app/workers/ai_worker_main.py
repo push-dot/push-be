@@ -102,7 +102,7 @@ async def run(app, *, queues, handlers, group, consumer, fair_queue=None, beside
         worker.stop()
         if side is not None:
             side.cancel()
-        with contextlib.suppress(Exception):
+        with contextlib.suppress(Exception):  # claim_stale takes over
             await stream.leave(worker.group, worker.consumer, worker.queues)
         await _shutdown(app)
         await redis.aclose()
