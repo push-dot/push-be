@@ -127,17 +127,9 @@ def test_cf_worker_still_builds_the_prompt_template(monkeypatch):
     assert seen["spec"][0] == ("system", SYSTEM_TEMPLATE)
 
 
-def test_hits_and_section_match_the_existing_rag_frame():
-    from app.framework.rag import accepted_hits, format_section
-    keep = uuid4()
-    seen = uuid4()
-    hits = accepted_hits([
-        {"text": "kept", "evidence_id": keep, "title": "T", "dist": 0.2},
-        {"text": "edge", "evidence_id": uuid4(), "title": "E", "dist": 0.6},
-        {"text": "none", "evidence_id": uuid4(), "title": "N", "dist": None},
-        {"text": "seen", "evidence_id": seen, "title": "S", "dist": 0.1},
-    ], {str(seen)})
-    assert [h["title"] for h in hits] == ["T", "N"]
+def test_the_section_matches_the_existing_rag_frame():
+    from app.framework.rag import format_section
+    hits = [{"text": "kept", "title": "T"}, {"text": "none", "title": "N"}]
     assert format_section(hits) == "[관련 근거]\n- T\nkept\n\n- N\nnone"
     assert format_section([]) == ""
 

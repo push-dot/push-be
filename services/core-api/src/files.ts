@@ -10,7 +10,7 @@ export interface FileObject {
   arrayBuffer(): Promise<ArrayBuffer>;
 }
 
-export interface ListedObject {
+interface ListedObject {
   key: string;
   uploaded: Date;
 }
@@ -29,8 +29,6 @@ export interface FilesBucket {
   /** R2 returns at most 1000 objects per call. */
   list(options: { limit?: number; cursor?: string; startAfter?: string }): Promise<ObjectList>;
 }
-
-export const sourceKey = (userId: string, sourceId: string): string => `sources/${userId}/${sourceId}`;
 
 /** An employer's PDF attached to a conversation. */
 export const attachmentObjectKey = (conversationId: string, id: string): string => `attachments/${conversationId}/${id}`;

@@ -13,14 +13,14 @@ import { formatJsonTimestamp } from "../time.ts";
 import { open, seal } from "../token-seal.ts";
 import type { Ctx } from "../types.ts";
 
-export const DRIVE_API = "https://www.googleapis.com/drive/v3/files/";
+const DRIVE_API = "https://www.googleapis.com/drive/v3/files/";
 export const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file";
-export const GOOGLE_DOC = "application/vnd.google-apps.document";
+const GOOGLE_DOC = "application/vnd.google-apps.document";
 export const READABLE_TYPES = [GOOGLE_DOC, "text/plain", "text/markdown", "text/csv", "application/json"];
 export const TOKEN_PURPOSE = "google";
-export const MAX_TEXT = 1_000_000;
-export const MAX_BYTES = 4_000_000;
-export const STALE_IMPORT_MS = 10 * 60 * 1000;
+const MAX_TEXT = 1_000_000;
+const MAX_BYTES = 4_000_000;
+const STALE_IMPORT_MS = 10 * 60 * 1000;
 export const FILE_ID_PATTERN = /^[A-Za-z0-9_-]{5,200}$/;
 
 const CONNECTION_COLS = "encode(access_ciphertext, 'base64') AS access_ciphertext, encode(access_nonce, 'base64') AS access_nonce, encode(refresh_ciphertext, 'base64') AS refresh_ciphertext, encode(refresh_nonce, 'base64') AS refresh_nonce, token_expires_at, needs_reauth";
@@ -64,7 +64,7 @@ export const loadDriveConnection = async (ctx: Ctx): Promise<DriveConnection | n
  * two concurrent imports cannot overwrite a newer token (like notionFetch). A rejected refresh
  * marks the connection for reconnect.
  */
-export const driveAccessToken = async (ctx: Ctx, connection: DriveConnection): Promise<string> => {
+const driveAccessToken = async (ctx: Ctx, connection: DriveConnection): Promise<string> => {
   if (needsReauth(connection.needs_reauth)) {throw needsReauthError();}
   const key = await masterKey(String(ctx.env.TOKEN_ENCRYPTION_KEY || ""));
   const token = await open(key, connection.access_ciphertext, connection.access_nonce, ctx.user.id, TOKEN_PURPOSE);

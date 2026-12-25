@@ -324,7 +324,7 @@ def _config_of(llm):
     return Config()
 
 
-async def _invoke(llm, messages):
+async def _invoke(llm: Any, messages: list) -> Any:
     if not hasattr(llm, "gate") or not hasattr(llm, "_add_usage"):
         return await llm.ainvoke(messages)
     from app.domain.plan_levers import PlanLevers

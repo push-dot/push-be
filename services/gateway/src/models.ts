@@ -1,7 +1,7 @@
 /** Static catalog. Kept in lockstep with `OPENAI_MODELS` in the Python API. */
 
-export const AI_PROVIDERS = ["OPENAI", "OPENROUTER", "CLAUDE", "GEMINI", "GROK"] as const;
-export const EFFORTS = ["LOW", "MEDIUM", "HIGH", "MAX"];
+const AI_PROVIDERS = ["OPENAI", "OPENROUTER", "CLAUDE", "GEMINI", "GROK"] as const;
+const EFFORTS = ["LOW", "MEDIUM", "HIGH", "MAX"];
 
 export interface ModelRow {
   provider: string;
@@ -11,7 +11,7 @@ export interface ModelRow {
   supportedEfforts: Array<string>;
 }
 
-export const OPENAI_MODELS: Array<{ provider: string; model: string; label: string }> = [
+const OPENAI_MODELS: Array<{ provider: string; model: string; label: string }> = [
   { provider: "OPENAI", model: "deepseek/deepseek-v4.1-flash-1017", label: "DeepSeek V4.1 Flash 1017" },
 ];
 
@@ -37,7 +37,7 @@ export function listModels(opts: {
   return models;
 }
 
-export const JOB_SITE_CHECKLIST = [
+const JOB_SITE_CHECKLIST = [
   "Open the job posting in the built-in browser",
   "Review the extracted fields against the posting",
   "Upload finalized documents manually",

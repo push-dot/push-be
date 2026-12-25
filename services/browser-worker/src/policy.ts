@@ -12,23 +12,23 @@
 import { sha256Hex } from "./hmac.ts";
 import type { FormField, FormState, JsonObject, StorageEntry, StorageState } from "./types.ts";
 
-export const GOOGLE_HOST = /(^|\.)google\.[a-z.]+$/i;
-export const MAX_FIELDS = 40;
-export const MAX_LABEL = 80;
-export const MAX_VALUE = 500;
+const GOOGLE_HOST = /(^|\.)google\.[a-z.]+$/i;
+const MAX_FIELDS = 40;
+const MAX_LABEL = 80;
+const MAX_VALUE = 500;
 
-export const FORBIDDEN_WORDS = [
+const FORBIDDEN_WORDS = [
   "탈퇴", "회원탈퇴", "해지", "결제", "구매", "주문", "충전",
   "pay", "buy", "purchase", "order", "checkout", "withdraw", "unsubscribe",
   "delete account", "deactivate",
 ] as const;
 
-export const CAPTCHA_FRAMES = ["recaptcha", "hcaptcha", "challenges.cloudflare.com"] as const;
-export const CAPTCHA_TEXT = ["보안문자", "자동입력 방지", "i'm not a robot"] as const;
-export const EXTRA_AUTH_TEXT = ["2단계 인증", "추가 인증", "본인 확인"] as const;
+const CAPTCHA_FRAMES = ["recaptcha", "hcaptcha", "challenges.cloudflare.com"] as const;
+const CAPTCHA_TEXT = ["보안문자", "자동입력 방지", "i'm not a robot"] as const;
+const EXTRA_AUTH_TEXT = ["2단계 인증", "추가 인증", "본인 확인"] as const;
 
 /** Labels whose value is never read into a snapshot or an approval card. */
-export const SENSITIVE_LABEL_WORDS = [
+const SENSITIVE_LABEL_WORDS = [
   "주민등록", "주민번호", "계좌", "카드번호", "비밀번호", "인증번호",
   "password", "one-time-code", "account number", "routing number", "cvv", "cvc",
 ] as const;
@@ -38,9 +38,9 @@ export const isRecord = (value: unknown): value is JsonObject =>
 
 const isStorageEntry = (value: unknown): value is StorageEntry => isRecord(value);
 
-export const isGoogleHost = (host: string): boolean => GOOGLE_HOST.test(host);
+const isGoogleHost = (host: string): boolean => GOOGLE_HOST.test(host);
 
-export const isSiteHost = (host: string, domain: string): boolean =>
+const isSiteHost = (host: string, domain: string): boolean =>
   host === domain || host.endsWith(`.${domain}`);
 
 const ipv4Bytes = (host: string): Array<number> | null => {
@@ -209,7 +209,7 @@ export function detectBlocker(text: string, frameSrcs: Array<string>): "captcha"
   return null;
 }
 
-export const sensitiveLabel = (label: string): boolean => {
+const sensitiveLabel = (label: string): boolean => {
   const low = (label || "").toLowerCase();
   return SENSITIVE_LABEL_WORDS.some((word) => low.includes(word));
 };
@@ -245,7 +245,7 @@ export function sanitizeForm(raw: unknown): FormState {
 }
 
 /** Stable bytes for the same form state, so a change after approval is detectable. */
-export const canonicalForm = (form: FormState): string => JSON.stringify({
+const canonicalForm = (form: FormState): string => JSON.stringify({
   url: form.url,
   fields: form.fields.map((f) => (
     f.kind === "secret"

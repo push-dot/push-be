@@ -15,7 +15,7 @@ import type { CoreEnv, Ctx } from "./types.ts";
  * next one. The limit is looked at before a run only: a run that is going is never stopped, and what it uses above the limit
  * counts. Purchased credits go on after it.
  */
-export type CodeLimit = "FIVE_HOURS" | "WEEK";
+type CodeLimit = "FIVE_HOURS" | "WEEK";
 type Limits = { [key in CodeLimit]?: number };
 
 const HOUR_MS = 3_600_000;
@@ -59,7 +59,7 @@ interface Cost { used: bigint; held: bigint }
 interface Window { limit: CodeLimit; micro: bigint; from: Date | null; endsAt: Date | null; used: bigint; held: bigint }
 /** What the apps call the two. */
 export const KEY_SOURCE = { PUSH: "CREDITS", OWN: "OWN_KEY" } as const;
-export interface Blocked { limit: CodeLimit; reason: "USED" | "RUNNING"; opensAt: string | null }
+interface Blocked { limit: CodeLimit; reason: "USED" | "RUNNING"; opensAt: string | null }
 export interface CodeUse {
   windows: Array<Window>;
   /** The windows a run that starts now counts in. */

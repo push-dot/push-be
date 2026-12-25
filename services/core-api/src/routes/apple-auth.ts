@@ -214,7 +214,7 @@ const logRefusal = (step: "token exchange" | "revoke", status: number, answer: J
   console.error(`oauth apple ${step} failed: ${status}${word}`);
 };
 
-export const appleCallback = async (ctx: Ctx): Promise<Response> => {
+const appleCallback = async (ctx: Ctx): Promise<Response> => {
   const cfg = appleEnv(ctx);
   const form = new URLSearchParams(await ctx.request.text());
   const code = form.get("code") || "";
@@ -268,7 +268,7 @@ export const appleCallback = async (ctx: Ctx): Promise<Response> => {
   }
 };
 
-export const appleNative = async (ctx: Ctx): Promise<Response> => {
+const appleNative = async (ctx: Ctx): Promise<Response> => {
   const bundleIds = appleBundles(ctx.env);
   if (bundleIds.length === 0) {throw new HttpError(503, "NOT_CONFIGURED", "oauth provider apple is not configured");}
   const body = await readObject(ctx.request);

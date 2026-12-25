@@ -77,7 +77,7 @@ export interface PluginInstall {
   updatedAt: string;
 }
 
-export type PluginInstallAction = "install" | "uninstall" | "enable" | "disable";
+type PluginInstallAction = "install" | "uninstall" | "enable" | "disable";
 
 export interface PluginInstallEvent {
   userId: string;

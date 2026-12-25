@@ -154,7 +154,7 @@ type Briefing = {
 const sourceKey = (kind: string, id: string): string => `${kind}:${id}`;
 
 /** N-56: a fact only reaches the card when its source row still exists. */
-export const verifyBriefingSources = async (
+const verifyBriefingSources = async (
   q: Query,
   facts: ReadonlyArray<BriefingFact>,
 ): Promise<Array<BriefingFact>> => {
@@ -169,7 +169,7 @@ export const verifyBriefingSources = async (
   return facts.filter((fact) => fact.sourceId && found.has(sourceKey(fact.sourceKind, fact.sourceId)));
 };
 
-export type BriefingCard = {
+type BriefingCard = {
   type: "result";
   source: "briefing";
   heading: string;
@@ -180,7 +180,7 @@ export type BriefingCard = {
   sources: Array<{ kind: string; id: string }>;
 };
 
-export const briefingResultCard = (facts: ReadonlyArray<BriefingFact>): BriefingCard => {
+const briefingResultCard = (facts: ReadonlyArray<BriefingFact>): BriefingCard => {
   const first = facts[0]?.title ?? "";
   return {
     type: "result",
@@ -404,7 +404,7 @@ const utcDay = (moment: Date, shiftDays: number): string => {
 const stoppedByUser = async (ctx: Ctx, jobId: string): Promise<boolean> =>
   (await one(ctx.deps.query, "SELECT status FROM ai_jobs WHERE id = $1", [jobId]))?.status === "CANCELLED";
 
-export const recordAiDone = async (ctx: Ctx): Promise<Response> => {
+const recordAiDone = async (ctx: Ctx): Promise<Response> => {
   await requireJob(ctx);
   const body = await readObject(ctx.request);
   const userId = requireUuid(String(body.userId ?? ""), "userId");
@@ -450,7 +450,7 @@ export const recordAiDone = async (ctx: Ctx): Promise<Response> => {
  * transaction. Claim doc-done:<job> and enqueue the push for that same row;
  * the notify worker sees the id and only delivers it.
  */
-export const recordDocDone = async (ctx: Ctx): Promise<Response> => {
+const recordDocDone = async (ctx: Ctx): Promise<Response> => {
   await requireJob(ctx);
   const body = await readObject(ctx.request);
   const userId = requireUuid(String(body.userId ?? ""), "userId");
@@ -493,7 +493,7 @@ const claimAndSend = async (ctx: Ctx, claim: (q: Query) => Promise<Array<Notice>
   return notices.length;
 });
 
-export const runNotificationJobs = async (ctx: Ctx): Promise<Response> => {
+const runNotificationJobs = async (ctx: Ctx): Promise<Response> => {
   await requireJob(ctx);
   const nowIso = ctx.now.toISOString();
   // The briefing claims its postings' deadline keys first, so the deadline step below cannot push them again.

@@ -78,7 +78,7 @@ const repoOf = (value: unknown): string | null => {
   return repo;
 };
 
-export const installationIdOf = async (ctx: Ctx): Promise<number> => {
+const installationIdOf = async (ctx: Ctx): Promise<number> => {
   const row = await one(ctx.deps.query, INSTALLATION, [ctx.user.id]);
   const id = Number(row?.installation_id);
   if (!row || !Number.isSafeInteger(id) || id <= 0) {throw new HttpError(409, "GITHUB_NOT_CONNECTED", "connect GitHub first");}

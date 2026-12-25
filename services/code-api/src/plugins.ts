@@ -19,7 +19,7 @@ import { PUSH_APP_TOOLS } from "./push-app.ts";
 import type { PushAppTool } from "./push-app.ts";
 import type { PluginInstall, SessionStore } from "./types.ts";
 
-export type PluginKind = "skill" | "tools";
+type PluginKind = "skill" | "tools";
 
 export type PluginRequirement = "config" | "account" | "consent";
 
@@ -78,7 +78,7 @@ const PART_PERMISSIONS: Record<PluginPartKind, string> = {
   rule: "rules",
 };
 
-export const permissionsOf = (plugin: CatalogPlugin): Array<string> => {
+const permissionsOf = (plugin: CatalogPlugin): Array<string> => {
   if (!plugin.bundle) {return plugin.kind === "tools" ? ["tools:push-app"] : [];}
   return [...new Set(plugin.bundle.parts.map((part) => PART_PERMISSIONS[part.kind]))].sort();
 };
@@ -113,7 +113,7 @@ export interface ResolvedPlugin {
   tools?: ReadonlyArray<PushAppTool>;
 }
 
-export function catalogPlugin(id: string): CatalogPlugin | null {
+function catalogPlugin(id: string): CatalogPlugin | null {
   if (!PLUGIN_ID.test(id)) {return null;}
   return CATALOG.find((plugin) => plugin.id === id) ?? null;
 }

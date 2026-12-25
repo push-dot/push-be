@@ -41,7 +41,7 @@ const existingEvidence = async (ctx: Ctx, userId: string, sessionId: string, pub
   return { evidenceId, approvalId: approval ? String(approval.id) : null };
 };
 
-export const recordPublishedProject = async (ctx: Ctx, sessionIdRaw: string): Promise<Response> => {
+const recordPublishedProject = async (ctx: Ctx, sessionIdRaw: string): Promise<Response> => {
   const body = await readObject(ctx.request);
   const userId = requireUuid(text(body.userId), "userId");
   if (userId !== ctx.user.id) {throw new HttpError(403, "FORBIDDEN", "not your session");}

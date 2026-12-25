@@ -119,7 +119,7 @@ const accessModeOf = async (ctx: Ctx, raw: unknown): Promise<string> => {
 type BotSend = { text: string; materials: Array<Material>; intent: string | null; ai: JsonObject | null; accessMode: string };
 
 /** One message into the bot's thread, as the app sends it. The caller checked consent. */
-export const sendToBot = async (ctx: Ctx, botId: string, { text, materials, intent, ai, accessMode }: BotSend, steps = stepTimer()): Promise<Response> => {
+const sendToBot = async (ctx: Ctx, botId: string, { text, materials, intent, ai, accessMode }: BotSend, steps = stepTimer()): Promise<Response> => {
   await allowChat(ctx, ai);
   if (ai) {ai.effort = effortFor("PERSONAL", ctx.user.plan);}
   const payload = {
@@ -170,7 +170,7 @@ const postBotMessage = async (ctx: Ctx, idRaw: string): Promise<Response> => {
   return sendToBot(ctx, String(bot.id), { text, materials, intent, ai, accessMode }, steps);
 };
 
-export const hasDataRow = (value: unknown): value is { data: Row } =>
+const hasDataRow = (value: unknown): value is { data: Row } =>
   typeof value === "object" && value !== null && "data" in value && typeof value.data === "object" && value.data !== null;
 
 const answerBotCard = async (ctx: Ctx, idRaw: string, approvalRaw: string): Promise<Response> => {

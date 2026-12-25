@@ -5,10 +5,10 @@ import { enqueueJob, kickDispatcher, withDispatcher } from "../jobs/enqueue.ts";
 import type { Ctx } from "../types.ts";
 import { appForTarget, deliverPush } from "./notifier.ts";
 
-export type NotificationSource = "bot" | "push";
+type NotificationSource = "bot" | "push";
 
 // Every AI_DONE notice is Bot-originated; the rest come from Push features.
-export const sourceOf = (notice: Pick<Notice, "type" | "source">): NotificationSource =>
+const sourceOf = (notice: Pick<Notice, "type" | "source">): NotificationSource =>
   notice.source ?? (notice.type === "AI_DONE" ? "bot" : "push");
 
 export type Notice = {

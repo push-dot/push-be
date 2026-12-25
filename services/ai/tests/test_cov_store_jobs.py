@@ -28,17 +28,13 @@ async def test_job_create_stores_deadline_as_date():
     assert conn.last[2][12] is None
 
 
-async def test_job_get_and_find_by_source_url():
+async def test_job_get_is_owner_scoped():
     r = row(_JOB_COLS, JobPosting, user_id=USER, requirements=None, risks=None)
-    db, conn = fake_db(r, None, r, None)
+    db, conn = fake_db(r, None)
     s = JobStore(db)
     j = await s.get(USER, r["id"])
     assert j.requirements == [] and j.risks == []
     assert_scoped(conn.last, USER)
-    assert await s.find_by_source_url(USER, "u") is None
-    assert_scoped(conn.last, USER)
-    assert conn.last[2] == (USER, "u")
-    assert (await s.find_by_source_url(USER, "u")).id == r["id"]
     with pytest.raises(NotFoundError):
         await s.get(USER, uuid4())
 
@@ -71,17 +67,13 @@ async def test_gap_analysis_store():
     g = entity(GapAnalysis, user_id=USER,
                matched=[RequirementMatch(requirement="r", evidence_ids=["e"])])
     r = row(_ANALYSIS_COLS, GapAnalysis, user_id=USER, matched=None, missing=None)
-    rows = [row(_ANALYSIS_COLS, GapAnalysis, user_id=USER) for _ in range(2)]
-    db, conn = fake_db(None, r, rows, None, 4)
+    db, conn = fake_db(None, r, None, 4)
     s = GapAnalysisStore(db)
     await s.create(g)
     assert conn.last[2][6] == [{"requirement": "r", "evidenceIds": ["e"]}]
     got = await s.get(USER, r["id"])
     assert got.matched == [] and got.missing == []
     assert_scoped(conn.last, USER)
-    p = await s.list_by_job(USER, JOB, page(1))
-    assert_scoped(conn.last, USER)
-    assert conn.last[2] == (USER, JOB, 2) and p.has_more
     keep = uuid4()
     await s.mark_stale_for_job(USER, JOB, keep)
     assert_scoped(conn.last, USER)

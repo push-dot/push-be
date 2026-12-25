@@ -126,7 +126,7 @@ def test_gate_answer_forwards_option_ids():
 
 
 async def test_bypass_intake_with_a_page_does_not_stop():
-    from app.harness.personal.resume.graph import _must_stop
+    from app.harness.personal.resume.flow import _must_stop
     assert not _must_stop({"access_mode": "BYPASS", "inputs": {"pages": {"u": "t"}}}, "intake")
     assert _must_stop({"access_mode": "BYPASS", "inputs": {}}, "intake")
 

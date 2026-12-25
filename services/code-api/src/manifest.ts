@@ -6,7 +6,7 @@
 
 export type PluginPartKind = "skill" | "hook" | "rule" | "command" | "agent";
 
-export interface PluginPart {
+interface PluginPart {
   kind: PluginPartKind;
   name: string;
   description: string;

@@ -110,7 +110,7 @@ export const hasSocial = async (ctx: Ctx, userId: string): Promise<boolean> => {
 };
 
 /** IPv6 clients get a whole /64, so the per-IP cap keys on that prefix; IPv4 keys on the full address. */
-export const ipKey = (ip: string): string => {
+const ipKey = (ip: string): string => {
   if (!ip.includes(":") || ip.includes(".")) {return ip;}
   const [head, tail = ""] = ip.split("::");
   const left = head ? head.split(":") : [];

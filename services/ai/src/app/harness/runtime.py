@@ -50,7 +50,7 @@ from app.harness.personal.code_session import (
 from app.harness.personal.connections import unconnected
 from app.harness.personal.memory_consent import switch_state
 from app.harness.personal.prompt import made_for_note
-from app.harness.personal.resume.graph import DECISION_GATES
+from app.harness.personal.resume.flow import DECISION_GATES
 from app.harness.personal.resume.material import turn_material
 from app.harness.personal.resume.posting_input import (
     _pasted_material,

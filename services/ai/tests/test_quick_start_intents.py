@@ -250,7 +250,7 @@ async def test_boost_without_a_draft_enters_intake(monkeypatch):
         calls.append(state)
         return {}
 
-    monkeypatch.setattr("app.harness.personal.resume.graph.boost_cycle", boost_cycle)
+    monkeypatch.setattr("app.harness.personal.resume.scoring.boost_cycle", boost_cycle)
     source = _bag("drafts")
     _runtime, rows, items = await _open("boost", source)
     saved = _saved(rows)

@@ -7,7 +7,7 @@
 import { isRecord } from "./policy.ts";
 
 export const MONTH_LIMIT_MS = 8 * 60 * 60 * 1000;
-export const MAX_SESSIONS = 2;
+const MAX_SESSIONS = 2;
 /** Longest render (40 s) plus the 60 s Cloudflare keeps an abandoned browser open. */
 export const LEASE_MS = 100_000;
 

@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from uuid import uuid4
 
-from app.api.errors import redact, redact_error, redact_value
+from app.api.errors import redact, redact_value
 from app.infrastructure.store_chat_jobs import ChatJobStore
 
 
@@ -28,7 +28,6 @@ def test_redact_value_keeps_shape_and_masks_every_string():
     assert redact_value(value) == {
         "message": "Bearer ***", "nested": ["token=***", {"other": "k"}], "count": 2,
     }
-    assert redact_error(value) == redact_value(value)
 
 
 class FakeDb:

@@ -67,9 +67,6 @@ def error_text(err: BaseException) -> str:
     return redact(str(err))[:500]
 
 
-redact_error = redact_value
-
-
 def error_body(code: str, message: str, request_id: str,
                details: Any = None) -> dict[str, Any]:
     return {"error": {"code": code, "message": message,

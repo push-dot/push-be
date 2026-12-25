@@ -55,9 +55,6 @@ type GoogleEvent = { id: string; status: string; summary: string; timeZone: stri
 const isRow = (value: unknown): value is Row => typeof value === "object" && value !== null && !Array.isArray(value);
 const objectOf = (value: unknown): Row => (isRow(value) ? value : {});
 const rowList = (value: unknown): Array<Row> => (Array.isArray(value) ? value.filter(isRow) : []);
-
-export { InvalidGrant };
-
 const notConfigured = (message: string): HttpError => new HttpError(503, "NOT_CONFIGURED", message);
 const unauthenticated = (message: string): HttpError => new HttpError(401, "UNAUTHENTICATED", message);
 const providerError = (message: string): HttpError => new HttpError(502, "PROVIDER_ERROR", message);
@@ -327,7 +324,7 @@ const changeNotice = async (ctx: Ctx): Promise<"OFF" | "ON" | "ENDED"> => {
   return row.live === true || row.live === "t" ? "ON" : "ENDED";
 };
 
-export const googleStatus = async (ctx: Ctx): Promise<Response> =>
+const googleStatus = async (ctx: Ctx): Promise<Response> =>
   data(200, {
     ...statusOf(ctx, await loadIntegration(ctx)),
     changeNotice: await changeNotice(ctx),
@@ -470,7 +467,7 @@ export const stopCalendarWatches = async (ctx: Ctx): Promise<void> => {
   }
 };
 
-export const googleDisconnect = async (ctx: Ctx): Promise<Response> => {
+const googleDisconnect = async (ctx: Ctx): Promise<Response> => {
   const gi = await loadIntegration(ctx);
   if (!gi) {
     await query(ctx.deps.query, "DELETE FROM integration_codes WHERE user_id = $1", [ctx.user.id]);
@@ -530,7 +527,7 @@ const syncPageToken = async (ctx: Ctx): Promise<string> => {
   return String(strictObject(parsed, { gmailPageToken: { kind: "str" } }).values.gmailPageToken ?? "");
 };
 
-export const googleSync = async (ctx: Ctx): Promise<Response> => {
+const googleSync = async (ctx: Ctx): Promise<Response> => {
   routerCheck(ctx);
   const continuation = await syncPageToken(ctx);
   const gi = await requireConnection(ctx);
@@ -646,7 +643,7 @@ const queryTime = (ctx: Ctx, name: string): string | null => {
   return raw ? parseTimeField(raw, name) : null;
 };
 
-export const googleMessages = async (ctx: Ctx): Promise<Response> => {
+const googleMessages = async (ctx: Ctx): Promise<Response> => {
   routerCheck(ctx);
   if (!gmailBeta(ctx)) {throw new HttpError(403, "FEATURE_DISABLED", "gmail sync is not enabled");}
   const applicationId = queryUuid(ctx, "applicationId");
@@ -713,7 +710,7 @@ const fetchMessageText = async (ctx: Ctx, token: string, externalId: string): Pr
   return messageText(objectOf(body.payload)).slice(0, 100_000);
 };
 
-export const googleMessage = async (ctx: Ctx, idRaw: string): Promise<Response> => {
+const googleMessage = async (ctx: Ctx, idRaw: string): Promise<Response> => {
   routerCheck(ctx);
   if (!gmailBeta(ctx)) {throw new HttpError(403, "FEATURE_DISABLED", "gmail sync is not enabled");}
   const id = parseUuid(idRaw);
@@ -731,7 +728,7 @@ export const googleMessage = async (ctx: Ctx, idRaw: string): Promise<Response> 
   return data(200, { ...messageDto(message), body, bodyAvailable: body !== "" }, ctx.rid);
 };
 
-export const googleEvents = async (ctx: Ctx): Promise<Response> => {
+const googleEvents = async (ctx: Ctx): Promise<Response> => {
   routerCheck(ctx);
   const from = queryTime(ctx, "from");
   const to = queryTime(ctx, "to");
@@ -841,7 +838,7 @@ export const googleCreateEvent = async (ctx: Ctx): Promise<Response> => {
   return data(201, eventDto(row), ctx.rid);
 };
 
-export const googleLinkMessage = async (ctx: Ctx, idRaw: string): Promise<Response> => {
+const googleLinkMessage = async (ctx: Ctx, idRaw: string): Promise<Response> => {
   const id = parseUuid(idRaw);
   const { values } = await strictBody(ctx.request, { applicationId: { kind: "uuid", required: true } });
   routerCheck(ctx);

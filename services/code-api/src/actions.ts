@@ -11,7 +11,7 @@ import type { ToolEnv } from "./session.ts";
 
 export type ActionType = "merge" | "issue" | "comment";
 export type ActionStatus = "PENDING" | "DONE" | "DISCARDED" | "FAILED";
-export type ActedAs = "user" | "app";
+type ActedAs = "user" | "app";
 export type Mergeable = "clean" | "blocked" | "dirty" | "unstable" | "behind" | "draft" | "unknown";
 
 export interface ActionTarget {
@@ -20,7 +20,7 @@ export interface ActionTarget {
   url: string | null;
 }
 
-export interface Checks {
+interface Checks {
   state: "success" | "failure" | "pending" | "none";
   passed: number;
   failed: number;
@@ -34,14 +34,14 @@ export interface MergeDetails {
   checks: Checks;
 }
 
-export interface ActionResult {
+interface ActionResult {
   url: string;
   number: number | null;
   sha: string | null;
   commentId: number | null;
 }
 
-export interface ActionError {
+interface ActionError {
   code: string;
   message: string;
 }
@@ -112,14 +112,14 @@ export function targetUrl(repo: string, kind: "pull_request" | "issue", number: 
 }
 
 /** What core answers for one GitHub call. */
-export interface PullState {
+interface PullState {
   number: number;
   url: string;
   mergeable: Mergeable;
   checks: Checks;
 }
 
-export interface Done {
+interface Done {
   result: ActionResult;
   as: ActedAs;
 }

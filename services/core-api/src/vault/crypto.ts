@@ -12,7 +12,7 @@ import { HttpError } from "../http.ts";
 import { base64ToBytes, bytesToBase64, masterKey } from "../crypto.ts";
 import type { JsonObject } from "../json.ts";
 
-export const KEY_VERSION = 1;
+const KEY_VERSION = 1;
 
 export type SecretFields = Record<string, string>;
 export type Sealed = { ciphertext: string; nonce: string; keyVersion: number };
@@ -54,7 +54,7 @@ const importData = (raw: Uint8Array): Promise<CryptoKey> =>
 const KEY_ROW = "SELECT encode(wrapped_key, 'base64') AS wrapped_key, encode(nonce, 'base64') AS nonce, key_version, kek_version FROM vault_keys WHERE user_id = $1";
 
 /** One KEK version. The current key wraps new data keys; previous keys only unwrap during rotation. */
-export type KekKey = { version: number; raw: string };
+type KekKey = { version: number; raw: string };
 export type KekRing = { current: number; keys: ReadonlyArray<KekKey> };
 export type KekSource = string | KekRing | undefined;
 

@@ -14,7 +14,7 @@ const PATTERNS = [
   /DomainError\((\d{3}),\s*"?([A-Z_]+)/g,
 ];
 // The ai constant VALIDATION holds the code VALIDATION_ERROR.
-// oxlint-disable-next-line quality/no-known-value-widening
+// oxlint-disable-next-line quality/no-known-value-widening -- looked up with any string
 const ALIAS: Record<string, string> = { VALIDATION: "VALIDATION_ERROR" };
 
 const files = (dir: string): Array<string> => readdirSync(dir).flatMap((name) => {

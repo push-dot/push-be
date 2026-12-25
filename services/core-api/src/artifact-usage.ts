@@ -14,7 +14,7 @@ const u16 = (b: Uint8Array, o: number): number => b[o] | (b[o + 1] << 8);
 const u32 = (b: Uint8Array, o: number): number => (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)) >>> 0;
 
 /** Extracts one entry from a ZIP (GitHub artifacts are ZIPs). Only stored and deflate entries are handled. */
-export const unzipEntry = async (bytes: Uint8Array, name: string): Promise<Uint8Array | null> => {
+const unzipEntry = async (bytes: Uint8Array, name: string): Promise<Uint8Array | null> => {
   let eocd = -1;
   for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 65_557); i--) {
     if (u32(bytes, i) === 0x06_05_4b_50) {eocd = i; break;}
