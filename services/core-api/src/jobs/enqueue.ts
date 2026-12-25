@@ -24,6 +24,8 @@ export type EnqueueInput = {
   runAfter?: Date;
   /** Refuse the job, in the same transaction that writes it, once the user has asked to delete the account. */
   liveOwner?: boolean;
+  /** The request-key row and the provider block, when the caller has just read them with `enqueueReads`. */
+  reads?: EnqueueReads;
 };
 
 // FOR SHARE: a deletion request in flight either commits first and this finds no row, or waits until the job exists.
@@ -34,6 +36,18 @@ const EXISTING = "SELECT id, queue FROM ai_jobs WHERE user_id = $1 AND idempoten
 // 2-8: the worker writes provider_blocks when the provider circuit opens and clears it on a probe.
 const PROVIDER_BLOCK = "SELECT cause FROM provider_blocks ORDER BY opened_at LIMIT 1";
 const PROVIDER_JOB_TYPES = new Set(["chat", "employer_ai", "document", "fit", "ingest"]);
+
+const existingOf = async (db: Query, userId: string, key: string | undefined) => (key ? one(db, EXISTING, [userId, key]) : undefined);
+
+const blockOf = async (db: Query, type: JobType) => (PROVIDER_JOB_TYPES.has(type) ? one(db, PROVIDER_BLOCK) : undefined);
+
+/** The two reads `enqueueJob` starts with, run together. Neither writes. */
+export const enqueueReads = async (db: Query, userId: string, key: string | undefined, type: JobType) => {
+  const [existing, block] = await Promise.all([existingOf(db, userId, key), blockOf(db, type)]);
+  return { existing, block };
+};
+
+type EnqueueReads = Awaited<ReturnType<typeof enqueueReads>>;
 
 const INSERT_WITH_RESERVE = `WITH ins_job AS (
   INSERT INTO ai_jobs (
@@ -152,7 +166,8 @@ export const kickDispatcher = async (queue: QueueName): Promise<void> => {
 
 type Row = NonNullable<Awaited<ReturnType<typeof one>>>;
 
-interface Queued { jobId: string; queue: QueueName }
+/** `existed`: an earlier send with this request key made the job. */
+interface Queued { jobId: string; queue: QueueName; existed?: true }
 
 const QUEUE_NAMES: ReadonlyArray<QueueName> = ["q:chat:priority", "q:chat", "q:agent:priority", "q:agent", "q:document", "q:ingest", "q:notify", "q:dead"];
 
@@ -171,19 +186,15 @@ const queued = (row: Row): Queued => ({
 // A charged job grants the month, reads the balance and reserves in one transaction that first locks the owner row, the lock
 // billing writes (store and Stripe refunds) take: a refund cannot land between the read and the reservation. Free jobs skip it.
 export const enqueueJob = async (db: Query, input: EnqueueInput, transaction?: Transaction): Promise<Queued> => {
-  if (input.idempotencyKey) {
-    const existing = await one(db, EXISTING, [input.userId, input.idempotencyKey]);
-    if (existing) {return queued(existing);}
-  }
+  const existing = input.reads ? input.reads.existing : await existingOf(db, input.userId, input.idempotencyKey);
+  if (existing) {return { ...queued(existing), existed: true };}
   // Only the job types the worker holds behind the provider circuit (ai queue/worker.py _provider_of) are refused.
-  if (PROVIDER_JOB_TYPES.has(input.type)) {
-    const block = await one(db, PROVIDER_BLOCK);
-    if (block) {
-      throw new HttpError(503, "NEEDS_PERSON", "AI provider needs an operator", {
-        cause: String(block.cause),
-        retryAfterSec: 60,
-      });
-    }
+  const block = input.reads ? input.reads.block : await blockOf(db, input.type);
+  if (block) {
+    throw new HttpError(503, "NEEDS_PERSON", "AI provider needs an operator", {
+      cause: String(block.cause),
+      retryAfterSec: 60,
+    });
   }
   const audience: Audience = input.companyId ? "EMPLOYER" : "PERSONAL";
   const queue = queueFor(input.type, input.plan, audience);
@@ -241,8 +252,8 @@ export const enqueueJob = async (db: Query, input: EnqueueInput, transaction?: T
     // A Stripe webhook holds the owner row longer than a send should wait; nothing was written, so the client retries.
     if (isLockTimeout(error)) {throw new HttpError(429, "QUEUE_BUSY", "billing is busy", { retryAfterSec: 5, ahead: 0, reason: "BILLING_LOCKED" });}
     if (!isUnique(error) || !input.idempotencyKey) {throw error;}
-    const existing = await one(db, EXISTING, [input.userId, input.idempotencyKey]);
-    if (!existing) {throw error;}
-    return queued(existing);
+    const raced = await one(db, EXISTING, [input.userId, input.idempotencyKey]);
+    if (!raced) {throw error;}
+    return { ...queued(raced), existed: true };
   }
 };
