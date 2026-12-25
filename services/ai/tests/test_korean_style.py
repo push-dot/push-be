@@ -23,7 +23,7 @@ from app.harness import approval, status
 from app.harness import graph as chat_graph
 from app.harness.evidence_loop import ask as evidence_ask
 from app.harness.evidence_loop import final as evidence_final
-from app.harness.personal import code_session, interview_prep, tool_core
+from app.harness.personal import card_rows, code_session, interview_prep, tool_core
 from app.harness.personal import tools as personal_tools
 from app.harness.personal.resume import analysis_nodes, closing, gates, posting_input, progress
 from app.harness.personal.resume import tools as resume_tools
@@ -136,7 +136,7 @@ def fixed_strings() -> dict[str, str]:
             a2ui._CLOSERS,
         ],
     )
-    _add(bag, "personal_tools", [tool_core.CARD_LABEL, personal_tools._PROFILE_FIELDS])
+    _add(bag, "personal_tools", [tool_core.CARD_LABEL, card_rows._PROFILE_FIELDS])
     _add(
         bag,
         "resume_progress",

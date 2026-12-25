@@ -14,7 +14,7 @@ from app.domain.access_mode import AccessMode
 from app.harness.approval import approval_conversation_id
 from app.harness.core_client import CoreClient
 from app.harness.graph import write_needs_approval
-from app.harness.personal import tool_args
+from app.harness.personal import card_rows, tool_args
 from app.harness.policy import Tier
 from app.harness.tools import ToolContext, run_tool
 
@@ -134,7 +134,7 @@ async def _rows(db, **overrides):
     )
     token = approval_conversation_id.set(CONV)
     try:
-        return await tools._stage_rows(args, db)
+        return await card_rows._stage_rows(args, db)
     finally:
         approval_conversation_id.reset(token)
 
