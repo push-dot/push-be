@@ -1,4 +1,4 @@
-"""What a page's words and addresses mean: forms, origins, and what counts as a submit or a login."""
+"""What a page's words and addresses mean: forms, origins, and what is a submit or a login."""
 
 from __future__ import annotations
 

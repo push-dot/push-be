@@ -6,10 +6,12 @@ from __future__ import annotations
 
 import contextvars
 import logging
+from collections.abc import Iterator
+from typing import Any
 
 from app.domain.content import code_point_slice
 from app.domain.validators import code_point_len
-from app.harness.evidence_loop.ledger import add_evidence, empty_notes, ledger_text, verified
+from app.harness.evidence_loop.ledger import Notes, add_evidence, empty_notes, ledger_text, verified
 from app.harness.evidence_loop.stage import Task, run_stage
 from app.harness.evidence_loop.subagent import Corpus, light_model, line, single_call, squash
 from app.harness.evidence_loop.verify import fact_check, finding, fix_once, unsupported_numbers
@@ -78,7 +80,9 @@ def _field(value) -> tuple[str, list[str]]:
     return str(value or "").strip(), []
 
 
-async def _read_notes(light, requirements: list[str], evidence: list, sources: list, corpus: Corpus) -> dict:
+async def _read_notes(
+    light: Any, requirements: list[str], evidence: list[Any], sources: list[Any], corpus: Corpus
+) -> Notes:
     """The two readers' findings, kept only where the quote is in what was read."""
     allowed = [str(e.id) for e in evidence]
     tasks = []
@@ -106,7 +110,7 @@ async def _read_notes(light, requirements: list[str], evidence: list, sources: l
     return notes
 
 
-def _ids(cited, ledger: dict, allowed: list[str]) -> list[str]:
+def _ids(cited: Any, ledger: dict[str, Any], allowed: list[str]) -> list[str]:
     """Ledger ids become the evidence row they quote; any id outside the interview's own is dropped."""
     out: list[str] = []
     for raw in cited if isinstance(cited, list) else []:
@@ -117,7 +121,7 @@ def _ids(cited, ledger: dict, allowed: list[str]) -> list[str]:
     return out
 
 
-def _answers(draft: dict, allowed: list[str]) -> dict[str, dict]:
+def _answers(draft: dict[str, Any], allowed: list[str]) -> dict[str, dict[str, Any]]:
     found: dict[str, dict] = {}
     for item in draft.get("starAnswers") or []:
         if isinstance(item, dict) and str(item.get("evidenceId")) in allowed:
@@ -125,7 +129,7 @@ def _answers(draft: dict, allowed: list[str]) -> dict[str, dict]:
     return found
 
 
-def _fields(draft: dict, allowed: list[str]):
+def _fields(draft: dict[str, Any], allowed: list[str]) -> Iterator[tuple[str, str, str, list[str]]]:
     for eid, item in _answers(draft, allowed).items():
         for name in _STAR:
             text, cited = _field(item.get(name))
@@ -133,20 +137,24 @@ def _fields(draft: dict, allowed: list[str]):
                 yield eid, name, text, cited
 
 
-def _questions(draft: dict, requirements: list[str], ledger: dict, allowed: list[str]) -> list[dict]:
+def _questions(
+    draft: dict[str, Any], requirements: list[str], ledger: dict[str, Any], allowed: list[str]
+) -> list[dict[str, Any]]:
     written = {str(item.get("requirement") or "").strip(): item
                for item in draft.get("questions") or [] if isinstance(item, dict)}
     questions = []
     for requirement in requirements:
         item = written.get(requirement.strip(), {})
         questions.append({"question": str(item.get("question") or "").strip() or _question(requirement),
-                          "requirement": requirement, "evidenceIds": _ids(item.get("evidence"), ledger, allowed)})
+                          "requirement": requirement,
+                          "evidenceIds": _ids(item.get("evidence"), ledger, allowed)})
     return questions
 
 
 def _star_answers(
-    draft: dict, evidence: list, ledger: dict, corpus: Corpus, flagged: list[str]
-) -> list[dict]:
+    draft: dict[str, Any], evidence: list[Any], ledger: dict[str, Any], corpus: Corpus,
+    flagged: list[str],
+) -> list[dict[str, Any]]:
     """One STAR answer per evidence row; a field that is not grounded stays in needsInput."""
 
     def grounded(eid: str, text: str, cited: list[str]) -> bool:
@@ -170,7 +178,7 @@ def _star_answers(
     return star_answers
 
 
-def _research(base: dict, ledger: dict) -> list[dict]:
+def _research(base: dict[str, Any], ledger: dict[str, Any]) -> list[dict[str, Any]]:
     research = []
     for index, item in enumerate(base["research"], 1):
         # The verified quote, not the reader's paraphrase: research is marked as the user's own.

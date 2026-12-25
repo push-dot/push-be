@@ -1,5 +1,8 @@
 import hmac
 import logging
+from collections.abc import Awaitable, Callable
+from datetime import datetime
+from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -24,7 +27,7 @@ from app.queue.notices import (
 logger = logging.getLogger(__name__)
 
 
-def _logged_route(dispatcher) -> type[APIRoute]:
+def _logged_route(dispatcher: Any) -> type[APIRoute]:
     """A route class that writes every call of a known operator to the access log."""
 
     async def log_access(request: Request, status: int) -> None:
@@ -65,7 +68,7 @@ def _logged_route(dispatcher) -> type[APIRoute]:
     return AdminRoute
 
 
-def _bearer_auth(dispatcher):
+def _bearer_auth(dispatcher: Any) -> Callable[[Request], None]:
     def authorized(request: Request) -> None:
         tokens = dispatcher.admin_tokens
         header = request.headers.get("authorization") or ""
@@ -81,7 +84,7 @@ def _bearer_auth(dispatcher):
     return authorized
 
 
-async def _with_db(dispatcher, fn):
+async def _with_db(dispatcher: Any, fn: Callable[[Any], Awaitable[Any]]) -> Any:
     db = await dispatcher.open_db()
     try:
         return await fn(db)
@@ -90,16 +93,16 @@ async def _with_db(dispatcher, fn):
 
 
 
-def _ok(data, status: int = 200):
+def _ok(data: Any, status: int = 200) -> JSONResponse:
     return JSONResponse(status_code=status, content={"data": data})
 
 
-def _invalid(field: str, message: str):
+def _invalid(field: str, message: str) -> JSONResponse:
     return JSONResponse(status_code=400, content={
         "error": {"code": "VALIDATION_ERROR", "field": field, "message": message}})
 
 
-def _quiet_hours():
+def _quiet_hours() -> JSONResponse:
     return JSONResponse(status_code=422, content={"error": {
         "code": "QUIET_HOURS",
         "message": "ads cannot be sent between 21:00 and 08:00 KST",
@@ -119,14 +122,14 @@ def _known(name: str) -> str:
     return name
 
 
-async def _patch_conflict(dispatcher, key: str, now) -> None:
+async def _patch_conflict(dispatcher: Any, key: str, now: datetime) -> None:
     row = await _with_db(dispatcher, lambda db: db.notice_row(key))
     if row is not None and (row["finished_at"] is not None or row["publish_at"] <= now):
         raise HTTPException(status_code=409, detail="ALREADY_SENT")
     raise HTTPException(status_code=409, detail="REVISION_CONFLICT")
 
 
-def _ops_routes(router: APIRouter, dispatcher) -> None:
+def _ops_routes(router: APIRouter, dispatcher: Any) -> None:
     @router.get("/doctor")
     async def doctor():
         return _ok(await run_doctor(dispatcher, dispatcher.client))
@@ -150,10 +153,11 @@ def _ops_routes(router: APIRouter, dispatcher) -> None:
         return _ok({"streams": streams, "types": types, "neon": neon})
 
 
-def _job_routes(router: APIRouter, dispatcher) -> None:
+def _job_routes(router: APIRouter, dispatcher: Any) -> None:
     @router.get("/jobs")
     async def jobs(status: str = "DEAD", limit: int = 50):
-        return _ok(await _with_db(dispatcher, lambda db: db.dead_jobs(status, min(max(limit, 1), 200))))
+        return _ok(await _with_db(
+            dispatcher, lambda db: db.dead_jobs(status, min(max(limit, 1), 200))))
 
     @router.post("/jobs/{id}/retry")
     async def retry(id: str, request: Request):
@@ -182,7 +186,7 @@ def _job_routes(router: APIRouter, dispatcher) -> None:
         return _ok({"id": id, "status": "CANCELLED"})
 
 
-def _notice_routes(router: APIRouter, dispatcher) -> None:
+def _notice_routes(router: APIRouter, dispatcher: Any) -> None:
     @router.post("/notices")
     async def notices(request: Request):
         now = dispatcher.now()
@@ -200,15 +204,19 @@ def _notice_routes(router: APIRouter, dispatcher) -> None:
         if notice.mail is not None and dispatcher.mail is None:
             raise HTTPException(status_code=503, detail="MAIL_NOT_CONFIGURED")
         if notice.dry_run:
-            audience = await _with_db(dispatcher, lambda db: db.notice_audience(notice.user_ids, notice.kind))
+            audience = await _with_db(
+                dispatcher, lambda db: db.notice_audience(notice.user_ids, notice.kind))
             return _ok(preview(notice, audience))
         if scheduled:
-            revision = await _with_db(dispatcher, lambda db: db.schedule_notice(parsed, notice, now))
+            revision = await _with_db(
+                dispatcher, lambda db: db.schedule_notice(parsed, notice, now))
             if revision is None:
                 raise HTTPException(status_code=409, detail="ALREADY_SENT")
             return _ok({"key": parsed.key, "publishAt": iso_instant(parsed.publish_at),
                        "effectiveOn": notice.target["effectiveOn"], "revision": revision}, 202)
-        sent = await _with_db(dispatcher, lambda db: broadcast(db, notice, dispatcher.now(), dispatcher.push, dispatcher.mail))
+        sent = await _with_db(
+            dispatcher,
+            lambda db: broadcast(db, notice, dispatcher.now(), dispatcher.push, dispatcher.mail))
         if sent is None:
             raise HTTPException(status_code=409, detail="ALREADY_SENT")
         return _ok(sent, 201)
@@ -240,7 +248,8 @@ def _notice_routes(router: APIRouter, dispatcher) -> None:
             return _invalid("publishAt", "publishAt: must be an ISO timestamp")
         if notice.kind == "ad" and in_quiet_hours(parsed.publish_at):
             return _quiet_hours()
-        updated = await _with_db(dispatcher, lambda db: db.patch_notice(key, revision, parsed, notice, now))
+        updated = await _with_db(
+            dispatcher, lambda db: db.patch_notice(key, revision, parsed, notice, now))
         if updated is None:
             await _patch_conflict(dispatcher, key, now)
         request.state.admin_detail = {"key": key, "action": "patch", "revision": updated}
@@ -257,7 +266,7 @@ def _notice_routes(router: APIRouter, dispatcher) -> None:
                    "withdrawnAt": iso_instant(row["withdrawn_at"])})
 
 
-def _queue_routes(router: APIRouter, dispatcher) -> None:
+def _queue_routes(router: APIRouter, dispatcher: Any) -> None:
     @router.post("/queues/{name}/pause")
     async def pause(name: str):
         await dispatcher.queue.pause(_known(name))

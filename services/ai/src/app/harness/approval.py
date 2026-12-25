@@ -7,7 +7,7 @@ import logging
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 from urllib.parse import quote, unquote, urlsplit, urlunsplit
 from uuid import NAMESPACE_URL, UUID, uuid5
 
@@ -344,9 +344,10 @@ _STORED = "SELECT id FROM approvals WHERE id = $1"
 
 
 async def _card_wording(
-    db, tool_name: str, payload: dict, summary: str, conversation_id, allow_always: bool
-) -> tuple[str, str, tuple[dict, ...]]:
-    """The title, the summary and the answers of the card, by what kind of card the tool asks with."""
+    db: Any, tool_name: str, payload: dict[str, Any], summary: str, conversation_id: Any,
+    allow_always: bool,
+) -> tuple[str, str, tuple[dict[str, Any], ...]]:
+    """The title, summary and answers of the card, by the kind of card the tool asks with."""
     card = card_of(tool_name)
     title, options = summary, card.options
     if card.posting:

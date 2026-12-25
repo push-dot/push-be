@@ -159,9 +159,10 @@ async def _audit(db: Any, task: dict[str, Any], actor: str, status: str) -> None
 
 
 def _refusal(
-    current: Any, status: str | None, title: str | None, due_at: datetime | None, expected_revision: int | None
+    current: Any, status: str | None, title: str | None, due_at: datetime | None,
+    expected_revision: int | None,
 ) -> dict[str, Any] | None:
-    """Why this change is not made: an old revision, a closed task or a step the statuses do not allow."""
+    """Why the change is not made: old revision, closed task or a step no status allows."""
     current_task = _row(current)
     if expected_revision is None or int(current["revision"]) != int(expected_revision):
         return {
@@ -216,7 +217,7 @@ async def _close_refusal(
     return None
 
 
-def _waiting_since(current: Any, old_status: str, new_status: str, now: datetime) -> datetime | None:
+def _waiting_since(current: Any, old_status: str, new_status: str, now: datetime) -> Any:
     if new_status == "waiting" and old_status != "waiting":
         return now
     elif new_status != "waiting":

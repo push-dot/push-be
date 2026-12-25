@@ -70,7 +70,7 @@ def _turn_state(job: dict[str, Any], payload: dict[str, Any]) -> dict[str, Any]:
 
 
 class _ReplyTokens:
-    """The turn's text on its way to chat_events: batched, in order, and kept for a reply that is cut."""
+    """The turn's text on its way to chat_events: batched, in order, kept for a cut reply."""
 
     def __init__(self, ctx: Any, job: dict[str, Any], restart: str) -> None:
         self.ctx = ctx
@@ -132,7 +132,8 @@ class _ReplyTokens:
 
 
 async def _end_failed(
-    svc: Any, job: dict[str, Any], reply: _ReplyTokens, err: DomainError, *, english: bool, unasked: bool
+    svc: Any, job: dict[str, Any], reply: _ReplyTokens, err: DomainError, *,
+    english: bool, unasked: bool,
 ) -> NoReturn:
     """Tell the person the turn failed, keep what they read, and fail the job."""
     from app.domain.services.conversation import store_failed_reply
