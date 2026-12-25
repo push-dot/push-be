@@ -24,9 +24,8 @@ from app.domain import entities as ent
 from app.domain.errors import FAILED_REPLY, DomainError
 from app.domain.ui_text import english_text
 from app.framework.provider_failure import ProviderHttpError
-from app.harness import jobs, runtime_state
+from app.harness import chat_turn, jobs, runtime_cards, runtime_state
 from app.harness import model as model_module
-from app.harness import runtime as runtime_module
 from app.harness.core_client import CoreClient
 from app.harness.graph import build_harness_graph
 from app.harness.model import GateModel, settle_turn
@@ -135,7 +134,7 @@ def _says_flow(monkeypatch):
     async def about(*_args):
         return True
 
-    monkeypatch.setattr(runtime_module, "about_flow", about)
+    monkeypatch.setattr(chat_turn, "about_flow", about)
 
 
 async def test_intake_text_followup_sends_the_choice_with_done(monkeypatch):
@@ -488,7 +487,7 @@ async def test_new_turn_heals_tool_calls_a_crashed_turn_left_open():
 
 
 async def test_runaway_tool_loop_becomes_a_clean_domain_error(monkeypatch):
-    monkeypatch.setattr(runtime_module, "RECURSION_LIMIT", 2)
+    monkeypatch.setattr(chat_turn, "RECURSION_LIMIT", 2)
     ScriptedLC.replies = [{"tool_calls": [_fit_call(f"f{i}")]} for i in range(5)]
     with pytest.raises(DomainError) as err:
         await run(HarnessRuntime(service(), model_cls=ScriptedLC), _payload("점수"))
@@ -1146,8 +1145,8 @@ async def _steer_state(monkeypatch, *, resume, tasks=(), text="회사 기술 위
     monkeypatch.setattr(HarnessRuntime, "_stream_graph", stream)
     monkeypatch.setattr(HarnessRuntime, "_persist", persist)
     runtime = HarnessRuntime(service(Rows({"company_id": None, "resume_state": resume})))
-    _ = [item async for item in runtime._chat_turn(
-        FakeGraph(), _payload(text, ai=None), {"resume_state": resume}, {}, None, None, {},
+    _ = [item async for item in chat_turn.chat_turn(
+        runtime, FakeGraph(), _payload(text, ai=None), {"resume_state": resume}, {}, None, None, {},
         REGISTRY["personal"])]
     return sent[0]
 
@@ -1245,8 +1244,8 @@ async def _gate_turn(monkeypatch, *, waiting, resume, text, answer=None, error=N
     llm = _IntentLLM(answer, error)
     token = turn_model.set(llm)
     try:
-        _ = [item async for item in HarnessRuntime(svc)._chat_turn(
-            FakeGraph(), payload, {"resume_state": resume}, {}, None, None, {},
+        _ = [item async for item in chat_turn.chat_turn(
+            HarnessRuntime(svc), FakeGraph(), payload, {"resume_state": resume}, {}, None, None, {},
             REGISTRY["personal"])]
     finally:
         turn_model.reset(token)
@@ -1354,7 +1353,7 @@ async def test_label_text_answers_the_card_without_the_model(monkeypatch):
     async def fail(*args):
         raise AssertionError("about_flow called")
 
-    monkeypatch.setattr(runtime_module, "about_flow", fail)
+    monkeypatch.setattr(chat_turn, "about_flow", fail)
     state, _rows, _svc, _llm = await _gate_turn(
         monkeypatch,
         waiting=_TONE_GATE,
@@ -1737,8 +1736,8 @@ async def _new_message_at_card(monkeypatch, text, gate="strategy"):
     monkeypatch.setattr(HarnessRuntime, "_stream_graph", stream)
     monkeypatch.setattr(HarnessRuntime, "_persist", persist)
     runtime = HarnessRuntime(service(rows))
-    _ = [item async for item in runtime._chat_turn(
-        FakeGraph(), _payload(text, ai=None), rows.conversation, {}, None, None, {},
+    _ = [item async for item in chat_turn.chat_turn(
+        runtime, FakeGraph(), _payload(text, ai=None), rows.conversation, {}, None, None, {},
         REGISTRY["personal"])]
     return sent[0], rows
 
@@ -1800,8 +1799,8 @@ async def test_option_tap_still_answers_the_strategy_card(monkeypatch):
     monkeypatch.setattr(HarnessRuntime, "_persist", persist)
     rows = Rows({"company_id": None, "resume_state": resume})
     runtime = HarnessRuntime(service(rows))
-    _ = [item async for item in runtime._chat_turn(
-        FakeGraph(),
+    _ = [item async for item in chat_turn.chat_turn(
+        runtime, FakeGraph(),
         _payload("", ai=None, resume={"approvalId": _CARD_ID, "optionId": "write"}),
         rows.conversation, {}, None, None, {}, REGISTRY["personal"])]
     assert isinstance(sent[0], Command) and sent[0].resume == {"option_id": "write"}
@@ -2056,7 +2055,7 @@ async def test_a_card_tap_after_a_routine_still_gets_the_fallback(monkeypatch):
     async def stored_card(_db, _approval_id):
         return "EVIDENCE_DRAFT", {}
 
-    monkeypatch.setattr(runtime_module, "_stored_card", stored_card)
+    monkeypatch.setattr(runtime_cards, "_stored_card", stored_card)
     ctx.job["payload"]["resume"]["optionId"] = "add"
 
     with pytest.raises(JobFailed):

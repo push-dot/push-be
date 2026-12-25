@@ -298,3 +298,55 @@ async def _answer_gate(db, approval_id) -> None:
         "revision = revision + 1 WHERE id = $1 AND status = 'PENDING'",
         UUID(str(approval_id)),
     )
+
+
+async def _card_tap(
+    db, spec, payload: dict, waiting, resume: dict
+) -> tuple[dict, dict, str, str | None] | None:
+    """(payload, resume, text, code tap) after a tap on a stored card; None when the tap ends here."""
+    text = payload.get("text") or ""
+    code_tap = None
+    kind, card_args = await _stored_card(db, resume.get("approvalId"))
+    if kind == "EVIDENCE_DRAFT":
+        if spec.id != "personal" or resume.get("optionId") != "add":
+            return None
+        text = _evidence_added_note(card_args)
+        payload = {**payload, "text": text, "resume": {}, "system_note": True}
+        resume = {}
+    if kind == "LOOP_GUARD":
+        if resume.get("optionId") != "retry_other":
+            return None
+        text = LOOP_RETRY_NOTE
+        payload = {**payload, "text": text, "resume": {}, "system_note": True}
+        resume = {}
+    if kind == "CHECK_OFFER":
+        if resume.get("optionId") != "yes":
+            return None
+        title = str(card_args.get("title") or "")
+        if not title:
+            title, _ = await _approval_card(db, resume.get("approvalId"))
+        text = _offer_yes_note(title, str(card_args.get("question") or ""))
+        # The intent core carries over from the last message would start a flow instead.
+        payload = {**payload, "text": text, "resume": {}, "system_note": True, "intent": None}
+        resume = {}
+    if await _stored_gate(db, resume.get("approvalId")) == "start_document":
+        if resume.get("optionId") != "cancel":
+            return None
+        if waiting is None:
+            await db.q().execute(
+                "UPDATE conversations SET resume_state = $2::jsonb WHERE id = $1",
+                payload["conversation_id"],
+                json.dumps({"status": "cancelled"}, ensure_ascii=False),
+            )
+            return None
+        resume["optionId"] = "cancel"
+    if await _stored_gate(db, resume.get("approvalId")) == OPEN_CODE_GATE:
+        # The card answer is enough: no user message is made for the tap. "닫기" keeps the plan
+        # and ends here; "Code로 만들기" opens the session from the plan on the card.
+        if resume.get("optionId") != "code":
+            return None
+        code_tap = str(resume["approvalId"])
+        text = ""
+        payload = {**payload, "text": "", "resume": {}}
+        resume = {}
+    return payload, resume, text, code_tap

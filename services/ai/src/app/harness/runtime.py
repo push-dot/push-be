@@ -1,135 +1,39 @@
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import time
 from datetime import UTC, datetime
 from typing import Any
 
-from langchain_core.messages import (
-    AIMessage,
-    SystemMessage,
-)
-from langgraph.errors import GraphRecursionError
-from langgraph.types import Command
-
 from app.domain import entities as ent
 from app.domain.a2ui import CARD_KINDS
-from app.domain.errors import EMPTY_REPLY, FAILED_REPLY, INTERNAL, PROVIDER_ERROR, DomainError
-from app.domain.quick_starts import quick_start_seed
+from app.domain.errors import DomainError
 from app.domain.ui_text import english, english_text
 from app.framework.log_event import TURN_DONE, log_event
-from app.framework.models import _content
-from app.framework.tasks import MEMORY_SAVE, side_by_side, spawn
 from app.framework.turn_times import mark, note
-from app.framework.untrusted import strip_exfil
 from app.harness.binding import bound_core, bound_services
+from app.harness.chat_turn import chat_turn
 from app.harness.consent import require_consent
 from app.harness.document_edits import env_core
 from app.harness.evidence_loop import stats
-from app.harness.graph import RECURSION_LIMIT, build_harness_graph
+from app.harness.graph import build_harness_graph
 from app.harness.model import GateModel, StubModel, settle_turn
-from app.harness.personal.code_session import (
-    OPEN_CODE_GATE,
-    code_build_card_request,
-    code_session_request,
-)
-from app.harness.personal.connections import unconnected
-from app.harness.personal.memory_consent import switch_state
-from app.harness.personal.prompt import made_for_note
-from app.harness.personal.resume.flow import DECISION_GATES
-from app.harness.personal.resume.posting_input import (
-    _pasted_material,
-    _remember_pasted_posting,
-    merge_inputs,
-)
-from app.harness.personal.resume.profile_document import resolve_uploaded_source
-from app.harness.personal.resume.subject import (
-    resume_request,
-    saved_for_turn,
-    turn_links,
-    turn_posting,
-)
-from app.harness.personal.resume.turn_intent import (
-    about_flow,
-    obvious_flow_reply,
-)
-from app.harness.personal.terms import terms_apply
-from app.harness.personal.upcoming import upcoming_context
-from app.harness.quick_start_resume import quick_start_resume
 from app.harness.reply_lang import app_lang, lang_of_turn, turn_lang
 from app.harness.router import select_harness
-from app.harness.runtime_cards import (
-    _CLOSED,
-    LOOP_RETRY_NOTE,
-    RESULT_UNKNOWN,
-    _already_ran,
-    _answer_gate,
-    _answers_gate,
-    _approval_card,
-    _card_prompt,
-    _close_card,
-    _close_code_cards,
-    _evidence_added_note,
-    _gate_answer,
-    _is_pending,
-    _offer_yes_note,
-    _open_card_note,
-    _pending,
-    _reject_waiting,
-    _rejections,
-    _stale_answers,
-    _stored_card,
-    _stored_gate,
-    _supersede_choices,
-    _without_flow,
-)
 from app.harness.runtime_save import (
     _persist,
-    _persist_user_text,
-    _remember_turn,
-    _save_resume_state,
     _shield_settle_turn,
 )
 from app.harness.runtime_state import (
     _column,
-    _evidence_text,
     _job_uuid,
-    _resume_state,
-    _saved_resume,
-    _state,
     _turn_inputs,
     bot_context,
 )
-from app.harness.sources import TurnSources, current_sources, listed
-from app.harness.status import THINKING, Run, current_run, waiting_event, wire_time
-from app.harness.turn import drop_flow_notes, turn_model
-from app.harness.write_gate import _seen_text
-from app.jsonutil import to_jsonable
-
-_TEXT_GATES = ("RESUME_GATE", "EMPLOYER_GATE")
-# The save runs after the answer, so this holds no one up; after this long it is given up.
-_INPUT_KEYS = ("pages", "attachments", "documentId", "postingId", "github", "links")
-
-
-def _final_text(values: dict) -> str:
-    for message in reversed(values.get("messages") or []):
-        if isinstance(message, AIMessage):
-            return _content(message)
-    return ""
-
-
-def _flow_reply(snapshot) -> tuple[str, str]:
-    for task in getattr(snapshot, "tasks", ()) or ():
-        values = getattr(getattr(task, "state", None), "values", None) or {}
-        if not values.get("reply") and isinstance(values.get("flow"), dict):
-            values = values["flow"]  # an employer flow keeps its reply in the flow dict
-        reply = values.get("reply") or ""
-        if isinstance(reply, str) and reply:
-            return reply, str(values.get("reply_job") or "")
-    return "", ""
-
+from app.harness.sources import TurnSources, current_sources
+from app.harness.status import THINKING, Run, current_run, wire_time
+from app.harness.turn import turn_model
 
 # The app's own lines. What they say when live is also what is stored and read again.
 _APP_LINES = frozenset({"status", "tool"})
@@ -298,8 +202,8 @@ class HarnessRuntime:
             first = run.status("thinking", THINKING)
             if first is not None:
                 yield "custom", _localized("custom", first, lang)
-            async for item in self._chat_turn(
-                    graph, payload, conversation, config, stream_mode, ai, turn, spec):
+            async for item in chat_turn(
+                    self, graph, payload, conversation, config, stream_mode, ai, turn, spec):
                 yield item[0], _localized(item[0], item[1], lang)
             ok = True
         except DomainError as err:
@@ -329,315 +233,6 @@ class HarnessRuntime:
                 reset_employer_plan(plan_token)
             for var, token in reversed(tokens):
                 var.reset(token)
-
-    async def _chat_turn(self, graph, payload, conversation, config, stream_mode, ai, turn, spec):
-        snapshot = await graph.aget_state(config)
-        mark("state_read")
-        waiting = _pending(snapshot)
-        resume = dict(payload.get("resume") or {})
-        # A card tap copies the origin of the run that showed the card, but the user is waiting for it.
-        unasked = str(payload.get("origin") or "user_turn") != "user_turn" and not resume
-        text = payload.get("text") or ""
-        code_tap = None
-        kind, card_args = await _stored_card(self.svc.db, resume.get("approvalId"))
-        if kind == "EVIDENCE_DRAFT":
-            if spec.id != "personal" or resume.get("optionId") != "add":
-                return
-            text = _evidence_added_note(card_args)
-            payload = {**payload, "text": text, "resume": {}, "system_note": True}
-            resume = {}
-        if kind == "LOOP_GUARD":
-            if resume.get("optionId") != "retry_other":
-                return
-            text = LOOP_RETRY_NOTE
-            payload = {**payload, "text": text, "resume": {}, "system_note": True}
-            resume = {}
-        if kind == "CHECK_OFFER":
-            if resume.get("optionId") != "yes":
-                return
-            title = str(card_args.get("title") or "")
-            if not title:
-                title, _ = await _approval_card(self.svc.db, resume.get("approvalId"))
-            text = _offer_yes_note(title, str(card_args.get("question") or ""))
-            # The intent core carries over from the last message would start a flow instead.
-            payload = {**payload, "text": text, "resume": {}, "system_note": True, "intent": None}
-            resume = {}
-        if await _stored_gate(self.svc.db, resume.get("approvalId")) == "start_document":
-            if resume.get("optionId") != "cancel":
-                return
-            if waiting is None:
-                await self.svc.db.q().execute(
-                    "UPDATE conversations SET resume_state = $2::jsonb WHERE id = $1",
-                    payload["conversation_id"],
-                    json.dumps({"status": "cancelled"}, ensure_ascii=False),
-                )
-                return
-            resume["optionId"] = "cancel"
-        if await _stored_gate(self.svc.db, resume.get("approvalId")) == OPEN_CODE_GATE:
-            # The card answer is enough: no user message is made for the tap. "닫기" keeps the plan
-            # and ends here; "Code로 만들기" opens the session from the plan on the card.
-            if resume.get("optionId") != "code":
-                return
-            code_tap = str(resume["approvalId"])
-            text = ""
-            payload = {**payload, "text": "", "resume": {}}
-            resume = {}
-        code_request = (spec.id == "personal" and bool(text.strip()) and not payload.get("system_note")
-                        and code_session_request(text))
-        # read_failed waits for text with no card (no approval_id): its text is the posting.
-        resume_card = (
-            waiting is not None and waiting.get("kind") == "RESUME_GATE"
-            and bool(waiting.get("approval_id"))
-        )
-        flowing_now = _saved_resume((snapshot.values or {}).get("resume")).get("status") == "active"
-        other = False
-        open_card = ""
-        if (spec.id == "personal" and text.strip() and not code_request
-                and not _already_ran(snapshot, payload.get("job_id"))
-                and (resume_card or (waiting is None and flowing_now))):
-            title, labels = await _card_prompt(self.svc.db, waiting)
-            if not obvious_flow_reply(text, [*labels, *map(english_text, labels)]):
-                about = await about_flow(turn_model.get(), title, labels, text)
-                other = about is not True
-                if about is None:
-                    open_card = _open_card_note(title, labels)
-        # A new message while a decision card waits closes the card; it is not an answer to it.
-        # A message about something else closes a resume card the same way.
-        closing = other or (
-            waiting is not None and waiting.get("gate") in DECISION_GATES and bool(text.strip())
-            and not resume.get("approvalId") and not _answers_gate(text)
-            and not _already_ran(snapshot, payload.get("job_id"))
-        )
-        if resume.get("approvalId"):
-            if waiting is None:
-                if not snapshot.next:
-                    return
-                state = None
-            else:
-                state = Command(resume=_gate_answer(resume))
-        elif (not closing and waiting is not None and waiting.get("kind") in _TEXT_GATES
-              and _already_ran(snapshot, payload.get("job_id"))):
-            return
-        elif not closing and waiting is not None and waiting.get("kind") in _TEXT_GATES and text:
-            await _answer_gate(self.svc.db, waiting.get("approval_id"))
-            state = Command(resume={"text": text, **await self._inputs(payload)})
-        elif not closing and waiting is not None and waiting.get("kind") in _TEXT_GATES:
-            return
-        else:
-            state = _state(payload, conversation)
-            if spec.id == "personal":
-                asked = (state["messages"]
-                         and str(state.get("origin") or "user_turn") == "user_turn")
-                (state["unconnected"], state["memory_on"], state["terms_new"],
-                 upcoming) = await side_by_side(
-                    unconnected(self.svc.db, payload.get("user_id")),
-                    switch_state(self.svc.db, payload.get("user_id")),
-                    terms_apply(self.svc.db, payload.get("user_id")),
-                    upcoming_context(
-                        self.svc.db,
-                        payload.get("user_id"),
-                        payload.get("conversation_id"),
-                        conversation,
-                    ) if asked else asyncio.sleep(0),
-                )
-                mark("account_reads")
-                if (run := current_run.get()) is not None:
-                    run.memory_on = state["memory_on"]
-                if upcoming:
-                    state["messages"] = [
-                        state["messages"][0],
-                        SystemMessage(content=upcoming),
-                        *state["messages"][1:],
-                    ]
-            if waiting is not None:
-                await _supersede_choices(self.svc.db, payload["conversation_id"])
-                await _reject_waiting(self.svc.db, payload["conversation_id"])
-            if closing:
-                await _close_card(self.svc.db, waiting.get("approval_id") if waiting is not None else None,
-                    payload["conversation_id"])
-                # The closed flow takes its posting with it; "바로 지원해 줘" may be what closed it.
-                flow = _saved_resume((snapshot.values or {}).get("resume"))
-                if spec.id == "personal" and (made_for := made_for_note(flow)):
-                    state["messages"] = [*state["messages"], SystemMessage(content=made_for)]
-                conversation = {**conversation, "resume_state": _CLOSED}
-                snapshot = _without_flow(snapshot)
-                state["resume"] = dict(_CLOSED)
-            if open_card:
-                state["messages"] = [*state["messages"], SystemMessage(content=open_card)]
-            # Heal calls a crashed turn left open too, or the provider rejects every later turn.
-            crashed = None if waiting is not None else {"error": "TOOL_FAILED"}
-            rerun = _already_ran(snapshot, payload.get("job_id"))
-            state["messages"] = [*_rejections(
-                snapshot.values, crashed,
-                tiers={tool.name: tool.tier for tool in spec.tools},
-                write_result=RESULT_UNKNOWN if rerun and crashed is not None else None,
-            ), *(_stale_answers(snapshot, payload.get("job_id")) if rerun else []),
-                *state["messages"]]
-            if spec.start_flow is not None:
-                start = spec.start_flow(payload, conversation)
-                if start is not None:
-                    state["start_flow"] = start
-            flowing = _saved_resume((snapshot.values or {}).get("resume")).get("status") == "active"
-            # Per-turn flag: set it false too, so a Code turn does not capture the next turn.
-            state["code_request"] = code_request
-            state["plan_ask"] = code_request and code_build_card_request(text)
-            state["plan_write"] = False
-            # A card tap is decided here, not by the model: the route opens Code from the plan.
-            state["code_tap"] = code_tap
-            if text.strip():
-                await _close_code_cards(self.svc.db, payload["conversation_id"])
-            if (spec.id == "personal" and flowing and waiting is None and text.strip()
-                    and not code_request and not other):
-                # A message mid-flow with no gate open steers the flow instead of going unread.
-                state["steer"] = text
-                if _pasted_material("analyze", text):
-                    await _remember_pasted_posting(
-                        self.svc.db, str(payload.get("user_id") or ""),
-                        (snapshot.values or {}).get("resume"), text,
-                    )
-            if spec.id == "personal" and not flowing:
-                saved = _saved_resume(conversation.get("resume_state"))
-                context = payload.get("context") if isinstance(payload.get("context"), dict) else {}
-                evidence_ids = [str(item) for item in context.get("evidenceIds") or []]
-                if evidence_ids:
-                    state["context"] = {
-                        **context,
-                        "evidenceText": await _evidence_text(
-                            self.svc.db, payload.get("user_id"), evidence_ids
-                        ),
-                    }
-                else:
-                    state["context"] = context
-                state["quick_start"] = None
-                state["quick_start_done"] = False
-                # Per-turn: the checkpoint keeps the last intent, which would restart an old
-                # quick start.
-                state["intent"] = None
-                asked = not payload.get("intent") and resume_request(text, context)
-                # A plain "이력서 만들어줘" with material is the posting quick start.
-                intent = "match_posting" if asked else payload.get("intent")
-                if saved.get("status") == "active":
-                    seeded = _resume_state(payload, conversation)
-                    incoming = await self._inputs(payload)
-                    seeded["inputs"] = merge_inputs(seeded.get("inputs") or {}, incoming)
-                    state["resume"] = seeded
-                elif quick_start_resume(intent, saved) is not None:
-                    state["intent"] = intent
-                    posting = turn_posting(payload, conversation.get("bot"))
-                    incoming = await self._inputs(payload, posting)
-                    # A posting named by its link is this turn's posting too.
-                    kept = saved_for_turn(
-                        saved, posting or incoming.get("postingId"), turn_links(payload))
-                    dropped = kept is not saved and bool(saved.get("inputs"))
-                    if dropped:
-                        await drop_flow_notes(self.svc.db, payload["conversation_id"])
-                    base = dict(kept)
-                    if (isinstance(base.get("inputs"), dict)
-                            and "document_language" in base["inputs"]):
-                        base["inputs"] = {key: value for key, value in base["inputs"].items()
-                                          if key != "document_language"}
-                    if (any(incoming.get(key) for key in _INPUT_KEYS)
-                            or incoming.get("document_language")):
-                        base["inputs"] = merge_inputs(base.get("inputs") or {}, incoming)
-                    if asked:
-                        # Naming an uploaded resume, as the agent's attachment route does,
-                        # which a set intent skips.
-                        stamped = await resolve_uploaded_source(
-                            self.svc.db,
-                            {"user_id": payload.get("user_id"), "inputs": base.get("inputs") or {}},
-                        )
-                        if stamped:
-                            base["inputs"] = stamped["inputs"]
-                    if base or dropped:
-                        # Empty too when dropped: the checkpoint's old flow must not carry over.
-                        state["resume"] = base
-                elif quick_start_seed(payload.get("intent"), text, context) is not None:
-                    state["intent"] = payload.get("intent")
-        config = {**(config or {}), "recursion_limit": RECURSION_LIMIT}
-        mark("turn_ready")
-        interrupted = False
-        done = None
-        card_sent = False
-        token_sent = False
-        try:
-            async for item in self._stream_graph(graph, state, config, stream_mode):
-                if item[0] == "custom" and isinstance(item[1], dict):
-                    if "token" in item[1]:
-                        token_sent = True
-                    if item[1].get("type") in CARD_KINDS:
-                        card_sent = True
-                    if item[1].get("type") == "done":
-                        done = item[1]
-                        interrupted = True
-                        continue
-                yield item
-        except GraphRecursionError:
-            raise DomainError(500, INTERNAL, "tool loop hit its step limit") from None
-        after = await graph.aget_state(config, subgraphs=True)
-        stored = _saved_resume((after.values or {}).get("resume"))
-        if spec.id == "personal" and stored.get("status"):
-            await _save_resume_state(self.svc.db, payload["conversation_id"], stored)
-        operation = None
-        seen = _seen_text(after.values or {})
-        fallback = english_text(FAILED_REPLY) if turn_lang.get() == "en" else FAILED_REPLY
-        failed_said = None
-        if interrupted:
-            reply, reply_job = _flow_reply(after)
-            if turn_lang.get() == "en":
-                reply = english_text(reply)
-            # Stopping at a card is a complete turn; only a silent, card-less stop is a failure.
-            if (not strip_exfil(reply, seen).strip()
-                    and not (done or {}).get("awaiting") and not card_sent):
-                failed_said = fallback
-            elif reply and reply_job == str(payload.get("job_id") or ""):
-                operation = await self._persist(payload, strip_exfil(reply, seen), ai, turn)
-        else:
-            reply = _final_text(after.values)
-            if turn_lang.get() == "en":
-                reply = english_text(reply)
-            if not strip_exfil(reply, seen).strip() and not card_sent:
-                failed_said = fallback
-            else:
-                operation = await self._persist(payload, strip_exfil(reply, seen), ai, turn)
-        if failed_said is not None and unasked:
-            # Nobody asked, so nobody is told: no text, no error, no push. The cause waives it.
-            yield "custom", {"type": "done", "cause": EMPTY_REPLY}
-            return
-        if failed_said is not None:
-            # Streamed before it is stored: the reader ends the turn here when the user stopped it.
-            gap = "\n\n" if token_sent else ""
-            yield "custom", {"token": gap + failed_said, "fallback": True}
-            await self._persist(
-                payload, failed_said, ai, turn,
-                error=ent.OperationError(
-                    code=PROVIDER_ERROR, message=failed_said, retryable=True))
-            raise DomainError(
-                502, PROVIDER_ERROR, failed_said,
-                {"cause": EMPTY_REPLY, "retryable": True})
-        if text.strip() and operation is None:
-            # The turn ended at a card or in a flow with no reply: keep the typed text anyway.
-            await _persist_user_text(self.svc, payload)
-        if spec.id == "personal" and operation is not None:
-            # Not awaited: the answer's end does not wait for the embedding server.
-            spawn(_remember_turn(self.svc.db, payload, strip_exfil(reply, seen)), name=MEMORY_SAVE)
-        run = current_run.get()
-        if run is not None and run.offer and not (done or {}).get("awaiting"):
-            # The app takes a tap only on the card the last waiting status names.
-            if await _is_pending(self.svc.db, run.offer):
-                status = waiting_event(run.offer, "answer")
-                if status is not None:
-                    yield "custom", status
-        found = listed()
-        if done is not None:
-            extra = {"operation": to_jsonable(operation)} if operation is not None else {}
-            if found:
-                extra["sources"] = found
-            yield "custom", {**done, **extra}
-        elif operation is not None:
-            chunk = {"operation": operation}
-            if found:
-                chunk["sources"] = found
-            yield "values", chunk
 
     async def _stream_graph(self, graph, state, config, stream_mode):
         # Employer flows are subgraph nodes: their events stream one namespace down. Only the root's

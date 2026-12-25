@@ -8,6 +8,7 @@ from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.types import Command
 
+from app.harness import chat_turn
 from app.harness.personal.resume.graph import build_resume_graph
 from app.harness.personal.resume.posting_input import _remember_pasted_posting
 from app.harness.personal.resume.saved_posting import save_posting
@@ -246,8 +247,8 @@ async def _steer_rows(monkeypatch, *, resume: dict, text: str) -> Rows:
     }
     _ = [
         item
-        async for item in runtime._chat_turn(
-            FakeGraph(), payload, {"resume_state": resume}, {}, None, None, {},
+        async for item in chat_turn.chat_turn(
+        runtime, FakeGraph(), payload, {"resume_state": resume}, {}, None, None, {},
             REGISTRY["personal"],
         )
     ]
@@ -255,7 +256,7 @@ async def _steer_rows(monkeypatch, *, resume: dict, text: str) -> Rows:
 
 
 async def test_first_message_pasted_posting_is_saved_once(monkeypatch):
-    monkeypatch.setattr("app.harness.runtime.about_flow", AsyncMock(return_value=True))
+    monkeypatch.setattr("app.harness.chat_turn.about_flow", AsyncMock(return_value=True))
     text = "예시랩 백엔드 채용\n주요 업무\n- 결제 API\n이 공고로 이력서 분석해 줘"
     rows = await _steer_rows(
         monkeypatch,
