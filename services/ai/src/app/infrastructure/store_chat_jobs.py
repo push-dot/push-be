@@ -40,7 +40,7 @@ def _dump_error(v: Any) -> Any:
     return _dump(redact_value(v))
 
 
-def user_message_id(job_id: UUID) -> UUID:
+def user_message_id(job_id: UUID | str) -> UUID:
     """Stable id so a retry of the same job does not insert a second USER row."""
     return uuid5(NAMESPACE_URL, "push:chat:" + str(job_id) + ":user")
 

@@ -30,7 +30,7 @@ _FINAL = "도구 없이 지금까지 찾은 것으로 결과 JSON 하나만 써�
 
 Emit = Callable[[dict], None]
 # (args model, run, target line, result line)
-Tool = tuple[type[BaseModel], Callable[[BaseModel], Awaitable[dict]], Callable[[BaseModel], str], Callable[[dict], str]]
+Tool = tuple[type[BaseModel], Callable[[Any], Awaitable[dict]], Callable[[Any], str], Callable[[dict], str]]
 
 
 @dataclass(frozen=True)
