@@ -5,7 +5,7 @@ import { allow, ipLimitKey } from "../ratelimit.ts";
 import type { Ctx } from "../types.ts";
 import { finishSignInStep } from "../sign-in-repeat.ts";
 import { emailTaken } from "./auth.ts";
-import { checkBusiness, readBusiness } from "./companies.ts";
+import { checkBusiness, readBusiness } from "./company-business.ts";
 import { TERMS_VERSION } from "../terms-versions.ts";
 import { checkPhoneCode, codeOf, consumePhoneCode, phoneOf, sendPhoneCode } from "./phone-auth.ts";
 import { readObject } from "./recruiting-shared.ts";
