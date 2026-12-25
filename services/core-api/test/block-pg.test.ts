@@ -86,6 +86,8 @@ test("neither side reads the other's posts and profile; unblocking brings them b
     assert.equal((await ask(reader, "POST", `/users/${author.id}/follow`)).status, 204);
   }
   const before = await seen(third, x, postX, tagX);
+  assert.equal((await ask(x, "PATCH", "/me/profile", { intro: "about me", skills: ["go"], jobCategory: "dev", tenureYears: 3, openToOffers: true })).status, 200);
+  const whole = parseJson<JsonObject>(JSON.stringify((await ask(b, "GET", `/profiles/${x.id}`)).data));
   await block(b, x);
   await block(b, x);
   assert.equal(await followsBetween(b, x), 0);
@@ -108,13 +110,21 @@ test("neither side reads the other's posts and profile; unblocking brings them b
   assert.equal((await ask(b, "POST", `/users/${x.id}/follow`)).status, 404);
 
   const blockedProfile = await ask(b, "GET", `/profiles/${x.id}`);
-  assert.deepEqual([blockedProfile.status, blockedProfile.data.blocked], [200, true]);
+  assert.equal(blockedProfile.status, 200);
+  assert.deepEqual(blockedProfile.data, {
+    userId: x.id, displayName: x.name, avatarUrl: whole.avatarUrl, headline: "", jobCategory: null, tenureYears: null,
+    careerStatus: null, openToOffers: false, intro: "", careers: [], skills: [], followerCount: 0, followingCount: 0,
+    postCount: 0, resumeSourceId: null, contact: null, verifiedCompany: null, updatedAt: "1970-01-01T00:00:00Z",
+    following: false, offered: false, blocked: true,
+  });
   assert.equal((await ask(third, "GET", `/profiles/${x.id}`)).data.blocked, false);
   await block(x, b);
   assert.equal((await ask(b, "GET", `/profiles/${x.id}`)).status, 404, "both blocked");
   assert.equal((await ask(b, "GET", "/me/blocks")).data.length, 1);
   await unblock(x, b);
   await unblock(b, x);
+  // Everything is back; only the follow the block removed stays gone.
+  assert.deepEqual((await ask(b, "GET", `/profiles/${x.id}`)).data, { ...whole, following: false, followerCount: 0, followingCount: 0 });
   assert.deepEqual(await seen(b, x, postX, tagX), ALL);
   assert.deepEqual(await seen(x, b, postB, tagB), ALL);
   assert.equal(await followsBetween(b, x), 0);

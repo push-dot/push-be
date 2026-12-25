@@ -1,0 +1,50 @@
+# Takes one part of the test server away for a short time, to see what a person sees then
+# (infra/vps/bin/push-deploy, verb "away"). The part comes back by itself. This log is public.
+name: Staging away
+
+on:
+  workflow_dispatch:
+    inputs:
+      part:
+        description: Part of the test server
+        required: true
+        type: choice
+        options: [redis, push-bot, push-agent, dispatcher, ingest-worker, front, embed]
+      seconds:
+        description: Seconds it stays away
+        required: true
+        type: choice
+        options: ["15", "30", "60"]
+
+permissions:
+  contents: read
+
+jobs:
+  away:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: staging
+    # The group of the staging deploy (ci.yml): never while one runs, and it is not cancelled.
+    concurrency:
+      group: deploy-staging
+      cancel-in-progress: false
+    env:
+      STAGE: staging
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Take the part away
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_SSH_HOST_KEY: ${{ vars.VPS_SSH_HOST_KEY }}
+          PART: ${{ inputs.part }}
+          SECONDS_AWAY: ${{ inputs.seconds }}
+        run: |
+          set -euo pipefail
+          # shellcheck source=.github/scripts/ssh-vps.sh
+          . .github/scripts/ssh-vps.sh
+          # Connects first, with retries. The call that takes the part away is sent once.
+          ssh_vps staging ps >/dev/null
+          SSH_VPS_ATTEMPTS=1 ssh_vps staging away "$PART" "$SECONDS_AWAY"

@@ -72,6 +72,7 @@ export const routes: Array<Route> = [
   get("core", "/api/v1/profiles/{id}", {
     tag,
     summary: "Get a profile",
+    description: "For a user the caller blocked, only userId, displayName, avatarUrl and blocked: true are filled. The other fields are empty: \"\", null, [], 0 or false, and updatedAt is 1970-01-01T00:00:00Z.",
     params: [id],
     responses: { 200: ok(ref("ProfileDetail")) },
   }),
@@ -207,7 +208,7 @@ export const routes: Array<Route> = [
   post("core", "/api/v1/me/blocks", {
     tag,
     summary: "Block a user",
-    description: "400 when userId is the caller, 404 when the user does not exist. Idempotent. A block works both ways until it is taken back: neither reads the other's posts, comments or profile, finds them, follows them, offers to them or notifies them (404 as for something that does not exist). The follows between the two are deleted and do not come back. The caller alone still gets GET /profiles/{id} of the blocked user, with blocked true. Offers between the two are gone for both, in the lists, by address and in old notices, until the unblock; the one who blocked can still report them. Applications between a company and a person are not touched.",
+    description: "400 when userId is the caller, 404 when the user does not exist. Idempotent. A block works both ways until it is taken back: neither reads the other's posts, comments or profile, finds them, follows them, offers to them or notifies them (404 as for something that does not exist). The follows between the two are deleted and do not come back. The caller alone still gets GET /profiles/{id} of the blocked user, with blocked true and only the name and picture. Offers between the two are gone for both, in the lists, by address and in old notices, until the unblock; the one who blocked can still report them. Applications between a company and a person are not touched.",
     body: body(obj({ userId: uuid })),
     responses: { 204: noContent },
   }),
