@@ -6,6 +6,7 @@ import pytest
 from app.domain.a2ui import to_a2ui
 from app.domain.ui_text import english, english_text
 from app.harness import status
+from app.harness.personal.resume import gates
 from app.harness.personal.resume import graph as resume
 from app.harness.personal.resume.progress import craft_text, done_summary, fit_card, verify_text
 from app.harness.personal.tools import CARD_LABEL
@@ -18,9 +19,9 @@ def _korean(value) -> list[str]:
     return HANGUL.findall(json.dumps(value, ensure_ascii=False))
 
 
-@pytest.mark.parametrize("phase", sorted(resume._GATES))
+@pytest.mark.parametrize("phase", sorted(gates._GATES))
 def test_every_resume_card_is_english_on_both_surface_versions(phase):
-    card = resume._choice({"conversation_id": "c", "job_id": "j"}, phase, auto=False)
+    card = gates._choice({"conversation_id": "c", "job_id": "j"}, phase, auto=False)
     for version in ("v0.9.1", "1.0"):
         drawn = to_a2ui("choice", {**card, "lang": "en"}, None, version)
         assert not _korean(drawn), drawn

@@ -25,8 +25,8 @@ from app.harness.evidence_loop import ask as evidence_ask
 from app.harness.evidence_loop import final as evidence_final
 from app.harness.personal import code_session, interview_prep
 from app.harness.personal import tools as personal_tools
+from app.harness.personal.resume import gates, posting_input, progress
 from app.harness.personal.resume import graph as resume_graph
-from app.harness.personal.resume import posting_input, progress
 from app.harness.personal.resume import tools as resume_tools
 from app.harness.tools import _description
 from app.korean_style import REPLY_STYLE, chat_issues, paragraph_issues, plan_issues
@@ -158,13 +158,13 @@ def fixed_strings() -> dict[str, str]:
         bag,
         "resume_graph",
         [
-            resume_graph._GATES,
+            gates._GATES,
             resume_graph._PHASE_DONE,
-            resume_graph._TEMPLATE_MAKE,
+            gates._TEMPLATE_MAKE,
             resume_graph._READ_FAILED_ASK,
             posting_input._PASTED_POSTING,
             resume_graph._SAVED_LINE,
-            resume_graph._FILE_GATE,
+            gates._FILE_GATE,
             resume_graph._FILE_TASK,
             resume_graph._PROFILE_TASK,
             resume_graph._PROFILE_SUB,
@@ -198,9 +198,9 @@ def fixed_strings() -> dict[str, str]:
     for phase in resume_graph._PHASE_DONE:
         bag[f"reply.{phase}"] = resume_graph._reply(phase, {})
     state = {"conversation_id": "c", "job_id": "j", "inputs": {}, "analysis": {}}
-    for phase in resume_graph._GATES:
+    for phase in gates._GATES:
         try:
-            _add(bag, f"choice.{phase}", resume_graph._choice(state, phase, auto=False))
+            _add(bag, f"choice.{phase}", gates._choice(state, phase, auto=False))
         except Exception:
             continue
     bag["code_session.tap_summary"] = code_session.tap_summary(
@@ -359,7 +359,7 @@ def test_prompt_sections_carry_the_style_rules():
 
 def test_button_labels_are_short_actions():
     labels = []
-    for gate in resume_graph._GATES.values():
+    for gate in gates._GATES.values():
         labels.extend(option["label"] for option in gate.get("options", []))
     for card in [approval.DEFAULT_CARD, *approval.CARDS.values()]:
         labels.extend(option["label"] for option in card.options)
@@ -374,9 +374,9 @@ def test_button_labels_are_short_actions():
 
 
 def test_card_titles_are_questions_or_short_phrases():
-    titles = [gate["title"] for gate in resume_graph._GATES.values()]
+    titles = [gate["title"] for gate in gates._GATES.values()]
     titles += [title for title, _summary in approval._ASKS.values()]
-    titles += [code_session.OPEN_CODE_TITLE, resume_graph._FILE_GATE]
+    titles += [code_session.OPEN_CODE_TITLE, gates._FILE_GATE]
     bad = [title for title in titles if not title.endswith("?") and len(title) > MAX_CARD_TITLE]
     assert not bad, bad
     assert all(not title.endswith(".") for title in titles)

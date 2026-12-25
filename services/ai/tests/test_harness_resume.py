@@ -10,7 +10,8 @@ from langgraph.types import Command
 from app.graphs.resume_prompt import phase_prompt_for_harness
 from app.harness.core_client import CoreClient
 from app.harness.personal.resume.drafts import draft_text
-from app.harness.personal.resume.graph import _choice, _must_stop, build_resume_graph
+from app.harness.personal.resume.gates import _choice
+from app.harness.personal.resume.graph import _must_stop, build_resume_graph
 from app.harness.registry import REGISTRY
 from app.harness.router import select_harness
 from app.harness.tools import ToolContext

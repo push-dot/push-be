@@ -468,7 +468,7 @@ def test_normalize_analysis_fills_terms_from_what_we_hold():
 
 
 def test_only_user_named_sections_that_the_plan_cuts_or_condenses_are_asked():
-    from app.harness.personal.resume.graph import strategy_asks
+    from app.harness.personal.resume.gates import strategy_asks
 
     output = {"sections": [
         {"section": "프로젝트", "action": "remove", "reason": "공고와 멀어요"},
