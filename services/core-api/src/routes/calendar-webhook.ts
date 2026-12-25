@@ -16,6 +16,13 @@ export const CALENDAR_WATCH = "/api/v1/integrations/google/calendar/watch";
 
 const featureOff = (): HttpError => new HttpError(403, "FEATURE_DISABLED", "google calendar is not enabled");
 
+export const watchOn = (ctx: Ctx): boolean =>
+  ctx.env.GOOGLE_CALENDAR_ENABLED === "true" && ctx.env.GOOGLE_CALENDAR_WATCH_ENABLED === "true";
+
+/** Google will not give this person a channel: asking again every hour changes nothing. */
+const REFUSED = new Set([401, 403, 404, 410]);
+class WatchRefused extends HttpError {}
+
 const hashMatches = async (presented: string, expectedHash: string): Promise<boolean> => {
   const actual = await sha256Hex(presented);
   const left = Buffer.from(actual);
@@ -53,7 +60,10 @@ const openWatch = async (ctx: Ctx, address: string): Promise<{ channelId: string
       }),
     },
   );
-  if (!res.ok) {throw new HttpError(502, "PROVIDER_ERROR", "calendar watch registration failed");}
+  if (!res.ok) {
+    const Failure = REFUSED.has(res.status) ? WatchRefused : HttpError;
+    throw new Failure(502, "PROVIDER_ERROR", "calendar watch registration failed");
+  }
   const body = asJsonObject(await res.json().catch(() => ({})));
   const resourceId = typeof body.resourceId === "string" ? body.resourceId : "";
   const expiresMs = Number(body.expiration);
@@ -80,7 +90,7 @@ const openWatch = async (ctx: Ctx, address: string): Promise<{ channelId: string
  * ALWAYS_ASK and core requires its approved card on the act-as path.
  */
 export const registerCalendarWatch = async (ctx: Ctx): Promise<Response> => {
-  if (ctx.env.GOOGLE_CALENDAR_ENABLED !== "true" || !termsApply(ctx)) {throw featureOff();}
+  if (!watchOn(ctx) || !termsApply(ctx)) {throw featureOff();}
   const address = webhookAddress(ctx);
   if (!address) {throw new HttpError(503, "NOT_CONFIGURED", "calendar webhook URL is not configured");}
   const watch = await openWatch(ctx, address);
@@ -98,7 +108,8 @@ export const registerCalendarWatch = async (ctx: Ctx): Promise<Response> => {
 /**
  * Hourly: a channel lives 7 days at most, so one that ends within 24 hours is replaced. Not for a person whose
  * connection is gone or needs a new sign-in, who is deleting the account, or whom the terms rule stops. A person
- * who fails is taken again by the next run.
+ * who fails is taken again by the next run, until the channel has ended: after that the person asks again. A
+ * refusal of Google ends the channel at once.
  */
 export const renewCalendarWatches = async (ctx: Ctx): Promise<Response> => {
   await requireJob(ctx);
@@ -106,7 +117,7 @@ export const renewCalendarWatches = async (ctx: Ctx): Promise<Response> => {
   const address = webhookAddress(ctx);
   let renewed = 0;
   let failed = 0;
-  if (ctx.env.GOOGLE_CALENDAR_ENABLED === "true" && address) {
+  if (watchOn(ctx) && address) {
     const due = await query(ctx.deps.query,
       `SELECT c.user_id FROM google_calendar_channels c
          JOIN google_integrations g ON g.user_id = c.user_id AND g.needs_reauth IS NOT TRUE
@@ -114,15 +125,20 @@ export const renewCalendarWatches = async (ctx: Ctx): Promise<Response> => {
        WHERE ${termsSql(ctx.env, ctx.now, "c.user_id")}
        GROUP BY c.user_id
        HAVING max(COALESCE(c.expires_at, c.created_at + interval '7 days')) <= $1::timestamptz
+         AND max(COALESCE(c.expires_at, c.created_at + interval '7 days')) > $2::timestamptz
        ORDER BY max(c.expires_at)
        LIMIT 100`,
-      [new Date(ctx.now.getTime() + 24 * 60 * 60 * 1000).toISOString()]);
+      [new Date(ctx.now.getTime() + 24 * 60 * 60 * 1000).toISOString(), ctx.now.toISOString()]);
     for (const row of due.rows) {
       try {
         await openWatch({ ...ctx, user: { ...ctx.user, id: String(row.user_id) } }, address);
         renewed += 1;
       } catch (error) {
         failed += 1;
+        if (error instanceof WatchRefused) {
+          await query(ctx.deps.query, "UPDATE google_calendar_channels SET expires_at = $2 WHERE user_id = $1",
+            [String(row.user_id), ctx.now.toISOString()]);
+        }
         console.error(`calendar watch not renewed: ${errorForLog(error)}`);
       }
     }
@@ -139,13 +155,14 @@ export const receiveCalendarWebhook = async (ctx: Ctx): Promise<Response> => {
   const token = ctx.request.headers.get("x-goog-channel-token") || "";
   if (!channelId || !token) {throw new HttpError(401, "UNAUTHENTICATED", "unauthenticated");}
   const channel = await one(ctx.deps.query,
-    "SELECT user_id, token_hash FROM google_calendar_channels WHERE channel_id = $1", [channelId]);
+    `SELECT user_id, token_hash, expires_at <= $2::timestamptz AS ended
+       FROM google_calendar_channels WHERE channel_id = $1`, [channelId, ctx.now.toISOString()]);
   if (!channel || !(await hashMatches(token, String(channel.token_hash)))) {
     throw new HttpError(401, "UNAUTHENTICATED", "unauthenticated");
   }
   const userId = String(channel.user_id);
   // Answered as received, so Google does not send it again; nothing is recorded or marked stale.
-  if (!await termsApplyTo(ctx, userId)) {return data(200, { received: true }, ctx.rid);}
+  if (channel.ended === true || channel.ended === "t" || !await termsApplyTo(ctx, userId)) {return data(200, { received: true }, ctx.rid);}
   const state = ctx.request.headers.get("x-goog-resource-state") || "";
   const rawNumber = ctx.request.headers.get("x-goog-message-number") || "";
   const messageNumber = /^\d+$/.test(rawNumber) ? Number(rawNumber) : null;

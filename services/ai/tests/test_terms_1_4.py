@@ -65,7 +65,8 @@ async def _turn(monkeypatch, version):
             seen.append([str(message.content) for message in messages])
             return await super().ainvoke(messages, **kwargs)
 
-    for flag in ("GOOGLE_CALENDAR_ENABLED", "GOOGLE_DRIVE_ENABLED", "NOTION_ENABLED", "GITHUB_READ_ENABLED",
+    for flag in ("GOOGLE_CALENDAR_ENABLED", "GOOGLE_CALENDAR_WATCH_ENABLED",
+                 "GOOGLE_DRIVE_ENABLED", "NOTION_ENABLED", "GITHUB_READ_ENABLED",
                  "BOT_TASKS_ENABLED"):
         monkeypatch.setenv(flag, "true")
     monkeypatch.setitem(REGISTRY, "personal", replace(REGISTRY["personal"], tools=enabled_personal_tools()))

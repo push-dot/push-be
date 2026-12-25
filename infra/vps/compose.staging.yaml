@@ -110,6 +110,7 @@ x-ai-env: &ai-env
   # Gmail stays off (legal decision 2026-12-22). Calendar is on for staging; production compose.yaml is separate.
   GOOGLE_GMAIL_BETA_ENABLED: "false"
   GOOGLE_CALENDAR_ENABLED: "true"
+  GOOGLE_CALENDAR_WATCH_ENABLED: "true"
   NOTION_ENABLED: "true"
   GOOGLE_DRIVE_ENABLED: "true"
   GITHUB_READ_ENABLED: "true"

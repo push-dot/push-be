@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 
 import { bytesToBase64, encryptAes, masterKey } from "../src/crypto.ts";
+import { sha256Hex } from "../src/http.ts";
 import { handle } from "../src/handler.ts";
 import { botsPg } from "../test-support/bots-pg.ts";
 import type { CoreEnv } from "../src/types.ts";
@@ -15,19 +16,19 @@ const HOOK = "/api/v1/integrations/google/calendar/webhook";
 const WATCH = "/integrations/google/calendar/watch";
 const DAY = 24 * 60 * 60 * 1000;
 const SETTINGS: Partial<CoreEnv> = {
-  GOOGLE_CALENDAR_ENABLED: "true", GOOGLE_CLIENT_ID: "c", GOOGLE_CLIENT_SECRET: "s", TOKEN_ENCRYPTION_KEY: MASTER,
+  GOOGLE_CALENDAR_ENABLED: "true", GOOGLE_CALENDAR_WATCH_ENABLED: "true", GOOGLE_CLIENT_ID: "c", GOOGLE_CLIENT_SECRET: "s", TOKEN_ENCRYPTION_KEY: MASTER,
   INTERNAL_JOB_TOKEN: "job-token", OAUTH_CALLBACK_ORIGIN: "https://api.push.test",
 };
 
 // What Google was asked: a watch with its address and channel, or a stop with the channel.
-const google = (failFor = new Set<string>()) => {
+const google = (failFor = new Set<string>(), status = 500) => {
   const asked: Array<string> = [];
   const fetchImpl: typeof fetch = async (input, init) => {
     const url = String(input);
     const token = new Headers(init?.headers).get("authorization")?.slice(7) ?? "";
     if (url.endsWith("/events/watch")) {
       const sent: { id: string; address: string } = JSON.parse(String(init?.body));
-      if (failFor.has(token)) {return new Response("no", { status: 500 });}
+      if (failFor.has(token)) {return new Response("no", { status });}
       asked.push(`watch ${token} ${sent.address}`);
       return Response.json({ resourceId: "r-" + sent.id, expiration: String(Date.now() + 7 * DAY) });
     }
@@ -98,7 +99,7 @@ void test("the hourly run replaces channels that end within a day, new one first
   await db!.pg.query("UPDATE users SET deletion_requested_at = now() WHERE id = $1", [leaving.id]);
   const old = await channel(soon.id, DAY / 2);
   const far = await channel(later.id, 3 * DAY);
-  const kept = [await channel(broken.id, -DAY), await channel(reauth.id, DAY / 2), await channel(leaving.id, DAY / 2)];
+  const kept = [await channel(broken.id, DAY / 4), await channel(reauth.id, DAY / 2), await channel(leaving.id, DAY / 2)];
   const g = google(new Set(["at-" + broken.id]));
   const res = await renew(g.fetch);
   assert.partialDeepStrictEqual(await res.json(), { data: { renewed: 1, failed: 1 } });
@@ -137,4 +138,104 @@ void test("disconnecting stops the channel at Google and deletes the row, also w
   assert.equal((await db!.call(bad, "DELETE", "/integrations/google", undefined, { fetch: none.fetch }, { env: { ...SETTINGS, TOKEN_ENCRYPTION_KEY: "another" } })).status, 204);
   assert.deepEqual(none.asked, []);
   assert.deepEqual(await channelsOf(bad.id), []);
+});
+
+const notice = async (user: Awaited<ReturnType<typeof connected>>, env: Partial<CoreEnv> = SETTINGS) =>
+  (await db!.call(user, "GET", "/integrations/google", undefined, { fetch: google().fetch }, { env })).data.changeNotice;
+const changesOf = async (userId: string): Promise<number> =>
+  Number((await db!.pg.query("SELECT count(*) AS n FROM calendar_changes WHERE user_id = $1", [userId])).rows[0]?.n);
+const OFF = { ...SETTINGS, GOOGLE_CALENDAR_WATCH_ENABLED: "false" };
+
+/** A channel with a token Google would send, ending in `endsIn`. */
+const hooked = async (userId: string, endsIn: number) => {
+  const id = await channel(userId, endsIn);
+  await db!.pg.query("UPDATE google_calendar_channels SET token_hash = $2 WHERE channel_id = $1", [id, await sha256Hex("tok")]);
+  return id;
+};
+const post = (channelId: string, env: Partial<CoreEnv> = SETTINGS) => handle(
+  new Request("https://core.internal" + HOOK, { method: "POST", headers: {
+    "x-goog-channel-id": channelId, "x-goog-channel-token": "tok", "x-goog-resource-state": "exists", "x-goog-message-number": "2" } }),
+  { APP_ENV: "production", ...env }, { query: db!.pg.query, transaction: db!.pg.transaction, now: () => new Date(), fetch: google().fetch });
+
+void test("switched off: no new channel and no renewal, while a channel that exists is still served", { skip: !url }, async () => {
+  await db!.pg.query("DELETE FROM google_calendar_channels", []);
+  const user = await connected();
+  const g = google();
+  const refused = await db!.call(user, "POST", WATCH, undefined, { fetch: g.fetch }, { env: OFF });
+  assert.equal(refused.status, 403);
+  assert.match(JSON.stringify(refused), /FEATURE_DISABLED/);
+  const id = await hooked(user.id, DAY / 2);
+  await renew(g.fetch, OFF);
+  assert.deepEqual(g.asked, []);
+  assert.equal(await notice(user, OFF), "OFF");
+  assert.equal((await post(id, OFF)).status, 200);
+  assert.equal(await changesOf(user.id), 1);
+  await db!.call(user, "DELETE", "/integrations/google", undefined, { fetch: g.fetch }, { env: OFF });
+  assert.equal(g.asked[0], `stop at-${user.id} ${id} res`);
+});
+
+void test("the state is OFF before the first ask, ON while a channel runs, ENDED after it ran out", { skip: !url }, async () => {
+  const user = await connected();
+  assert.equal(await notice(user), "OFF");
+  const id = await channel(user.id, DAY);
+  assert.equal(await notice(user), "ON");
+  await db!.pg.query("UPDATE google_calendar_channels SET expires_at = now() - interval '1 second' WHERE channel_id = $1", [id]);
+  assert.equal(await notice(user), "ENDED");
+  // Ended: the hourly run leaves it, also after a new sign-in; the person asks again.
+  const g = google();
+  await renew(g.fetch);
+  assert.ok(!g.asked.some((line) => line.includes(user.id)), g.asked.join("\n"));
+  assert.equal(await notice(user), "ENDED");
+  await db!.call(user, "POST", WATCH, undefined, { fetch: g.fetch }, { env: SETTINGS });
+  assert.equal(await notice(user), "ON");
+});
+
+for (const status of [401, 403, 404, 410]) {
+  void test(`a renewal Google refuses with ${status} ends the channel and is not asked again`, { skip: !url }, async () => {
+    await db!.pg.query("DELETE FROM google_calendar_channels", []);
+    const user = await connected();
+    const id = await hooked(user.id, DAY / 2);
+    const g = google(new Set(["at-" + user.id]), status);
+    assert.partialDeepStrictEqual(await (await renew(g.fetch)).json(), { data: { failed: 1 } });
+    assert.equal(await notice(user), "ENDED");
+    assert.deepEqual(await channelsOf(user.id), [id]);
+    assert.partialDeepStrictEqual(await (await renew(g.fetch)).json(), { data: { renewed: 0, failed: 0 } });
+    // What still comes in on it is received and nothing more.
+    assert.equal((await post(id)).status, 200);
+    assert.equal(await changesOf(user.id), 0);
+  });
+}
+
+void test("another failure is tried again, and a refusal of a new ask leaves the running channel", { skip: !url }, async () => {
+  await db!.pg.query("DELETE FROM google_calendar_channels", []);
+  const user = await connected();
+  await channel(user.id, DAY / 2);
+  const g = google(new Set(["at-" + user.id]));
+  for (let run = 0; run < 2; run += 1) {
+    assert.partialDeepStrictEqual(await (await renew(g.fetch)).json(), { data: { failed: 1 } });
+  }
+  assert.equal(await notice(user), "ON");
+  const no = google(new Set(["at-" + user.id]), 403);
+  assert.equal((await db!.call(user, "POST", WATCH, undefined, { fetch: no.fetch }, { env: SETTINGS })).status, 502);
+  assert.equal(await notice(user), "ON");
+});
+
+void test("no line of the log and nothing of the state holds anything of an event", { skip: !url }, async (t) => {
+  await db!.pg.query("DELETE FROM google_calendar_channels", []);
+  const user = await connected();
+  const eventId = crypto.randomUUID();
+  const starts = "2031-05-05T01:00:00.000Z";
+  await db!.pg.query(
+    `INSERT INTO calendar_events (id, user_id, type, title, starts_at, ends_at, source, updated_at)
+     VALUES ($1,$2,'CUSTOM','quarterly secret review',$3,$3,'GOOGLE',now())`, [eventId, user.id, starts]);
+  const lines: Array<string> = [];
+  for (const level of ["log", "info", "warn", "error"] as const) {
+    t.mock.method(console, level, (...args: Array<unknown>) => { lines.push(args.map(String).join(" ")); });
+  }
+  const id = await hooked(user.id, DAY / 2);
+  await post(id);
+  await renew(google(new Set(["at-" + user.id]), 410).fetch);
+  const answer = await db!.call(user, "GET", "/integrations/google", undefined, { fetch: google().fetch }, { env: SETTINGS });
+  const said = lines.join("\n") + JSON.stringify(answer);
+  for (const part of ["quarterly secret review", eventId, "2031-05-05"]) {assert.ok(!said.includes(part), part);}
 });

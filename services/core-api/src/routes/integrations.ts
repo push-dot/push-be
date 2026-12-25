@@ -316,8 +316,22 @@ const persistSync = async (ctx: Ctx, messages: Array<MessageMeta>, events: Array
 
 // Routes.
 
+/** OFF: never asked for, or switched off. ENDED: there was a channel; it ran out or Google refused to renew it. */
+const changeNotice = async (ctx: Ctx): Promise<"OFF" | "ON" | "ENDED"> => {
+  if (ctx.env.GOOGLE_CALENDAR_WATCH_ENABLED !== "true" || !connectable(ctx)) {return "OFF";}
+  const row = await one(ctx.deps.query,
+    `SELECT max(COALESCE(expires_at, created_at + interval '7 days')) > $2::timestamptz AS live
+       FROM google_calendar_channels WHERE user_id = $1`, [ctx.user.id, ctx.now.toISOString()]);
+  if (row?.live === null || row?.live === undefined) {return "OFF";}
+  return row.live === true || row.live === "t" ? "ON" : "ENDED";
+};
+
 export const googleStatus = async (ctx: Ctx): Promise<Response> =>
-  data(200, { ...statusOf(ctx, await loadIntegration(ctx)), ...await consentStatus(ctx, "calendar") }, ctx.rid);
+  data(200, {
+    ...statusOf(ctx, await loadIntegration(ctx)),
+    changeNotice: await changeNotice(ctx),
+    ...await consentStatus(ctx, "calendar"),
+  }, ctx.rid);
 
 export const googleConnect = async (ctx: Ctx): Promise<Response> => {
   const { values } = await strictBody(ctx.request, {
