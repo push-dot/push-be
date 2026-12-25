@@ -1,6 +1,7 @@
 import { decodeCursor, encodeCursor, formatCursorTimestamp, formatJsonTimestamp, pyJson } from "../time.ts";
 import type { DbValue, Deps, FrontEnv, JsonObject } from "../types.ts";
 import { observabilityConfig, reportError } from "../observability.ts";
+import { errorForLog } from "../error-log.ts";
 
 type Row = Awaited<ReturnType<Deps["query"]>>[number];
 
@@ -579,8 +580,10 @@ export const streamMessage = async (request: Request, env: FrontEnv, deps: Deps,
   return jobEvents(request, jobId, 0, env, deps, rid, bot, conversationId, queuedUserMessage(body));
 };
 
-// Each poll is a Neon read. Idle polls back off to MAX_POLL_MS; a full
-// page is read again at once so a replay is not slowed to one page a poll.
+// Each poll is a Neon read that waits in the database for the next row (migration 0190), for WAIT_MS at most.
+// After rows the next read is POLL_MS later, so fast tokens do not use up MAX_POLLS; a full page is read again
+// at once so a replay is not slowed to one page a poll. A read that could not wait backs off to MAX_POLL_MS.
+const WAIT_MS = 2000;
 const POLL_MS = 250;
 const MAX_POLL_MS = 1000;
 const EVENT_PAGE = 200;
@@ -590,6 +593,10 @@ const SERVICE = "gateway";
 
 const EVENTS_SQL = "SELECT id, type, payload, " + tsText("created_at") + " AS created_at FROM chat_events "
   + `WHERE job_id = $1::uuid AND id > $2 ORDER BY id LIMIT ${EVENT_PAGE}`;
+
+// A row with a null id says the read waited and nothing came. No rows say it did not wait.
+const WAIT_SQL = "SELECT id, type, payload, " + tsText("created_at") + " AS created_at "
+  + `FROM chat_events_wait($1::uuid, $2, ${WAIT_MS}, ${EVENT_PAGE})`;
 
 // An idle connection still delivers one no-op frame the app accepts, so its reconnect budget
 // resets while the job has no events. Workers Free allows 50 subrequests per invocation, so the
@@ -612,10 +619,20 @@ const jobEvents = async (request: Request, jobId: string, start: number, env: Fr
   const version = a2uiVersion(request);
   const polls = Math.min(MAX_POLLS, Math.max(1, Number(env.SSE_MAX_POLLS || "20") || 20));
   const sleep = deps.sleep ?? ((ms: number) => new Promise((r) => { setTimeout(r, ms); }));
-  const readEvents = async (): Promise<Array<Row>> => {
+  // A waiting read that fails, or whose function is missing, turns this stream to the plain read and its pauses.
+  let canWait = true;
+  const readEvents = async (): Promise<{ rows: Array<Row>; waited: boolean }> => {
     for (let attempt = 0; ; attempt++) {
-      try { return await deps.query(EVENTS_SQL, [jobId, after]); }
-      catch (error) {
+      const waits = canWait;
+      try {
+        const rows = await deps.query(waits ? WAIT_SQL : EVENTS_SQL, [jobId, after]);
+        const waited = waits && rows.length > 0 && rows[0].id === null;
+        return { rows: waited ? [] : rows, waited };
+      } catch (error) {
+        if (waits) {
+          canWait = false;
+          console.warn(JSON.stringify({ eventWait: "off", error: errorForLog(error) }));
+        }
         if (attempt >= POLL_RETRIES) {throw error;}
         await sleep(POLL_RETRY_MS * 2 ** attempt);
       }
@@ -647,7 +664,7 @@ const jobEvents = async (request: Request, jobId: string, start: number, env: Fr
             await renew();
           }
           iteration = i;
-          const rows = await readEvents();
+          const { rows, waited } = await readEvents();
           let terminal = false;
           for (const row of rows) {
             after = Number(row.id);
@@ -669,7 +686,7 @@ const jobEvents = async (request: Request, jobId: string, start: number, env: Fr
           idle = rows.length ? 0 : idle + 1;
           if (i + 1 < polls) {
             if (rows.length === 0) {send(": ping\n\n");}
-            await sleep(Math.min(MAX_POLL_MS, POLL_MS * 2 ** Math.max(0, idle - 1)));
+            if (!waited) {await sleep(Math.min(MAX_POLL_MS, POLL_MS * 2 ** Math.max(0, idle - 1)));}
           }
         }
       } catch (error) {
