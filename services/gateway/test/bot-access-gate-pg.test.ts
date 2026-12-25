@@ -30,7 +30,7 @@ before(async () => {
 });
 after(async () => { await db?.close(); });
 
-const send = (userId: string, method: string, path: string, client: boolean): Promise<Response> => {
+const send = (userId: string, method: string, path: string, client: boolean, failing?: string): Promise<Response> => {
   resetLimits();
   const dev = { APP_ENV: "development", DEV_AUTH_TOKEN: TOKEN, DEV_USER_ID: userId };
   const env: FrontEnv = {
@@ -41,7 +41,10 @@ const send = (userId: string, method: string, path: string, client: boolean): Pr
     CORE: { fetch: (request) => core!.handle(request, { ...dev, QUEUE_BACKEND: "redis" }, { query: db!.pg.query, transaction: db!.pg.transaction }) },
   };
   const deps: Deps = {
-    query: async (sql, params) => (await db!.pg.query(sql, params)).rows,
+    query: async (sql, params) => {
+      if (failing && sql.includes(failing)) {throw new Error("db down");}
+      return (await db!.pg.query(sql, params)).rows;
+    },
     sleep: async () => {},
     fetch: async () => new Response(JSON.stringify({ probe: "ai" }), { status: 200, headers: { "content-type": "application/json" } }),
   };
@@ -69,4 +72,13 @@ test("push-bot is refused on every /api/v1/bots path until admitted, whoever ans
   for (const [method, path] of PATHS) {
     assert.equal(await codeOf(await send(user.id, method, path, true)), null, `${method} ${path} once admitted`);
   }
+});
+
+test("when admission cannot be read the push-bot call is a 500, and nothing answers it", { skip: SKIP }, async () => {
+  const user = await db!.person("FREE");
+  const res = await send(user.id, "GET", "/bots", true, "FROM bot_access");
+  assert.equal(res.status, 500);
+  const body = await res.text();
+  assert.match(body, /INTERNAL/);
+  assert.doesNotMatch(body, /probe|"data"/);
 });

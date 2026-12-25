@@ -90,3 +90,26 @@ test("the first-request reads reach a company conversation only through current 
     assert.doesNotMatch(sql, /AND \(user_id = \(SELECT id FROM live\) OR \(company_id IS NOT NULL/, "authorship alone never opens a company conversation");
   }
 });
+
+// B's own personal chat, with a running job that A created.
+function personalQueryFor(caller: string, job: Job): Query {
+  const base = queryFor(caller, job);
+  return async (sql, params = []) => {
+    if (!sql.startsWith("WITH found AS")) {return base(sql, params);}
+    const mine = job.userId === params[1];
+    if (sql.includes("WHERE mine") && !mine) {return [{ conversation_id: CONV, job_id: null, mine: false }];}
+    job.status = "CANCELLED";
+    return [{ conversation_id: CONV, job_id: job.id, mine }];
+  };
+}
+
+test("in a personal chat another person's running job is a 403, and it keeps running", async () => {
+  resetLimits();
+  const job: Job = { id: JOB, userId: USER_A, status: "RUNNING" };
+  const refused = await cancel(USER_B, personalQueryFor(USER_B, job));
+  assert.equal(refused.status, 403);
+  const body = await refused.text();
+  assert.match(body, /"code": ?"FORBIDDEN"/);
+  assert.equal(body.includes(JOB), false, "the other person's job is not named");
+  assert.equal(job.status, "RUNNING");
+});
