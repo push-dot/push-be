@@ -107,7 +107,7 @@ export async function placeActionTool(sandbox: Sandbox, signal: AbortSignal, scr
 export async function proposeActions(sandbox: Sandbox, input: RunInput, signal: AbortSignal, scrub: (text: string) => string, emit: (event: RunnerEvent) => Promise<void>): Promise<number> {
   const propose = input.proposeAction;
   if (!propose) {return 0;}
-  const read = await collect(sandbox,["bash", "-c", `test -f ${ACTIONS_FILE} && cat ${ACTIONS_FILE} || true`], { cwd: WORKSPACE, env: { PATH }, signal }, scrub);
+  const read = await collect(sandbox, ["bash", "-c", `test -f ${ACTIONS_FILE} && cat ${ACTIONS_FILE} || true`], { cwd: WORKSPACE, env: { PATH }, signal }, scrub);
   const drafts = read.lines.map(actionDraftOf).filter((draft): draft is ActionDraft => draft !== null).slice(0, MAX_PROPOSALS);
   let created = 0;
   for (const draft of drafts) {

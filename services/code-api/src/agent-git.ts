@@ -180,7 +180,7 @@ export async function stage(sandbox: Sandbox, input: RunInput, run: {
   stop: AbortSignal; scrub: (text: string) => string; emit: (event: RunnerEvent) => Promise<void>; saved: () => Promise<void>;
 }): Promise<string | null> {
   const title = titleOf(input.prompt);
-  const committed = await collect(sandbox,["bash", "-c", COMMIT], {
+  const committed = await collect(sandbox, ["bash", "-c", COMMIT], {
     cwd: run.cwd,
     env: { PATH, PUSH_MESSAGE: `${title}\n\nModel: ${run.model}`, ...GIT_IDENTITY },
     signal: run.stop,
@@ -188,10 +188,10 @@ export async function stage(sandbox: Sandbox, input: RunInput, run: {
   if (committed.exitCode !== 0) {throw new RunError("COMMIT_FAILED", lastLines(committed.lines));}
   if (Number(valueOf(committed.lines, "ahead")) <= 0) {return null;}
   if (!input.savePublish) {throw new RunError("PUBLISH_UNAVAILABLE", "changes cannot be kept for approval here");}
-  const packed = await collect(sandbox,["bash", "-c", PACK], { cwd: run.cwd, env: { PATH }, signal: run.stop }, run.scrub);
+  const packed = await collect(sandbox, ["bash", "-c", PACK], { cwd: run.cwd, env: { PATH }, signal: run.stop }, run.scrub);
   if (packed.exitCode !== 0) {throw new RunError("PUBLISH_FAILED", lastLines(packed.lines));}
   if (Number(valueOf(packed.lines, "size")) > MAX_BUNDLE) {throw new RunError("PUBLISH_TOO_LARGE", "the changes are larger than 10 MiB");}
-  const bundle = await readBundle(sandbox,run.cwd, run.stop);
+  const bundle = await readBundle(sandbox, run.cwd, run.stop);
   const tally = new DiffTally();
   const range = run.base ? [`origin/${run.base}...HEAD`] : [EMPTY_TREE, "HEAD"];
   const diff = await sandbox.exec(["git", "-c", "core.quotepath=off", "diff", "--no-color", "--no-ext-diff", "-M", ...range], {
@@ -215,7 +215,7 @@ export async function stage(sandbox: Sandbox, input: RunInput, run: {
 export function checkpointerOf(sandbox: Sandbox, timing: CheckpointTiming, nowMs: () => number, store: CheckpointStore, cwd: string, stop: AbortSignal, scrub: () => (text: string) => string): Checkpointer {
   let lastTree = "";
   const take = async (signal: AbortSignal): Promise<void> => {
-    const taken = await collect(sandbox,["bash", "-c", CHECKPOINT], { cwd, env: { PATH, PUSH_LAST_TREE: lastTree, ...GIT_IDENTITY }, signal }, scrub());
+    const taken = await collect(sandbox, ["bash", "-c", CHECKPOINT], { cwd, env: { PATH, PUSH_LAST_TREE: lastTree, ...GIT_IDENTITY }, signal }, scrub());
     if (taken.exitCode !== 0) {throw new RunError("CHECKPOINT_FAILED", lastLines(taken.lines));}
     const tree = valueOf(taken.lines, "tree");
     if (valueOf(taken.lines, "same")) {return;}
@@ -224,7 +224,7 @@ export function checkpointerOf(sandbox: Sandbox, timing: CheckpointTiming, nowMs
       console.error("code checkpoint skipped: CHECKPOINT_TOO_LARGE");
       return;
     }
-    const bytes = await readBundle(sandbox,cwd, signal, CHECKPOINT_FILE);
+    const bytes = await readBundle(sandbox, cwd, signal, CHECKPOINT_FILE);
     await store.put(bytes, { parent: valueOf(taken.lines, "parent") });
     lastTree = tree;
   };
@@ -247,7 +247,7 @@ export async function restore(
       return;
     }
     await placeBundle(sandbox, found.bytes, stop, scrub, CHECKPOINT_FILE);
-    const restored = await collect(sandbox,["bash", "-c", RESTORE], { cwd, env: { PATH, PUSH_HEAD: head, PUSH_PARENT: found.parent }, signal: stop }, scrub);
+    const restored = await collect(sandbox, ["bash", "-c", RESTORE], { cwd, env: { PATH, PUSH_HEAD: head, PUSH_PARENT: found.parent }, signal: stop }, scrub);
     if (restored.exitCode !== 0) {throw new RunError("CHECKPOINT_RESTORE_FAILED", lastLines(restored.lines));}
     if (valueOf(restored.lines, "refused")) {
       await store.clear();

@@ -45,7 +45,7 @@ export async function finishRun(sandbox: Sandbox, input: RunInput, run: {
 }): Promise<RunOutcome> {
   const { core, runId, repo, branch, base, cwd, model, stop, emit, texts, usage, grant, ms, agentDone, timing, nowMs, state } = run;
   const scrub = state.scrub;
-  const diff = await collect(sandbox,["bash", "-c", "git add -A && git -c core.quotepath=off diff --cached --no-color --no-ext-diff"], { cwd, env: { PATH }, signal: stop }, scrub);
+  const diff = await collect(sandbox, ["bash", "-c", "git add -A && git -c core.quotepath=off diff --cached --no-color --no-ext-diff"], { cwd, env: { PATH }, signal: stop }, scrub);
   const changes = diff.exitCode === 0 ? diffEvents(diff.lines.join("\n"), scrub) : [];
   for (const event of changes) {await emit(event);}
   let summary = clip(texts.join("\n\n").trim(), MAX_TEXT);
@@ -53,9 +53,9 @@ export async function finishRun(sandbox: Sandbox, input: RunInput, run: {
     state.hasChanges = true;
     await core.changes(runId, true).catch(() => { console.error(`code run ${runId} could not report its changes`); });
   };
-  const publishId = repo ? await stage(sandbox, input,{ runId, repo, branch, base, cwd, model, summary, stop, scrub, emit, saved }) : null;
+  const publishId = repo ? await stage(sandbox, input, { runId, repo, branch, base, cwd, model, summary, stop, scrub, emit, saved }) : null;
   if (repo) {await input.checkpoint?.clear().catch(() => { console.error(`code run ${runId} checkpoint clear failed`); });}
-  const proposed = repo ? await proposeActions(sandbox, input,stop, scrub, emit) : 0;
+  const proposed = repo ? await proposeActions(sandbox, input, stop, scrub, emit) : 0;
   if (!summary) {
     const changedFiles = changes.filter((event) => event.kind === "diff").length;
     if (changedFiles === 0 && !publishId && proposed === 0) {

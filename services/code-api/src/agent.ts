@@ -333,11 +333,11 @@ export class ContainerRunner implements AgentRunner {
     const cloned = this.nowMs();
     ms.clone = cloned - cloning;
     if (prepared.exitCode !== 0) {throw new RunError("REPO_CHECKOUT_FAILED", lastLines(prepared.lines));}
-    await installPlugins(this.sandbox,input.plugins, stop, scrub);
-    await placeActionTool(this.sandbox,stop, scrub, repo ? `${REPLY_RULES}\n${ACTION_RULES}` : REPLY_RULES);
-    if (repo && input.checkpoint) {await restore(this.sandbox,input.checkpoint, valueOf(prepared.lines, "head"), run.cwd, stop, scrub, emit);}
+    await installPlugins(this.sandbox, input.plugins, stop, scrub);
+    await placeActionTool(this.sandbox, stop, scrub, repo ? `${REPLY_RULES}\n${ACTION_RULES}` : REPLY_RULES);
+    if (repo && input.checkpoint) {await restore(this.sandbox, input.checkpoint, valueOf(prepared.lines, "head"), run.cwd, stop, scrub, emit);}
     if (input.plugins.length) {await emit({ kind: "status", payload: { phase: "plugins", plugins: pluginSnapshot(input.plugins) } });}
-    const files = await placeAttachments(this.sandbox,input.attachments ?? [], run.cwd, stop, scrub);
+    const files = await placeAttachments(this.sandbox, input.attachments ?? [], run.cwd, stop, scrub);
     ms.setup = this.nowMs() - cloned;
     return { base: valueOf(prepared.lines, "base"), files };
   }
@@ -434,7 +434,7 @@ export class ContainerRunner implements AgentRunner {
     }, scrub);
     if (prepared.exitCode !== 0) {throw new RunError("REPO_CHECKOUT_FAILED", lastLines(prepared.lines));}
     if (valueOf(prepared.lines, "head") !== publish.commitSha) {throw new RunError("PUBLISH_STALE", "the approved commits could not be restored");}
-    const pushed = await collect(this.sandbox,["git", "push", "--quiet", "origin", `${publish.commitSha}:refs/heads/${publish.branch}`], {
+    const pushed = await collect(this.sandbox, ["git", "push", "--quiet", "origin", `${publish.commitSha}:refs/heads/${publish.branch}`], {
       cwd, env: { PATH, ...this.net(), ...gitAuthEnv(token) }, signal,
     }, scrub);
     if (pushed.exitCode !== 0) {throw new RunError("PUSH_FAILED", lastLines(pushed.lines));}
