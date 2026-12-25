@@ -14,6 +14,8 @@ import { routes as postingsRoutes, schemas as postingsSchemas } from "./postings
 import { sharedSchemas } from './shared.ts';
 import type { Route, Schema } from './shared.ts';
 import { routes as socialRoutes, schemas as socialSchemas } from "./social.ts";
+import { routes as postsRoutes, schemas as postsSchemas } from "./posts.ts";
+import { routes as offersRoutes, schemas as offersSchemas } from "./offers.ts";
 import { routes as botsRoutes, schemas as botsSchemas } from "./bots.ts";
 import { routes as botApprovalsRoutes, schemas as botApprovalsSchemas } from "./bot-approvals.ts";
 import { routes as botChatRoutes, schemas as botChatSchemas } from "./bot-chat.ts";
@@ -47,6 +49,8 @@ const areas = [
   { routes: memoriesRoutes, schemas: memoriesSchemas },
   { routes: postingsRoutes, schemas: postingsSchemas },
   { routes: socialRoutes, schemas: socialSchemas },
+  { routes: postsRoutes, schemas: postsSchemas },
+  { routes: offersRoutes, schemas: offersSchemas },
   { routes: vaultRoutes, schemas: vaultSchemas },
 ];
 
