@@ -306,7 +306,8 @@ test("an ULTRA pdf upload queues one ingest job with the attachment id", async (
   assert.deepEqual(deletes, []);
 });
 
-test("a failed ingest queue leaves neither the attachment row nor the object", async () => {
+test("a failed ingest queue leaves neither the attachment row nor the object", async (t) => {
+  const logged = t.mock.method(console, "error", () => undefined);
   resetLimits();
   const bucket = new MemoryBucket();
   const bytes = new TextEncoder().encode("%PDF-1.7 attached");
@@ -330,7 +331,8 @@ test("a failed ingest queue leaves neither the attachment row nor the object", a
     if (sql.includes("INSERT INTO ai_jobs")) {throw new Error("queue down");}
     if (sql.includes("DELETE FROM conversation_attachments")) {
       deletes.push(next ?? []);
-      return { rows: [], rowCount: 1 };
+      // The clean-up fails too: the object still goes, and the row is named in the log.
+      throw new Error("db down");
     }
     return { rows: [], rowCount: 0 };
   }));
@@ -340,6 +342,7 @@ test("a failed ingest queue leaves neither the attachment row nor the object", a
   assert.deepEqual(deletes, [[attachmentId]]);
   assert.deepEqual(bucket.deleted, [key]);
   assert.equal(bucket.objects.has(key), false);
+  assert.ok(logged.mock.calls.some((call) => String(call.arguments[0]).startsWith("attachment row of a failed upload not removed: Error")));
 });
 
 test("a message intent is stored on the chat job payload", async () => {

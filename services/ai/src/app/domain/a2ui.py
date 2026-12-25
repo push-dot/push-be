@@ -14,7 +14,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from uuid import uuid4
 
-from app.domain.ui_text import Verbatim, english, english_text
+from app.domain import a2ui_limits
+from app.domain.ui_text import Verbatim, english_text
 
 V091 = "v0.9.1"
 V1 = "1.0"
@@ -77,9 +78,8 @@ def _neutral(kind: str, payload: dict, resolution: dict | None):
     if build is None or not sid:
         return None
     built = build(payload, resolution)
-    if payload.get("lang") == "en" and built is not None:
-        return (sid, english(built[0]), english(built[1]))
-    return None if built is None else (sid, *built)
+    # drawn() cuts a card that is too large and puts it in the turn's language.
+    return None if built is None else (sid, *a2ui_limits.drawn(kind, built, payload.get("lang")))
 
 
 def _component(version: str, component: dict) -> dict:

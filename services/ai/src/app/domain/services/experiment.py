@@ -54,9 +54,12 @@ class ExperimentService:
         try:
             return await self.experiments.get_assignment(key, user_id)
         except NotFoundError:
-            pass
+            return await self._enrol(user_id, key, exp)
         except Exception:
             raise internal()
+
+    async def _enrol(
+            self, user_id: UUID, key: str, exp: ent.Experiment) -> ent.ExperimentAssignment:
         a = ent.ExperimentAssignment(
             experiment_key=key, user_id=user_id,
             variant=bucket_variant(user_id, key, exp.variants),

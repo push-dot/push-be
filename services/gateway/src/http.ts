@@ -98,10 +98,15 @@ export async function fromEntrance(request: Request, env: FrontEnv): Promise<Req
   return new Request(request, { headers });
 }
 
+const allowedOrigin = (origin: string, env: FrontEnv): boolean =>
+  ALLOWED_ORIGINS.has(origin)
+  || (env.EXTRA_WEB_ORIGINS ?? "").split(",").map((item) => item.trim()).includes(origin)
+  || (env.APP_ENV === "development" && ORIGIN_RE.test(origin));
+
 export function corsHeaders(request: Request, env: FrontEnv): Headers {
   const headers = new Headers();
   const origin = request.headers.get("origin") || "";
-  if (origin && (ALLOWED_ORIGINS.has(origin) || (env.APP_ENV === "development" && ORIGIN_RE.test(origin)))) {
+  if (origin && allowedOrigin(origin, env)) {
     headers.set("access-control-allow-origin", origin);
     headers.set("access-control-allow-credentials", "true");
     headers.set("access-control-expose-headers", "x-request-id");

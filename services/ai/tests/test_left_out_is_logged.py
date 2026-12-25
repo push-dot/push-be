@@ -13,7 +13,7 @@ async def _fail_later(*_args, **_kwargs):
 
 
 def test_an_image_that_could_not_be_removed_is_logged(tmp_path, monkeypatch, caplog):
-    monkeypatch.setattr(account_purge.os, "remove", _fail)
+    monkeypatch.setattr(account_purge.os, "unlink", _fail)
     account_purge.remove_images(str(tmp_path), ["a.png", "b.png"])
     assert "2 images of deleted accounts not removed: PermissionError" in caplog.text
     assert "secret words" not in caplog.text and "a.png" not in caplog.text

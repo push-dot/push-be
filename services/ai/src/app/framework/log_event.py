@@ -19,6 +19,7 @@ TASK_FAILED = "task.failed"
 AI_COST_MISSING = "ai.cost_missing"
 PUSH_REFUSED = "push.refused"
 PUSH_UNDELIVERED = "push.undelivered"
+CARD_CUT = "card.cut"
 
 EVENTS = frozenset(
     {
@@ -35,6 +36,7 @@ EVENTS = frozenset(
         AI_COST_MISSING,
         PUSH_REFUSED,
         PUSH_UNDELIVERED,
+        CARD_CUT,
     }
 )
 

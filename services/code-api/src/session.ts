@@ -470,7 +470,7 @@ export class SessionRuntime {
     try {
       await this.store.putPublish(row);
     } catch (error) {
-      await bucket.delete(key).catch(() => undefined);
+      await bucket.delete(key).catch((error: unknown) => { console.error(`diff of a failed publish not removed: ${errorForLog(error)}`); });
       throw error;
     }
     return row;

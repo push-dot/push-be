@@ -392,7 +392,7 @@ class Dispatcher:
         _, late = await asyncio.wait(tasks, timeout=STOP_WAIT_S)
         for task in late:
             task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
+            with contextlib.suppress(asyncio.CancelledError):  # cancelled just above
                 await task
 
     def start_periodic(self, stop: asyncio.Event) -> list[asyncio.Task]:

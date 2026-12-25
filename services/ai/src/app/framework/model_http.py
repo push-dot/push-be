@@ -42,7 +42,7 @@ class _ReadToEnd(httpx.AsyncByteStream):
             yield part
 
     async def aclose(self) -> None:
-        with contextlib.suppress(Exception):
+        with contextlib.suppress(Exception):  # only the reuse of the connection goes
             async with asyncio.timeout(_REST_TIMEOUT_S):
                 async for _ in self._parts:
                     pass

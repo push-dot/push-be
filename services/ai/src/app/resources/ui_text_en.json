@@ -285,6 +285,8 @@
  "출처 {n}개": "{0} sources",
  "출처를 찾지 못했어요": "No sources found",
  "외 {n}개 생략": "{0} more not shown",
+ "{n}개 항목은 여기에 보이지 않아요.": "{0} fields are not shown here.",
+ "{n}줄은 여기에 보이지 않아요.": "{0} lines are not shown here.",
  "경력 {n}건": "Experience: {0}",
  "프로젝트 {n}건": "Projects: {0}",
  "링크 {n}개": "Links: {0}",
