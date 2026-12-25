@@ -280,7 +280,7 @@ def test_kick_triggers_immediate_dispatch():
     res = client.post("/internal/kick", json={"queue": "q:chat"}, headers={"x-push-dispatch-secret": SECRET})
     assert res.status_code == 200
     assert outbox[0]["dispatched_at"] is not None
-    assert holder["live"] == 0
+    assert holder == {"live": 1, "opened": 1}
 
 
 def test_kick_rejects_without_secret():
@@ -647,6 +647,127 @@ async def test_a_job_released_during_a_pass_keeps_the_dispatcher_watching():
     opened = holder["opened"]
     await box.tick(NOW)
     assert holder["opened"] == opened + 1
+
+
+def outbox_row(id_=1, job_id=CHAT):
+    return {"id": id_, "job_id": job_id, "queue": "q:chat", "dispatched_at": None}
+
+
+async def test_a_kick_reads_only_the_outbox_and_leaves_the_pass_to_the_tick():
+    redis = FakeRedis(decode_responses=True)
+    stale = NOW - timedelta(seconds=heartbeat_limits()["chat"] + 1)
+    jobs = [job(DOC, "chat", "q:chat", "RUNNING", stale)]
+    box, holder = dispatcher(redis, jobs=jobs, outbox=[outbox_row()])
+    await box.kick()
+    assert await stream_job_ids(redis, "q:chat") == [str(CHAT)]
+    assert jobs[0]["status"] == "RUNNING"
+    await box.tick(NOW)
+    assert jobs[0]["status"] == "RETRY"
+    await box.close_kick_db()
+    assert holder["live"] == 0
+
+
+async def test_a_kick_during_a_long_whole_pass_starts_the_job_at_once():
+    redis = FakeRedis(decode_responses=True)
+    outbox, state, release = [outbox_row()], {"live": 0, "opened": 0}, asyncio.Event()
+
+    class SlowPass(MemoryDB):
+        async def pending_jobs(self, now):
+            await release.wait()
+            return []
+
+    async def open_db():
+        state["opened"] += 1
+        return SlowPass(state, [], outbox)
+
+    box = Dispatcher(StreamQueue(redis), open_db, SECRET)
+    whole = asyncio.create_task(box.run_once(NOW))
+    while not outbox[0]["dispatched_at"]:
+        await asyncio.sleep(0)
+    outbox.append(outbox_row(2, DOC))
+    await asyncio.wait_for(box.kick(), 1)
+    assert await stream_job_ids(redis, "q:chat") == [str(CHAT), str(DOC)]
+    assert not whole.done()
+    release.set()
+    await whole
+    assert box._busy
+    await box.close_kick_db()
+
+
+async def test_a_kick_and_a_whole_pass_do_not_add_one_outbox_row_twice():
+    redis = FakeRedis(decode_responses=True)
+
+    class YieldsAfterTheRead(MemoryDB):
+        async def pending_outbox(self):
+            rows = await super().pending_outbox()
+            await asyncio.sleep(0.01)
+            return rows
+
+    state, outbox = {"live": 0, "opened": 0}, [outbox_row()]
+    box = Dispatcher(StreamQueue(redis), lambda: asyncio.sleep(0, YieldsAfterTheRead(state, [], outbox)), SECRET)
+    await asyncio.gather(box.run_once(NOW), box.kick())
+    assert await stream_job_ids(redis, "q:chat") == [str(CHAT)]
+    await box.close_kick_db()
+
+
+async def test_kicks_at_the_same_moment_share_one_read():
+    redis = FakeRedis(decode_responses=True)
+    reads, state, outbox = [], {"live": 0, "opened": 0}, [outbox_row()]
+
+    class Counted(MemoryDB):
+        async def pending_outbox(self):
+            reads.append(1)
+            return await super().pending_outbox()
+
+    box = Dispatcher(StreamQueue(redis), lambda: asyncio.sleep(0, Counted(state, [], outbox)), SECRET)
+    await asyncio.gather(*(box.kick() for _ in range(5)))
+    assert len(reads) == 1
+    await box.kick()
+    assert len(reads) == 2
+    await box.close_kick_db()
+
+
+async def test_a_kick_keeps_its_connection_until_it_is_idle(monkeypatch):
+    monkeypatch.setattr("app.queue.dispatcher.POOL_IDLE_S", 0.05)
+    box, holder = dispatcher(FakeRedis(decode_responses=True))
+    await box.kick()
+    await box.kick()
+    assert holder == {"live": 1, "opened": 1}
+    await asyncio.sleep(0.15)
+    assert holder == {"live": 0, "opened": 1}
+    await box.kick()
+    assert holder == {"live": 1, "opened": 2}
+    await box.close_kick_db()
+
+
+@pytest.mark.parametrize("failure", ["raises", "hangs"])
+async def test_a_broken_kept_connection_is_opened_again_and_the_kick_is_not_lost(monkeypatch, failure):
+    monkeypatch.setattr("app.queue.dispatcher.KICK_DB_TIMEOUT_S", 0.05)
+    redis = FakeRedis(decode_responses=True)
+    state, outbox, opened = {"live": 0, "opened": 0}, [], []
+
+    class Breaks(MemoryDB):
+        broken = False
+
+        async def pending_outbox(self):
+            if self.broken:
+                if failure == "hangs":
+                    await asyncio.sleep(60)
+                raise ConnectionError("gone")
+            return await super().pending_outbox()
+
+    async def open_db():
+        opened.append(Breaks(state, [], outbox))
+        return opened[-1]
+
+    box = Dispatcher(StreamQueue(redis), open_db, SECRET)
+    await box.kick()
+    opened[0].broken = True
+    outbox.append(outbox_row())
+    await box.kick()
+    assert await stream_job_ids(redis, "q:chat") == [str(CHAT)]
+    assert len(opened) == 2 and state["live"] == 1
+    await box.close_kick_db()
 
 
 async def test_messages_older_than_30_days_are_listed_first_and_deleted_only_when_asked():
