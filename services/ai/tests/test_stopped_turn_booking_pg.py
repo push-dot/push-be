@@ -13,6 +13,7 @@ from langchain_core.outputs import ChatGeneration, LLMResult
 
 from app.db import DB
 from app.domain import entities as ent
+from app.domain.errors import DomainError
 from app.domain.services.ai import usage_row_id
 from app.framework.llm import AiUsageCallback
 from app.harness.model import GateModel, settle_turn
@@ -146,7 +147,7 @@ async def test_a_call_cut_by_the_stop_is_booked_with_the_providers_number(credit
     pool, user = await _new(credit_db)
     gate, model, jid = await _turn(pool, user, FIRST, None, books=_Books(record))
     await _say(model)
-    with pytest.raises(Exception):  # noqa: B017
+    with pytest.raises(DomainError):
         await _say(model)
     # Two turns' request ids must differ in the shared database.
     model.turn["unreported"] = {f"gen-{jid}": DEEPSEEK}
@@ -178,7 +179,7 @@ async def test_only_the_try_that_ends_the_job_is_booked(credit_db):
 async def test_a_row_reserved_twice_is_still_written_by_the_next_try(credit_db):
     pool, user = await _new(credit_db)
     gate, model, jid = await _turn(pool, user, None)
-    with pytest.raises(Exception):  # noqa: B017
+    with pytest.raises(DomainError):
         await _say(model)
     await _end(gate, model)
     for script in (FIRST, _usage(500, 50, None)):
@@ -192,7 +193,7 @@ async def test_a_cut_call_left_over_is_free_while_the_job_runs_or_waits(credit_d
     pool, user = await _new(credit_db)
     record = {"total_cost": 0.000186, "native_tokens_prompt": 8, "native_tokens_completion": 153}
     gate, model, jid = await _turn(pool, user, None, books=_Books(record))
-    with pytest.raises(Exception):  # noqa: B017
+    with pytest.raises(DomainError):
         await _say(model)
     model.turn["unreported"] = {f"gen-{jid}": DEEPSEEK}
     await _status(pool, jid, status)

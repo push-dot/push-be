@@ -12,6 +12,7 @@ import pytest
 from langchain_core.messages import HumanMessage
 
 from app.domain import entities as ent
+from app.domain.errors import DomainError
 from app.domain.services import ai as ai_service
 from app.domain.services.ai import AIGate
 from app.harness.memory import _invoke
@@ -189,7 +190,7 @@ def _service(record, status=200):
 async def test_a_cut_request_is_charged_from_the_record_openrouter_keeps(monkeypatch):
     _gate, _router, model = _turn(DEEPSEEK, _usage(100, 10, 0.001), None)
     await _say(model)
-    with pytest.raises(Exception):  # noqa: B017
+    with pytest.raises(DomainError):
         await _say(model)
     assert model.turn["unreported"] == {"gen-2": DEEPSEEK}
     assert model.turn["spent"] == 1000

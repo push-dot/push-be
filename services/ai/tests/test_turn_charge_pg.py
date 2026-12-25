@@ -59,7 +59,7 @@ async def _answered(pool, user, *script, books=None, hold=10_000):
     _fake, _router, model = _turn(DEEPSEEK, *script)
     for step in script:
         if step is None:
-            with pytest.raises(Exception):  # noqa: B017
+            with pytest.raises(DomainError):
                 await _say(model)
         else:
             await _say(model)
