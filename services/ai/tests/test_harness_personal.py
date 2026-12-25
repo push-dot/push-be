@@ -13,7 +13,8 @@ from app.domain.services.conversation import ConversationService
 from app.harness.approval import approval_id_for
 from app.harness.core_client import CoreClient
 from app.harness.graph import astream_harness, build_harness_graph
-from app.harness.personal.tools import FLAG_TOOL_ENV, PERSONAL_TOOLS, calendar_window, now_note
+from app.harness.personal.google_tools import calendar_window, now_note
+from app.harness.personal.tools import FLAG_TOOL_ENV, PERSONAL_TOOLS
 from app.harness.policy import ALWAYS_ASK_TOOLS, Tier
 from app.harness.registry import REGISTRY
 from app.harness.router import select_harness

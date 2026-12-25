@@ -11,7 +11,7 @@ from langgraph.types import Command
 
 from app.harness.card_rows import kst_times
 from app.harness.memory import split_card_line
-from app.harness.personal import tool_args
+from app.harness.personal import google_tools, tool_args
 from app.harness.personal import tools as personal_tools
 from app.harness.personal.tasks import list_tasks, upsert_task
 from app.harness.policy import Tier
@@ -128,9 +128,9 @@ async def test_the_google_calendar_text_is_in_korean_time(monkeypatch):
         ("_ensure_calendar_sync", yes),
         ("_calendar_events", events),
     ):
-        monkeypatch.setattr(personal_tools, name, fake)
+        monkeypatch.setattr(google_tools, name, fake)
     ctx = ToolContext("u", None, "c", "j", "t", None, None)
-    result = await personal_tools._search_calendar_events(ctx, tool_args.CalendarSearchArgs())
+    result = await google_tools._search_calendar_events(ctx, tool_args.CalendarSearchArgs())
     assert f"- id=e1 {KOREAN} ~ 2026-12-26 면접" in result["text"]
 
 

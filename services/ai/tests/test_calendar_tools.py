@@ -7,9 +7,8 @@ from datetime import UTC, datetime, timedelta
 import httpx
 
 from app.harness.core_client import CoreClient
-from app.harness.personal.tools import (
-    OUTSIDE_GOOGLE_DAYS, PERSONAL_TOOLS, enabled_personal_tools, free_slots, google_window,
-)
+from app.harness.personal.google_tools import OUTSIDE_GOOGLE_DAYS, free_slots, google_window
+from app.harness.personal.tools import PERSONAL_TOOLS, enabled_personal_tools
 from app.harness.policy import ALWAYS_ASK_TOOLS, Tier
 from app.harness.tools import ToolContext
 
@@ -61,7 +60,7 @@ def test_free_slots_skips_busy_time_and_weekends():
 
 
 async def test_find_free_slots_syncs_stale_calendar_first(monkeypatch):
-    monkeypatch.setattr("app.harness.personal.tools.GOOGLE_DAYS_BACK", 36_500)  # fixed dates below
+    monkeypatch.setattr("app.harness.personal.google_tools.GOOGLE_DAYS_BACK", 36_500)  # fixed dates below
     monkeypatch.setenv("GOOGLE_CALENDAR_ENABLED", "true")
     seen: list[tuple[str, str]] = []
 

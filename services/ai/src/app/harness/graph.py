@@ -1220,7 +1220,7 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
 
     async def agent(state: dict) -> dict:
         # personal.tools imports this module, so the import stays lazy.
-        from app.harness.personal.tools import now_note
+        from app.harness.personal.google_tools import now_note
 
         messages = list(state.get("messages") or [])
         answered = 0
