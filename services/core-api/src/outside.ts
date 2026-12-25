@@ -34,7 +34,7 @@ export const LIMIT_MS = {
 
 /**
  * `fetchImpl` with a time limit. A hang or a cut connection is thrown as the given 502, not as a raw error.
- * The body is read here, so a connection cut inside it is the same fault.
+ * The body is read here, so a connection cut inside it is the same fault, and `json()` of a broken one throws the 502.
  */
 export const outside = (fetchImpl: typeof fetch, limit: keyof typeof LIMIT_MS, code = "PROVIDER_ERROR"): typeof fetch =>
   async (input, init) => {
@@ -43,7 +43,12 @@ export const outside = (fetchImpl: typeof fetch, limit: keyof typeof LIMIT_MS, c
     try {
       const res = await fetchImpl(input, { ...init, signal });
       const body = res.status === 204 || res.status === 304 ? null : await res.arrayBuffer();
-      return new Response(body, res);
+      const answer = new Response(body, res);
+      // A body that is not the JSON it should be is the service's fault too, for every caller at once.
+      answer.json = () => new Response(body).json().catch(() => {
+        throw new HttpError(502, code, "outside service answered with a broken body");
+      });
+      return answer;
     } catch {
       throw new HttpError(502, code, "outside service did not answer");
     }
