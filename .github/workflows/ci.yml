@@ -192,7 +192,7 @@ jobs:
         # Coverage is reported, not enforced. app is the shared package; push_bot and push_agent are the two services.
         run: uv run --no-sync python -m pytest --cov=app --cov=push_bot --cov=push_agent --cov-report=term
 
-  # ruff stops the build. mypy reports without failing it (the backlog is not fixed yet).
+  # ruff and mypy stop the build. Missing type hints are not checked yet (pyproject.toml).
   lint-ai:
     needs: changes
     if: needs.changes.outputs.ai == 'true'
@@ -214,7 +214,6 @@ jobs:
         run: uv run --no-sync ruff check .
       - name: mypy
         working-directory: services/ai
-        continue-on-error: true
         run: uv run --no-sync mypy
 
   # oxlint covers every TS/JS workspace in one pass, so it skips the path filter.
