@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from push_agent.harness.flows import Matches, build_flows
+from push_agent.harness.flow_values import Matches
+from push_agent.harness.flows import build_flows
 from push_agent.harness.schemas import Flag, Match, ReviewReport
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "app"
