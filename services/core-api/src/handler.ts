@@ -53,6 +53,7 @@ import { dispatchCheckFeedback, dispatchSuggestionOutcomes } from "./routes/chec
 import { dispatchBlocks } from "./routes/blocks.ts";
 import { dispatchCrashReports } from "./routes/crash-reports.ts";
 import { dispatchMessageReports } from "./routes/message-reports.ts";
+import { dispatchContentReports } from "./routes/content-reports.ts";
 import { dispatchOffers } from "./routes/offers.ts";
 import { dispatchPostings } from "./routes/postings.ts";
 import { dispatchPosts } from "./routes/posts.ts";
@@ -437,6 +438,8 @@ export async function dispatch(received: Ctx, path: string): Promise<Response> {
   if (blocks) {return blocks;}
   const messageReports = await dispatchMessageReports(ctx, path);
   if (messageReports) {return messageReports;}
+  const contentReports = await dispatchContentReports(ctx, path);
+  if (contentReports) {return contentReports;}
   const crashReports = await dispatchCrashReports(ctx, path);
   if (crashReports) {return crashReports;}
   const posts = await dispatchPosts(ctx, path);

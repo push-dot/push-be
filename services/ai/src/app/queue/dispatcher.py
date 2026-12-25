@@ -12,7 +12,7 @@ from uuid import UUID
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from app.account_purge import purge_deleted
+from app.account_purge import purge_deleted, unhide
 from app.clock import utcnow
 from app.db import POOL_IDLE_S
 from app.framework.tasks import spawn
@@ -21,6 +21,7 @@ from app.queue.credits import close_each
 from app.ratelimit import sweep
 from app.queue.alerts import (
     db_conditions,
+    report_conditions,
     provider_conditions,
     record_balance,
     record_server_error,
@@ -148,6 +149,7 @@ class Dispatcher:
         self.now = now
         self.alerts = alerts
         self.db_conditions: dict = {}
+        self.report_conditions: dict = {}
         self.provider_conditions: dict = {}
         # Requeues since the last maintenance pass: the light pass does most of them, and the alert reads the sum.
         self._requeued = 0
@@ -228,6 +230,12 @@ class Dispatcher:
         finally:
             await db.close()
 
+    async def _read_reports(self, db) -> None:
+        """Read whenever the database is read anyway, so it is never woken for this."""
+        read = getattr(db, "new_reports", None)
+        if read is not None and self.alerts is not None:
+            self.report_conditions = report_conditions(await read())
+
     async def _send_due(self, db, now) -> list[dict]:
         send = getattr(db, "send_due_notices", None)
         if send is None:
@@ -258,6 +266,7 @@ class Dispatcher:
             if await self._dispatch_outbox(db, now):
                 self._busy = True
             await self._send_due(db, now)
+            await self._read_reports(db)
         finally:
             await db.close()
 
@@ -274,6 +283,7 @@ class Dispatcher:
             pending = await db.pending_jobs(now)
             rehydrated = await self._rehydrate(pending, now)
             await self._send_due(db, now)
+            await self._read_reports(db)
             stats = DispatchStats(dispatched, promoted, requeued, rehydrated)
             self._busy = bool(running or pending or promoted or dispatched or self._woken != woken)
             if maintain:
@@ -288,6 +298,7 @@ class Dispatcher:
                 expired = await self.queue.expire(now, delete)
                 logger.info(json.dumps({"event": "stream_expiry", "deleted": delete, "streams": expired}))
                 await sweep(pool)
+                await unhide(pool, self.push)
                 await purge_deleted(pool, storage)
                 since_sweep = replace(stats, requeued=self._requeued)
                 self._requeued = 0
@@ -305,6 +316,8 @@ class Dispatcher:
         await self.alerts.evaluate(
             {**await redis_conditions(self.queue, now), **self.db_conditions, **self.provider_conditions},
             now, redis=self.queue.redis)
+        if self.report_conditions:
+            await self.alerts.announce(self.report_conditions, now, redis=self.queue.redis)
 
     async def check_provider(self, _now) -> None:
         key = os.environ.get("OPENROUTER_API_KEY", "").strip()

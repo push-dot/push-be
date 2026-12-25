@@ -1,3 +1,4 @@
+import { lockPair } from "../blocks.ts";
 import { one, query } from "../db.ts";
 import { HttpError, fieldError, noContent, pageBody, requireUuid } from "../http.ts";
 import { pageOf, pageResult, ts } from "../page.ts";
@@ -11,9 +12,13 @@ async function blockUser(ctx: Ctx): Promise<Response> {
   if (id === ctx.user.id) {throw new HttpError(400, "VALIDATION_ERROR", "cannot block yourself", { field: "userId" });}
   const user = await one(ctx.deps.query, "SELECT id FROM users WHERE id = $1", [id]);
   if (!user) {throw notFound();}
-  await query(ctx.deps.query,
-    "INSERT INTO user_blocks (blocker_id, blocked_id, created_at) VALUES ($1,$2,$3) ON CONFLICT (blocker_id, blocked_id) DO NOTHING",
-    [ctx.user.id, id, ctx.now.toISOString()]);
+  await (ctx.deps.transaction ?? ((work) => work(ctx.deps.query)))(async (q) => {
+    await lockPair(q, ctx.user.id, id);
+    await query(q,
+      "INSERT INTO user_blocks (blocker_id, blocked_id, created_at) VALUES ($1,$2,$3) ON CONFLICT (blocker_id, blocked_id) DO NOTHING",
+      [ctx.user.id, id, ctx.now.toISOString()]);
+    await query(q, "DELETE FROM follows WHERE (follower_id = $1 AND followee_id = $2) OR (follower_id = $2 AND followee_id = $1)", [ctx.user.id, id]);
+  });
   return noContent(ctx.rid);
 }
 

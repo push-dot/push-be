@@ -3760,7 +3760,7 @@ export interface paths {
         put?: never;
         /**
          * Block a user
-         * @description 400 when userId is the caller, 404 when the user does not exist. Idempotent. A blocked user cannot send the caller offers (403 BLOCKED), and offers between the two leave the caller's offer lists.
+         * @description 400 when userId is the caller, 404 when the user does not exist. Idempotent. A block works both ways until it is taken back: neither reads the other's posts, comments or profile, finds them, follows them, offers to them or notifies them (404 as for something that does not exist). The follows between the two are deleted and do not come back. The caller alone still gets GET /profiles/{id} of the blocked user, with blocked true. Offers between the two are gone for both, in the lists, by address and in old notices, until the unblock; the one who blocked can still report them. Applications between a company and a person are not touched.
          */
         post: operations["postMeBlocks"];
         delete?: never;
@@ -4194,6 +4194,26 @@ export interface paths {
          * @description Removes the number and its phone login from the account. 409 PHONE_IS_LOGIN when the phone is the account's only login. The contact in applications already sent does not change. Safe to repeat.
          */
         delete: operations["deleteMeContactPhone"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/content-reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Report a post, a comment or a person
+         * @description Stores a report with a copy of the text and picture keys of the moment; the API never gives either back. A thing the caller reported before is 200 with the first id, whatever has happened since. A note of only spaces counts as none. 404 NOT_FOUND when the thing does not exist, its author is being deleted, or a block hides the post or comment; a person is 404 only if they blocked the caller. 400 VALIDATION_ERROR with details.field for a bad field, or targetId for the caller's own post, comment or account. 429 RATE_LIMITED with details.reason TOO_MANY_REPORTS after 20 new reports in a Korean day. A picture only a report still holds is 404.
+         */
+        post: operations["postMeContentReports"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -4726,7 +4746,7 @@ export interface paths {
         put?: never;
         /**
          * Send an offer message
-         * @description 409 unless the offer is ACCEPTED. 403 BLOCKED when the other party blocked the caller; existing messages stay visible.
+         * @description 409 unless the offer is ACCEPTED. 404 across a block.
          */
         post: operations["postMeOffersByIdMessages"];
         delete?: never;
@@ -5483,7 +5503,11 @@ export interface paths {
         delete: operations["deletePostsById"];
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Edit my post
+         * @description Only the fields sent change; imageKeys replaces the list, and a picture taken out is deleted unless a report names it. editedAt is set only when something really changed. No view is counted and nobody is notified. 400 VALIDATION_ERROR when no field is sent or one is out of the limits of creating, 422 for an unknown category, 403 FORBIDDEN for anyone but the author, 404 when the post does not exist or a block hides it.
+         */
+        patch: operations["patchPostsById"];
         trace?: never;
     };
     "/api/v1/posts/{id}/comments": {
@@ -5524,7 +5548,11 @@ export interface paths {
         delete: operations["deletePostsByIdCommentsByCommentId"];
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Edit my comment
+         * @description The notices of this comment take the new text and keep their time and read state; nobody is notified again. 400 VALIDATION_ERROR for a body that is not 1 to 1000 characters, 403 FORBIDDEN for anyone but the author, 404 when the comment does not exist, is deleted or a block hides it or its post.
+         */
+        patch: operations["patchPostsByIdCommentsByCommentId"];
         trace?: never;
     };
     "/api/v1/posts/{id}/save": {
@@ -5599,7 +5627,7 @@ export interface paths {
         put?: never;
         /**
          * Send an offer to a profile
-         * @description 403 when the profile is not open to offers, 409 when an offer was already sent. postingId must belong to the sender's company and have closed_at null. A DRAFT with no closed_at is accepted. A private profile is 404. 403 BLOCKED when the profile owner blocked the sender. 403 COMPANY_NOT_VERIFIED when a personal sender outside a company has no live company mail verification; this check runs before the profile, block and open-to-offers checks.
+         * @description 403 when the profile is not open to offers, 409 when an offer was already sent. postingId must belong to the sender's company and have closed_at null. A DRAFT with no closed_at is accepted. A private profile is 404, and so is one behind a block, whichever side made it. 403 COMPANY_NOT_VERIFIED when a personal sender outside a company has no live company mail verification; this check runs before the profile and open-to-offers checks.
          */
         post: operations["postProfilesByIdOffer"];
         delete?: never;
@@ -7950,6 +7978,8 @@ export interface components {
             /** Format: date-time */
             createdAt: string;
             deleted: boolean;
+            editedAt: string | null;
+            hidden: boolean;
             /** Format: uuid */
             id: string;
             parentId: string | null;
@@ -8917,7 +8947,7 @@ export interface components {
         Offer: {
             /** @description When the caller archived this offer. Null when not archived. Per caller. */
             archivedAt?: string | null;
-            /** @description Whether POST /me/offers/{id}/messages would succeed for the caller: status ACCEPTED and the other party has not blocked the caller. */
+            /** @description Whether POST /me/offers/{id}/messages would succeed for the caller: status ACCEPTED. */
             canSend: boolean;
             /** Format: date-time */
             createdAt: string;
@@ -9030,6 +9060,8 @@ export interface components {
             commentCount: number;
             /** Format: date-time */
             createdAt: string;
+            editedAt: string | null;
+            hidden: boolean;
             /** Format: uuid */
             id: string;
             imageUrls: string[];
@@ -9149,6 +9181,8 @@ export interface components {
         };
         ProfileDetail: {
             avatarUrl: string | null;
+            /** @description Whether the caller blocked this user. */
+            blocked: boolean;
             careerStatus: ("satisfied" | "seeking" | "feedback") | null;
             careers: components["schemas"]["SocialProfileCareer"][];
             contact: string | null;
@@ -9189,6 +9223,7 @@ export interface components {
         };
         ProfileUpdated: {
             avatarUrl: string | null;
+            blocked: boolean;
             careerStatus: ("satisfied" | "seeking" | "feedback") | null;
             careers: components["schemas"]["SocialProfileCareer"][];
             /**
@@ -18358,6 +18393,82 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    postMeContentReports: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description UUID. Required on authenticated POST routes except those ending in /stream. The same key and body replays the first response. A different body, or a key still in flight, is 409 IDEMPOTENCY_CONFLICT. A missing or non-UUID key is 400 VALIDATION_ERROR. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    note?: string;
+                    /** @enum {string} */
+                    reason: "spam" | "abuse" | "sexual" | "privacy" | "impersonation" | "other";
+                    /** Format: uuid */
+                    targetId: string;
+                    /** @enum {string} */
+                    targetType: "post" | "comment" | "user";
+                };
+            };
+        };
+        responses: {
+            /** @description Already reported */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            /** Format: uuid */
+                            id: string;
+                        };
+                    };
+                };
+            };
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            /** Format: uuid */
+                            id: string;
+                        };
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR: a bad field, or the caller's own content */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description NOT_FOUND: no such thing for the caller */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description RATE_LIMITED: more than 20 new reports in the Korean day */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     deleteMeConversationMemories: {
         parameters: {
             query?: never;
@@ -20927,6 +21038,41 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    patchPostsById: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    body?: string;
+                    /** @enum {string} */
+                    category?: "work" | "dev" | "daily" | "career" | "talk" | "coffeechat" | "marketing";
+                    imageKeys?: string[] | null;
+                    title?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Post"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     getPostsByIdComments: {
         parameters: {
             query?: {
@@ -21011,6 +21157,38 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    patchPostsByIdCommentsByCommentId: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                commentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    body: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Comment"];
+                    };
+                };
             };
             default: components["responses"]["Error"];
         };
