@@ -2,7 +2,7 @@ import { github } from "./outside.ts";
 import { query } from "./db.ts";
 import { stopRunKeys } from "./openrouter-keys.ts";
 import { endCodeSession, stopCodeSession } from "./routes/code-session.ts";
-import { installationToken } from "./routes/github.ts";
+import { installationToken } from "./routes/github-app.ts";
 import type { Ctx } from "./types.ts";
 
 type Row = Awaited<ReturnType<typeof query>>["rows"][number];
@@ -17,7 +17,7 @@ const RUNNING_WORKFLOWS = `SELECT r.repo_full_name, r.workflow_run_id, g.install
     WHERE user_id = r.user_id AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1) g
   WHERE r.user_id = $1 AND r.state = 'RUNNING' AND r.key_mode = 'CREDIT' AND r.workflow_run_id IS NOT NULL`;
 
-/** GitHub then reports the run as completed (cancelled), and routes/github.ts closes it and returns the hold. */
+/** GitHub then reports the run as completed (cancelled), and routes/github-webhook.ts closes it and returns the hold. */
 const cancelWorkflow = async (ctx: Ctx, repo: string, workflowRunId: string, installationId: number): Promise<boolean> => {
   const token = await installationToken(ctx, installationId, { repo });
   const res = await github(ctx)(`https://api.github.com/repos/${repo}/actions/runs/${workflowRunId}/cancel`, {

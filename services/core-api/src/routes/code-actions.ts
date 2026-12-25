@@ -20,8 +20,8 @@ import type { JsonObject } from "../json.ts";
 import type { Ctx } from "../types.ts";
 import { publishToken } from "./code-runs.ts";
 import type { PublishToken } from "./code-runs.ts";
-import { CODE_PUSH } from "./github.ts";
-import type { TokenScope } from "./github.ts";
+import { CODE_PUSH } from "./github-app.ts";
+import type { TokenScope } from "./github-app.ts";
 
 export const CODE_ACTIONS = "/api/v1/internal/code-actions";
 
