@@ -27,7 +27,7 @@ def test_budget_keeps_whole_turns_until_the_token_budget():
 async def test_recall_lines_asks_with_the_latest_user_text_and_the_thread_mode(monkeypatch):
     seen = {}
 
-    async def recall(db, embedder, user_id, conversation_id, query, *, project=False):
+    async def recall(db, embedder, user_id, conversation_id, query, *, project=False, allowed=False):
         seen.update(query=query, project=project, conversation_id=conversation_id)
         return ["사용자: a\nBot: b"]
 

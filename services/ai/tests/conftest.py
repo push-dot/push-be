@@ -78,6 +78,15 @@ def agreed_user(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_embedding_waits(monkeypatch):
+    """No embedding server runs in the tests, so no save waits to ask one again. tests/test_memory_save_pg.py
+    sets the waits it tests."""
+    from app.embedding import tei
+
+    monkeypatch.setattr(tei, "_RETRY_AFTER_S", ())
+
+
+@pytest.fixture(autouse=True)
 def r2_store(monkeypatch):
     """An in-memory R2 bucket (tests/r2_fake.py). A test that deletes the R2_* env sees the real
     FilesUnavailable. A call that passes its own transport goes to the real client."""

@@ -29,7 +29,7 @@ export const botsPg = async (url: string) => {
   const people: Array<string> = [];
   const companies: Array<string> = [];
 
-  const queryAs = (user: Person, realLimits = false): Query => async (sql, params = []) => {
+  const queryAs = (user: Person, realLimits = false, realKeys = false): Query => async (sql, params = []) => {
     if (sql.includes("rate_limits") && !realLimits) {return { rows: [{ hits: 1 }], rowCount: 1 };}
     if (sql.includes("access_tokens")) {
       const agreed = await pg.query("SELECT terms_version FROM user_consents WHERE user_id = $1 AND age14_at IS NOT NULL", [user.id]);
@@ -42,8 +42,8 @@ export const botsPg = async (url: string) => {
       if (agreed.rows[0]) {row.consented_terms_version = agreed.rows[0].terms_version;}
       return { rows: [row], rowCount: 1 };
     }
-    if (sql.includes("idempotency_keys") && sql.includes("INSERT")) {return { rows: [{ id: crypto.randomUUID() }], rowCount: 1 };}
-    if (sql.includes("idempotency_keys")) {return { rows: [], rowCount: 0 };}
+    if (!realKeys && sql.includes("idempotency_keys") && sql.includes("INSERT")) {return { rows: [{ id: crypto.randomUUID() }], rowCount: 1 };}
+    if (!realKeys && sql.includes("idempotency_keys")) {return { rows: [], rowCount: 0 };}
     return pg.query(sql, params);
   };
 
@@ -87,18 +87,18 @@ export const botsPg = async (url: string) => {
 
   const call = async (
     user: Person, method: string, path: string, body?: unknown, extra: Partial<Deps> = {},
-    { env: envExtra = {}, headers: headersExtra = {}, realLimits = false }: { env?: Partial<CoreEnv>; headers?: Record<string, string>; realLimits?: boolean } = {},
+    { env: envExtra = {}, headers: headersExtra = {}, realLimits = false, realKeys = false }: { env?: Partial<CoreEnv>; headers?: Record<string, string>; realLimits?: boolean; realKeys?: boolean } = {},
   ): Promise<Answer> => {
     resetLimits();
     const headers = new Headers({ authorization: "Bearer bots-pg", "content-type": "application/json", ...headersExtra });
-    if (method === "POST") {headers.set("idempotency-key", crypto.randomUUID());}
+    if (method === "POST" && !headers.has("idempotency-key")) {headers.set("idempotency-key", crypto.randomUUID());}
     // The boundary of a form belongs in the header, so Request writes it.
     if (body instanceof FormData) {headers.delete("content-type");}
     const res = await handle(new Request("https://core.example/api/v1" + path, {
       method,
       headers,
       body: body === undefined || body instanceof FormData ? body : JSON.stringify(body),
-    }), { ...env, ...envExtra }, { query: queryAs(user, realLimits), transaction: pg.transaction, now: () => new Date(), ...extra });
+    }), { ...env, ...envExtra }, { query: queryAs(user, realLimits, realKeys), transaction: pg.transaction, now: () => new Date(), ...extra });
     const text = await res.text();
     const parsed: unknown = text === "" ? {} : JSON.parse(text);
     const json = isObject(parsed) ? parsed : {};

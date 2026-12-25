@@ -21,7 +21,8 @@ from app.domain.errors import EMPTY_REPLY, FAILED_REPLY, INTERNAL, PROVIDER_ERRO
 from app.domain.ui_text import english, english_text
 from app.framework.log_event import TURN_DONE, log_event
 from app.framework.models import _content
-from app.framework.tasks import spawn
+from app.framework.tasks import MEMORY_SAVE, side_by_side, spawn
+from app.framework.turn_times import mark, note
 from app.framework.untrusted import as_data, strip_exfil
 from app.harness.document_edits import env_core
 from app.harness.consent import require_consent
@@ -73,8 +74,8 @@ _PLACEHOLDER_TITLES = {"새 채팅", "New chat", ""}
 _TEXT_GATES = ("RESUME_GATE", "EMPLOYER_GATE")
 _POSTING_TEXT_CAP = 6000
 _PAGES_PER_TURN = 2
-# The embed service is on the same host; a slower call skips the save instead of holding the done event.
-_REMEMBER_TIMEOUT_S = 3
+# The save runs after the answer, so this holds no one up; after this long it is given up.
+_REMEMBER_TIMEOUT_S = 60
 _INPUT_KEYS = ("pages", "attachments", "documentId", "postingId", "github", "links")
 
 
@@ -602,6 +603,9 @@ class HarnessRuntime:
 
     async def astream(self, payload, config=None, stream_mode=None, **kwargs):
         conversation, spec, graph, plan = await self._open(payload)
+        mark("opened")
+        bot = conversation.get("bot")
+        note(bot=str(bot.get("kind") or "") if isinstance(bot, dict) else spec.id)
         if spec.id == "personal":
             await require_consent(self.svc.db, payload.get("user_id"))
         from app.domain.employer_chat import bind_employer_plan, reset_employer_plan
@@ -612,6 +616,7 @@ class HarnessRuntime:
                   announce=conversation.get("bot") is not None,
                   user_id=str(payload.get("user_id") or ""))
         lang = await lang_of_turn(self.svc.db, payload) if spec.id == "personal" else "ko"
+        mark("consent_lang")
         tokens = [
             (bound_services, bound_services.set(self.svc)),
             (turn_model, turn_model.set(self._model(payload, ai, turn))),
@@ -662,6 +667,7 @@ class HarnessRuntime:
 
     async def _chat_turn(self, graph, payload, conversation, config, stream_mode, ai, turn, spec):
         snapshot = await graph.aget_state(config)
+        mark("state_read")
         waiting = _pending(snapshot)
         resume = dict(payload.get("resume") or {})
         # A card tap copies the origin of the run that showed the card, but the user is waiting for it.
@@ -755,17 +761,23 @@ class HarnessRuntime:
         else:
             state = _state(payload, conversation)
             if spec.id == "personal":
-                state["unconnected"] = await unconnected(self.svc.db, payload.get("user_id"))
-                state["memory_on"] = await switch_state(self.svc.db, payload.get("user_id"))
-                state["terms_new"] = await terms_apply(self.svc.db, payload.get("user_id"))
-            if (spec.id == "personal" and state["messages"]
-                        and str(state.get("origin") or "user_turn") == "user_turn"):
-                upcoming = await upcoming_context(
-                    self.svc.db,
-                    payload.get("user_id"),
-                    payload.get("conversation_id"),
-                    conversation,
+                asked = (state["messages"]
+                         and str(state.get("origin") or "user_turn") == "user_turn")
+                (state["unconnected"], state["memory_on"], state["terms_new"],
+                 upcoming) = await side_by_side(
+                    unconnected(self.svc.db, payload.get("user_id")),
+                    switch_state(self.svc.db, payload.get("user_id")),
+                    terms_apply(self.svc.db, payload.get("user_id")),
+                    upcoming_context(
+                        self.svc.db,
+                        payload.get("user_id"),
+                        payload.get("conversation_id"),
+                        conversation,
+                    ) if asked else asyncio.sleep(0),
                 )
+                mark("account_reads")
+                if (run := current_run.get()) is not None:
+                    run.memory_on = state["memory_on"]
                 if upcoming:
                     state["messages"] = [
                         state["messages"][0],
@@ -872,6 +884,7 @@ class HarnessRuntime:
                 elif quick_start_seed(payload.get("intent"), text, context) is not None:
                     state["intent"] = payload.get("intent")
         config = {**(config or {}), "recursion_limit": RECURSION_LIMIT}
+        mark("turn_ready")
         interrupted = False
         done = None
         card_sent = False
@@ -935,7 +948,8 @@ class HarnessRuntime:
             # The turn ended at a card or in a flow with no reply: keep the typed text anyway.
             await self._persist_user_text(payload)
         if spec.id == "personal" and operation is not None:
-            await self._remember_turn(payload, strip_exfil(reply, seen))
+            # Not awaited: the answer's end does not wait for the embedding server.
+            spawn(self._remember_turn(payload, strip_exfil(reply, seen)), name=MEMORY_SAVE)
         run = current_run.get()
         if run is not None and run.offer and not (done or {}).get("awaiting"):
             # The app takes a tap only on the card the last waiting status names.

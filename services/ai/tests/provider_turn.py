@@ -9,7 +9,6 @@ import os
 from types import SimpleNamespace
 from uuid import uuid4
 
-import asyncpg
 from fakeredis.aioredis import FakeRedis
 from langgraph.checkpoint.memory import MemorySaver
 
@@ -176,6 +175,9 @@ class Provider:
             return  # no closing chunk: the connection is cut
         _, deltas, finish, usage = step
         for part in deltas:
+            if "pause" in part:
+                await asyncio.sleep(part["pause"])
+                continue
             await send(delta(part))
         await send(delta({}, finish, usage))
         await send("[DONE]")
@@ -323,9 +325,11 @@ class Chat:
         )
 
 
-async def chat(pool, url, *, kind="chat", redis=None, ids=None) -> Chat:
+async def chat(pool, url, *, kind="chat", redis=None, ids=None, app_pool=None) -> Chat:
     """A new person (and company for push-agent) with a balance and an empty conversation."""
-    app_pool = await asyncpg.create_pool(
+    import asyncpg  # not installed in every CI job
+
+    app_pool = app_pool or await asyncpg.create_pool(
         os.environ["BILLING_PG_URL"], min_size=0, max_size=4, init=_init_conn
     )
     if ids is None:
@@ -402,6 +406,8 @@ def child(url: str, job: str, user: str, conversation: str, company: str = "") -
     import pytest
 
     async def run():
+        import asyncpg  # not installed in every CI job
+
         pool = await asyncpg.create_pool(os.environ["BILLING_PG_URL"], min_size=1, max_size=4)
         person = await chat(pool, url, kind="employer_ai" if company else "chat",
                             ids=(user, company or None, conversation))

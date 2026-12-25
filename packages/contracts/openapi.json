@@ -6352,6 +6352,9 @@
             "format": "date-time",
             "type": "string"
           },
+          "deleted": {
+            "type": "boolean"
+          },
           "id": {
             "format": "uuid",
             "type": "string"
@@ -6373,7 +6376,8 @@
           "author",
           "body",
           "parentId",
-          "createdAt"
+          "createdAt",
+          "deleted"
         ],
         "type": "object"
       },
@@ -40714,6 +40718,34 @@
       }
     },
     "/api/v1/posts/{id}": {
+      "delete": {
+        "description": "Its comments, saves and pictures go with it. 403 FORBIDDEN for anyone but the author, 404 when the post does not exist.",
+        "operationId": "deletePostsById",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Delete my post",
+        "tags": [
+          "social"
+        ],
+        "x-owner": "core"
+      },
       "get": {
         "description": "Increments the view count.",
         "operationId": "getPostsById",
@@ -40760,7 +40792,7 @@
     },
     "/api/v1/posts/{id}/comments": {
       "get": {
-        "description": "Newest first.",
+        "description": "Newest first. A deleted comment that has replies stays with deleted true, a fixed body and an author with empty id and name.",
         "operationId": "getPostsByIdComments",
         "parameters": [
           {
@@ -40901,6 +40933,45 @@
           }
         },
         "summary": "Comment on a post",
+        "tags": [
+          "social"
+        ],
+        "x-owner": "core"
+      }
+    },
+    "/api/v1/posts/{id}/comments/{commentId}": {
+      "delete": {
+        "description": "A comment with replies stays as a place without its text. 403 FORBIDDEN for anyone but the author, 404 for an unknown or already deleted comment or one on another post.",
+        "operationId": "deletePostsByIdCommentsByCommentId",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "commentId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Delete my comment",
         "tags": [
           "social"
         ],
