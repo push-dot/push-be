@@ -34,6 +34,10 @@ function madeUp(change: Change = () => undefined) {
     const path = url.pathname.replace("/api/v1/", "") + url.search;
     const headers = new Headers(init?.headers);
     calls.push({ line: `${method} ${path}`, headers, body: String(init?.body ?? "") });
+    if (url.hostname === "appleid.apple.com") {
+      const good = Response.json({ keys: [{ kty: "RSA", alg: "RS256" }] });
+      return change("apple keys", good) ?? good;
+    }
     if (url.pathname === "/health") {return Response.json({ version: "abcdef1" });}
     if (path.startsWith("bots/push/stream?")) {return new Response(null, { status: 204 });}
     const request = requests.find((each) => each.method === method
@@ -84,7 +88,8 @@ const cleanedUp = (statements: Array<string>) =>
 test("all good: every request of every build runs, then the account goes", async () => {
   const { green, lines, calls, statements } = await run();
   assert.equal(green, true, lines.join("\n"));
-  assert.equal(lines.length, requests.length);
+  assert.equal(lines.length, requests.length + 1);
+  assert.ok(lines.includes("ok   apple keys"));
   assert.deepEqual(statements, ["WITH u AS", "DELETE FROM users", "SELECT count(*)::int AS"]);
   assert.equal(calls.at(-1)?.line, "POST auth/logout");
   assert.equal(calls.filter((call) => call.line === "POST bots/push/messages/stream").length, 1);
@@ -170,4 +175,22 @@ test("over the time limit is red and still cleans up", async () => {
   assert.equal(green, false);
   assert.ok(lines.includes("MISS over the 0.02s limit"));
   cleanedUp(statements);
+});
+
+const appleAnswers = (answer: () => Response) => run((name) => (name === "apple keys" ? answer() : undefined));
+
+test("an Apple key of another type, or no key, is red", async () => {
+  for (const keys of [[{ kty: "EC", alg: "RS256" }], [{ kty: "RSA", alg: "RS256" }, { kty: "RSA", alg: "ES256" }], []]) {
+    const { green, lines } = await appleAnswers(() => Response.json({ keys }));
+    assert.equal(green, false);
+    assert.ok(lines.includes("MISS apple keys: not all RSA RS256, or the list is empty"));
+  }
+});
+
+test("Apple not answering, or answering with an error, is a note and not red", async () => {
+  for (const answer of [() => new Response("", { status: 503 }), (): Response => { throw new DOMException("late", "TimeoutError"); }]) {
+    const { green, lines } = await appleAnswers(answer);
+    assert.equal(green, true, lines.join("\n"));
+    assert.ok(lines.includes("note apple keys: Apple did not answer, not checked"));
+  }
 });

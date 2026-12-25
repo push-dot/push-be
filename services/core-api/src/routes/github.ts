@@ -9,6 +9,7 @@ import { HttpError, data, noContent, randomToken } from "../http.ts";
 import type { JsonObject } from "../json.ts";
 import { ts } from "../page.ts";
 import { projectRunCostMicro } from "../code-run-prices.ts";
+import { callbackOrigin } from "../oauth-origin.ts";
 import { disableRunKey } from "../openrouter-keys.ts";
 import { managedKeyOf, releaseRunCredits } from "../project-run-credits.ts";
 import { dropRunKey, endRun, closeSoon } from "../run-settle.ts";
@@ -214,7 +215,7 @@ export const githubAuthorize = async (ctx: Ctx): Promise<Response> => {
   }
   if (!await load(ctx)) {throw notConnected();}
   const { state, expiresAt } = await newState(ctx);
-  const params = new URLSearchParams({ client_id: clientId, state, redirect_uri: ctx.url.origin + CALLBACK });
+  const params = new URLSearchParams({ client_id: clientId, state, redirect_uri: callbackOrigin(ctx, "github_app") + CALLBACK });
   return data(200, { authorizeUrl: `https://github.com/login/oauth/authorize?${params.toString()}`, state, expiresAt }, ctx.rid);
 };
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import time
 
 import pytest
 
@@ -191,18 +192,33 @@ def test_a_link_to_a_seen_address_keeps_its_label_and_target_through_nesting():
     assert out == "[공고 [1] 보기](https://jobs.example/p/1)"
 
 
-def test_strip_exfil_stays_linear_on_adversarial_text():
-    import time
+def _cpu_seconds(strip, text: str) -> float:
+    """Processor time of this process, best of 3, so other work on the machine does not count."""
+    times = []
+    for _ in range(3):
+        started = time.process_time()
+        strip(text, "")
+        times.append(time.process_time() - started)
+    return min(times)
 
+
+def _assert_linear(strip, hostile: str) -> None:
+    full = _cpu_seconds(strip, hostile)
+    assert full < 60, hostile[:8]
+    # Below 50 ms the clock's noise is as large as the time itself.
+    if full >= 0.05:
+        # Linear costs 4 times the quarter, quadratic 16 times.
+        assert full < 8 * _cpu_seconds(strip, hostile[: len(hostile) // 4]), hostile[:8]
+
+
+def test_strip_exfil_stays_linear_on_adversarial_text():
     hostile_inputs = [
         "[" * 200_000, "![" * 100_000, "url(" * 50_000, "<a href=" * 30_000, "[]" * 100_000,
         "<a " * 66_666, "[a](" * 50_000, "<style>" * 28_571, "<style></style>" * 13_000,
         '<a title="' * 20_000,
     ]
     for hostile in hostile_inputs:
-        started = time.perf_counter()
-        strip_exfil(hostile, "")
-        assert time.perf_counter() - started < 5, hostile[:8]
+        _assert_linear(strip_exfil, hostile)
 
 
 def test_an_answer_without_markup_is_unchanged():

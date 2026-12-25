@@ -334,7 +334,7 @@ export const googleConnect = async (ctx: Ctx): Promise<Response> => {
   if (redirectUri !== APP_CALLBACK && !WEB_CALLBACK.test(redirectUri)) {throw fieldError("redirectUri", "not allowed");}
   await requireConnectionConsent(ctx, "calendar");
   const state = randomToken();
-  const callbackUrl = callbackOrigin(ctx) + "/api/v1/integrations/google/callback";
+  const callbackUrl = callbackOrigin(ctx, "google") + "/api/v1/integrations/google/callback";
   const expiresAt = addMs(ctx, STATE_TTL_MS);
   await query(ctx.deps.query,
     "INSERT INTO oauth_states (state, provider, code_challenge, redirect_uri, final_uri, expires_at, created_at, user_id, purpose) VALUES ($1,'google',$2,$3,$4,$5,$6,$7,'GOOGLE')",

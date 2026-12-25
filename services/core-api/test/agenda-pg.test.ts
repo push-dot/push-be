@@ -87,7 +87,7 @@ test("the agenda lists what needs me, what runs and what finished today", async 
      VALUES ($1, $2, 'SECURE_INPUT', $1, 'hash', 'PENDING', $3, $4::jsonb, $5, $5) RETURNING id`,
     [crypto.randomUUID(), user.id, expiredAt, JSON.stringify({ kind: "secret", label: "Expired" }), today(2)]);
 
-  const res = await db.call(user, "GET", "/me/agenda");
+  const res = await db.call(user, "GET", "/me/agenda", undefined, { now: () => now });
   assert.equal(res.status, 200);
   const payload = res.body.data;
   assert.ok(isJsonObject(payload));
@@ -115,7 +115,7 @@ test("the agenda lists what needs me, what runs and what finished today", async 
   const doneOperation = itemsOf(doneToday).find((item) => item.source === "operation");
   assert.equal(doneOperation?.title, "공고 분석하기");
 
-  const english = await db.call(user, "GET", "/me/agenda?tab=all", undefined, {}, {
+  const english = await db.call(user, "GET", "/me/agenda?tab=all", undefined, { now: () => now }, {
     headers: { "accept-language": "en-US" },
   });
   assert.equal(english.status, 200);
@@ -130,7 +130,7 @@ test("the agenda lists what needs me, what runs and what finished today", async 
     assert.equal(serialized.includes(absent), false);
   }
 
-  const first = await db.call(user, "GET", "/me/agenda?tab=needs_me&limit=2");
+  const first = await db.call(user, "GET", "/me/agenda?tab=needs_me&limit=2", undefined, { now: () => now });
   assert.equal(first.status, 200);
   const firstPayload = first.body.data;
   assert.ok(isJsonObject(firstPayload));
@@ -139,7 +139,7 @@ test("the agenda lists what needs me, what runs and what finished today", async 
   const cursor = firstPage.nextCursor;
   assert.equal(typeof cursor, "string");
 
-  const second = await db.call(user, "GET", `/me/agenda?tab=needs_me&limit=2&cursor=${encodeURIComponent(String(cursor))}`);
+  const second = await db.call(user, "GET", `/me/agenda?tab=needs_me&limit=2&cursor=${encodeURIComponent(String(cursor))}`, undefined, { now: () => now });
   assert.equal(second.status, 200);
   const secondPayload = second.body.data;
   assert.ok(isJsonObject(secondPayload));
@@ -165,7 +165,7 @@ test("chat message operations never appear in the agenda or change its counts", 
     "INSERT INTO operations (id, user_id, type, status, created_at, updated_at) VALUES ($1, $2, 'JOB_ANALYSIS', 'RUNNING', $3, $3)",
     [crypto.randomUUID(), user.id, today(5)]);
 
-  const before = await db.call(user, "GET", "/me/agenda?tab=all");
+  const before = await db.call(user, "GET", "/me/agenda?tab=all", undefined, { now: () => now });
   assert.equal(before.status, 200);
   const beforePayload = before.body.data;
   assert.ok(isJsonObject(beforePayload));
@@ -182,7 +182,7 @@ test("chat message operations never appear in the agenda or change its counts", 
     "INSERT INTO operations (id, user_id, type, status, created_at, updated_at) VALUES ($1, $2, 'CHAT_MESSAGE', 'SUCCEEDED', $3, $3)",
     [crypto.randomUUID(), user.id, today(2)]);
 
-  const after = await db.call(user, "GET", "/me/agenda?tab=all");
+  const after = await db.call(user, "GET", "/me/agenda?tab=all", undefined, { now: () => now });
   assert.equal(after.status, 200);
   const afterPayload = after.body.data;
   assert.ok(isJsonObject(afterPayload));
