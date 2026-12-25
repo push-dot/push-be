@@ -12,6 +12,7 @@ import type { JsonObject } from "./json.ts";
 import { ts } from "./page.ts";
 import { formatJsonTimestamp } from "./time.ts";
 import type { Ctx } from "./types.ts";
+import { errorForLog } from "./error-log.ts";
 
 export const GITHUB_USER_PURPOSE = "github_user";
 const PURPOSE = GITHUB_USER_PURPOSE;
@@ -168,8 +169,9 @@ export const userAccessToken = async (ctx: Ctx, userId: string): Promise<string 
   let access: string;
   try {
     access = await open(key, row.access_ciphertext, row.access_nonce, userId);
-  } catch {
-    // Sealed under another key or for another user: unusable, so it goes.
+  } catch (error) {
+    // Sealed under another key or for another user: unusable, so it goes. A wrong key would drop every one.
+    console.error(`stored GitHub token could not be opened, dropped: ${errorForLog(error)}`);
     await query(ctx.deps.query, DELETE, [userId]);
     return null;
   }

@@ -185,10 +185,14 @@ export const classifyEvents = async (
         })),
       }),
     });
-  } catch {
+  } catch (error) {
+    console.error(`event classification failed: ${candidates.length} not decided, ${errorForLog(error)}`);
     return null;
   }
-  if (!res.ok) {return null;}
+  if (!res.ok) {
+    console.error(`event classification failed: ${candidates.length} not decided, status ${res.status}`);
+    return null;
+  }
   const body = asJsonObject(await res.json().catch(() => null));
   const payload = asJsonObject(body.data);
   const raw = asJsonObject(payload.decisions);
