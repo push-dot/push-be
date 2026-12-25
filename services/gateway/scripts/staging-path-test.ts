@@ -33,6 +33,8 @@ export type Options = {
 const SUBJECT = "path-test-";
 const AFTER_STREAM = 100;
 const RECONNECTS = 10;
+const APPLE_KEYS = "https://appleid.apple.com/auth/keys";
+const APPLE_WAIT_MS = 5000;
 const CREATE_ACCOUNT = `WITH u AS (INSERT INTO users (id, provider, provider_subject, display_name, locale, created_at) VALUES ($1,'test',$2,'path test','ko',now()) RETURNING id),
   rt AS (INSERT INTO refresh_tokens (id, user_id, token_hash, expires_at, revoked_at, created_at, login_at) SELECT $3,u.id,$4,now() + interval '1 hour',NULL,now(),now() FROM u RETURNING id),
   a AS (INSERT INTO access_tokens (id, user_id, token_hash, refresh_token_id, expires_at, created_at) SELECT $5,$1,$6,rt.id,now() + interval '15 minutes',now() FROM rt)
@@ -111,6 +113,23 @@ async function readToDone(
   return false;
 }
 
+// The web and app sign-in verify RS256 only. A list they cannot use stops a release; an outage at Apple does not.
+async function appleKeys(options: Options, signal: AbortSignal): Promise<boolean> {
+  let keys: unknown;
+  try {
+    const response = await options.fetch(APPLE_KEYS, { signal: AbortSignal.any([signal, AbortSignal.timeout(APPLE_WAIT_MS)]) });
+    if (!response.ok) {throw new Error("status");}
+    keys = fieldOf(await response.json(), "keys");
+  } catch {
+    options.log("note apple keys: Apple did not answer, not checked");
+    return true;
+  }
+  const good = Array.isArray(keys) && keys.length > 0
+    && keys.every((key) => fieldOf(key, "kty") === "RSA" && fieldOf(key, "alg") === "RS256");
+  options.log(good ? "ok   apple keys" : "MISS apple keys: not all RSA RS256, or the list is empty");
+  return good;
+}
+
 type Step = { shape: Shape; request: PathRequest };
 
 async function walk(options: Options, vars: Record<string, string>, signal: AbortSignal): Promise<boolean> {
@@ -168,7 +187,11 @@ async function walk(options: Options, vars: Record<string, string>, signal: Abor
   const stepped = all.filter(({ request }) => request.step !== undefined)
     .sort((a, b) => Number(a.request.step) - Number(b.request.step));
   for (const step of stepped.filter(({ request }) => Number(request.step) < AFTER_STREAM)) {await run(step);}
-  await Promise.all(all.filter(({ request }) => request.step === undefined).map(run));
+  const [keysGood] = await Promise.all([
+    appleKeys(options, signal),
+    ...all.filter(({ request }) => request.step === undefined).map(run),
+  ]);
+  green &&= keysGood;
   for (const step of stepped.filter(({ request }) => Number(request.step) >= AFTER_STREAM)) {await run(step);}
   return green;
 }

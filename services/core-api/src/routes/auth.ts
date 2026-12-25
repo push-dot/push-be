@@ -252,7 +252,7 @@ export async function oauthStart(ctx: Ctx): Promise<Response> {
     throw new HttpError(400, "VALIDATION_ERROR", "not allowed", { field: "redirectUri" });
   }
   const state = randomToken();
-  const origin = provider === "google" ? callbackOrigin(ctx) : new URL(ctx.request.url).origin;
+  const origin = callbackOrigin(ctx, provider === "apple" ? "apple" : provider === "github" ? "github_login" : "google");
   const callback = origin + "/api/v1/auth/" + provider + "/callback";
   const expires = new Date(ctx.now.getTime() + STATE_MS);
   await query(ctx.deps.query,
@@ -268,10 +268,8 @@ export async function oauthStart(ctx: Ctx): Promise<Response> {
     q.set("scope", "openid email profile");
     q.set("access_type", "offline");
   } else if (provider === "apple") {
-    q.set("scope", "openid name email");
+    q.set("scope", "name email");
     q.set("response_mode", "form_post");
-    q.set("code_challenge", challenge);
-    q.set("code_challenge_method", "S256");
   } else {
     q.set("scope", "read:user user:email");
   }
@@ -286,6 +284,15 @@ export async function oauthStart(ctx: Ctx): Promise<Response> {
 const isWorkspaceAccount = (email: string | null, hostedDomain: string): boolean =>
   hostedDomain !== "" && !FREE_MAIL.has(hostedDomain) && email !== null && email.endsWith("@" + hostedDomain);
 
+/** The redirect that ends a web sign-in: back to the client that started it, with a code or an error. */
+export const backToClient = (ctx: Ctx, rec: Row) => (name: "code" | "error", value: string): Response => new Response(null, {
+  status: 302,
+  headers: {
+    location: String(rec.final_uri || "push://auth/callback") + "?" + name + "=" + encodeURIComponent(value) + "&state=" + encodeURIComponent(String(rec.state)),
+    "x-request-id": ctx.rid,
+  },
+});
+
 export async function oauthCallback(ctx: Ctx): Promise<Response> {
   const provider = ctx.url.pathname.split("/")[4] || "";
   const cfg = providerCfg(ctx.env, provider);
@@ -298,12 +305,8 @@ export async function oauthCallback(ctx: Ctx): Promise<Response> {
   if (ctx.now.getTime() > Date.parse(String(rec.expires_at)) || String(rec.provider) !== provider) {
     throw new HttpError(401, "UNAUTHENTICATED", "state expired");
   }
-  const finalUri = String(rec.final_uri || "push://auth/callback");
   // The browser stands on this page, so from here on every end goes back to the client, never as JSON.
-  const back = (name: "code" | "error", value: string): Response => new Response(null, {
-    status: 302,
-    headers: { location: finalUri + "?" + name + "=" + encodeURIComponent(value) + "&state=" + encodeURIComponent(String(rec.state)), "x-request-id": ctx.rid },
-  });
+  const back = backToClient(ctx, rec);
   const failed = (step: string, error: unknown): Response => {
     console.error(`oauth ${provider} ${step} failed: ${errorForLog(error)}`);
     return back("error", "PROVIDER_ERROR");
@@ -584,7 +587,10 @@ export async function deleteAccount(ctx: Ctx): Promise<Response> {
   await markForDeletion(ctx);
   const appleCode = await appleCodeFrom(ctx.request);
   // Best effort: the account is already marked for deletion, so a failed Apple call must not undo it.
-  if (appleCode) {await revokeAppleGrant(ctx, appleCode).catch((error: unknown) => console.error(`auth: apple revoke failed for ${ctx.user.id}`, errorForLog(error)));}
+  // Only Push Bot's codes may go to Apple: our key is that app's, and Push Bot names itself on every request.
+  const fromPushBot = ctx.request.headers.get("x-client-app")?.trim().toLowerCase() === "push-bot";
+  if (appleCode && fromPushBot) {await revokeAppleGrant(ctx, appleCode).catch((error: unknown) => console.error(`auth: apple revoke failed for ${ctx.user.id}`, errorForLog(error)));}
+  if (appleCode && !fromPushBot) {console.warn("auth: apple revoke skipped, not a push-bot request");}
   return new Response(null, { status: 204, headers: { "x-request-id": ctx.rid } });
 }
 

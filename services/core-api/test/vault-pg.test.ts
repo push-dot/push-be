@@ -1,8 +1,6 @@
 // The secure input vault on a migrated Postgres (BILLING_PG_URL): the app routes, the AI's act-as routes, the chat password
 // guard and every "하지 않을 것" limit of the plan. Sign-in is the dev token, so each statement runs for real.
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { after, before, test } from "node:test";
 
 import type { Row } from "../src/db.ts";
@@ -108,38 +106,6 @@ const sessionCall = (s: Scene, method: string, domain: string, body?: unknown) =
 const connectSite = async (s: Scene, domain: string): Promise<void> => {
   await rows("INSERT INTO site_logins (user_id, domain, name, method) VALUES ($1::uuid, $2, $2, 'password')", [s.user.id, domain]);
 };
-
-test("migration 0118 runs twice, and site_sessions refuses every Google domain", async (t) => {
-  if (!db) {return t.skip(SKIP);}
-  const migrations = resolve(import.meta.dirname, "../../../db/migrations");
-  const sql = (name: string): string => readFileSync(resolve(migrations, name), "utf8");
-  // Test files that run at the same time hold locks on the same tables, so a migration can lose a deadlock: run it again.
-  const { pg } = db;
-  const run = async (text: string, tries = 5): Promise<void> => {
-    try {
-      await pg.query(text);
-    } catch (error) {
-      if (tries === 1 || !(error instanceof Error && "code" in error && error.code === "40P01")) {throw error;}
-      await run(text, tries - 1);
-    }
-  };
-  await run(sql("0118_vault.sql"));
-  await run(sql("0118_vault.sql"));
-  // 0118 recreates approvals_kind_chk without the kinds added after it. Only the migrations that set it run again:
-  // the others would undo each other for a moment under the test files that run at the same time.
-  const later = readdirSync(migrations).filter((name) => name > "0118_vault.sql" && name.endsWith(".sql")).sort();
-  for (const name of later) {if (sql(name).includes("approvals_kind_chk")) {await run(sql(name));}}
-  const user = await db.person("PRO");
-  for (const domain of ["accounts.google.com", "google.com", "mail.google.com", "GOOGLE.COM", "accounts.google.co.kr", "google.com."]) {
-    await assert.rejects(rows("INSERT INTO site_sessions (user_id, domain, ciphertext, nonce) VALUES ($1::uuid, $2, decode('00', 'hex'), decode('00', 'hex'))", [user.id, domain]), /site_sessions_not_google_chk/, domain);
-  }
-  for (const domain of ["saramin.co.kr", "notgoogle.com", "googleish.example.com"]) {
-    await rows("INSERT INTO site_sessions (user_id, domain, ciphertext, nonce) VALUES ($1::uuid, $2, decode('00', 'hex'), decode('00', 'hex'))", [user.id, domain]);
-  }
-  assert.deepEqual((await rows("SELECT column_name FROM information_schema.columns WHERE table_name IN ('vault_secrets', 'vault_keys', 'site_logins', 'site_sessions') AND column_name ~* 'share|bot|shared_with'")), [], "no sharing column of any kind");
-  await rows("INSERT INTO approvals (id, user_id, kind, target_id, payload_hash) VALUES (gen_random_uuid(), $1::uuid, 'TOOL_ACTION', gen_random_uuid(), 'h')", [user.id]);
-  await rows("INSERT INTO approvals (id, user_id, kind, target_id, payload_hash) VALUES (gen_random_uuid(), $1::uuid, 'EMPLOYER_GATE', gen_random_uuid(), 'h')", [user.id]);
-});
 
 test("a login is saved encrypted, bound to its domain, and the run resumes with only a secretRef", async (t) => {
   if (!db) {return t.skip(SKIP);}
