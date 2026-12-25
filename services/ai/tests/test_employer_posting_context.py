@@ -7,9 +7,10 @@ import pytest
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langgraph.checkpoint.memory import MemorySaver
 
-from app.harness.graph import build_harness_graph, turn_model
+from app.harness.graph import build_harness_graph
 from app.harness.registry import REGISTRY
 from app.harness.runtime import HarnessRuntime, _state
+from app.harness.turn import turn_model
 from push_agent.harness.spec import employer_start
 
 COMPANY = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"

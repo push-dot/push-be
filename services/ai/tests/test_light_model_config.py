@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from push_agent.harness.flows import agent_light_model
+from push_agent.harness.flow_values import agent_light_model
 
 
 def test_the_agent_reads_applicant_documents_with_the_configured_model(monkeypatch):

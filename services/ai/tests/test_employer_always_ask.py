@@ -192,4 +192,4 @@ def test_only_the_sourcing_send_gate_turns_an_answer_into_a_card():
                 while fn is not None and not isinstance(fn, funcs):
                     fn = parent.get(fn)
                 found.append((path.name, getattr(fn, "name", "")))
-    assert set(found) == {("flows.py", "sc_send")}, found
+    assert set(found) == {("sourcing_flow.py", "sc_send")}, found

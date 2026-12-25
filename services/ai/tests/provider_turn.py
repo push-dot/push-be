@@ -16,8 +16,7 @@ from app.clock import utcnow
 from app.db import DB, _init_conn
 from app.domain.services.ai import AIGate
 from app.framework.permit import AiPermit
-from app.harness import graph as graph_module
-from app.harness import jobs
+from app.harness import jobs, model_call
 from app.harness import model as model_module
 from app.harness.model import GateModel
 from app.harness.runtime import HarnessRuntime
@@ -49,8 +48,8 @@ def shorten(patch) -> None:
     from app.framework import models
 
     patch.setattr(models, "_TIMEOUT_SECONDS", 1.0)
-    patch.setattr(graph_module, "FIRST_CHUNK_TIMEOUT_S", 1.0)
-    patch.setattr(graph_module, "CHUNK_IDLE_TIMEOUT_S", 0.75)
+    patch.setattr(model_call, "FIRST_CHUNK_TIMEOUT_S", 1.0)
+    patch.setattr(model_call, "CHUNK_IDLE_TIMEOUT_S", 0.75)
     patch.setattr(model_module, "_CALL_TIMEOUT_SECONDS", 5)
     patch.setattr(GateModel, "permit", lambda self: PERMIT)
     patch.setenv("QUEUE_BACKEND", "redis")
@@ -426,7 +425,7 @@ def child(url: str, job: str, user: str, conversation: str, company: str = "") -
     shorten(patch)
     # conftest answers the agreement question for tests; this process has no conftest.
     patch.setattr(AiPermit, "_agreed", _agreed)
-    patch.setattr(graph_module, "CHUNK_IDLE_TIMEOUT_S", 90.0)
+    patch.setattr(model_call, "CHUNK_IDLE_TIMEOUT_S", 90.0)
     from app.framework import models
 
     patch.setattr(models, "_TIMEOUT_SECONDS", 90.0)

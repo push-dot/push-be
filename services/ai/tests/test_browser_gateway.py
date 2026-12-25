@@ -19,7 +19,7 @@ from app.browser.gateway import (
 from app.browser.worker_client import BrowserWorkerClient, RemoteGateway, _flatten
 from app.clock import utcnow
 from app.domain.access_mode import AccessMode
-from app.harness.personal import site_tools
+from app.harness.personal import site_page, site_submit
 from app.harness.personal.site_tools import (
     LiveViewArgs,
     SubmitFormArgs,
@@ -69,7 +69,7 @@ class FakeLocator:
         self.filled: list[str] = []
 
     async def evaluate(self, script, *args):
-        if script == site_tools._CLASSIFY:
+        if script == site_page._CLASSIFY:
             return self.info
         return self.info
 
@@ -278,7 +278,7 @@ def session_for(**kwargs):
 
 def wire(monkeypatch, session):
     """Route the tool-level gateway to this fake session."""
-    monkeypatch.setattr(site_tools, "BROWSER", FakeBrowser(session))
+    monkeypatch.setattr(site_page, "BROWSER", FakeBrowser(session))
     return session
 
 
@@ -664,7 +664,7 @@ async def test_handover_refuses_actions_until_end_or_expiry(monkeypatch):
 
 async def test_request_live_view_holds_handover_for_ten_minutes_not_token_lifetime(monkeypatch):
     session = session_for()
-    monkeypatch.setattr(site_tools, "BROWSER", FakeBrowser(session))
+    monkeypatch.setattr(site_page, "BROWSER", FakeBrowser(session))
 
     class LiveGateway:
         def __init__(self, result):
@@ -674,7 +674,7 @@ async def test_request_live_view_holds_handover_for_ten_minutes_not_token_lifeti
             return self.result
 
     monkeypatch.setattr(
-        site_tools,
+        site_submit,
         "gateway_for",
         lambda browser: LiveGateway(
             {"status": "live_view", "url": "https://viewer.example/t", "expires_in": 60}
@@ -689,7 +689,7 @@ async def test_request_live_view_holds_handover_for_ten_minutes_not_token_lifeti
     assert session.handover_until <= utcnow() + timedelta(minutes=10)
 
     monkeypatch.setattr(
-        site_tools,
+        site_submit,
         "gateway_for",
         lambda browser: LiveGateway({"status": "live_view", "url": "https://viewer.example/t"}),
     )

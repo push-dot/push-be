@@ -13,10 +13,10 @@ import app.harness.personal.tools as tools
 from app.domain.access_mode import AccessMode
 from app.harness.approval import approval_conversation_id
 from app.harness.core_client import CoreClient
-from app.harness.graph import write_needs_approval
 from app.harness.personal import card_rows, tool_args
 from app.harness.policy import Tier
 from app.harness.tools import ToolContext, run_tool
+from app.harness.write_gate import write_needs_approval
 
 USER = "99999999-9999-4999-8999-999999999999"
 CONV = "77777777-7777-4777-8777-777777777777"
