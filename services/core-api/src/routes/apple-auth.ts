@@ -3,6 +3,8 @@ import { HttpError, sha256Hex, withTrace } from "../http.ts";
 import { one, query } from "../db.ts";
 import type { JsonObject } from "../json.ts";
 import type { Ctx } from "../types.ts";
+import { ts } from "../page.ts";
+import { cipher, seal } from "../token-seal.ts";
 import { errorForLog } from "../error-log.ts";
 import { appleBundles } from "../billing/stores.ts";
 import { backToClient, completePersonalSocial } from "./auth.ts";
@@ -188,7 +190,7 @@ const nameFrom = (raw: string | null): string => {
   }
 };
 
-const clientSecret = async (ctx: Ctx, cfg: ReturnType<typeof appleEnv>): Promise<string> => {
+const clientSecret = async (ctx: Pick<Ctx, "now">, cfg: ReturnType<typeof appleEnv>): Promise<string> => {
   const iat = Math.floor(ctx.now.getTime() / 1000);
   try {
     return await signEs256(cfg.privateKey, cfg.keyId, {
@@ -286,7 +288,7 @@ export const appleNative = async (ctx: Ctx): Promise<Response> => {
   });
 };
 
-const postForm = async (ctx: Ctx, url: string, form: Record<string, string>): Promise<Response> =>
+const postForm = async (ctx: Pick<Ctx, "deps" | "traceId" | "rid">, url: string, form: Record<string, string>): Promise<Response> =>
   withTrace(ctx.traceId ?? ctx.rid, outside(ctx.deps.fetch ?? fetch, "signIn"))(url, {
     method: "POST",
     headers: { accept: "application/json", "content-type": "application/x-www-form-urlencoded" },
@@ -314,17 +316,54 @@ export const revokeAppleGrant = async (ctx: Ctx, code: string): Promise<void> =>
     logRefusal("token exchange", tokenRes.status, tokens);
     throw new HttpError(502, "PROVIDER_ERROR", "apple code exchange failed");
   }
+  const grant: AppleGrant = { clientId, token, hint: refreshToken ? "refresh_token" : "access_token" };
+  try {
+    await postRevoke(ctx, secret, grant);
+  } catch (error) {
+    // The code is spent, so only what it gave can be revoked later.
+    if (ctx.env.TOKEN_ENCRYPTION_KEY) {
+      await keepForRetry(ctx, grant).catch((error_: unknown) => console.error(`apple grant not kept for a retry: ${errorForLog(error_)}`));
+    }
+    throw error;
+  }
+};
+
+/** A token to revoke, with the client id it was issued for: Apple takes it with no other. */
+type AppleGrant = { clientId: string; token: string; hint: string };
+const APPLE_PURPOSE = "apple";
+
+const postRevoke = async (ctx: Pick<Ctx, "deps" | "traceId" | "rid">, secret: string, grant: AppleGrant): Promise<void> => {
   const res = await postForm(ctx, APPLE_REVOKE, {
-    client_id: clientId,
+    client_id: grant.clientId,
     client_secret: secret,
-    token,
-    token_type_hint: refreshToken ? "refresh_token" : "access_token",
+    token: grant.token,
+    token_type_hint: grant.hint,
   });
   if (!res.ok) {
     const answer: unknown = await res.json().catch(() => ({}));
     logRefusal("revoke", res.status, isJsonObject(answer) ? answer : {});
     throw new HttpError(502, "PROVIDER_ERROR", "apple revoke failed");
   }
+};
+
+const keepForRetry = async (ctx: Ctx, grant: AppleGrant): Promise<void> => {
+  const sealed = await seal(await cipher(ctx), JSON.stringify(grant), ctx.user.id, APPLE_PURPOSE);
+  await query(ctx.deps.query,
+    "INSERT INTO oauth_revocations (id, user_id, provider, token_ciphertext, token_nonce, attempts, next_attempt_at, created_at) VALUES ($1,$2,'apple',decode($3,'base64'),decode($4,'base64'),0,$5,$6)",
+    [crypto.randomUUID(), ctx.user.id, sealed.ct, sealed.nonce, ts(new Date(ctx.now.getTime() + 60 * 60 * 1000)), ts(ctx.now)]);
+};
+
+/** The hourly run's try at a grant that waits. `sealed` is the opened text keepForRetry sealed. */
+export const retryAppleRevoke = async (ctx: Pick<Ctx, "deps" | "env" | "now">, sealed: string): Promise<boolean> => {
+  const grant = parseObject(sealed);
+  const clientId = String(grant.clientId ?? "");
+  const teamId = ctx.env.APPLE_TEAM_ID || "";
+  const keyId = ctx.env.APPLE_KEY_ID || "";
+  const privateKey = ctx.env.APPLE_PRIVATE_KEY || "";
+  if (!clientId || !teamId || !keyId || !privateKey) {return false;}
+  const secret = await clientSecret(ctx, { clientId, teamId, keyId, privateKey });
+  await postRevoke({ deps: ctx.deps, rid: crypto.randomUUID() }, secret, { clientId, token: String(grant.token ?? ""), hint: String(grant.hint ?? "") });
+  return true;
 };
 
 export const dispatchAppleAuth = async (ctx: Ctx, path: string): Promise<Response | null> => {

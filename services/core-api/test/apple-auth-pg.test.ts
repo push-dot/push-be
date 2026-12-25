@@ -9,6 +9,7 @@ import { handle } from "../src/handler.ts";
 import type { CoreEnv } from "../src/handler.ts";
 import { resetLimits } from "../src/ratelimit.ts";
 import { resetAppleJwks } from "../src/routes/apple-auth.ts";
+import { retryRevocations } from "../src/oauth-revocations.ts";
 import { livePg } from "./parity/pg.ts";
 import type { LivePg } from "./parity/pg.ts";
 
@@ -171,4 +172,61 @@ test("a first sign-in on the web answers with the name Apple sent, and stores it
   const body: { data: { user: { id: string; displayName: string } } } = await answer.json();
   const row = (await pg!.query("SELECT display_name FROM users WHERE id = $1", [body.data.user.id])).rows[0];
   assert.deepEqual([body.data.user.displayName, row?.display_name], ["Ada Lovelace", "Ada Lovelace"]);
+});
+
+const RETRY_ENV: CoreEnv = { ...ENV, TOKEN_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString("base64") };
+const waiting = async (userId: string): Promise<Array<{ provider?: unknown; attempts?: unknown; sealed?: unknown }>> =>
+  (await pg!.query("SELECT provider, attempts, encode(token_ciphertext, 'escape') AS sealed FROM oauth_revocations WHERE user_id = $1", [userId])).rows;
+
+// A new account is deleted while Apple refuses the revoke; the grant then waits for the hourly run.
+const leftWaiting = async (): Promise<string> => {
+  const { accessToken, user } = await signInInApp(subject(), mail());
+  revokeStatus = 500;
+  asked.length = 0;
+  resetLimits();
+  const res = await handle(new Request("https://core.example/api/v1/me", {
+    method: "DELETE",
+    headers: { authorization: `Bearer ${accessToken}`, "content-type": "application/json", "x-client-app": "push-bot" },
+    body: JSON.stringify({ appleAuthorizationCode: "from-the-app" }),
+  }), RETRY_ENV, { query: pg!.query, transaction: pg!.transaction, fetch: fetchImpl });
+  assert.equal(res.status, 204);
+  return user.id;
+};
+
+// The shared database holds the waiting rows of other test files: the run is shown this person's only.
+const hourly = async (userId: string): Promise<void> => {
+  await pg!.query("UPDATE oauth_revocations SET next_attempt_at = now() - interval '1 minute' WHERE user_id = $1", [userId]);
+  const own: LivePg["query"] = (sql, params = []) => (sql.includes("ORDER BY next_attempt_at")
+    ? pg!.query(sql.replace("WHERE next_attempt_at <= $1", `WHERE user_id = '${userId}' AND next_attempt_at <= $1`), params)
+    : pg!.query(sql, params));
+  asked.length = 0;
+  await retryRevocations({ query: own, fetch: fetchImpl }, RETRY_ENV, new Date());
+};
+
+test("a revoke Apple did not take is tried again every hour, with the same client id, until it does", { skip: URL_ ? false : SKIP }, async (t) => {
+  t.mock.method(console, "error", () => {});
+  const userId = await leftWaiting();
+  const [row] = await waiting(userId);
+  assert.equal(row?.provider, "apple");
+  assert.doesNotMatch(String(row?.sealed), /rt-1|app\.push/);
+  await hourly(userId);
+  assert.deepEqual((await waiting(userId)).map((one) => one.attempts), [1]);
+  revokeStatus = 200;
+  await hourly(userId);
+  assert.deepEqual(asked.map((one) => [one.url, one.form.get("client_id"), one.form.get("token"), one.form.get("token_type_hint")]),
+    [["https://appleid.apple.com/auth/revoke", BOT, "rt-1", "refresh_token"]]);
+  assert.deepEqual(await waiting(userId), []);
+});
+
+test("the waiting Apple token goes when the hourly run gives up, and when the account is restored", { skip: URL_ ? false : SKIP }, async (t) => {
+  t.mock.method(console, "error", () => {});
+  const given = await leftWaiting();
+  await pg!.query("UPDATE oauth_revocations SET attempts = 47 WHERE user_id = $1", [given]);
+  await hourly(given);
+  assert.deepEqual(await waiting(given), []);
+  const restored = await leftWaiting();
+  await pg!.query("UPDATE users SET deletion_requested_at = NULL WHERE id = $1", [restored]);
+  await hourly(restored);
+  assert.deepEqual(asked, []);
+  assert.deepEqual(await waiting(restored), []);
 });
