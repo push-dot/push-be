@@ -103,7 +103,7 @@ class ToolSpec:
     name: str
     tier: Tier
     args_model: type[BaseModel]
-    run: Callable[[ToolContext, BaseModel], Awaitable[dict]]
+    run: Callable[[ToolContext, Any], Awaitable[dict]]
     summarize: Callable[[BaseModel], str]
     approval_kind: str = "TOOL_ACTION"
     # display(args, db) -> rows for the approval card. Most tools have none.

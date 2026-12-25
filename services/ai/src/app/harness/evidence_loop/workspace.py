@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
+from typing import Any, cast
 
 from app.harness.evidence_loop.ledger import Notes, empty_notes
 from app.harness.tools import ToolContext
@@ -32,7 +34,7 @@ async def load_json(ctx: ToolContext, name: str) -> dict:
     return saved if isinstance(saved, dict) else {}
 
 
-async def save_json(ctx: ToolContext, name: str, data: dict) -> None:
+async def save_json(ctx: ToolContext, name: str, data: Mapping[str, Any]) -> None:
     if ctx.db is None:
         return
     await put_body(ctx, name, json.dumps(data, ensure_ascii=False))
@@ -41,7 +43,7 @@ async def save_json(ctx: ToolContext, name: str, data: dict) -> None:
 async def load_notes(ctx: ToolContext, name: str = NOTES_FILE) -> Notes:
     notes = empty_notes()
     saved = await load_json(ctx, name)
-    notes.update({key: saved[key] for key in notes if key in saved})
+    notes.update(cast("Notes", {key: saved[key] for key in notes if key in saved}))
     return notes
 
 

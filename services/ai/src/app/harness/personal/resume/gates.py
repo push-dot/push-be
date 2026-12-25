@@ -24,9 +24,7 @@ from app.harness.evidence_loop.ask import (
     ask_title,
     needs_ask,
 )
-from app.harness.evidence_loop.subagent import (
-    squash,
-)
+from app.harness.evidence_loop.ledger import squash
 from app.harness.personal.resume.file_names import (
     resume_source,
 )

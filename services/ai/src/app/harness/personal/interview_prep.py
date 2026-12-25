@@ -11,9 +11,16 @@ from typing import Any
 
 from app.domain.content import code_point_slice
 from app.domain.validators import code_point_len
-from app.harness.evidence_loop.ledger import Notes, add_evidence, empty_notes, ledger_text, verified
+from app.harness.evidence_loop.ledger import (
+    Notes,
+    add_evidence,
+    empty_notes,
+    ledger_text,
+    squash,
+    verified,
+)
 from app.harness.evidence_loop.stage import Task, run_stage
-from app.harness.evidence_loop.subagent import Corpus, light_model, line, single_call, squash
+from app.harness.evidence_loop.subagent import Corpus, light_model, line, single_call
 from app.harness.evidence_loop.verify import fact_check, finding, fix_once, unsupported_numbers
 from app.harness.tools import emit
 
