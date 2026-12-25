@@ -7,7 +7,8 @@ from types import SimpleNamespace
 import pytest
 
 from app.harness.personal.prompt import capability_block
-from app.harness.personal.tools import EmptyArgs, _watch_calendar, enabled_personal_tools
+from app.harness.personal.tool_args import EmptyArgs
+from app.harness.personal.tools import _watch_calendar, enabled_personal_tools
 
 LINE = "Google 캘린더가 바뀌면 알려 주는 것은 아직 할 수 없어요."
 

@@ -2,11 +2,8 @@ from __future__ import annotations
 
 from app.harness.personal.prompt import fixed_prompt
 from app.harness.personal.site_tools import SITE_TOOLS
-from app.harness.personal.tools import (
-    ReadGuideArgs,
-    _read_guide,
-    enabled_personal_tools,
-)
+from app.harness.personal.tool_args import ReadGuideArgs
+from app.harness.personal.tools import _read_guide, enabled_personal_tools
 from app.harness.personal.vault import VAULT_TOOLS
 from app.harness.tools import ToolContext
 

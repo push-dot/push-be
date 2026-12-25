@@ -9,7 +9,8 @@ from langgraph.checkpoint.memory import MemorySaver
 from app.domain.ui_text import english_text
 from app.harness.graph import build_harness_graph
 from app.harness.personal import prompt
-from app.harness.personal.tools import ReadGuideArgs, _read_guide
+from app.harness.personal.tool_args import ReadGuideArgs
+from app.harness.personal.tools import _read_guide
 from app.harness.tools import ToolContext
 from tests.fakes import ScriptedChat
 from tests.test_harness_graph import _config, _events, _input, _spec

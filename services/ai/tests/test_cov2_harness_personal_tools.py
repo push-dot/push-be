@@ -13,6 +13,7 @@ from app.domain import entities as ent
 from app.domain.pagination import PageRequest
 from app.harness import binding
 from app.harness.core_client import CoreClient
+from app.harness.personal import tool_args
 from app.harness.tools import ToolContext
 from tests.cov_fakes import entity
 
@@ -334,10 +335,10 @@ async def test_each_edit_in_a_job_gets_its_own_approval(monkeypatch):
     assert asked[0]["approval_id"] != asked[1]["approval_id"]
 
 
-@pytest.mark.parametrize("model", [tools.FitArgs, tools.PrepareArgs])
+@pytest.mark.parametrize("model", [tool_args.FitArgs, tool_args.PrepareArgs])
 def test_model_supplied_ids_must_be_uuids(model):
     from pydantic import ValidationError
-    field = "interview_id" if model is tools.PrepareArgs else "document_id"
+    field = "interview_id" if model is tool_args.PrepareArgs else "document_id"
     with pytest.raises(ValidationError):
         model.model_validate({field: "../../x"})
 
@@ -347,7 +348,7 @@ async def test_fit_score_treats_empty_ids_as_none(monkeypatch):
         return {"fitScore": 1.0, "parts": {}, "topGap": "", "plan": plan}
 
     monkeypatch.setattr(tools, "judge_fit", fake, raising=False)
-    assert tools.FitArgs.model_validate({"posting_id": "", "document_id": ""}).document_id is None
+    assert tool_args.FitArgs.model_validate({"posting_id": "", "document_id": ""}).document_id is None
     out = await _run(
         "get_fit_score",
         {"document_id": "", "requirements": ["python"], "content": "python"})
@@ -372,7 +373,7 @@ def _signs(hunks):
 
 
 async def test_edit_approval_carries_the_whole_document_with_the_changed_lines_marked():
-    args = tools.EditDocumentArgs.model_validate(
+    args = tool_args.EditDocumentArgs.model_validate(
         {"document_id": str(uuid4()), "before": "결제 API 개발", "after": "결제 승인 API 재설계\nKafka 파이프라인"})
     token = binding.bound_services.set(_page_ctx("# 김서준", "모아페이", "결제 API 개발", "장애 대응"))
     try:
@@ -386,7 +387,7 @@ async def test_edit_approval_carries_the_whole_document_with_the_changed_lines_m
 
 
 async def test_edit_approval_marks_the_whole_line_when_only_a_part_of_it_changes():
-    args = tools.EditDocumentArgs.model_validate(
+    args = tool_args.EditDocumentArgs.model_validate(
         {"document_id": str(uuid4()), "before": "개발", "after": "재설계"})
     token = binding.bound_services.set(_page_ctx("모아페이", "결제 API 개발 담당"))
     try:
@@ -398,7 +399,7 @@ async def test_edit_approval_marks_the_whole_line_when_only_a_part_of_it_changes
 
 @pytest.mark.parametrize("before", ["", "문서에 없는 문장"])
 async def test_edit_approval_keeps_the_changed_block_when_the_document_has_no_such_text(before):
-    args = tools.EditDocumentArgs.model_validate({"document_id": str(uuid4()), "before": before, "after": "새 문장"})
+    args = tool_args.EditDocumentArgs.model_validate({"document_id": str(uuid4()), "before": before, "after": "새 문장"})
     changed = tools._diff(args)["hunks"]
     token = binding.bound_services.set(_page_ctx("모아페이"))
     try:
@@ -414,7 +415,7 @@ async def test_edit_approval_keeps_the_changed_block_when_the_document_cannot_be
         async def get(self, user_id, doc_id):
             raise not_found()
 
-    args = tools.EditDocumentArgs.model_validate({"document_id": str(uuid4()), "before": "a", "after": "b"})
+    args = tool_args.EditDocumentArgs.model_validate({"document_id": str(uuid4()), "before": "a", "after": "b"})
     changed = tools._diff(args)["hunks"]
     token = binding.bound_services.set(SimpleNamespace(document_svc=Docs()))
     try:

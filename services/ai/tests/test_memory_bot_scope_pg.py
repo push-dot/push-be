@@ -10,7 +10,8 @@ import pytest
 
 from app.harness.personal import memories
 from app.harness.personal.memory_consent import switch_note, switch_state
-from app.harness.personal.tools import RecallMemoriesArgs, _recall_memories
+from app.harness.personal.tool_args import RecallMemoriesArgs
+from app.harness.personal.tools import _recall_memories
 from app.harness.tools import ToolContext
 
 asyncpg = pytest.importorskip("asyncpg")

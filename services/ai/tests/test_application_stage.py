@@ -14,6 +14,7 @@ from app.domain.access_mode import AccessMode
 from app.harness.approval import approval_conversation_id
 from app.harness.core_client import CoreClient
 from app.harness.graph import write_needs_approval
+from app.harness.personal import tool_args
 from app.harness.policy import Tier
 from app.harness.tools import ToolContext, run_tool
 
@@ -172,7 +173,7 @@ async def test_stage_rows_for_an_unknown_application_are_empty():
 @pytest.mark.parametrize("stage", ["APPLIED", "PHONE_SCREEN"])
 def test_stage_args_reject_applied_and_unknown_stages(stage):
     with pytest.raises(ValidationError):
-        tools.StageArgs.model_validate({"application_id": str(APPLICATION), "stage": stage})
+        tool_args.StageArgs.model_validate({"application_id": str(APPLICATION), "stage": stage})
 
 
 @pytest.mark.parametrize("mode", [AccessMode.ALWAYS_ASK, AccessMode.AUTO])

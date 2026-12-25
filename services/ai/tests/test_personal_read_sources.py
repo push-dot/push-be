@@ -10,6 +10,7 @@ import pytest
 
 import app.harness.personal.tools as tools
 from app.harness import binding
+from app.harness.personal import tool_args
 from app.harness.policy import Exposure
 from app.harness.tools import ToolContext
 from tests.evidence_loop_fakes import RoleModel
@@ -71,7 +72,7 @@ def _light(monkeypatch, script):
 
 
 async def _run(db, args, exposure=Exposure.NONE):
-    return await tools._read_sources(_ctx(db, exposure), tools.SourcesArgs.model_validate(args))
+    return await tools._read_sources(_ctx(db, exposure), tool_args.SourcesArgs.model_validate(args))
 
 
 async def test_a_url_the_user_did_not_give_goes_back_to_read_page(web, monkeypatch):
@@ -192,7 +193,7 @@ async def test_a_late_source_is_listed_and_not_waited_for(web, monkeypatch):
 def test_read_sources_takes_at_most_four_of_each():
     from pydantic import ValidationError
 
-    tools.SourcesArgs.model_validate(
+    tool_args.SourcesArgs.model_validate(
         {"question": "q", "urls": [PAGE_A] * 4, "document_ids": [str(uuid4())] * 4})
     with pytest.raises(ValidationError):
-        tools.SourcesArgs.model_validate({"question": "q", "urls": [PAGE_A] * 5})
+        tool_args.SourcesArgs.model_validate({"question": "q", "urls": [PAGE_A] * 5})

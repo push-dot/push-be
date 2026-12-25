@@ -10,11 +10,8 @@ from langchain_core.messages import AIMessage, ToolMessage
 from app.framework.untrusted import as_data
 from app.harness.graph import _guides_read
 from app.harness.personal import tools as personal_tools
-from app.harness.personal.tools import (
-    PERSONAL_TOOLS,
-    ReadGuideArgs,
-    _read_guide,
-)
+from app.harness.personal.tool_args import ReadGuideArgs
+from app.harness.personal.tools import PERSONAL_TOOLS, _read_guide
 from app.harness.policy import Tier
 from app.harness.tools import ToolContext
 
