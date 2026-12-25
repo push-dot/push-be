@@ -5,7 +5,8 @@ import logging
 
 from langchain_core.messages import HumanMessage
 
-from app.harness.memory import _invoke, message_text
+from app.harness.memory import _invoke
+from app.harness.tool_results import message_text
 
 logger = logging.getLogger(__name__)
 

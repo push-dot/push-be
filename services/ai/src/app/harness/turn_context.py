@@ -11,9 +11,9 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from app.domain.access_mode import AccessMode
 from app.framework.models import _content
 from app.harness.graph_deps import GraphDeps
-from app.harness.memory import message_text, split_card_line
 from app.harness.policy import Exposure
 from app.harness.status import acting_user
+from app.harness.tool_results import message_text, split_card_line
 from app.harness.tools import ToolContext, call_key
 from app.harness.write_gate import _origin, _seen_text
 from app.infrastructure.store_chat_jobs import user_message_id

@@ -14,10 +14,10 @@ from app.framework.models import _content
 from app.framework.untrusted import as_data, ungrounded_mentions
 from app.harness.approvals import insert_chat_approval
 from app.harness.card_rows import kst_times
-from app.harness.memory import message_text
 from app.harness.policy import TRUSTED_READS, Decision, Exposure, Origin, Tier, decide
 from app.harness.status import waiting
 from app.harness.tool_events import _parts, _tool_command, _tool_event
+from app.harness.tool_results import message_text
 from app.harness.tools import emit
 from app.harness.turn_notes import _CARD_NOTES, _PLACEHOLDER
 

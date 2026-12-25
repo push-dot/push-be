@@ -16,8 +16,8 @@ from uuid import UUID, uuid4
 from app.clock import utcnow
 from app.embedding.tei import leave_unreachable, saving
 from app.framework.log_event import MEMORY_SAVED, log_event
+from app.framework.tokens import estimate_tokens
 from app.framework.turn_times import mark
-from app.harness.memory import estimate_tokens
 from app.harness.personal.memory_consent import VERSION, is_on, switch_on, version_required
 from app.harness.status import current_run
 from app.infrastructure.store_chat_jobs import assistant_message_id, user_message_id

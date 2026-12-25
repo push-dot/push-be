@@ -109,7 +109,7 @@ def test_key_ignores_spacing_punctuation_and_trailing_particles():
 
 @pytest.mark.asyncio
 async def test_memory_lines_fit_the_summary_budget_newest_first():
-    from app.harness.memory import estimate_tokens
+    from app.framework.tokens import estimate_tokens
 
     db = Rows()
     db.texts = [f"{i:02d}" + "가" * (memories.TEXT_MAX - 2) for i in range(memories.PROMPT_LIMIT)]

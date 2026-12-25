@@ -2,13 +2,9 @@ from __future__ import annotations
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
+from app.framework.tokens import estimate_tokens
 from app.framework.untrusted import as_data
-from app.harness.memory import (
-    TURN_BUDGET,
-    estimate_tokens,
-    message_text,
-    shorten_tool_results,
-)
+from app.harness.tool_results import TURN_BUDGET, message_text, shorten_tool_results
 
 
 def _apply(messages, replacements):
