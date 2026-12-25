@@ -43,8 +43,8 @@ async def main() -> None:
     import httpx
 
     from app.queue.alerts import alerts_from_env
+    from app.queue.done_notices import core_from_env
     from app.queue.notices import resend_batch
-    from app.queue.worker import core_from_env
     from app.workers.handlers.notify import expo_push, remember_tickets
 
     logging.basicConfig(level=logging.INFO, format="%(message)s")

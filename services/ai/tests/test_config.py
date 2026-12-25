@@ -57,23 +57,23 @@ def test_production_requires_core_notify_env(monkeypatch):
 
 
 def test_missing_core_env_warns_once(monkeypatch, caplog):
-    from app.queue import worker
+    from app.queue import done_notices
 
     monkeypatch.delenv("CORE_ORIGIN", raising=False)
-    monkeypatch.setattr(worker, "_warned_core_missing", False)
-    assert worker.core_from_env() is None
-    assert worker.core_from_env() is None
+    monkeypatch.setattr(done_notices, "_warned_core_missing", False)
+    assert done_notices.core_from_env() is None
+    assert done_notices.core_from_env() is None
     assert sum("ai-done notifications are skipped" in r.message for r in caplog.records) == 1
 
 
 def test_missing_internal_api_secret_skips_core(monkeypatch, caplog):
-    from app.queue import worker
+    from app.queue import done_notices
 
     monkeypatch.setenv("CORE_ORIGIN", "http://core")
     monkeypatch.setenv("INTERNAL_JOB_TOKEN", "x")
     monkeypatch.delenv("INTERNAL_API_SECRET", raising=False)
-    monkeypatch.setattr(worker, "_warned_core_missing", False)
-    assert worker.core_from_env() is None
+    monkeypatch.setattr(done_notices, "_warned_core_missing", False)
+    assert done_notices.core_from_env() is None
     assert any("INTERNAL_API_SECRET" in r.message for r in caplog.records)
 
 

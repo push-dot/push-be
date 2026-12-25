@@ -1,33 +1,31 @@
 from __future__ import annotations
-from app.clock import utcnow
+
 import asyncio
 import logging
-from datetime import datetime
 from typing import Optional
 from uuid import UUID
 
+from app.clock import utcnow
 from app.db import DB
 from app.domain import entities as ent
-from app.domain.managed_ai import with_managed_default
+from app.domain.a2ui import CARD_KINDS, mint_sid, surfaces
 from app.domain.employer_chat import turn_from_payload
-from app.domain.errors import DomainError, FAILED_REPLY, missing_provider_key
+from app.domain.errors import FAILED_REPLY, DomainError, missing_provider_key
+from app.domain.managed_ai import with_managed_default
 from app.domain.services.ai import AIGate
 from app.domain.services.interview import InterviewService
-from app.framework.tasks import spawn
-from app.domain.a2ui import CARD_KINDS, mint_sid, surfaces
 from app.domain.ui_text import english_text
+from app.framework.tasks import spawn
 from app.harness.reply_lang import resolve_lang
-from app.jobs import get_job_scheduler, set_job_scheduler
 from app.infrastructure.store_ai import AiUsageStore
 from app.infrastructure.store_applications import ApplicationStore
 from app.infrastructure.store_chat_jobs import ChatJobStore, assistant_message_id
-from app.rag.store import RagNodeStore
 from app.infrastructure.store_conversations import ConversationStore
 from app.infrastructure.store_documents import DocumentStore
 from app.infrastructure.store_evidence import EvidenceStore
 from app.infrastructure.store_operations import OperationStore
-
-
+from app.jobs import get_job_scheduler, set_job_scheduler
+from app.rag.store import RagNodeStore
 
 _LIVE_EVENT_TYPES = frozenset(
     {
@@ -277,7 +275,7 @@ class ConversationService:
 
     async def _notify_ai_done(self, job, result, outcome: str | None = None) -> None:
         try:
-            from app.queue.worker import core_from_env, notify_turn_done
+            from app.queue.done_notices import core_from_env, notify_turn_done
 
             core = getattr(self, "core", None)
             if core is None:

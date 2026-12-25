@@ -1999,7 +1999,7 @@ async def test_blank_answer_fallback_follows_the_user_language(monkeypatch, text
 
 @pytest.mark.parametrize("origin", ["check", "briefing", "routine"])
 async def test_a_blank_background_run_is_silent_logged_and_waived(monkeypatch, caplog, origin):
-    from app.queue.worker import _outcome
+    from app.queue.done_notices import _outcome
 
     model = ScriptedChat([{"content": ""}, {"content": ""}])
     svc, runtime = _blank_runtime(monkeypatch, _scripted_read_graph(model), model)
