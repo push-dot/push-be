@@ -1,8 +1,10 @@
+from typing import Any
 from uuid import UUID, uuid4
 
 from app.domain.errors import DomainError
 from app.domain.profile_draft import draft_to_document
 from app.domain.resident_number import mask_resident_numbers
+from app.embedding.tei import saving
 from app.framework.permit import AiPermit
 from app.framework.profile_draft_llm import parse_profile_draft_llm
 from app.harness.consent import TRANSFER_CODES
@@ -11,7 +13,7 @@ from app.infrastructure.store_evidence import AttachmentStore, SourceStore
 from app.ingest.pdf_text import read_pdf_raw
 from app.ingest.text_quality import UNREADABLE, assess_text_quality
 from app.ingest.vision_text import ensure_ocr_text
-from app.queue.worker import JobFailed
+from app.queue.worker import JobContext, JobFailed
 from app.rag.readers import (
     read_document,
     read_evidence,
@@ -287,4 +289,12 @@ def make_ingest(query, store, ingestor, *, parse_draft=None, config=None):
                 "posting", posting_id, posting["text"])
             return {"nodes": nodes}
         raise JobFailed({"code": "VALIDATION_ERROR", "message": "unknown ingest payload"})
-    return ingest
+
+    async def saving_ingest(ctx: JobContext) -> dict[str, Any]:
+        token = saving.set(True)
+        try:
+            return await ingest(ctx)
+        finally:
+            saving.reset(token)
+
+    return saving_ingest

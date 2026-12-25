@@ -83,3 +83,26 @@ test("a queued run's status says the queue position the bot list says, and 0 out
   assert.equal(sent.status, 202);
   assert.equal((await queuedStatus(sent)).ahead, 0);
 });
+
+test("a FREE chat over the depth limit is not held back, and shows its place in the line", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const crowd = await db.person("FREE");
+  const user = await db.person("FREE");
+  // One more than the 20 a FREE send may find waiting. Removed at once: the count is over every user.
+  await db.pg.query(
+    "INSERT INTO ai_jobs (id, type, queue, user_id, max_attempts, payload) SELECT gen_random_uuid(), 'chat', 'q:chat', $1::uuid, 1, '{}' FROM generate_series(1, 21)",
+    [crowd.id]);
+  try {
+    const sends = [
+      await call(user, "POST", "/bots/push/messages/stream", { text: "하나" }),
+      await call(user, "POST", "/bots/push/messages/stream", { text: "둘" }),
+    ];
+    assert.deepEqual(sends.map((send) => send.status), [202, 202]);
+    const second = await queuedStatus(sends[1]);
+    assert.deepEqual([second.text, second.ahead], ["앞에 1개 대기", 1]);
+    const jobs = await db.pg.query("SELECT run_after <= now() AS due FROM ai_jobs WHERE user_id = $1::uuid", [user.id]);
+    assert.deepEqual(jobs.rows, [{ due: true }, { due: true }], "the dispatcher puts a due job on the stream");
+  } finally {
+    await db.pg.query("DELETE FROM ai_jobs WHERE user_id = $1::uuid", [crowd.id]);
+  }
+});

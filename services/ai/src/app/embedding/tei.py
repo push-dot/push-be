@@ -8,9 +8,12 @@ from app.embedding.port import BATCH, batches
 
 _RETRY_AFTER_S = (0.5, 1, 2, 4)
 _BUSY = (429, 503)
+_SLOW_AFTER_S = (0.5, 1)
 _gate: tuple[asyncio.AbstractEventLoop, asyncio.Semaphore] | None = None
 # Set while a person waits for the answer: an unreachable server is then not asked again.
 leave_unreachable: ContextVar[bool] = ContextVar("leave_unreachable", default=False)
+# Set while something is being saved: a timed-out request is then tried again.
+saving: ContextVar[bool] = ContextVar("saving", default=False)
 
 
 def _number(name: str, default: int, most: int) -> int:
@@ -43,14 +46,19 @@ class TeiEmbedder:
         return out
 
     async def _ask(self, body: dict) -> list[list[float]]:
-        for wait in (*_RETRY_AFTER_S, None):
+        waits = iter(_RETRY_AFTER_S)
+        slow = iter(_SLOW_AFTER_S if saving.get() else ())
+        while True:
             try:
                 async with _places():
                     resp = await self.client.post(self.base_url + "/embed", json=body)
-                if wait is None or resp.status_code not in _BUSY:
+                if resp.status_code not in _BUSY or (wait := next(waits, None)) is None:
                     break
             except (httpx.NetworkError, httpx.ConnectTimeout, httpx.RemoteProtocolError):
-                if wait is None or leave_unreachable.get():
+                if leave_unreachable.get() or (wait := next(waits, None)) is None:
+                    raise
+            except (httpx.ReadTimeout, httpx.PoolTimeout):
+                if (wait := next(slow, None)) is None:
                     raise
             await asyncio.sleep(wait)
         resp.raise_for_status()

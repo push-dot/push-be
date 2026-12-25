@@ -38,6 +38,7 @@ test("scheduled jobs log a missing INTERNAL_JOB_TOKEN and each failed job", asyn
 test("the daily cron runs the orphan sweep and memory tidy", async () => {
   const errors = await runScheduled({ APP_ENV: "production", FILES: new MemoryBucket() }, "45 3 * * *");
   assert.deepEqual(errors.map((line) => line.replace(/ at .*/, "")), [
+    "scheduled sign-in repeat purge threw: Error",
     "scheduled orphan sweep threw: Error",
     "scheduled job memory-tidy/run failed with status 503",
   ]);

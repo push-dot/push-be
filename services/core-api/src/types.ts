@@ -5,6 +5,7 @@ import type { FilesBucket } from "./files.ts";
 import type { Mailer } from "./mail/mailer.ts";
 import type { AppCrashEvent } from "./observability.ts";
 import type { ReadCache } from "./read-cache.ts";
+import type { Claim } from "./sign-in-repeat.ts";
 import type { SmsSender } from "./sms/sender.ts";
 
 export interface CoreEnv {
@@ -222,5 +223,7 @@ export interface Ctx {
   traceId?: string;
   url: URL;
   user: UserRow;
+  /** Set while a sign-in request with an Idempotency-Key runs for the first time. */
+  repeat?: Claim;
   now: Date;
 }

@@ -75,7 +75,6 @@ _TEXT_GATES = ("RESUME_GATE", "EMPLOYER_GATE")
 _POSTING_TEXT_CAP = 6000
 _PAGES_PER_TURN = 2
 # The save runs after the answer, so this holds no one up; after this long it is given up.
-_REMEMBER_TIMEOUT_S = 60
 _INPUT_KEYS = ("pages", "attachments", "documentId", "postingId", "github", "links")
 
 
@@ -1128,16 +1127,18 @@ class HarnessRuntime:
                 yield "custom", {"type": "done", "awaiting": value.get("awaiting") or "approval"}
 
     async def _remember_turn(self, payload: dict, reply: str) -> None:
-        from app.harness.personal.conversation_memory import remember_turn, self_hosted, shared_embedder
+        from app.harness.personal.conversation_memory import (
+            SAVE_TIMEOUT_S, note_failed_save, remember_turn, self_hosted, shared_embedder)
         if not self_hosted():
             return
         try:
             await asyncio.wait_for(remember_turn(
                 self.svc.db, shared_embedder(), payload.get("user_id"), payload.get("conversation_id"),
-                _stable_ids(payload.get("job_id"))[1], _user_text(payload), reply), _REMEMBER_TIMEOUT_S)
+                _stable_ids(payload.get("job_id"))[1], _user_text(payload), reply), SAVE_TIMEOUT_S)
         except Exception:
             # The reply is already saved; a turn left out of memory only recalls less later.
             logging.getLogger(__name__).warning("conversation memory save failed", exc_info=True)
+            note_failed_save()
 
     async def _persist_user_text(self, payload: dict[str, Any]) -> None:
         if not _user_text(payload):
