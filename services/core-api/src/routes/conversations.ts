@@ -24,7 +24,6 @@ import { DOCUMENT_MAX_BYTES, assertCompanyStorageRoom, declaredTooLarge, isPdf }
 import { langOf } from "./agenda.ts";
 import { rejectArchived } from "./documents.ts";
 import { readObject, sentByApply } from "./recruiting-shared.ts";
-import { errorForLog } from "../error-log.ts";
 
 const AI_PROVIDERS = new Set(["OPENAI", "OPENROUTER", "CLAUDE", "GEMINI", "GROK"]);
 const EFFORTS = new Set(["LOW", "MEDIUM", "HIGH", "MAX"]);
@@ -250,21 +249,18 @@ export async function archiveConversation(ctx: Ctx, idRaw: string, archived = tr
     throw new HttpError(409, "REVISION_CONFLICT", "resource was modified", { currentRevision: Number(current.revision) });
   }
   const now = ctx.now.toISOString();
-  const updated = await revisionUpdate(ctx.deps.query, "conversations",
-    "UPDATE conversations SET revision = revision + 1, application_id = $3, title = $4, pinned = $5, archived = " + (archived ? "true" : "false") + ", updated_at = $6 WHERE " + visibleConversation("$1", "$2") + " AND revision = $7 RETURNING id, revision, application_id, title, pinned, created_at, updated_at",
-    [id, ctx.user.id, current.application_id, current.title, current.pinned === true || current.pinned === "t", now, body.expectedRevision],
-    id, ctx.user.id);
-  if (archived && (current.company_id !== null && current.company_id !== undefined)) {
-    await query(ctx.deps.query, "DELETE FROM conversation_attachments WHERE conversation_id = $1", [id]);
-  }
-  if (archived) {
-    try {
-      await query(ctx.deps.query, ARCHIVE_ORPHAN_EVIDENCE, [ctx.user.id, id, now]);
-    } catch (error) {
-      // A conflicting evidence write does not fail the archive.
-      console.error(`evidence of an archived chat not archived: ${errorForLog(error)}`);
+  // One transaction: evidence of an archived chat must not stay usable, so a failed write fails the archive.
+  const updated = await (ctx.deps.transaction ?? ((work) => work(ctx.deps.query)))(async (q) => {
+    const row = await revisionUpdate(q, "conversations",
+      "UPDATE conversations SET revision = revision + 1, application_id = $3, title = $4, pinned = $5, archived = " + (archived ? "true" : "false") + ", updated_at = $6 WHERE " + visibleConversation("$1", "$2") + " AND revision = $7 RETURNING id, revision, application_id, title, pinned, created_at, updated_at",
+      [id, ctx.user.id, current.application_id, current.title, current.pinned === true || current.pinned === "t", now, body.expectedRevision],
+      id, ctx.user.id);
+    if (archived && (current.company_id !== null && current.company_id !== undefined)) {
+      await query(q, "DELETE FROM conversation_attachments WHERE conversation_id = $1", [id]);
     }
-  }
+    if (archived) {await query(q, ARCHIVE_ORPHAN_EVIDENCE, [ctx.user.id, id, now]);}
+    return row;
+  });
   return data(200, convDto(updated), ctx.rid);
 }
 
