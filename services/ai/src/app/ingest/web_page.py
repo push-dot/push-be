@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import asyncio
 import ipaddress
 import os
@@ -642,7 +643,8 @@ async def _github_readme(client: httpx.AsyncClient, owner: str, repo: str) -> st
         r = await client.get(
             f"https://raw.githubusercontent.com/{owner}/{repo}/HEAD/README.md",
             headers={"User-Agent": _UA})
-    except Exception:
+    except Exception as exc:
+        logging.getLogger(__name__).warning("GitHub not reached: %s", type(exc).__name__)
         return ""
     if r.status_code != 200:
         return ""
@@ -686,7 +688,8 @@ async def _github_get(path: str, params: dict | None, transport) -> httpx.Respon
         async with httpx.AsyncClient(timeout=20, follow_redirects=True, transport=transport) as c:
             r = await c.get(f"https://api.github.com{path}", params=params,
                             headers=_github_headers())
-    except Exception:
+    except Exception as exc:
+        logging.getLogger(__name__).warning("GitHub not reached: %s", type(exc).__name__)
         return None
     return _check_limit(r)
 
@@ -742,7 +745,8 @@ async def fetch_github_tree(owner: str, repo: str, transport=None) -> list[str]:
                 f"https://api.github.com/repos/{owner}/{repo}/git/trees/HEAD",
                 params={"recursive": "1"},
                 headers=_github_headers())
-    except Exception:
+    except Exception as exc:
+        logging.getLogger(__name__).warning("GitHub not reached: %s", type(exc).__name__)
         return []
     if _check_limit(r).status_code != 200:
         return []
@@ -760,7 +764,8 @@ async def fetch_github_file(owner: str, repo: str, path: str, transport=None, *,
             r = await c.get(
                 f"https://raw.githubusercontent.com/{owner}/{repo}/HEAD/{quote(path, safe='/')}",
                 headers={"User-Agent": _UA})
-    except Exception:
+    except Exception as exc:
+        logging.getLogger(__name__).warning("GitHub not reached: %s", type(exc).__name__)
         return ""
     return r.text[:limit] if _check_limit(r).status_code == 200 else ""
 
@@ -779,7 +784,8 @@ async def fetch_github_context(username: str, transport=None, *, repos=()) -> st
             readmes = await asyncio.gather(*(_github_readme(c, username, n) for n in names))
     except GithubRateLimited:
         raise
-    except Exception:
+    except Exception as exc:
+        logging.getLogger(__name__).warning("GitHub not reached: %s", type(exc).__name__)
         return ""
     lines = []
     for repo in listed:

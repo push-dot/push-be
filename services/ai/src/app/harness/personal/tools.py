@@ -1961,7 +1961,8 @@ async def _timed_open(opening, label: dict) -> tuple[dict | None, dict | None]:
             return await opening
     except TimeoutError:
         return None, {**label, "error": "TIMEOUT"}
-    except Exception:
+    except Exception as exc:
+        logging.getLogger(__name__).warning("source not read: %s", type(exc).__name__)
         return None, {**label, "error": "TOOL_FAILED"}
 
 

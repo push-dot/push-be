@@ -2,6 +2,7 @@
 the 00_notes.json ledger, and the loop ends on its own answer or when the plan's budget runs out."""
 from __future__ import annotations
 
+import logging
 import asyncio
 import json
 import time
@@ -239,7 +240,8 @@ class _Run:
             emit(_line(name, "run", GITHUB_AGENT_SPEC.summarize(None), target))
             try:
                 result = await self._github(GithubAgentArgs.model_validate(raw))
-            except Exception:
+            except Exception as exc:
+                logging.getLogger(__name__).warning("GitHub agent failed: %s", type(exc).__name__)
                 result = {"error": "TOOL_FAILED"}
             claims = [item["claim"] for item in result.get("evidence") or []]
             emit(_line(name, "err" if "error" in result else "ok", GITHUB_AGENT_SPEC.summarize(None), target,
@@ -288,7 +290,8 @@ async def prefetch(state: dict, *, read: Callable | None = None) -> dict:
         try:
             async with asyncio.timeout(_PREFETCH_SECONDS):
                 return await read(attachment_id)
-        except Exception:
+        except Exception as exc:
+            logging.getLogger(__name__).warning("attachment not read ahead: %s", type(exc).__name__)
             return {"error": "TOOL_FAILED"}
 
     found = await asyncio.gather(*(one(item) for item in ids))

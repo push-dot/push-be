@@ -142,7 +142,8 @@ class AIGate:
                 await self._permit(user_id).check()
                 c = await self.chat.chat(
                     self.managed_key, name + ":online", system, user)
-        except Exception:
+        except Exception as exc:
+            logging.getLogger(__name__).warning("company research failed: %s", type(exc).__name__)
             return ""
         await self._meter(user_id, model or _SEARCH_MODEL,
                           c.input_tokens, c.output_tokens, job_id, cost=_cost_of(name, c))
