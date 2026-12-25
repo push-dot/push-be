@@ -9,7 +9,7 @@ import { searchFields } from "../hangul.ts";
 import { HttpError, asBool, data, fieldError, jsonList, noContent, requireUuid } from "../http.ts";
 import { ts } from "../page.ts";
 import type { Ctx } from "../types.ts";
-import { stageEnteredAt } from "./applications.ts";
+import { stageEnteredAt } from "./applications-shared.ts";
 import { snapshotText } from "./application-copy.ts";
 import { DEADLINE_EVENT_COLS, ON_DEADLINE_EVENT, deadlineEventSelect } from "./calendar.ts";
 import {
