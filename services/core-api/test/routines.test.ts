@@ -5,11 +5,9 @@ import type { DbValue, QueryResult, Row } from "../src/db.ts";
 import { asJsonObject, isJsonObject } from "../src/json.ts";
 import { runEventTriggers } from "../src/routes/event-wakeups.ts";
 import { routineJobOutcome } from "../src/routes/routine-outcomes.ts";
-import {
-  consumeCheckBudget,
-  routineSlot,
-  runRoutines,
-} from "../src/routes/routines.ts";
+import { runRoutines } from "../src/routes/routine-runs.ts";
+import { routineSlot } from "../src/routes/routine-shared.ts";
+import { consumeCheckBudget } from "../src/routes/routine-turns.ts";
 import { listEventTriggers } from "../src/routes/event-triggers.ts";
 import type { Ctx, UserRow } from "../src/types.ts";
 

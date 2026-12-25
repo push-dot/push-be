@@ -4,7 +4,7 @@ import { after, before, test } from "node:test";
 
 import { handle } from "../src/handler.ts";
 import { uuid5Url } from "../src/http.ts";
-import { cancelFollowup, proposeFollowup } from "../src/routes/routines.ts";
+import { cancelFollowup, proposeFollowup } from "../src/routes/followups.ts";
 import { botsPg } from "../test-support/bots-pg.ts";
 import type { BotsPg } from "../test-support/bots-pg.ts";
 import { ctxFor, parseJson } from "../test-support/recorder.ts";

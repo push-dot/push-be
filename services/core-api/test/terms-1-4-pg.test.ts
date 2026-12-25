@@ -13,7 +13,7 @@ import { asJsonObject } from "../src/json.ts";
 import type { Query, Row } from "../src/db.ts";
 import { runEventTriggers } from "../src/routes/event-wakeups.ts";
 import { runTaskReminders } from "../src/routes/notification-jobs.ts";
-import { runProposedFollowups, runRoutines } from "../src/routes/routines.ts";
+import { runProposedFollowups, runRoutines } from "../src/routes/routine-runs.ts";
 import type { Ctx } from "../src/types.ts";
 import { botsPg } from "../test-support/bots-pg.ts";
 import type { BotsPg, Person } from "../test-support/bots-pg.ts";
