@@ -76,6 +76,9 @@ class StreamQueue:
     async def book_followup(self, followup_id: str, run_at: float, attempts: int = 0) -> None:
         await self.redis.zadd(FOLLOWUP_KEY, {f"{followup_id}|{attempts}": run_at})
 
+    async def followup_due(self, now: datetime) -> bool:
+        return bool(await self.redis.zcount(FOLLOWUP_KEY, "-inf", now.timestamp()))
+
     async def take_followups(self, now) -> list[tuple[str, int]]:
         taken = []
         for member in await self.redis.zrangebyscore(

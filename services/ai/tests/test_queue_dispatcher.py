@@ -882,10 +882,14 @@ async def test_a_followup_is_given_up_after_ten_retries():
 
 
 @pytest.mark.asyncio
-async def test_without_core_settings_followups_are_left_to_the_hourly_run():
+async def test_without_core_settings_followups_are_left_to_the_hourly_run(caplog):
     redis = FakeRedis(decode_responses=True)
     queue = StreamQueue(redis)
     box = Dispatcher(queue, opener({"live": 0, "opened": 0}, [], []), SECRET)
     await queue.book_followup(str(CHAT), NOW.timestamp())
+    await box.run_followups(NOW - timedelta(seconds=1))
+    assert "follow-up is due" not in caplog.text
     await box.run_followups(NOW)
+    await box.run_followups(NOW + timedelta(minutes=1))
+    assert caplog.text.count("follow-up is due") == 1
     assert await redis.zcard(FOLLOWUP_KEY) == 1

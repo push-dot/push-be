@@ -147,6 +147,10 @@ services:
       # Job numbers older than 30 days are deleted.
       STREAM_EXPIRY: delete
       DISPATCH_PORT: "8091"
+      # Due follow-ups are started through core.
+      CORE_ORIGIN: ${CORE_ORIGIN:-}
+      INTERNAL_API_SECRET: ${INTERNAL_API_SECRET:-}
+      INTERNAL_JOB_TOKEN: ${INTERNAL_JOB_TOKEN:-}
       DISPATCH_SECRET: ${DISPATCH_SECRET:?DISPATCH_SECRET is required}
       ADMIN_TOKEN: ${ADMIN_TOKEN:?ADMIN_TOKEN is required}
       ADMIN_TOKENS: ${ADMIN_TOKENS:-}

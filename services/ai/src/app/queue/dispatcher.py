@@ -141,6 +141,7 @@ class Dispatcher:
                  now=utcnow, alerts=None, push=None, mail=None, client=None, core=None):
         # Core's client (worker.core_from_env), for due follow-ups. None: the hourly run of core alone does them.
         self.core = core
+        self._warned_no_core = False
         self.queue = queue
         self.push = push
         self.mail = mail
@@ -334,6 +335,10 @@ class Dispatcher:
     async def run_followups(self, now) -> None:
         """Due follow-ups: one call to core, which starts all that are due. Postgres is not read here."""
         if self.core is None:
+            if not self._warned_no_core and await self.queue.followup_due(now):
+                self._warned_no_core = True
+                logger.warning("a follow-up is due but core cannot be called; "
+                               "set CORE_ORIGIN, INTERNAL_API_SECRET and INTERNAL_JOB_TOKEN")
             return
         due = await self.queue.take_followups(now)
         if not due:
