@@ -126,6 +126,7 @@ export interface CoreEnv {
   OAUTH_REDIRECT_ORIGINS?: string;
   /** HTTPS origin OAuth callbacks are registered on; empty uses the request origin. */
   OAUTH_CALLBACK_ORIGIN?: string;
+  OAUTH_CALLBACK_SERVICES?: string;
   PHONE_SMS_MODE?: string;
   /** HTTPS origin of the VPS sms-api. Sends with DISPATCH_SECRET; empty leaves SMS unconfigured. */
   SMS_API_ORIGIN?: string;

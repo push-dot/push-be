@@ -28,14 +28,14 @@ const pushBot = async (userId: string): Promise<string> => {
 };
 
 // propose_followup is an always-ask tool, so each call carries an approved card for exactly these arguments.
-const propose = async (user: Person, botId: string, at: Date, note: string) => {
+const propose = async (user: Person, botId: string, at: Date, note: string, now = new Date()) => {
   const approval = crypto.randomUUID();
   await db!.pg.query(
     "INSERT INTO approvals (id, user_id, kind, target_id, payload_hash, status, option_id, tool_name, tool_args) "
     + "VALUES ($1::uuid, $2::uuid, 'TOOL_ACTION', gen_random_uuid(), 'h', 'APPROVED', 'approve', 'propose_followup', $3::jsonb)",
     [approval, user.id, JSON.stringify({ at: at.toISOString(), note })]);
   return db!.call(
-    user, "POST", `/internal/bots/${botId}/followups`, { at: at.toISOString(), note }, {},
+    user, "POST", `/internal/bots/${botId}/followups`, { at: at.toISOString(), note }, { now: () => now },
     {
       env: { INTERNAL_API_SECRET: SECRET },
       headers: { "x-push-internal-secret": SECRET, "x-push-act-as": user.id, "x-push-approval": approval },
@@ -114,8 +114,10 @@ test("ten proposals per KST day are the limit even after cancels", async (t) => 
   const user = await db.person("PRO");
   const botId = await pushBot(user.id);
   const made: Array<string> = [];
+  // One instant for every request, so a KST midnight during the test does not restart the day's count.
+  const now = new Date();
   const make = async (i: number): Promise<void> => {
-    const res = await propose(user, botId, new Date(Date.now() + (i + 1) * 60 * 60 * 1000), `확인 ${i}`);
+    const res = await propose(user, botId, new Date(now.getTime() + (i + 1) * 60 * 60 * 1000), `확인 ${i}`, now);
     assert.equal(res.status, 201);
     made.push(String(res.data.id));
   };
@@ -137,7 +139,7 @@ test("ten proposals per KST day are the limit even after cancels", async (t) => 
   await cancelAll(made.splice(0));
   await make(8);
   await make(9);
-  const eleventh = await propose(user, botId, new Date(Date.now() + 11 * 60 * 60 * 1000), "열한 번째");
+  const eleventh = await propose(user, botId, new Date(now.getTime() + 11 * 60 * 60 * 1000), "열한 번째", now);
   assert.equal(eleventh.status, 409);
   assert.equal(eleventh.error?.code, "FOLLOWUP_LIMIT");
   assert.deepEqual(eleventh.error?.details, { reason: "DAILY", limit: 10 });
