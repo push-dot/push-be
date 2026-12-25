@@ -915,7 +915,7 @@ test("an app store notification from push-bot grants by the push-bot products", 
   const query: Deps["query"] = async (sql, params = []) => {
     seen.push({ sql, params });
     if (sql.includes("rate_limits")) {return { rows: [{ hits: 1 }], rowCount: 1 };}
-    if (sql.includes("SELECT user_id FROM iap_subscriptions")) {return { rows: [{ user_id: USER }], rowCount: 1 };}
+    if (sql.includes("SELECT user_id") && sql.includes("FROM iap_subscriptions")) {return { rows: [{ user_id: USER }], rowCount: 1 };}
     if (sql.includes("UPDATE")) {return { rows: [{ id: USER }], rowCount: 1 };}
     return empty;
   };
@@ -1002,7 +1002,7 @@ test("a sandbox app store notification is marked sandbox", async () => {
   const query: Deps["query"] = async (sql, params = []) => {
     seen.push({ sql, params });
     if (sql.includes("rate_limits")) {return { rows: [{ hits: 1 }], rowCount: 1 };}
-    if (sql.includes("SELECT user_id FROM iap_subscriptions")) {return { rows: [{ user_id: USER }], rowCount: 1 };}
+    if (sql.includes("SELECT user_id") && sql.includes("FROM iap_subscriptions")) {return { rows: [{ user_id: USER }], rowCount: 1 };}
     if (sql.includes("UPDATE")) {return { rows: [{ id: USER }], rowCount: 1 };}
     if (sql.includes("INSERT INTO billing_ledger")) {return empty;}
     return empty;
