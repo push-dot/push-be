@@ -34,15 +34,16 @@ async def serve_api(app, worker) -> None:
         worker.stop()
 
 
-async def run(app, *, queues, handlers, group, consumer, fair_queue=None) -> None:
+async def run(app, *, queues, handlers, group, consumer, fair_queue=None, beside=None) -> None:
     """`handlers(deps, query)` maps this service's job types to their handlers. `group` and `consumer`
-    are the defaults QUEUE_GROUP and QUEUE_CONSUMER override."""
+    are the defaults QUEUE_GROUP and QUEUE_CONSUMER override. `beside(db)` runs for as long as the worker."""
     import logging
 
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     from redis.asyncio import Redis
 
     from app.clock import utcnow
+    from app.framework.tasks import spawn
     from app.infrastructure.store_chat_jobs import QueueJobs
     from app.main import _shutdown, ensure_ready
     from app.queue.circuit import ProviderCircuit, managed_probe
@@ -86,11 +87,14 @@ async def run(app, *, queues, handlers, group, consumer, fair_queue=None) -> Non
     )
     stop_on_signals(worker.stop)
     runs = [worker.run_forever()]
+    side = None if beside is None else spawn(beside(app.state.db), name="worker.beside")
     if os.environ.get("SERVE_API") == "1":
         runs.append(serve_api(app, worker))
     try:
         await asyncio.gather(*runs)
     finally:
         worker.stop()
+        if side is not None:
+            side.cancel()
         await _shutdown(app)
         await redis.aclose()

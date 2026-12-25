@@ -7,6 +7,7 @@ import { deleteAccount, exchange, logout, oauthCallback, oauthStart, refresh, re
 import { dispatchAppleAuth } from "./routes/apple-auth.ts";
 import { dispatchEmailAuth } from "./routes/email-auth.ts";
 import { dispatchPhoneAuth } from "./routes/phone-auth.ts";
+import { repeatableSignIn } from "./routes/sign-in-repeat.ts";
 import { refuseSwitchedOff } from "./switches.ts";
 import { dispatchCompanyVerification } from "./routes/company-verification.ts";
 import { getCodeLimits } from "./code-limits.ts";
@@ -267,12 +268,15 @@ async function route(request: Request, env: CoreEnv, deps: Deps, rid: string): P
       return res;
     }
     if (isPublic(request.method, path, authz)) {
-      if (!(await allow(deps.query, "ip", await ipLimitKey(env.AI_SHARED_SECRET, clientIp(request)), 60, now.getTime()))) {
-        return errorOf(rateLimited(now.getTime()), rid);
-      }
       const user = isGuestRead(request.method, path) ? guestUser() : anonymous();
       const ctx = base(request, env, deps, rid, url, now, user);
-      return await dispatch(ctx, path);
+      // A repeated sign-in request is answered before any limit; a new one is limited as every public call.
+      return await repeatableSignIn(ctx, path, async (inner) => {
+        if (!(await allow(deps.query, "ip", await ipLimitKey(env.AI_SHARED_SECRET, clientIp(request)), 60, now.getTime()))) {
+          return errorOf(rateLimited(now.getTime()), rid);
+        }
+        return dispatch(inner, path);
+      });
     }
     if (!authz.startsWith("Bearer ")) {
       return errorResponse(401, "UNAUTHENTICATED", "missing bearer token", rid);

@@ -32,10 +32,11 @@ const LEGACY_INSERT = `WITH job AS (
  * The payload of the one status row a queued chat job `j` starts with: the first phase of its run.
  * `since` is the job's creation, so a timer counts the whole run. `ahead` is the job's queue position
  * as the bot state defines it (bot_state_v.job_ahead, 0054), so the stream and the bot list say the
- * same number. Outside a bot thread, and once the job runs, it is 0.
+ * same number. Outside a bot thread, and once the job runs, it is 0. The text names that number only when the job
+ * waits in line: `inLine` is true for a send over the queue depth limit, else a job held until a later time.
  */
-export const QUEUED_STATUS = (langParam: string) => `jsonb_build_object(
-    'text', CASE WHEN j.run_after > now()
+export const QUEUED_STATUS = (langParam: string, inLine = "j.run_after > now()") => `jsonb_build_object(
+    'text', CASE WHEN ${inLine}
       AND COALESCE((SELECT v.job_ahead FROM bot_state_v v
         WHERE v.user_id = j.user_id AND v.thread_id = j.conversation_id AND v.job_id = j.id), 0) > 0
       THEN CASE WHEN ${langParam} = 'en'

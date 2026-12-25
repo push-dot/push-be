@@ -23,12 +23,13 @@ def handlers(deps, query) -> dict:
 
 
 async def main() -> None:
+    from app.harness.personal.conversation_memory import save_missed_forever
     from app.workers.ai_worker_main import run
     from push_bot.main import app
 
     try:
         await run(app, queues=QUEUES, handlers=handlers, group="ai", consumer="ai-worker",
-                  fair_queue="q:document")
+                  fair_queue="q:document", beside=save_missed_forever)
     finally:
         shutdown_observability()
 
