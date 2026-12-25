@@ -28,6 +28,10 @@ const UPSERT = `INSERT INTO github_user_tokens (user_id, github_login, access_ci
     access_ciphertext = EXCLUDED.access_ciphertext, access_nonce = EXCLUDED.access_nonce, access_expires_at = EXCLUDED.access_expires_at,
     refresh_ciphertext = EXCLUDED.refresh_ciphertext, refresh_nonce = EXCLUDED.refresh_nonce, refresh_expires_at = EXCLUDED.refresh_expires_at,
     updated_at = EXCLUDED.updated_at`;
+/** A refreshed pair replaces only the pair it came from: a disconnect or a newer pair since then stays. */
+const REPLACE = `UPDATE github_user_tokens SET access_ciphertext = decode($2, 'base64'), access_nonce = decode($3, 'base64'), access_expires_at = $4,
+  refresh_ciphertext = decode($5, 'base64'), refresh_nonce = decode($6, 'base64'), refresh_expires_at = $7, updated_at = $8
+  WHERE user_id = $1 AND refresh_ciphertext = decode($9, 'base64')`;
 const DELETE = "DELETE FROM github_user_tokens WHERE user_id = $1";
 /** Only the pair that failed: a concurrent refresh may already have stored a newer one. */
 const DELETE_STALE = "DELETE FROM github_user_tokens WHERE user_id = $1 AND refresh_ciphertext = decode($2, 'base64')";
@@ -110,13 +114,14 @@ const loginOf = async (ctx: Ctx, token: string): Promise<string | null> => {
   }
 };
 
-const save = async (ctx: Ctx, userId: string, login: string | null, grant: UserGrant): Promise<void> => {
+/** `used` is the stored refresh token a refresh was made with; a new authorization has none. */
+const save = async (ctx: Ctx, userId: string, login: string | null, grant: UserGrant, used?: string): Promise<void> => {
   const key = await masterKey(String(ctx.env.TOKEN_ENCRYPTION_KEY));
   const access = await seal(key, grant.accessToken, userId);
   const refresh = grant.refreshToken ? await seal(key, grant.refreshToken, userId) : null;
-  await query(ctx.deps.query, UPSERT, [
-    userId, login, access.ct, access.nonce, grant.accessExpiresAt, refresh?.ct ?? null, refresh?.nonce ?? null, grant.refreshExpiresAt, ts(ctx.now),
-  ]);
+  const pair = [access.ct, access.nonce, grant.accessExpiresAt, refresh?.ct ?? null, refresh?.nonce ?? null, grant.refreshExpiresAt, ts(ctx.now)];
+  if (used === undefined) {await query(ctx.deps.query, UPSERT, [userId, login, ...pair]);}
+  else {await query(ctx.deps.query, REPLACE, [userId, ...pair, used]);}
 };
 
 const load = (ctx: Ctx, userId: string): Promise<Row | null> => one(ctx.deps.query, SELECT, [userId]);
@@ -183,7 +188,7 @@ export const userAccessToken = async (ctx: Ctx, userId: string): Promise<string 
     await query(ctx.deps.query, DELETE_STALE, [userId, String(row.refresh_ciphertext).replaceAll(/\s+/g, "")]);
     return null;
   }
-  await save(ctx, userId, null, grant);
+  await save(ctx, userId, null, grant, String(row.refresh_ciphertext).replaceAll(/\s+/g, ""));
   return grant.accessToken;
 };
 

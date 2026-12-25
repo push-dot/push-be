@@ -558,8 +558,9 @@ const storeNote = async (
     await userLedger(ctx, userId, topupMicro(productId), transactionId);
     return;
   }
+  // An upgrade may have retired this row since the read above; it stays retired.
   const updated = await one(ctx.deps.query,
-    "UPDATE iap_subscriptions SET status = 'ACTIVE', product_id = $2, expires_at = COALESCE($3::timestamptz, expires_at), sandbox = $4 WHERE original_transaction_id = $1 RETURNING expires_at",
+    "UPDATE iap_subscriptions SET status = 'ACTIVE', product_id = $2, expires_at = COALESCE($3::timestamptz, expires_at), sandbox = $4 WHERE original_transaction_id = $1 AND status <> 'REPLACED' RETURNING expires_at",
     [transactionId, productId, expiresAt, sandbox]);
   if ((await currentStoreSubscription(ctx, userId)) === transactionId) {
     await query(ctx.deps.query, SET_PLAN, [userId, kind, expiresAt]);

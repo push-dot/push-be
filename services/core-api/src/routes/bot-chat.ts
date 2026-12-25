@@ -11,7 +11,6 @@ import { reserveCredits } from "../jobs/credits.ts";
 import { kickDispatcher, withDispatcher } from "../jobs/enqueue.ts";
 import { ts } from "../page.ts";
 import type { Ctx } from "../types.ts";
-import { resolveLang } from "../reply-lang.ts";
 import { resolveBot } from "./bots.ts";
 import { stepTimer } from "../send-steps.ts";
 import {
@@ -286,7 +285,8 @@ const retryTurn = async (ctx: Ctx, idRaw: string, turnRaw: string): Promise<Resp
   const existing = await findTurnJob(ctx, botId, turnId);
   if (!existing) {throw notFound();}
   const stored = payloadOf(existing.payload);
-  const lang = resolveLang(typeof stored.text === "string" ? stored.text : "", stored.lang);
+  // A retry is a tap in an app: its lines follow that app, which need not be the one that sent.
+  const lang = langOf(ctx.request.headers.get("accept-language"), ctx.user.locale);
   await allowChat(ctx, isObject(stored.ai) ? stored.ai : null);
   const transaction = ctx.deps.transaction;
   if (!transaction) {throw new HttpError(500, "INTERNAL", "internal error");}
@@ -337,8 +337,8 @@ const retryTurn = async (ctx: Ctx, idRaw: string, turnRaw: string): Promise<Resp
     await query(tx, "UPDATE ai_usage SET operation_id = NULL WHERE operation_id = $1", [operationId]);
     await query(tx, "DELETE FROM operations WHERE id = $1", [operationId]);
     await query(tx,
-      "UPDATE ai_jobs SET status = 'QUEUED', attempts = 0, error = NULL, heartbeat_at = NULL, run_after = $2, updated_at = $2 WHERE id = $1",
-      [turnId, now]);
+      "UPDATE ai_jobs SET status = 'QUEUED', attempts = 0, error = NULL, heartbeat_at = NULL, run_after = $2, updated_at = $2, payload = payload || jsonb_build_object('lang', $3::text) WHERE id = $1",
+      [turnId, now, lang]);
     await query(tx,
       `INSERT INTO chat_events (job_id, type, payload) SELECT j.id, 'status', ${QUEUED_STATUS("$2")} FROM ai_jobs j WHERE j.id = $1`,
       [turnId, lang]);

@@ -102,6 +102,7 @@ test("approving a tool card queues one resume job and the second answer is 409",
   assert.equal(db.state.jobs, 1);
   assert.deepEqual(woke, ["https://ai.example.test/internal/chat/schedule"]);
   assert.deepEqual(db.state.payloads[0], {
+    lang: "ko",
     ai: { provider: "OPENAI" }, access_mode: "AUTO", text: "", resume: { approvalId: APPROVAL, optionId: "approve" },
   });
 
@@ -212,6 +213,7 @@ test("optionIds answers every selected id and stores the first", async () => {
   assert.deepEqual(body.data.optionIds, ["b", "a"]);
   assert.match(body.data.jobId, /^[0-9a-f-]{36}$/);
   assert.deepEqual(db.state.payloads[0], {
+    lang: "ko",
     ai: { provider: "OPENAI" }, access_mode: "AUTO", text: "",
     resume: { approvalId: APPROVAL, optionId: "b", optionIds: ["b", "a"] },
   });
@@ -286,7 +288,7 @@ test("with QUEUE_BACKEND=redis a resume job goes through enqueueJob with a credi
   assert.equal(insert.params[1], "chat");
   assert.equal(insert.params[8], `approval:${APPROVAL}`);
   const payload = JSON.parse(String(insert.params[7]));
-  assert.deepEqual(payload, { ai: { provider: "OPENAI" }, access_mode: "AUTO", text: "", resume: { approvalId: APPROVAL, optionId: "approve" } });
+  assert.deepEqual(payload, { lang: "ko", ai: { provider: "OPENAI" }, access_mode: "AUTO", text: "", resume: { approvalId: APPROVAL, optionId: "approve" } });
   assert.ok(!sqls.some((item) => item.sql.includes("INSERT INTO chat_jobs")));
   assert.ok(sqls.some((item) => item.sql.includes("INSERT INTO chat_events")));
   assert.deepEqual(kicked, ["https://dispatch.test/internal/kick"]);
