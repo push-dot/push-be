@@ -1,6 +1,22 @@
+import asyncio
+
 import httpx
 
 from app.embedding.port import batches
+
+# The server refuses requests above its own limit, and several processes share it.
+_AT_ONCE = 3
+_RETRY_AFTER_S = (0.5, 1, 2, 4)
+_BUSY = (429, 503)
+_gate: tuple[asyncio.AbstractEventLoop, asyncio.Semaphore] | None = None
+
+
+def _places() -> asyncio.Semaphore:
+    global _gate
+    loop = asyncio.get_running_loop()
+    if _gate is None or _gate[0] is not loop:
+        _gate = (loop, asyncio.Semaphore(_AT_ONCE))
+    return _gate[1]
 
 
 class TeiEmbedder:
@@ -14,11 +30,23 @@ class TeiEmbedder:
     async def embed(self, texts: list[str]) -> list[list[float]]:
         out: list[list[float]] = []
         for chunk in batches(texts):
-            resp = await self.client.post(
-                self.base_url + "/embed", json={"inputs": chunk, "normalize": True, "truncate": True})
-            resp.raise_for_status()
-            out.extend(resp.json())
+            out.extend(await self._ask(
+                {"inputs": chunk, "normalize": True, "truncate": True}))
         return out
+
+    async def _ask(self, body: dict) -> list[list[float]]:
+        for wait in (*_RETRY_AFTER_S, None):
+            try:
+                async with _places():
+                    resp = await self.client.post(self.base_url + "/embed", json=body)
+                if wait is None or resp.status_code not in _BUSY:
+                    break
+            except (httpx.NetworkError, httpx.ConnectTimeout, httpx.RemoteProtocolError):
+                if wait is None:
+                    raise
+            await asyncio.sleep(wait)
+        resp.raise_for_status()
+        return resp.json()
 
 
 class TeiReranker:

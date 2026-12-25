@@ -4,6 +4,12 @@ import logging
 from app.framework.log_event import TASK_FAILED, log_event
 
 _BACKGROUND: set[asyncio.Task] = set()
+# A finished turn being saved to past conversations: a stopping worker waits for these.
+MEMORY_SAVE = "runtime.remember_turn"
+
+
+def running(name: str) -> list[asyncio.Task]:
+    return [task for task in _BACKGROUND if task.get_name() == name]
 
 
 def spawn(coro, *, name: str) -> asyncio.Task:

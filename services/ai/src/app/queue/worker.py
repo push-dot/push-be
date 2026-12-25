@@ -25,7 +25,7 @@ from app.framework.provider_failure import (
     provider_error_should_not_retry,
     provider_failure,
 )
-from app.framework.tasks import spawn
+from app.framework.tasks import MEMORY_SAVE, running, spawn
 from app.framework.trace import bind_trace_id, current_trace_id
 from app.framework.turn_times import begin as begin_turn_times
 from app.framework.turn_times import mark
@@ -261,9 +261,14 @@ class Worker:
         load = spawn(self._load_loop(), name="worker.load")
         try:
             await self._stop.wait()
+            clock = asyncio.get_running_loop().time
+            until = clock() + self.drain_s
             # Loops finish the job in hand; whatever outlives the drain is cancelled
             # and released back to the queue by _run.
             await asyncio.wait(tasks, timeout=self.drain_s)
+            # Turns that ended may still be saving: they get what is left of the same time.
+            if saves := running(MEMORY_SAVE):
+                await asyncio.wait(saves, timeout=max(0, until - clock()))
         finally:
             for task in [*tasks, load]:
                 task.cancel()

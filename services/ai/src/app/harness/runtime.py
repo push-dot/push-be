@@ -21,7 +21,7 @@ from app.domain.errors import EMPTY_REPLY, FAILED_REPLY, INTERNAL, PROVIDER_ERRO
 from app.domain.ui_text import english, english_text
 from app.framework.log_event import TURN_DONE, log_event
 from app.framework.models import _content
-from app.framework.tasks import spawn
+from app.framework.tasks import MEMORY_SAVE, spawn
 from app.framework.turn_times import mark, note
 from app.framework.untrusted import as_data, strip_exfil
 from app.harness.document_edits import env_core
@@ -75,7 +75,7 @@ _TEXT_GATES = ("RESUME_GATE", "EMPLOYER_GATE")
 _POSTING_TEXT_CAP = 6000
 _PAGES_PER_TURN = 2
 # The embed service is on the same host; a slower call skips the save instead of holding the done event.
-_REMEMBER_TIMEOUT_S = 3
+_REMEMBER_TIMEOUT_S = 60
 _INPUT_KEYS = ("pages", "attachments", "documentId", "postingId", "github", "links")
 
 
@@ -945,7 +945,8 @@ class HarnessRuntime:
             # The turn ended at a card or in a flow with no reply: keep the typed text anyway.
             await self._persist_user_text(payload)
         if spec.id == "personal" and operation is not None:
-            await self._remember_turn(payload, strip_exfil(reply, seen))
+            # Not awaited: the answer's end does not wait for the embedding server.
+            spawn(self._remember_turn(payload, strip_exfil(reply, seen)), name=MEMORY_SAVE)
         run = current_run.get()
         if run is not None and run.offer and not (done or {}).get("awaiting"):
             # The app takes a tap only on the card the last waiting status names.
