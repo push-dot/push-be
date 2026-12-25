@@ -52,10 +52,11 @@ test("fo-web origins get allow-origin and credentials; an unknown https origin d
 test("the two web hosts get allow-origin on the preflight and the answer; a look-alike gets nothing", async () => {
   resetLimits();
   const deps = { query: async () => [] } as Deps;
-  const ask = (origin: string, method: string): Promise<Response> => handle(new Request("https://push-be.example/api/v1/auth/me", {
-    method,
-    headers: { origin, ...(method === "OPTIONS" ? { "access-control-request-method": "GET" } : {}) },
-  }), env, deps);
+  const ask = (origin: string, method: string): Promise<Response> => {
+    const headers = new Headers({ origin });
+    if (method === "OPTIONS") {headers.set("access-control-request-method", "GET");}
+    return handle(new Request("https://push-be.example/api/v1/auth/me", { method, headers }), env, deps);
+  };
   for (const method of ["OPTIONS", "GET"]) {
     for (const origin of ["https://personal.push.devcyjoon.tech", "https://company.push.devcyjoon.tech"]) {
       const res = await ask(origin, method);

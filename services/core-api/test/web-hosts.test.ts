@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
+import { HttpError } from "../src/http.ts";
 import { oauthStart } from "../src/routes/auth.ts";
 import { ctxFor, recorder } from "../test-support/recorder.ts";
 
@@ -18,7 +19,8 @@ const start = async (redirect: string): Promise<number> => {
   try {
     return (await oauthStart(ctx)).status;
   } catch (error) {
-    return (error as { status: number }).status;
+    if (error instanceof HttpError) {return error.status;}
+    throw error;
   }
 };
 
