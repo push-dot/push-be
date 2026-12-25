@@ -1,4 +1,6 @@
 import { isMissingRelation, isUndefinedColumn, isUnique, namesUndefinedColumn, one, query, withCalendar } from '../db.ts';
+import type { Query } from "../db.ts";
+import { boundTransaction, lockOwner } from "../billing/credits.ts";
 import { applyConsentOf } from "../apply-consent.ts";
 import { langOf } from "./agenda.ts";
 import { missingContact } from "./contact.ts";
@@ -682,11 +684,16 @@ async function applyPosting(ctx: Ctx, idRaw: string): Promise<Response> {
     posting.deadline, now, fields.choseong, fields.jamo, applicationId,
     JSON.stringify({ postingId: id, documentIds }), JSON.stringify(snapshots), JSON.stringify(sourceIds), consent,
   ];
+  // The user row is locked first: a second apply waits there, and its write then sees the application of the first.
+  const inTransaction = ctx.deps.transaction ?? (<T,>(work: (q: Query) => Promise<T>): Promise<T> => work(ctx.deps.query));
   const runApply = async (sql: string): Promise<Row | null> => {
     try {
-      return await one(ctx.deps.query, sql, applyParams);
+      return await inTransaction(async (q) => {
+        await boundTransaction(q, "3s");
+        await lockOwner(q, "PERSONAL", ctx.user.id);
+        return one(q, sql, applyParams);
+      });
     } catch (error) {
-      // A unique index on jobs (user_id, source_posting_id) turns a simultaneous second apply into 23505.
       if (isUnique(error)) {return null;}
       throw error;
     }

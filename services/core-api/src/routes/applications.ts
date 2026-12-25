@@ -474,10 +474,11 @@ export const submitApplication = async (ctx: Ctx, idRaw: string): Promise<Respon
     document_version_ids: uuids(draft.document_version_ids), approval_id: approvalId, receipt_url: null, error_code: null,
     created_at: now, updated_at: now,
   };
+  // The application row is locked before the approval is used, so a change made meanwhile is seen and nothing is written.
   const done = await oneLoose(ctx,
     `WITH ap AS (UPDATE approvals SET revision = revision + 1, status = 'CONSUMED', consumed_at = $3, updated_at = $3
        WHERE id = $1 AND user_id = $2 AND revision = $4
-         AND EXISTS (SELECT 1 FROM applications WHERE id = $6 AND user_id = $2 AND revision = $10) RETURNING id),
+         AND EXISTS (SELECT 1 FROM applications WHERE id = $6 AND user_id = $2 AND revision = $10 FOR NO KEY UPDATE) RETURNING id),
      sub AS (INSERT INTO submissions (${SUB_COLS}) SELECT $5, $2, $6, $7, $8, 'SUCCEEDED', $9::jsonb, ap.id, NULL, NULL, $3, $3 FROM ap RETURNING id),
      app AS (UPDATE applications SET revision = revision + 1, stage = 'APPLIED', applied_at = $3, updated_at = $3,
        stage_entered_at = COALESCE(stage_entered_at, '{}'::jsonb) || CASE WHEN COALESCE(stage_entered_at, '{}'::jsonb) ? 'APPLIED' THEN '{}'::jsonb ELSE jsonb_build_object('APPLIED', $3::timestamptz) END
@@ -487,7 +488,7 @@ export const submitApplication = async (ctx: Ctx, idRaw: string): Promise<Respon
      SELECT ap.id FROM ap`,
     `WITH ap AS (UPDATE approvals SET revision = revision + 1, status = 'CONSUMED', consumed_at = $3, updated_at = $3
        WHERE id = $1 AND user_id = $2 AND revision = $4
-         AND EXISTS (SELECT 1 FROM applications WHERE id = $6 AND user_id = $2 AND revision = $10) RETURNING id),
+         AND EXISTS (SELECT 1 FROM applications WHERE id = $6 AND user_id = $2 AND revision = $10 FOR NO KEY UPDATE) RETURNING id),
      sub AS (INSERT INTO submissions (${SUB_COLS}) SELECT $5, $2, $6, $7, $8, 'SUCCEEDED', $9::jsonb, ap.id, NULL, NULL, $3, $3 FROM ap RETURNING id),
      app AS (UPDATE applications SET revision = revision + 1, stage = 'APPLIED', applied_at = $3, updated_at = $3
        FROM ap WHERE applications.id = $6 AND applications.user_id = $2 AND applications.revision = $10 AND $11 RETURNING applications.id),
