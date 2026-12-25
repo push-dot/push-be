@@ -686,7 +686,15 @@ const proposedNote = (raw: unknown): string => {
   return typeof note === "string" ? note : "";
 };
 
+/** A claim gets its job within the run that made it. Older than the longest run (run-settle STALE_MS), it was lost. */
+const CLAIM_LOST_MS = 45 * 60_000;
+
 export const runProposedFollowups = async (ctx: Ctx): Promise<number> => {
+  // Nothing else closes such a row, and while it is RUNNING it cannot be cancelled either.
+  await query(ctx.deps.query,
+    `UPDATE bot_wakeups SET status = 'FAILED', reason = 'error', updated_at = $1
+     WHERE source = 'proposed' AND status = 'RUNNING' AND job_id IS NULL AND updated_at < $2`,
+    [ctx.now.toISOString(), new Date(ctx.now.getTime() - CLAIM_LOST_MS).toISOString()]);
   const dbTime = await dbNow(ctx);
   const claimed = await query(ctx.deps.query,
     `UPDATE bot_wakeups SET status = 'RUNNING', updated_at = $2

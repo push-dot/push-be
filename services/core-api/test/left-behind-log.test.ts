@@ -43,6 +43,7 @@ test("a follow-up that cannot be marked failed is logged", async (t) => {
   const { query } = recorder((sql) => {
     if (sql.includes("FOR UPDATE SKIP LOCKED")) {return [{ id: ID, user_id: USER, bot_id: ID, payload: {} }];}
     if (/^\s*SELECT (now|clock_timestamp)/i.test(sql)) {return [{ now: "2026-01-01T00:00:00Z" }];}
+    if (sql.includes("updated_at < $2")) {return [];}
     return away();
   });
   assert.equal(await runProposedFollowups(ctxFor({ query })), 0);
