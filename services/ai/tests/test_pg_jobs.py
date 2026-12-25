@@ -13,14 +13,14 @@ OWNER = UUID(int=9)
 @pytest.mark.asyncio
 async def test_pg_jobs_sql_round_trip():
     asyncpg = pytest.importorskip("asyncpg")
+    url = os.environ.get("BILLING_PG_URL")
+    if not url:
+        pytest.skip("BILLING_PG_URL is not set")
     name = f"push_pgjobs_{os.getpid()}"
-    try:
-        maint = await asyncpg.connect(user="cyjoon", database="postgres", host="/tmp")
-    except Exception as err:
-        pytest.skip(f"local postgres unavailable: {err}")
+    maint = await asyncpg.connect(url)
     await maint.execute(f'DROP DATABASE IF EXISTS "{name}"')
     await maint.execute(f'CREATE DATABASE "{name}"')
-    conn = await asyncpg.connect(user="cyjoon", database=name, host="/tmp")
+    conn = await asyncpg.connect(url, database=name)
     try:
         await conn.execute(
             "CREATE TABLE ai_jobs ("
