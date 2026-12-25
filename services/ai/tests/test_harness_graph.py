@@ -507,7 +507,7 @@ async def test_after_cap_the_model_answers_without_tool_calls():
 
 
 def _state_input():
-    from app.harness.runtime import _state
+    from app.harness.runtime_state import _state
     return _state(
         {"text": "again", "user_id": "00000000-0000-4000-8000-000000000001",
          "conversation_id": "conv-1",

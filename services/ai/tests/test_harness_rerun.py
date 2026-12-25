@@ -7,7 +7,8 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from app.harness.core_client import CoreClient
 from app.harness.registry import REGISTRY
-from app.harness.runtime import RESULT_UNKNOWN, HarnessRuntime, _stable_ids
+from app.harness.runtime import RESULT_UNKNOWN, HarnessRuntime
+from app.harness.runtime_state import _stable_ids
 from app.harness.turn import _CAP
 from app.harness.turn_context import _tool_result_json
 from tests.harness_fakes import CONV, USER, Rows, ScriptedLC, managed_ai, run, service

@@ -24,7 +24,7 @@ from app.domain import entities as ent
 from app.domain.errors import FAILED_REPLY, DomainError
 from app.domain.ui_text import english_text
 from app.framework.provider_failure import ProviderHttpError
-from app.harness import jobs
+from app.harness import jobs, runtime_state
 from app.harness import model as model_module
 from app.harness import runtime as runtime_module
 from app.harness.core_client import CoreClient
@@ -105,7 +105,7 @@ async def test_resume_turn_prefetches_pages_and_keeps_attachments(monkeypatch):
     async def fake_fetch(url):
         return "백엔드 공고 본문"
 
-    monkeypatch.setattr(runtime_module, "fetch_page_text", fake_fetch)
+    monkeypatch.setattr(runtime_state, "fetch_page_text", fake_fetch)
     rows = Rows({"company_id": None, "resume_state": {"status": "active", "phase": "intake"}})
     evidence = "13131313-1313-4313-8313-131313131313"
     await run(HarnessRuntime(service(rows)), _payload(
@@ -498,12 +498,12 @@ async def test_runaway_tool_loop_becomes_a_clean_domain_error(monkeypatch):
 
 
 def test_user_turn_message_id_is_stable_across_retries():
-    from app.harness.runtime import _stable_ids
+    from app.harness.runtime_state import _stable_ids
     payload = _payload("안녕")
-    first = runtime_module._state(payload, {})["messages"][0]
-    again = runtime_module._state(payload, {})["messages"][0]
+    first = runtime_state._state(payload, {})["messages"][0]
+    again = runtime_state._state(payload, {})["messages"][0]
     assert first.id == again.id == str(_stable_ids(payload["job_id"])[0])
-    assert runtime_module._state({**payload, "job_id": "job-2"}, {})["messages"][0].id is None
+    assert runtime_state._state({**payload, "job_id": "job-2"}, {})["messages"][0].id is None
 
 
 async def test_turn_inputs_fetches_pages_concurrently_and_logs_failures(monkeypatch, caplog):
@@ -516,9 +516,9 @@ async def test_turn_inputs_fetches_pages_concurrently_and_logs_failures(monkeypa
         started.set()
         raise RuntimeError("down")
 
-    monkeypatch.setattr(runtime_module, "fetch_page_text", fetch)
+    monkeypatch.setattr(runtime_state, "fetch_page_text", fetch)
     async with asyncio.timeout(1):
-        inputs = await runtime_module._turn_inputs({"text": "https://a.example/1 https://b.example/2"})
+        inputs = await runtime_state._turn_inputs({"text": "https://a.example/1 https://b.example/2"})
     assert inputs["pages"] == {"https://a.example/1": "첫 공고", "https://b.example/2": ""}
     assert "page prefetch failed" in caplog.text
 
@@ -1065,8 +1065,8 @@ async def test_turn_inputs_keep_github_links_out_of_the_page_reads(monkeypatch):
         fetched.append(url)
         return "공고 본문"
 
-    monkeypatch.setattr(runtime_module, "fetch_page_text", fetch)
-    inputs = await runtime_module._turn_inputs({
+    monkeypatch.setattr(runtime_state, "fetch_page_text", fetch)
+    inputs = await runtime_state._turn_inputs({
         "text": "https://github.com/me https://a.example/1 https://b.example/2",
         "context": {"urls": ["https://github.com/me/repo"]},
     })
@@ -1078,8 +1078,8 @@ async def test_turn_inputs_keep_links_past_the_prefetch_for_open_page(monkeypatc
     async def fetch(url):
         return "본문"
 
-    monkeypatch.setattr(runtime_module, "fetch_page_text", fetch)
-    inputs = await runtime_module._turn_inputs(
+    monkeypatch.setattr(runtime_state, "fetch_page_text", fetch)
+    inputs = await runtime_state._turn_inputs(
         {"text": "https://a.example/1 https://b.example/2 https://c.example/3"})
     assert list(inputs["pages"]) == ["https://a.example/1", "https://b.example/2"]
     assert inputs["links"] == ["https://c.example/3"]
@@ -1103,7 +1103,7 @@ async def _plain_request(monkeypatch, intent):
     async def fetch(url):
         return "공고 본문"
 
-    monkeypatch.setattr(runtime_module, "fetch_page_text", fetch)
+    monkeypatch.setattr(runtime_state, "fetch_page_text", fetch)
     rows = Rows({"company_id": None, "resume_state": None})
     context = {"evidenceIds": ["e1", "e2", "e3"]}
     text = "공고 맞춤 이력서 만들어줘 https://jobs.example/1 https://github.com/me"
@@ -1192,7 +1192,7 @@ class _IntentLLM:
 
 async def _gate_turn(monkeypatch, *, waiting, resume, text, answer=None, error=None, done=False,
                      retried=False):
-    from app.harness.runtime import _stable_ids
+    from app.harness.runtime_state import _stable_ids
     from app.harness.turn import turn_model
     from tests.harness_fakes import Rows
 
@@ -1613,9 +1613,9 @@ async def test_an_attached_file_that_cannot_be_opened_now_is_still_named(monkeyp
     async def broken(*_args):
         raise RuntimeError("storage")
 
-    monkeypatch.setattr(runtime_module, "read_source_text", broken)
+    monkeypatch.setattr(runtime_state, "read_source_text", broken)
     source_id = "13131313-1313-4313-8313-131313131313"
-    out = await runtime_module._evidence_text(object(), USER, [source_id])
+    out = await runtime_state._evidence_text(object(), USER, [source_id])
     assert source_id in out and "could not be read right now" in out
 
 
@@ -1677,7 +1677,7 @@ async def test_evidence_text_caps_each_document_and_marks_truncation():
 
     long_text = "가" * (SOURCE_TEXT_PER_DOCUMENT_CAP + 50)
     rows = _SourceRows({"company_id": None, "resume_state": None}, long_text)
-    out = await runtime_module._evidence_text(rows, USER, ["13131313-1313-4313-8313-131313131313"])
+    out = await runtime_state._evidence_text(rows, USER, ["13131313-1313-4313-8313-131313131313"])
     assert SOURCE_TEXT_TRUNCATED in out
     assert "가" * (SOURCE_TEXT_PER_DOCUMENT_CAP + 1) not in out
 
@@ -1688,7 +1688,7 @@ async def test_evidence_text_caps_the_total_and_marks_truncation():
     text = "가" * 6_000
     rows = _SourceRows({"company_id": None, "resume_state": None}, text)
     ids = [f"13131313-1313-4313-8313-{index:012d}" for index in range(4)]
-    out = await runtime_module._evidence_text(rows, USER, ids)
+    out = await runtime_state._evidence_text(rows, USER, ids)
     assert SOURCE_TEXT_TRUNCATED in out
     headings = sum(len(f"### resume.txt (document_id: {source_id})\n\n\n") for source_id in ids)
     assert len(out) <= SOURCE_TEXT_TOTAL_CAP + len(SOURCE_TEXT_TRUNCATED) * len(ids) + headings
@@ -1696,7 +1696,7 @@ async def test_evidence_text_caps_the_total_and_marks_truncation():
 
 async def test_evidence_text_reports_an_unreadable_source_instead_of_text():
     rows = _SourceRows({"company_id": None, "resume_state": None}, "짧음")
-    out = await runtime_module._evidence_text(
+    out = await runtime_state._evidence_text(
         rows, USER, ["13131313-1313-4313-8313-131313131313"]
     )
     assert "could not be read" in out and "one plain sentence" in out
@@ -1880,7 +1880,7 @@ async def test_queue_turn_cancel_stores_no_fallback_reply():
 
 
 def test_decline_counters_reset_each_turn():
-    state = runtime_module._state(_payload(), {})
+    state = runtime_state._state(_payload(), {})
     assert state["declines"] == 0
     assert state["declined_tools"] == []
 

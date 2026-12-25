@@ -75,7 +75,8 @@ async def test_a_personal_turn_sends_recalled_turns_and_saves_its_own(monkeypatc
 
     from app.framework.untrusted import as_data
     from app.harness.personal import memories
-    from app.harness.runtime import HarnessRuntime, _stable_ids
+    from app.harness.runtime import HarnessRuntime
+    from app.harness.runtime_state import _stable_ids
     from tests.harness_fakes import CONV, USER, managed_ai, run, service
     from tests.test_thread_memory import UsageLC
 
