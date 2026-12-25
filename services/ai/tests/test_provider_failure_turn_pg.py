@@ -1,0 +1,222 @@
+"""The AI provider fails in the middle of a turn: what the person reads, what they pay,
+how the job ends and whether the same message can be sent again. Whole path (tests/provider_turn.py), real Postgres
+(BILLING_PG_URL)."""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import signal
+import sys
+from datetime import timedelta
+
+import asyncpg
+import pytest
+
+from app.clock import utcnow
+from app.domain.errors import FAILED_REPLY
+from app.queue.dispatcher import PgJobs
+from tests.provider_turn import (
+    ANSWER,
+    COST,
+    EMPTY,
+    GRANT,
+    Provider,
+    answer,
+    chat,
+    shorten,
+    stalls,
+    status,
+    tool_call,
+)
+
+pytestmark = pytest.mark.skipif(
+    not os.environ.get("BILLING_PG_URL"), reason="BILLING_PG_URL not set"
+)
+
+SENT = {"ko": "안녕하세요", "en": "Can you help me with this?"}
+FAILED = {"ko": FAILED_REPLY, "en": "I couldn't write a reply. Please send it again in a moment."}
+
+
+@pytest.fixture(autouse=True)
+def _short_waits(monkeypatch):
+    shorten(monkeypatch)
+
+
+@pytest.fixture
+async def pool():
+    made = await asyncpg.create_pool(os.environ["BILLING_PG_URL"], min_size=1, max_size=4)
+    yield made
+    await made.close()
+
+
+async def _turn(person, text):
+    job = await person.send(text)
+    outcome = await asyncio.wait_for(person.work(), 40)
+    return outcome, await person.seen(job)
+
+
+async def _sends_again(person, provider, text, paid_before=0):
+    """The provider is well again: the same message is answered and only that answer is charged."""
+    provider.then(answer())
+    outcome, got = await _turn(person, text)
+    assert (outcome, got.status, got.said, got.hold) == ("done", "DONE", ANSWER, ("SETTLED", COST))
+    assert got.balance == GRANT - paid_before - COST
+
+
+@pytest.mark.parametrize("kind", ["chat", "employer_ai"])
+@pytest.mark.parametrize(
+    "script",
+    [
+        [status(429), answer()],
+        [status(500), answer()],
+        [status(502), answer()],
+        [status(503), answer()],
+    ],
+    ids=["429", "500", "502", "503"],
+)
+async def test_one_refused_request_is_tried_again_and_answered(pool, kind, script):
+    async with Provider(*script) as provider:
+        outcome, got = await _turn(await chat(pool, provider.url, kind=kind), SENT["ko"])
+        assert len(provider.asked) == 2
+    assert (outcome, got.status, got.said, got.errors, got.ends) == (
+        "done",
+        "DONE",
+        ANSWER,
+        [],
+        ["done"],
+    )
+    assert (got.hold, got.usage, got.balance) == (
+        ("SETTLED", COST),
+        [("SETTLED", COST)],
+        GRANT - COST,
+    )
+
+
+@pytest.mark.parametrize("kind", ["chat", "employer_ai"])
+@pytest.mark.parametrize("lang", ["ko", "en"])
+@pytest.mark.parametrize(("code", "requests"), [(429, 4), (503, 4), (500, 2), (401, 1)])
+async def test_a_provider_that_keeps_refusing_ends_the_turn_free(pool, kind, lang, code, requests):
+    """429 and 503 also go to the fallback model once; every provider of the list refused."""
+    async with Provider(status(code)) as provider:
+        person = await chat(pool, provider.url, kind=kind)
+        outcome, got = await _turn(person, SENT[lang])
+        assert len(provider.asked) == requests
+        assert (outcome, got.status, got.code, got.said) == (
+            "failed",
+            "FAILED",
+            "PROVIDER_ERROR",
+            FAILED[lang],
+        )
+        assert (got.ends, [error for error, _ in got.errors]) == (["error"], ["PROVIDER_ERROR"])
+        assert (got.hold, got.balance) == (("RELEASED", 0), GRANT)
+        await _sends_again(person, provider, SENT[lang])
+
+
+@pytest.mark.parametrize("kind", ["chat", "employer_ai"])
+@pytest.mark.parametrize(
+    "script",
+    [
+        EMPTY,
+        tool_call("remember", "{not json"),
+    ],
+    ids=["empty", "broken-tool-call"],
+)
+async def test_an_answer_with_nothing_in_it_is_not_charged(pool, kind, script):
+    async with Provider(script) as provider:
+        person = await chat(pool, provider.url, kind=kind)
+        outcome, got = await _turn(person, SENT["ko"])
+        assert len(provider.asked) == 2
+        assert (outcome, got.status, got.said, got.ends) == (
+            "failed",
+            "FAILED",
+            FAILED["ko"],
+            ["error"],
+        )
+        # The two requests cost money and are written off, so the balance does not move.
+        assert (got.hold, got.usage, got.balance) == (
+            ("RELEASED", 2 * COST),
+            [("SETTLED", 2 * COST)],
+            GRANT,
+        )
+        await _sends_again(person, provider, SENT["ko"])
+
+
+async def test_a_failure_after_a_tool_wrote_keeps_the_write_and_charges_the_call_that_asked_for_it(
+    pool,
+):
+    memory = tool_call("remember", '{"text":"저는 부산에 살아요"}')
+    async with Provider(memory, status(500)) as provider:
+        person = await chat(pool, provider.url)
+        await pool.execute(
+            "UPDATE user_consents SET conversation_memory = true, "
+            "conversation_memory_version = '2.0' "
+            "WHERE user_id = $1",
+            person.user,
+        )
+        saved = "SELECT count(*) FROM user_memories WHERE user_id = $1"
+        outcome, got = await _turn(person, "저는 부산에 살아요. 기억해 줘")
+        assert (outcome, got.status, got.said, got.ends) == (
+            "failed",
+            "FAILED",
+            FAILED["ko"],
+            ["error"],
+        )
+        assert (got.hold, got.balance) == (("RELEASED", COST), GRANT - COST)
+        assert await pool.fetchval(saved, person.user) == 1
+        provider.then(tool_call("remember", '{"text":"저는 부산에 살아요"}'), answer())
+        outcome, again = await _turn(person, "저는 부산에 살아요. 기억해 줘")
+        assert (outcome, again.status) == ("done", "DONE")
+        assert await pool.fetchval(saved, person.user) == 1
+
+
+async def test_a_killed_worker_leaves_a_job_that_runs_again_and_is_charged_once(pool):
+    part = (
+        "첫 번째 문장은 여기까지예요. 두 번째 문장도 있어요. "
+        "세 번째 문장이에요. 네 번째 문장이에요. 다섯"
+    )
+    async with Provider(stalls(part)) as provider:
+        person = await chat(pool, provider.url)
+        job = await person.send()
+        worker = await asyncio.create_subprocess_exec(
+            sys.executable,
+            "-c",
+            "import sys; from tests.provider_turn import child; child(*sys.argv[1:])",
+            provider.url,
+            str(job),
+            str(person.user),
+            str(person.conversation),
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+        try:
+            for _ in range(300):
+                got = await person.seen(job)
+                if got.said or worker.returncode is not None:
+                    break
+                await asyncio.sleep(0.1)
+        finally:
+            if worker.returncode is None:
+                worker.send_signal(signal.SIGKILL)
+            await worker.wait()
+        got = await person.seen(job)
+        assert (got.status, got.ends, got.hold[0]) == ("RUNNING", [], "RESERVED")
+        assert got.said
+        # The dispatcher finds the heartbeat gone and gives the job to another worker.
+        async with pool.acquire() as conn:
+            beat = await conn.fetchval("SELECT heartbeat_at FROM ai_jobs WHERE id = $1", job)
+            [retried] = await PgJobs(conn).mark_retry(
+                [job], utcnow() + timedelta(seconds=600), {job: beat}
+            )
+        assert retried["status"] == "RETRY"
+        provider.then(answer())
+        assert await asyncio.wait_for(person.work(), 40) == "done"
+        got = await person.seen(job)
+    assert (got.status, got.ends, got.hold, got.balance) == (
+        "DONE",
+        ["done"],
+        ("SETTLED", COST),
+        GRANT - COST,
+    )
+    assert got.said.endswith(ANSWER)
+    assert person.svc.messages[-1].text == ANSWER
