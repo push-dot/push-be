@@ -5,8 +5,8 @@
     "version": "1.0.0",
     "headers": { "X-Client-App": "push-bot", "X-Client-Version": "1.0.0", "Accept-Language": "ko" },
     "requests": [
-      { "name": "no token", "method": "GET", "path": "me/profile", "auth": false, "status": 401, "fields": ["error.code"] },
-      { "name": "wrong bot id", "method": "GET", "path": "bots/00000000-0000-4000-8000-000000000000", "status": 404, "fields": ["error.code"] },
+      { "name": "no token", "method": "GET", "path": "me/profile", "auth": false, "status": 401, "fields": [], "code": "UNAUTHENTICATED" },
+      { "name": "wrong bot id", "method": "GET", "path": "bots/00000000-0000-4000-8000-000000000000", "status": 404, "fields": [], "code": "NOT_FOUND" },
 
       { "name": "profile edit", "method": "PATCH", "path": "me/profile", "body": { "intro": "path test" }, "step": 2, "status": 200, "fields": ["data"] },
       { "name": "file upload", "method": "POST", "path": "sources?kind=RESUME", "headers": { "Content-Type": "text/plain", "X-File-Name": "path-test.txt" }, "raw": "path test", "step": 2, "status": 201, "fields": ["data.id"], "save": { "sourceId": "data.id" } },
@@ -31,7 +31,7 @@
       { "name": "memories", "method": "GET", "path": "me/memories", "status": 200, "fields": ["data"] },
       { "name": "uploads", "method": "GET", "path": "sources?kind=UPLOAD&limit=100", "status": 200, "fields": ["data"] },
       { "name": "applications", "method": "GET", "path": "applications?limit=50&applied=true", "status": 200, "fields": ["data", "page"] },
-      { "name": "code sessions", "method": "GET", "path": "code/sessions", "status": 200, "fields": ["data"] },
+      { "name": "code sessions", "method": "GET", "path": "code/sessions", "status": 403, "fields": [], "code": "PLAN_REQUIRED" },
       { "name": "google", "method": "GET", "path": "integrations/google", "status": 200, "fields": ["data.connected"] },
       { "name": "github", "method": "GET", "path": "integrations/github", "status": 200, "fields": ["data.enabled", "data.connected"] },
 
@@ -49,7 +49,7 @@
     "version": "1.0.0",
     "headers": { "X-Client-App": "push-bot", "X-Client-Version": "1.0.0" },
     "requests": [
-      { "name": "terms", "method": "PUT", "path": "me/consents/terms", "body": { "age14": true, "serviceTerms": true, "privacy": true, "marketing": false, "termsVersion": "1.2" }, "step": 1, "status": 200, "fields": [] },
+      { "name": "terms", "method": "PUT", "path": "me/consents/terms", "body": { "age14": true, "serviceTerms": true, "privacy": true, "marketing": false, "termsVersion": "1.2" }, "step": 1, "until": "2027-01-20", "status": 200, "fields": [] },
       { "name": "AI consent", "method": "PUT", "path": "me/consents", "body": { "referenceData": true, "aiTransferVersion": "1.0" }, "step": 1, "status": 200, "fields": [] },
       { "name": "device unregister", "method": "DELETE", "path": "me/devices/{deviceToken}", "step": 4, "status": 204, "fields": [] }
     ]

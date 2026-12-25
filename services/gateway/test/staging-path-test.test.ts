@@ -48,6 +48,7 @@ function madeUp(change: Change = () => undefined) {
     } else {
       const json: Tree = {};
       for (const field of request.fields) {set(json, field);}
+      if (request.code) {json.error = { code: request.code };}
       if (request.shows) {json.data = [{ user: { text: question }, assistant: { text: "answer" } }];}
       response = Response.json(json, { status: request.status });
     }
@@ -70,7 +71,9 @@ async function run(change?: Change, extra: Partial<Options> = {}, left = 0) {
   const database = madeUpDb(left);
   const lines: Array<string> = [];
   const green = await runPathTest({
-    fetch: made.fetch, db: database.db, origin: ORIGIN, shapes, log: (line) => lines.push(line), ...extra,
+    fetch: made.fetch, db: database.db, origin: ORIGIN, shapes, log: (line) => lines.push(line),
+    // Before every `until` in the shapes file.
+    now: () => Date.parse("2026-12-01T00:00:00Z"), ...extra,
   });
   return { green, lines, calls: made.calls, statements: database.statements };
 }
@@ -102,6 +105,25 @@ test("one missing field is named and red", async () => {
   const { green, lines } = await run((name) => (name === "bot access" ? Response.json({ data: {} }) : undefined));
   assert.equal(green, false);
   assert.match(lines.filter((line) => line.startsWith("MISS")).join("\n"), /^MISS bot access .* missing data\.status$/);
+});
+
+test("a refusal with another code is red", async () => {
+  const { green, lines } = await run((name) =>
+    (name === "code sessions" ? Response.json({ error: { code: "TERMS_REQUIRED" } }, { status: 403 }) : undefined));
+  assert.equal(green, false);
+  assert.match(lines.filter((line) => line.startsWith("MISS")).join("\n"), /^MISS code sessions .* missing error\.code=PLAN_REQUIRED$/);
+});
+
+const oldTerms = (calls: Array<{ body: string }>) =>
+  calls.filter((call) => call.body.includes('"termsVersion":"1.2"')).length;
+
+test("a request is not sent from its until day, Korean time, and one line says so", async () => {
+  const before = await run(undefined, { now: () => Date.parse("2027-01-19T23:59:59+09:00") });
+  assert.equal(oldTerms(before.calls), 1);
+  const from = await run(undefined, { now: () => Date.parse("2027-01-20T00:00:00+09:00") });
+  assert.equal(from.green, true, from.lines.join("\n"));
+  assert.equal(oldTerms(from.calls), 0);
+  assert.deepEqual(from.lines.filter((line) => line.includes("skipped")), ["skip terms (build 11) skipped"]);
 });
 
 test("a stream that ends without done reconnects after the last frame, then is red", async () => {

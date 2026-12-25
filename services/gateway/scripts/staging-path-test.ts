@@ -15,6 +15,10 @@ export type PathRequest = {
   /** Writes run in step order, then everything without a step side by side, then steps from 100. */
   step?: number;
   save?: Record<string, string>;
+  /** What error.code must say. */
+  code?: string;
+  /** From this day (YYYY-MM-DD, KST) the request is not sent. */
+  until?: string;
   stream?: { reconnect: string };
   /** The name of the chat request whose question and answer this transcript must show. */
   shows?: string;
@@ -23,7 +27,7 @@ export type Shape = { build: number | Array<number>; headers: Record<string, str
 export type Db = (text: string, params: Array<unknown>) => Promise<Array<Record<string, unknown>>>;
 export type Options = {
   fetch: typeof fetch; db: Db; origin: string; shapes: Array<Shape>; log: (line: string) => void;
-  expectTree?: string; treeOf?: (commit: string) => string; limitMs?: number;
+  expectTree?: string; treeOf?: (commit: string) => string; limitMs?: number; now?: () => number;
 };
 
 const SUBJECT = "path-test-";
@@ -117,6 +121,10 @@ async function walk(options: Options, vars: Record<string, string>, signal: Abor
   const run = async ({ shape, request }: Step): Promise<void> => {
     if (signal.aborted) {return;}
     const label = Array.isArray(shape.build) ? request.name : `${request.name} (build ${shape.build})`;
+    if (request.until && (options.now ?? Date.now)() >= Date.parse(`${request.until}T00:00:00+09:00`)) {
+      options.log(`skip ${label} skipped`);
+      return;
+    }
     const started = Date.now();
     let status = 0;
     const missing: Array<string> = [];
@@ -132,6 +140,7 @@ async function walk(options: Options, vars: Record<string, string>, signal: Abor
         } else {
           const json: unknown = status === 204 ? undefined : await response.json();
           missing.push(...request.fields.filter((field) => fieldOf(json, field) === undefined));
+          if (request.code && fieldOf(json, "error.code") !== request.code) {missing.push(`error.code=${request.code}`);}
           for (const [key, field] of Object.entries(request.save ?? {})) {
             const value = fieldOf(json, field);
             if (typeof value === "string") {vars[key] = value;}
