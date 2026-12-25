@@ -17,13 +17,12 @@ const run = async (answer: (sql: string) => Array<Row> | null, body: { targetTyp
   return { status: res.status, inserted: calls.some((c) => c.sql.startsWith("INSERT INTO content_reports")) };
 };
 const found = (extra: (sql: string) => Array<Row> | null = () => null) => (sql: string) => extra(sql)
-  ?? (sql.startsWith("SELECT t.user_id AS author") ? [{ author: AUTHOR, above: AUTHOR }] : sql.startsWith("INSERT INTO content_reports") ? [{ id: "r1" }] : null);
+  ?? (sql.startsWith("SELECT t.user_id AS author") ? [{ author: AUTHOR }] : sql.startsWith("INSERT INTO content_reports") ? [{ id: "r1" }] : null);
 
 test("a report is 201, its repeat 200, and nothing is stored for what is hidden, missing, bad or over the limit", async () => {
   assert.deepEqual(await run(found()), { status: 201, inserted: true });
   assert.deepEqual(await run(found((sql) => (sql.startsWith("SELECT id FROM content_reports") ? [{ id: "r0" }] : null))), { status: 200, inserted: false });
   assert.deepEqual(await run(() => null), { status: 404, inserted: false });
-  assert.deepEqual(await run(found((sql) => (sql.startsWith("SELECT 1 AS blocked") ? [{ blocked: 1 }] : null))), { status: 404, inserted: false });
   assert.deepEqual(await run(found((sql) => (sql.startsWith("SELECT count(*)::int AS n FROM content_reports") ? [{ n: 20 }] : null))), { status: 429, inserted: false });
   assert.deepEqual(await run(found(), { targetType: "bot", targetId: TARGET, reason: "spam" }), { status: 400, inserted: false });
 });

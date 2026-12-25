@@ -7979,6 +7979,7 @@ export interface components {
             createdAt: string;
             deleted: boolean;
             editedAt: string | null;
+            hidden: boolean;
             /** Format: uuid */
             id: string;
             parentId: string | null;
@@ -9060,6 +9061,7 @@ export interface components {
             /** Format: date-time */
             createdAt: string;
             editedAt: string | null;
+            hidden: boolean;
             /** Format: uuid */
             id: string;
             imageUrls: string[];

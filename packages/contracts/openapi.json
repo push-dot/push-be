@@ -6366,6 +6366,9 @@
               }
             ]
           },
+          "hidden": {
+            "type": "boolean"
+          },
           "id": {
             "format": "uuid",
             "type": "string"
@@ -6389,6 +6392,7 @@
           "parentId",
           "createdAt",
           "editedAt",
+          "hidden",
           "deleted"
         ],
         "type": "object"
@@ -10836,6 +10840,9 @@
               }
             ]
           },
+          "hidden": {
+            "type": "boolean"
+          },
           "id": {
             "format": "uuid",
             "type": "string"
@@ -10867,7 +10874,8 @@
           "viewCount",
           "saved",
           "createdAt",
-          "editedAt"
+          "editedAt",
+          "hidden"
         ],
         "type": "object"
       },

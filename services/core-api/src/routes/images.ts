@@ -62,9 +62,9 @@ export const uploadImage = async (ctx: Ctx): Promise<Response> => {
 
 export const getImage = async (ctx: Ctx, key: string): Promise<Response> => {
   if (!KEY.test(key)) {throw fieldError("key", "invalid image key");}
-  // A picture only a report still holds is kept, not served. One that nothing names yet was just uploaded.
+  // A picture only a report or a hidden post still holds is kept, not served. One that nothing names yet was just uploaded.
   const row = await one(ctx.deps.query,
-    "SELECT object_key FROM upload_images WHERE key = $1 AND (image_shown($1) OR NOT EXISTS (SELECT 1 FROM content_reports WHERE image_keys ? $1))", [key]);
+    "SELECT object_key FROM upload_images WHERE key = $1 AND (image_shown($1) OR NOT image_in_use($1))", [key]);
   if (!row) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
   const objectKey = objectKeyOf(row.object_key);
   const body = objectKey ? await readFile(ctx.env.IMAGES, objectKey) : null;

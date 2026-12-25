@@ -12,7 +12,7 @@ from uuid import UUID
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from app.account_purge import purge_deleted
+from app.account_purge import purge_deleted, unhide
 from app.clock import utcnow
 from app.db import POOL_IDLE_S
 from app.framework.tasks import spawn
@@ -298,6 +298,7 @@ class Dispatcher:
                 expired = await self.queue.expire(now, delete)
                 logger.info(json.dumps({"event": "stream_expiry", "deleted": delete, "streams": expired}))
                 await sweep(pool)
+                await unhide(pool, self.push)
                 await purge_deleted(pool, storage)
                 since_sweep = replace(stats, requeued=self._requeued)
                 self._requeued = 0

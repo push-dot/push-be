@@ -7,8 +7,10 @@ condition, so running it again deletes nothing new.
 import asyncio
 import logging
 import os
+from collections import Counter
 
 from app.infrastructure.images import image_dir
+from app.workers.handlers.notify import ExpoUnavailable, data_for
 
 logger = logging.getLogger(__name__)
 
@@ -154,6 +156,48 @@ CONTENT_REPORTS_SQL = (
     "DELETE FROM content_reports WHERE ctid IN (SELECT ctid FROM content_reports "
     "WHERE created_at < now() - $1::text::interval LIMIT $2)"
 )
+# A hiding whose end date passed is taken off and its author told, in one statement, so once. Readers already see the
+# thing again: core-api compares hidden_until with the clock.
+UNHIDE_SQL = (
+    "WITH posts_shown AS (UPDATE posts SET hidden_at = NULL, hidden_until = NULL "
+    "WHERE hidden_at IS NOT NULL AND hidden_until <= now() RETURNING id, user_id), "
+    "comments_shown AS (UPDATE post_comments SET hidden_at = NULL, hidden_until = NULL "
+    "WHERE hidden_at IS NOT NULL AND hidden_until <= now() RETURNING id, post_id, user_id, deleted_at), "
+    "shown AS ("
+    "SELECT user_id, '글을 다시 보여 드려요' AS ko, 'Your post is visible again' AS en, "
+    "jsonb_build_object('kind', 'post', 'id', id) AS target FROM posts_shown "
+    "UNION ALL SELECT user_id, '댓글을 다시 보여 드려요', 'Your comment is visible again', "
+    "jsonb_build_object('kind', 'post', 'id', post_id, 'commentId', id) FROM comments_shown WHERE deleted_at IS NULL) "
+    "INSERT INTO notifications (id, user_id, type, title, body, target, read_at, created_at, source) "
+    "SELECT gen_random_uuid(), s.user_id, 'NOTICE', CASE WHEN u.locale LIKE 'en%' THEN s.en ELSE s.ko END, "
+    "CASE WHEN u.locale LIKE 'en%' THEN 'The hiding period is over, so other people can see it again.' "
+    "ELSE '가린 기간이 끝나서 다른 사람도 다시 볼 수 있어요.' END, s.target, NULL, now(), 'push' "
+    "FROM shown s JOIN users u ON u.id = s.user_id AND u.deletion_requested_at IS NULL "
+    "RETURNING id, user_id, title, body, target"
+)
+UNHIDE_DEVICES_SQL = "SELECT token, app FROM user_devices WHERE user_id = $1 AND app = 'push'"
+
+
+async def unhide(pool, push) -> None:
+    """Called from the existing cron, beside purge_deleted."""
+    if pool is None:
+        return
+    for note in await pool.fetch(UNHIDE_SQL):
+        if push is None:
+            continue
+        messages = [{"app": row["app"], "to": row["token"], "title": note["title"], "body": note["body"],
+                     "data": data_for(row["app"], note["target"])}
+                    for row in await pool.fetch(UNHIDE_DEVICES_SQL, note["user_id"])]
+        if not messages:
+            continue
+        try:
+            if await push(messages, Counter()):
+                await pool.execute("UPDATE notifications SET pushed_at = now() WHERE id = $1", note["id"])
+        except ExpoUnavailable:
+            # The notice is in the list already; only the push is lost.
+            logger.warning("unhide notice push failed")
+
+
 # Archive (core-api documents.ts) only sets status = ARCHIVED. After the retention
 # period the row is hard-deleted. Versions, exports, shares and revision proposals
 # reference the document or its versions with ON DELETE CASCADE, so one parent

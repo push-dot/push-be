@@ -151,10 +151,16 @@ class Alerts:
                 self.told |= fresh
             else:
                 key = ALERT_PREFIX + name
-                fresh = await redis.sadd(key, *ids)
+                new = [report_id for report_id in ids if await redis.sadd(key, report_id)]
+                fresh = len(new)
                 await redis.expire(key, ALERT_TTL * 2)
-            if fresh:
-                await self.send(name, detail, now, recovered=False)
+            if not fresh or any((await self.send(name, detail, now, recovered=False)).values()):
+                continue
+            # No channel took it: not told yet, so the next pass tries again.
+            if redis is None:
+                self.told -= fresh
+            else:
+                await redis.srem(key, *new)
 
     async def _step(self, name: str, firing: bool, detail: str, now, redis) -> None:
         last = await self._last(redis, name)

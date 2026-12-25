@@ -1,4 +1,4 @@
-import { blockedBetween, isBlockedBetween, noBlockBetween } from "../blocks.ts";
+import { hiddenNow, readable } from "../blocks.ts";
 import { isMissingRelation, isUndefinedColumn, one, query } from "../db.ts";
 import { queryForms, searchFields } from "../hangul.ts";
 import { asBool, codePoints, data, fieldError, HttpError, jsonList, noContent, pageBody, requireUuid } from "../http.ts";
@@ -79,14 +79,15 @@ function postDto(row: Row) {
     saved: asBool(row.saved),
     createdAt: ts(row.created_at),
     editedAt: editedAtOf(row),
+    hidden: asBool(row.hidden),
   };
 }
 
 // viewer is the SQL placeholder of the reading user; a guest id matches no post_saves row, so saved is false.
-const postSql = (viewer: string): string => `p.id, p.user_id, ${AUTHOR_COLS}, p.category, p.title, p.body, p.image_keys, p.view_count, p.created_at, p.edited_at,
-  (SELECT count(*)::int FROM post_comments c WHERE c.post_id = p.id AND c.deleted_at IS NULL AND ${noBlockBetween(viewer, "c.user_id")}) AS comment_count,
+const postSql = (viewer: string): string => `p.id, p.user_id, ${AUTHOR_COLS}, p.category, p.title, p.body, p.image_keys, p.view_count, p.created_at, p.edited_at, ${hiddenNow("p")} AS hidden,
+  (SELECT count(*)::int FROM post_comments c WHERE c.post_id = p.id AND c.deleted_at IS NULL AND ${readable(viewer, "c")}) AS comment_count,
   EXISTS (SELECT 1 FROM post_saves ps WHERE ps.post_id = p.id AND ps.user_id = ${viewer}) AS saved
-  FROM posts p JOIN users u ON u.id = p.user_id AND ${NOT_DELETING} AND ${noBlockBetween(viewer, "p.user_id")}${AUTHOR_JOINS}`;
+  FROM posts p JOIN users u ON u.id = p.user_id AND ${NOT_DELETING} AND ${readable(viewer, "p")}${AUTHOR_JOINS}`;
 
 const AUTHOR_SQL = `SELECT u.id AS user_id, ${AUTHOR_COLS} FROM users u${AUTHOR_JOINS} WHERE u.id = $1`;
 
@@ -216,7 +217,7 @@ async function createPost(ctx: Ctx): Promise<Response> {
 async function getPost(ctx: Ctx, idRaw: string): Promise<Response> {
   const id = requireUuid(idRaw, "id");
   const row = await one(ctx.deps.query,
-    `UPDATE posts SET view_count = view_count + 1 WHERE id = $1 AND ${noBlockBetween("$2", "posts.user_id")} RETURNING id`,
+    `UPDATE posts SET view_count = view_count + 1 WHERE id = $1 AND ${readable("$2", "posts")} RETURNING id`,
     [id, ctx.user.id]);
   if (!row) {throw notFound();}
   const full = await onePost(ctx, "SELECT " + postSql("$2") + " WHERE p.id = $1", [id, ctx.user.id]);
@@ -226,14 +227,14 @@ async function getPost(ctx: Ctx, idRaw: string): Promise<Response> {
 
 // Something further down the thread that this reader can still read.
 const readableBelow = (reader: string): string => `EXISTS (
-  WITH RECURSIVE under(id, user_id, deleted_at) AS (
-    SELECT r.id, r.user_id, r.deleted_at FROM post_comments r WHERE r.parent_id = c.id
-    UNION ALL SELECT r.id, r.user_id, r.deleted_at FROM post_comments r JOIN under ON r.parent_id = under.id)
-  SELECT 1 FROM under WHERE under.deleted_at IS NULL AND ${noBlockBetween(reader, "under.user_id")})`;
+  WITH RECURSIVE under(id, user_id, deleted_at, hidden_at, hidden_until) AS (
+    SELECT r.id, r.user_id, r.deleted_at, r.hidden_at, r.hidden_until FROM post_comments r WHERE r.parent_id = c.id
+    UNION ALL SELECT r.id, r.user_id, r.deleted_at, r.hidden_at, r.hidden_until FROM post_comments r JOIN under ON r.parent_id = under.id)
+  SELECT 1 FROM under WHERE under.deleted_at IS NULL AND ${readable(reader, "under")})`;
 
 // A deleted comment with replies stays as a place for them; nothing about who wrote it leaves the server.
 function commentDto(row: Row) {
-  const deleted = (row.deleted_at !== null && row.deleted_at !== undefined) || asBool(row.hidden);
+  const deleted = (row.deleted_at !== null && row.deleted_at !== undefined) || asBool(row.unreadable);
   return {
     id: String(row.id),
     author: authorDto(deleted ? {} : row),
@@ -241,20 +242,21 @@ function commentDto(row: Row) {
     parentId: (row.parent_id === null || row.parent_id === undefined) || row.parent_id === "" ? null : String(row.parent_id),
     createdAt: ts(row.created_at),
     editedAt: deleted ? null : editedAtOf(row),
+    hidden: !deleted && asBool(row.hidden),
     deleted,
   };
 }
 
 async function listComments(ctx: Ctx, idRaw: string): Promise<Response> {
   const id = requireUuid(idRaw, "id");
-  const post = await one(ctx.deps.query, `SELECT id FROM posts WHERE id = $1 AND ${noBlockBetween("$2", "posts.user_id")}`, [id, ctx.user.id]);
+  const post = await one(ctx.deps.query, `SELECT id FROM posts WHERE id = $1 AND ${readable("$2", "posts")}`, [id, ctx.user.id]);
   if (!post) {throw notFound();}
   const page = pageOf(ctx.url);
   const params: Array<unknown> = [id, ctx.user.id];
   let sql = `SELECT c.id, c.user_id, ${AUTHOR_COLS}, c.body, c.created_at, c.deleted_at, c.edited_at, to_jsonb(c) ->> 'parent_id' AS parent_id,
-      ${blockedBetween("$2", "c.user_id")} AS hidden
+      NOT ${readable("$2", "c")} AS unreadable, ${hiddenNow("c")} AS hidden
     FROM post_comments c JOIN users u ON u.id = c.user_id${AUTHOR_JOINS} WHERE c.post_id = $1
-      AND (${noBlockBetween("$2", "c.user_id")} OR ${readableBelow("$2")})`;
+      AND (${readable("$2", "c")} OR ${readableBelow("$2")})`;
   if (page.cursor) {
     params.push(page.cursor.createdAt, page.cursor.id);
     sql += ` AND (c.created_at, c.id) < ($${params.length - 1}, $${params.length})`;
@@ -273,7 +275,7 @@ async function listComments(ctx: Ctx, idRaw: string): Promise<Response> {
 
 async function createComment(ctx: Ctx, idRaw: string): Promise<Response> {
   const id = requireUuid(idRaw, "id");
-  const post = await one(ctx.deps.query, `SELECT id, user_id, title FROM posts WHERE id = $1 AND ${noBlockBetween("$2", "posts.user_id")}`, [id, ctx.user.id]);
+  const post = await one(ctx.deps.query, `SELECT id, user_id, title, ${hiddenNow("posts")} AS hidden FROM posts WHERE id = $1 AND ${readable("$2", "posts")}`, [id, ctx.user.id]);
   if (!post) {throw notFound();}
   const body = await readObject(ctx.request);
   const text = commentBodyOf(body.body);
@@ -289,7 +291,7 @@ async function createComment(ctx: Ctx, idRaw: string): Promise<Response> {
     let author = "";
     if (parentId) {
       const parent = await one(q,
-        `SELECT id, user_id FROM post_comments WHERE id = $1 AND post_id = $2 AND deleted_at IS NULL AND ${noBlockBetween("$3", "post_comments.user_id")}`,
+        `SELECT id, user_id FROM post_comments WHERE id = $1 AND post_id = $2 AND deleted_at IS NULL AND ${readable("$3", "post_comments")}`,
         [parentId, id, ctx.user.id]);
       if (!parent) {throw notFound();}
       author = String(parent.user_id);
@@ -300,7 +302,7 @@ async function createComment(ctx: Ctx, idRaw: string): Promise<Response> {
     return author;
   });
   await notify(ctx, String(post.user_id), "COMMENT", "새 댓글", text, { kind: "post", id, commentId });
-  if (parentAuthor) {await notify(ctx, parentAuthor, "COMMENT", "답글을 남겼어요", text, { kind: "post", id, commentId });}
+  if (parentAuthor && !asBool(post.hidden)) {await notify(ctx, parentAuthor, "COMMENT", "답글을 남겼어요", text, { kind: "post", id, commentId });}
   return data(201, {
     id: commentId,
     author: authorDto(await authorRowOf(ctx)),
@@ -308,6 +310,7 @@ async function createComment(ctx: Ctx, idRaw: string): Promise<Response> {
     parentId,
     createdAt: ts(now),
     editedAt: null,
+    hidden: false,
     deleted: false,
   }, ctx.rid);
 }
@@ -336,11 +339,19 @@ const BLANK_POST_ANSWERS = `UPDATE idempotency_keys SET response_body = convert_
 
 const ONE_COMMENT_ANSWER = `${BLANK_COMMENT_ANSWERS} AND user_id = $2 AND convert_from(response_body, 'UTF8')::jsonb->'data'->>'id' = $3`;
 
+// What the caller cannot read answers as a thing that does not exist.
+const requireReadable = async (q: Query, postId: string, reader: string): Promise<void> => {
+  if (!await one(q, `SELECT id FROM posts WHERE id = $1 AND ${readable("$2", "posts")}`, [postId, reader])) {throw notFound();}
+};
+
 async function deletePost(ctx: Ctx, idRaw: string): Promise<Response> {
   const id = requireUuid(idRaw, "id").toLowerCase();
   await inTransactionOf(ctx, async (q) => {
     const post = await lockPost(q, id);
-    if (String(post.user_id) !== ctx.user.id) {throw new HttpError(403, "FORBIDDEN", "not your post");}
+    if (String(post.user_id) !== ctx.user.id) {
+      await requireReadable(q, id, ctx.user.id);
+      throw new HttpError(403, "FORBIDDEN", "not your post");
+    }
     await query(q, "DELETE FROM notifications WHERE type = 'COMMENT' AND target->>'id' = $1 AND target->>'kind' = 'post'", [id]);
     await query(q, BLANK_NOTIFY_JOBS, [id]);
     await query(q, BLANK_COMMENT_ANSWERS, [`/api/v1/posts/${id}/comments`]);
@@ -362,7 +373,11 @@ async function deleteComment(ctx: Ctx, idRaw: string, commentRaw: string): Promi
        WHERE c.id = $1 AND c.post_id = $2 AND c.deleted_at IS NULL`,
       [commentId, id]);
     if (!comment) {throw notFound();}
-    if (String(comment.user_id) !== ctx.user.id) {throw new HttpError(403, "FORBIDDEN", "not your comment");}
+    if (String(comment.user_id) !== ctx.user.id) {
+      await requireReadable(q, id, ctx.user.id);
+      if (!await one(q, `SELECT id FROM post_comments WHERE id = $1 AND ${readable("$2", "post_comments")}`, [commentId, ctx.user.id])) {throw notFound();}
+      throw new HttpError(403, "FORBIDDEN", "not your comment");
+    }
     if (await one(q, "SELECT id FROM post_comments WHERE parent_id = $1 LIMIT 1", [commentId])) {
       await query(q, "UPDATE post_comments SET body = '', deleted_at = $2 WHERE id = $1", [commentId, ctx.now.toISOString()]);
     } else {
@@ -400,7 +415,7 @@ async function editPost(ctx: Ctx, idRaw: string): Promise<Response> {
   await inTransactionOf(ctx, async (q) => {
     await lockPost(q, id);
     const post = await one(q,
-      `SELECT user_id, category, title, body, image_keys FROM posts WHERE id = $1 AND ${noBlockBetween("$2", "posts.user_id")}`,
+      `SELECT user_id, category, title, body, image_keys FROM posts WHERE id = $1 AND ${readable("$2", "posts")}`,
       [id, ctx.user.id]);
     if (!post) {throw notFound();}
     if (String(post.user_id) !== ctx.user.id) {throw new HttpError(403, "FORBIDDEN", "not your post");}
@@ -433,12 +448,12 @@ async function editComment(ctx: Ctx, idRaw: string, commentRaw: string): Promise
   const commentId = requireUuid(commentRaw, "commentId").toLowerCase();
   const body = await readObject(ctx.request);
   const row = await inTransactionOf(ctx, async (q) => {
-    const post = await lockPost(q, id);
-    if (await isBlockedBetween(q, ctx.user.id, String(post.user_id))) {throw notFound();}
+    await lockPost(q, id);
+    await requireReadable(q, id, ctx.user.id);
     const read = () => one(q,
-      `SELECT c.id, c.user_id, ${AUTHOR_COLS}, c.body, c.created_at, c.edited_at, to_jsonb(c) ->> 'parent_id' AS parent_id
+      `SELECT c.id, c.user_id, ${AUTHOR_COLS}, c.body, c.created_at, c.edited_at, ${hiddenNow("c")} AS hidden, to_jsonb(c) ->> 'parent_id' AS parent_id
        FROM post_comments c JOIN users u ON u.id = c.user_id${AUTHOR_JOINS}
-       WHERE c.id = $1 AND c.post_id = $2 AND c.deleted_at IS NULL AND ${noBlockBetween("$3", "c.user_id")}`,
+       WHERE c.id = $1 AND c.post_id = $2 AND c.deleted_at IS NULL AND ${readable("$3", "c")}`,
       [commentId, id, ctx.user.id]);
     const comment = await read();
     if (!comment) {throw notFound();}
@@ -503,10 +518,10 @@ async function listOwnedPosts(ctx: Ctx, list: OwnedList): Promise<Response> {
 async function savePost(ctx: Ctx, idRaw: string): Promise<Response> {
   const id = requireUuid(idRaw, "id");
   const saved = await one(ctx.deps.query,
-    `INSERT INTO post_saves (user_id, post_id, created_at) SELECT $1, p.id, $3 FROM posts p WHERE p.id = $2 AND ${noBlockBetween("$1", "p.user_id")}
+    `INSERT INTO post_saves (user_id, post_id, created_at) SELECT $1, p.id, $3 FROM posts p WHERE p.id = $2 AND ${readable("$1", "p")}
      ON CONFLICT (user_id, post_id) DO NOTHING RETURNING post_id`,
     [ctx.user.id, id, ctx.now.toISOString()]);
-  if (!saved && !await one(ctx.deps.query, `SELECT id FROM posts WHERE id = $1 AND ${noBlockBetween("$2", "posts.user_id")}`, [id, ctx.user.id])) {throw notFound();}
+  if (!saved) {await requireReadable(ctx.deps.query, id, ctx.user.id);}
   return noContent(ctx.rid);
 }
 

@@ -18,3 +18,11 @@ export const hasBlocked = async (q: Query, blocker: string, blocked: string): Pr
 export const lockPair = async (q: Query, a: string, b: string): Promise<void> => {
   await query(q, "SELECT pg_advisory_xact_lock(hashtextextended(LEAST($1::uuid, $2::uuid)::text || GREATEST($1::uuid, $2::uuid)::text, 0))", [a, b]);
 };
+
+/** Hidden by the operator, until the end date passes. `row` is the posts or post_comments alias. */
+export const hiddenNow = (row: string): string =>
+  `(${row}.hidden_at IS NOT NULL AND (${row}.hidden_until IS NULL OR ${row}.hidden_until > now()))`;
+
+/** This reader can read this post or comment: no block with its author, and not hidden from them. */
+export const readable = (reader: string, row: string): string =>
+  `(${noBlockBetween(reader, `${row}.user_id`)} AND (${row}.user_id = ${reader} OR NOT ${hiddenNow(row)}))`;

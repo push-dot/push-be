@@ -664,6 +664,7 @@ export const schemas = {
     saved: bool,
     createdAt: dateTime,
     editedAt: nullable(dateTime),
+    hidden: bool,
   }),
-  Comment: obj({ id: uuid, author, body: str, parentId: nullable(uuid), createdAt: dateTime, editedAt: nullable(dateTime), deleted: bool }),
+  Comment: obj({ id: uuid, author, body: str, parentId: nullable(uuid), createdAt: dateTime, editedAt: nullable(dateTime), hidden: bool, deleted: bool }),
 } satisfies Record<string, Schema>;

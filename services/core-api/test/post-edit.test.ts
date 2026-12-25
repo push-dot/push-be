@@ -21,6 +21,7 @@ const run = async (path: string, body: { title?: string; body?: string }, answer
 
 const stored = (owner: string) => (sql: string): Array<Row> | null => {
   if (sql.startsWith("SELECT id, user_id FROM posts")) {return [{ id: POST, user_id: owner }];}
+  if (sql.startsWith("SELECT id FROM posts")) {return [{ id: POST }];}
   if (sql.startsWith("SELECT user_id, category")) {return [{ user_id: owner, category: "dev", title: "t", body: "b", image_keys: [] }];}
   if (sql.startsWith("SELECT c.id")) {return [{ id: COMMENT, user_id: owner, body: "b", created_at: "2026-12-24T00:00:00Z" }];}
   return sql.startsWith("SELECT p.id") ? [{ id: POST, user_id: owner, created_at: "2026-12-24T00:00:00Z" }] : null;

@@ -1,4 +1,4 @@
-import { hasBlocked, isBlockedBetween, lockPair, noBlockBetween } from "../blocks.ts";
+import { hasBlocked, isBlockedBetween, lockPair, noBlockBetween, hiddenNow } from "../blocks.ts";
 import { isUndefinedColumn, isUnique, one, query } from '../db.ts';
 import type { Query } from '../db.ts';
 import { FREE_MAIL } from "../free-mail.ts";
@@ -142,7 +142,7 @@ function profileSelect(extra: string): string {
     EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = $1 AND f.followee_id = p.user_id) AS following,
     (SELECT count(*)::int FROM follows f WHERE f.followee_id = p.user_id) AS follower_count,
     (SELECT count(*)::int FROM follows f WHERE f.follower_id = p.user_id) AS following_count,
-    (SELECT count(*)::int FROM posts po WHERE po.user_id = p.user_id) AS post_count,
+    (SELECT count(*)::int FROM posts po WHERE po.user_id = p.user_id AND (po.user_id = $1 OR NOT ${hiddenNow("po")})) AS post_count,
     COALESCE(s.contact_visibility, 'accepted') AS contact_visibility,
     to_jsonb(p) ->> 'contact' AS contact,
     EXISTS (SELECT 1 FROM offers o WHERE o.status = 'ACCEPTED' AND ((o.sender_id = $1 AND o.profile_user_id = p.user_id) OR (o.profile_user_id = $1 AND o.sender_id = p.user_id))) AS offer_accepted

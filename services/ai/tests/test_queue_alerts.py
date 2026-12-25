@@ -196,3 +196,26 @@ async def test_each_new_report_is_told_once_without_a_recovery_also_after_a_rest
     assert len(told) == 2
     assert "신고 3건 (글 1, 댓글 1, AI 답변 1)" in told[0]
     assert "신고 2건 (글 1, 제안 1)" in told[1]
+
+
+@pytest.mark.parametrize("stored", [True, False])
+async def test_a_report_no_channel_took_is_told_on_a_later_pass_once(stored):
+    taken, refuse = [], [True]
+
+    def answer(request):
+        if refuse[0]:
+            return httpx.Response(500)
+        if request.url.host == "discord.test":
+            taken.append(request.content.decode())
+            return httpx.Response(204)
+        return httpx.Response(500)
+
+    redis = FakeRedis(decode_responses=True) if stored else None
+    async with _client(answer) as client:
+        alerts = Alerts(client, discord_url="https://discord.test/hook", resend_key="k", email_from="a@test", email_to="b@test")
+        reports = report_conditions([("post", "a")])
+        await alerts.announce(reports, NOW, redis=redis)
+        refuse[0] = False
+        await alerts.announce(reports, NOW, redis=redis)
+        await alerts.announce(reports, NOW, redis=redis)
+    assert len(taken) == 1
