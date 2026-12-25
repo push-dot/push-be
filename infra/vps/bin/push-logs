@@ -36,7 +36,7 @@ EVENTS = {"http_request", "stream_expiry", "ai_balance", "expo.push", "turn.done
           "approval.consumed", "memory.saved", "stream.stalled", "model.refused", "turn.empty_reply", "audit.recorded",
           "task.failed", "ai.cost_missing", "push.refused", "push.undelivered", "error", "worker.load",
           "turn.first_word",
-          "alert.sent"}
+          "alert.sent", "card.cut"}
 ERRORS = {
     "ArithmeticError", "AssertionError", "AttributeError", "BaseException", "BrokenPipeError", "CancelledError",
     "ConnectionError", "ConnectionRefusedError", "ConnectionResetError", "Exception", "ExceptionGroup",
@@ -75,6 +75,8 @@ ALERTS = {"queue_wait", "dead_recent", "provider_refused", "server_errors", "ai_
 WORDS = {
     "level": {"info", "warning", "error", "critical"},
     "alert": ALERTS,
+    # The card of a card.cut line (services/ai domain/a2ui.py).
+    "kind": {"approval", "choice", "plan", "paper", "todo", "diff", "fit", "result"},
     "discord": {"sent", "failed", "off"},
     "mail": {"sent", "failed", "off"},
     "method": {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"},
@@ -101,7 +103,8 @@ WORDS = {
 }
 NUMBERS = {"statusCode", "durationMs", "latencyMs", "ms", "model_calls", "stages", "attempt", "count", "emitted_chars",
            "ungrounded", "deleted", "messages", "usd", "tokensIn", "tokensOut", "jobs", "cpuSeconds", "seconds", "memoryMb",
-           "memoryLimitMb", "queuedMs", "totalMs", "dbQueriesBeforeModel", "toolCalls", "discordStatus", "mailStatus"}
+           "memoryLimitMb", "queuedMs", "totalMs", "dbQueriesBeforeModel", "toolCalls", "discordStatus", "mailStatus",
+           "components", "longest", "depth", "bytes"}
 FLAGS = {"ok", "capped", "dropped_tool_call", "recovered"}
 JOBS = {"jobId", "job_id"}
 TRACES = {"trace_id", "requestId"}
