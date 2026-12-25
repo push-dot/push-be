@@ -62,6 +62,7 @@ _PHASE_REFS = {
 
 @lru_cache(maxsize=16)
 def phase_prompt_for_harness(phase: str) -> str:
+    skills: tuple[str, ...]
     if phase == "blueprints":
         skills = ("blueprint-generator",)
         label = "Phase 2-X: 문제해결 프로젝트 기획"
