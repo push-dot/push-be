@@ -127,7 +127,7 @@ const insertSource = async (ctx: Ctx, stored: Array<unknown>, objectKey: string,
   }
 };
 
-export const createSource = async (ctx: Ctx): Promise<Response> => {
+const createSource = async (ctx: Ctx): Promise<Response> => {
   const upload = await (isMultipart(ctx.request) ? readMultipart(ctx.request) : readRaw(ctx.request));
   const source = await ("text" in upload ? fromDevice(ctx, upload) : fromFile(ctx, upload));
   const { fileName, mime, payload, quality, removed } = source;
@@ -164,7 +164,7 @@ type LibraryItem = { originalRemovedReason: string | null; id: string; fileName:
 
 const kindOf = (value: unknown): string | null => (value === null || value === undefined) || value === "" ? null : String(value);
 
-export const sourceItem = (row: Row): LibraryItem => ({
+const sourceItem = (row: Row): LibraryItem => ({
   id: String(row.id), fileName: String(row.file_name), mimeType: String(row.mime_type), size: Number(row.size),
   pageCount: row.page_count === null || row.page_count === undefined ? null : Number(row.page_count),
   textQuality: row.text_quality === null || row.text_quality === undefined ? "UNKNOWN" : String(row.text_quality),
@@ -173,13 +173,13 @@ export const sourceItem = (row: Row): LibraryItem => ({
   origin: row.origin ? String(row.origin) : "UPLOAD", kind: kindOf(row.doc_kind), company: null, postingTitle: null,
 });
 
-export const documentLibraryItem = (row: Row): LibraryItem => ({
+const documentLibraryItem = (row: Row): LibraryItem => ({
   id: String(row.id), fileName: String(row.title), mimeType: "application/json", size: 0, pageCount: null,
   textQuality: "READABLE", originalRemovedReason: null, createdAt: ts(row.created_at), origin: "AI", kind: kindOf(row.kind),
   company: row.company === null || row.company === undefined ? null : String(row.company), postingTitle: row.posting_title === null || row.posting_title === undefined ? null : String(row.posting_title),
 });
 
-export const libraryItemsNewerFirst = (a: LibraryItem, b: LibraryItem): number => {
+const libraryItemsNewerFirst = (a: LibraryItem, b: LibraryItem): number => {
   const byTime = rank(b.createdAt).localeCompare(rank(a.createdAt));
   return byTime || b.id.localeCompare(a.id);
 };
@@ -191,7 +191,7 @@ const rank = (createdAt: unknown): string => {
 
 const newerFirst = libraryItemsNewerFirst;
 
-export const listSources = async (ctx: Ctx): Promise<Response> => {
+const listSources = async (ctx: Ctx): Promise<Response> => {
   const kind = ctx.url.searchParams.get("kind") || null;
   if (kind !== null && kind !== "UPLOAD" && kind !== "AI") {throw fieldError("kind", "unsupported kind");}
   const page = pageOf(ctx.url);
@@ -228,7 +228,7 @@ const loadSource = async (ctx: Ctx, id: string): Promise<Row> => {
   return row;
 };
 
-export const getSource = async (ctx: Ctx, idRaw: string): Promise<Response> => {
+const getSource = async (ctx: Ctx, idRaw: string): Promise<Response> => {
   const row = await loadSource(ctx, requireUuid(idRaw, "id"));
   return data(200, {
     id: String(row.id), fileName: String(row.file_name), mimeType: String(row.mime_type), size: Number(row.size),
@@ -239,7 +239,7 @@ export const getSource = async (ctx: Ctx, idRaw: string): Promise<Response> => {
 
 const LIBRARY_COLS = "id, file_name, mime_type, size, page_count, origin, created_at, to_jsonb(sources)->>'doc_kind' AS doc_kind, COALESCE(to_jsonb(sources)->>'text_quality', 'UNKNOWN') AS text_quality, original_removed";
 
-export const renameSource = async (ctx: Ctx, idRaw: string): Promise<Response> => {
+const renameSource = async (ctx: Ctx, idRaw: string): Promise<Response> => {
   const id = requireUuid(idRaw, "id");
   const body = await readObject(ctx.request);
   const fileName = textOf(typeof body.fileName === "string" ? body.fileName.trim() : body.fileName, "fileName", 1, 200);
@@ -250,7 +250,7 @@ export const renameSource = async (ctx: Ctx, idRaw: string): Promise<Response> =
   return data(200, sourceItem(row), ctx.rid);
 };
 
-export const getSourceContent = async (ctx: Ctx, idRaw: string): Promise<Response> => {
+const getSourceContent = async (ctx: Ctx, idRaw: string): Promise<Response> => {
   const id = requireUuid(idRaw, "id");
   const row = await one(ctx.deps.query,
     "SELECT file_name, object_key FROM sources WHERE id = $1 AND user_id = $2", [id, ctx.user.id]);
@@ -291,7 +291,7 @@ const DELETE_SOURCE = `WITH src AS (SELECT id FROM sources WHERE id = $2::uuid A
   gone AS (DELETE FROM sources USING used WHERE sources.id = $2::uuid AND sources.user_id = $1 AND used.n = 0 RETURNING sources.id)
   SELECT (SELECT count(*) FROM src)::int AS found, (SELECT n FROM used) AS used, (SELECT count(*) FROM gone)::int AS deleted`;
 
-export const deleteSource = async (ctx: Ctx, idRaw: string): Promise<Response> => {
+const deleteSource = async (ctx: Ctx, idRaw: string): Promise<Response> => {
   const id = requireUuid(idRaw, "id");
   const row = await one(ctx.deps.query, DELETE_SOURCE, [ctx.user.id, id]);
   if (!Number(row?.found)) {throw notFound();}

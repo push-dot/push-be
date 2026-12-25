@@ -50,9 +50,9 @@ const assignmentFor = async (ctx: Ctx, key: string): Promise<Assignment> => {
   return { experimentKey: String(row.experiment_key), variant: String(row.variant), enrolled: true, createdAt: ts(row.created_at) };
 };
 
-export const getAssignment = async (ctx: Ctx, key: string): Promise<Response> => data(200, await assignmentFor(ctx, key), ctx.rid);
+const getAssignment = async (ctx: Ctx, key: string): Promise<Response> => data(200, await assignmentFor(ctx, key), ctx.rid);
 
-export const recordEvent = async (ctx: Ctx, key: string): Promise<Response> => {
+const recordEvent = async (ctx: Ctx, key: string): Promise<Response> => {
   const { values } = await strictBody(ctx.request, { event: { kind: "str", required: true } });
   const event = String(values.event);
   const length = Array.from(event).length;
@@ -66,7 +66,7 @@ export const recordEvent = async (ctx: Ctx, key: string): Promise<Response> => {
   return data(201, { recorded: true }, ctx.rid);
 };
 
-export const experimentStats = async (ctx: Ctx, key: string): Promise<Response> => {
+const experimentStats = async (ctx: Ctx, key: string): Promise<Response> => {
   const exp = await loadExperiment(ctx, key);
   const rows = await query(ctx.deps.query,
     "SELECT variant, event, COUNT(*) AS n FROM experiment_events WHERE experiment_key = $1 GROUP BY variant, event ORDER BY variant, event", [key]);
@@ -77,7 +77,7 @@ export const experimentStats = async (ctx: Ctx, key: string): Promise<Response> 
   }, ctx.rid);
 };
 
-export const experimentResults = async (ctx: Ctx, key: string): Promise<Response> => {
+const experimentResults = async (ctx: Ctx, key: string): Promise<Response> => {
   const exp = await loadExperiment(ctx, key);
   const rows = await query(ctx.deps.query,
     "SELECT variant, COUNT(DISTINCT user_id) FILTER (WHERE event = 'exposure') AS exposed, COUNT(DISTINCT user_id) FILTER (WHERE event = 'conversion') AS converted FROM experiment_events WHERE experiment_key = $1 GROUP BY variant",

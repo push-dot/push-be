@@ -11,7 +11,7 @@ const enc = new TextEncoder();
 const hex = (buf: ArrayBuffer): string =>
   [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
 
-export const BROWSER_SIG_WINDOW_MS = 60_000;
+const BROWSER_SIG_WINDOW_MS = 60_000;
 
 export async function sha256Hex(bytes: Uint8Array): Promise<string> {
   const copy = new Uint8Array(bytes.byteLength);
@@ -27,7 +27,7 @@ async function hmacHex(secret: string, message: string): Promise<string> {
 }
 
 /** Constant-time compare of two MAC strings. A length mismatch still scans one input. */
-export function macEquals(got: string, want: string): boolean {
+function macEquals(got: string, want: string): boolean {
   const left = enc.encode(got);
   const right = enc.encode(want);
   if (left.length !== right.length) {
@@ -37,7 +37,7 @@ export function macEquals(got: string, want: string): boolean {
   return timingSafeEqual(left, right);
 }
 
-export function canonical(input: {
+function canonical(input: {
   ts: string;
   method: string;
   path: string;

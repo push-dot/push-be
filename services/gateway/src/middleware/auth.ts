@@ -231,7 +231,7 @@ async function resolveDevUser(env: FrontEnv, deps: Deps): Promise<User | null> {
 const textOrNull = (value: unknown): string | null =>
   (value === null || value === undefined) || value === "" ? null : String(value);
 
-export function userFrom(row: Row): User {
+function userFrom(row: Row): User {
   return {
     id: String(row.id),
     displayName: String(row.display_name ?? ""),

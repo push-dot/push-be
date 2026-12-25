@@ -18,7 +18,7 @@ export const CODE_SIG_WINDOW_MS = 60_000;
 export const MAX_BODY_BYTES = 1 << 20;
 export const CODE_ATTACHMENTS_PATH = "/api/v1/code/attachments";
 /** One 10 MiB file plus its multipart framing. */
-export const MAX_UPLOAD_BODY_BYTES = (10 << 20) + (64 << 10);
+const MAX_UPLOAD_BODY_BYTES = (10 << 20) + (64 << 10);
 
 export function maxBodyBytes(path: string): number {
   return path === CODE_ATTACHMENTS_PATH ? MAX_UPLOAD_BODY_BYTES : MAX_BODY_BYTES;
@@ -54,7 +54,7 @@ export interface VerifiedCodeCall {
 
 const hex = (buf: ArrayBuffer): string => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
 
-export async function sha256Hex(bytes: Uint8Array): Promise<string> {
+async function sha256Hex(bytes: Uint8Array): Promise<string> {
   const copy = new Uint8Array(bytes.byteLength);
   copy.set(bytes);
   return hex(await crypto.subtle.digest("SHA-256", copy));
@@ -82,7 +82,7 @@ export function macEquals(got: string, want: string): boolean {
   return timingSafeEqual(left, right);
 }
 
-export function canonical(input: CodeSignInput, bodySha256: string): string {
+function canonical(input: CodeSignInput, bodySha256: string): string {
   return [
     input.ts,
     input.method.toUpperCase(),

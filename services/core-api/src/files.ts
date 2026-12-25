@@ -10,7 +10,7 @@ export interface FileObject {
   arrayBuffer(): Promise<ArrayBuffer>;
 }
 
-export interface ListedObject {
+interface ListedObject {
   key: string;
   uploaded: Date;
 }

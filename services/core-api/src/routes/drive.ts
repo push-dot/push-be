@@ -163,7 +163,7 @@ const inBatches = async <T>(items: Array<T>, size: number, task: (item: T) => Pr
   }
 };
 
-export const driveExchange = async (ctx: Ctx): Promise<Response> => {
+const driveExchange = async (ctx: Ctx): Promise<Response> => {
   if (!enabled(ctx)) {throw featureOff();}
   if (!configured(ctx)) {throw notConfigured();}
   const { values } = await strictBody(ctx.request, {
@@ -245,7 +245,7 @@ export const driveExchange = async (ctx: Ctx): Promise<Response> => {
   return data(200, { files: await listDriveFiles(ctx, fileIds) }, ctx.rid);
 };
 
-export const driveStatus = async (ctx: Ctx): Promise<Response> => {
+const driveStatus = async (ctx: Ctx): Promise<Response> => {
   if (!enabled(ctx) || !configured(ctx)) {
     return data(200, { enabled: false, connected: false, needsReauth: false, files: [], ...await consentStatus(ctx, "drive") }, ctx.rid);
   }
@@ -261,7 +261,7 @@ export const driveStatus = async (ctx: Ctx): Promise<Response> => {
   }, ctx.rid);
 };
 
-export const deleteDriveFile = async (ctx: Ctx, idRaw: string): Promise<Response> => {
+const deleteDriveFile = async (ctx: Ctx, idRaw: string): Promise<Response> => {
   if (!FILE_ID_PATTERN.test(idRaw)) {throw fieldError("fileId", "must be a Drive file id");}
   const picked = await one(ctx.deps.query,
     "SELECT 1 FROM google_drive_files WHERE user_id = $1 AND file_id = $2", [ctx.user.id, idRaw]);
@@ -283,7 +283,7 @@ export const deleteDriveFile = async (ctx: Ctx, idRaw: string): Promise<Response
   return noContent(ctx.rid);
 };
 
-export const disconnectDrive = async (ctx: Ctx): Promise<Response> => {
+const disconnectDrive = async (ctx: Ctx): Promise<Response> => {
   // No flag check: a user can always remove a connection and the data it imported.
   const connection = await one(ctx.deps.query,
     `SELECT encode(access_ciphertext, 'base64') AS access_ciphertext, encode(access_nonce, 'base64') AS access_nonce,
@@ -340,7 +340,7 @@ export const disconnectDrive = async (ctx: Ctx): Promise<Response> => {
   return noContent(ctx.rid);
 };
 
-export const importDriveFile = async (ctx: Ctx): Promise<Response> => {
+const importDriveFile = async (ctx: Ctx): Promise<Response> => {
   if (!enabled(ctx)) {throw featureOff();}
   const { values } = await strictBody(ctx.request, { fileId: { kind: "str", required: true } });
   const fileId = String(values.fileId).trim();

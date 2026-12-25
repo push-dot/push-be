@@ -17,11 +17,11 @@ export const CONVERSATION_MEMORY_VERSION = "1.0";
 /** On once the app with the 2.0 wording is out: an agreement to older wording then counts as off (AI: memory_consent.py). */
 const memory2Required = (env: Ctx["env"]): boolean => env.MEMORY_CONSENT_2_REQUIRED === "true";
 /** Stored when a client names no version: it did not say that it showed the current notice. The current one is ai_transfer_needs() in SQL. */
-export const AI_TRANSFER_VERSION = "1.0";
+const AI_TRANSFER_VERSION = "1.0";
 /** The reference data text a client must have shown. */
-export const REFERENCE_VERSION = "2.0";
+const REFERENCE_VERSION = "2.0";
 /** False means nobody is asked, nothing is turned on and an earlier agreement counts as off (AI: store_jobs.py). The 2.0 text promises that no sentence of a document is stored or used. */
-export const REFERENCE_AVAILABLE: boolean = false;
+const REFERENCE_AVAILABLE: boolean = false;
 const REQUIRED = ["age14", "serviceTerms", "privacy"] as const;
 const SELECT = "SELECT reference_data, updated_at, terms_version, age14_at, service_terms_at, privacy_at, marketing, marketing_at, ai_transfer_version, ai_transfer_at, conversation_memory, conversation_memory_at, conversation_memory_version, ai_transfer_needs(ai_transfer_version) AS ai_transfer_needs, reference_version, reference_at, reference_cancelled_at FROM user_consents WHERE user_id = $1";
 const MEMORY_UPSERT = "INSERT INTO user_consents (user_id, conversation_memory, conversation_memory_at, conversation_memory_version) "

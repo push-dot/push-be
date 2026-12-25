@@ -89,7 +89,7 @@ export function forbidExtra(body: JsonObject, allowed: Array<string>): void {
   }
 }
 
-export function convDto(row: Row) {
+function convDto(row: Row) {
   return {
     id: String(row.id),
     revision: Number(row.revision),
@@ -314,8 +314,6 @@ export async function allowChat(ctx: Ctx, ai: JsonObject | null): Promise<void> 
     throw new HttpError(503, "NOT_CONFIGURED", "managed AI is not configured");
   }
 }
-
-export { scheduleChatJob };
 
 /** The app shows a notice that points to the secure card. The event never carries the value. A failure here must not undo the send. */
 const noteSecretInChat = async (ctx: Ctx, jobId: string, messageId: string): Promise<void> => {

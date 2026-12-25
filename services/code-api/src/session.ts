@@ -42,7 +42,7 @@ export interface RunCaps {
   total: number;
 }
 
-export const DEFAULT_CAPS: RunCaps = { perUser: 2, total: 25 };
+const DEFAULT_CAPS: RunCaps = { perUser: 2, total: 25 };
 
 /** A run slot expires after this long, so a run that died without releasing cannot hold its caps forever. */
 const RUNNING_WINDOW_MS = 45 * 60_000;

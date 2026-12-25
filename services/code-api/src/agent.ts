@@ -86,7 +86,7 @@ export interface RunLimits {
   retryMs?: number;
 }
 
-export const DEFAULT_LIMITS: RunLimits = { wallMs: 30 * 60_000, silentMs: 10 * 60_000 };
+const DEFAULT_LIMITS: RunLimits = { wallMs: 30 * 60_000, silentMs: 10 * 60_000 };
 
 /** A settle that fails is tried this many times more, so an ended run is not taken for a lost one. */
 const SETTLE_RETRIES = 3;
@@ -99,7 +99,7 @@ const MAX_FILE_PATCH = 32_000;
 const MAX_FILES = 40;
 const PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 
-export class RunError extends Error {
+class RunError extends Error {
   readonly code: string;
   readonly details: JsonObject | null;
   constructor(code: string, message: string, details: JsonObject | null = null) {
@@ -199,7 +199,7 @@ export function parseAgentLine(line: string, scrub: (text: string) => string): A
   return { events: [], agentSession };
 }
 
-export function addUsage(into: RunUsage, add: RunUsage): void {
+function addUsage(into: RunUsage, add: RunUsage): void {
   into.input += add.input;
   into.output += add.output;
   into.reasoning += add.reasoning;
@@ -335,7 +335,7 @@ process.stdin.setEncoding("utf8").on("data", (chunk) => { text += chunk; }).on("
 
 /** Where `push-action` lives and where it writes proposals. Outside the repository, so nothing commits them. */
 const ACTION_BIN = `${WORKSPACE}/.push/bin`;
-export const ACTIONS_FILE = `${WORKSPACE}/.push/actions.jsonl`;
+const ACTIONS_FILE = `${WORKSPACE}/.push/actions.jsonl`;
 
 /** The agent's tool: checks its arguments and appends one proposal to ACTIONS_FILE. Talks to no network. */
 export const PUSH_ACTION = `#!/usr/bin/env node
@@ -416,7 +416,7 @@ export function actionDraftOf(line: string): ActionDraft | null {
   };
 }
 
-export const ATTACHMENT_DIR = ".push-attachments";
+const ATTACHMENT_DIR = ".push-attachments";
 
 /**
  * Replaces <cwd>/.push-attachments with this message's files (JSON from stdin: name and base64 body)

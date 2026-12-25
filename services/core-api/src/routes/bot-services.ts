@@ -5,14 +5,6 @@ import { HttpError, data, fieldError, uuid5Url } from "../http.ts";
 import { termsApply } from "../switches.ts";
 import type { Ctx } from "../types.ts";
 
-export {
-  BOT_SERVICES,
-  isService,
-  serviceConnected,
-  serviceFeature,
-  serviceState,
-} from "./service-registry.ts";
-
 import { BOT_SERVICES, isService, serviceConnected, serviceFeature, serviceState } from "./service-registry.ts";
 import { dispatchEventTriggers, ensureEventTriggers } from "./event-triggers.ts";
 
@@ -26,7 +18,7 @@ const botIdOf = async (ctx: Ctx, raw: string): Promise<string> => {
 
 const enabledOf = (value: unknown): boolean => value === true || value === "t" || value === "true";
 
-export const listBotServices = async (ctx: Ctx, rawBotId: string): Promise<Response> => {
+const listBotServices = async (ctx: Ctx, rawBotId: string): Promise<Response> => {
   const botId = await botIdOf(ctx, rawBotId);
   const state = await serviceState(ctx, ctx.user.id);
   const saved = await query(ctx.deps.query,
@@ -42,7 +34,7 @@ export const listBotServices = async (ctx: Ctx, rawBotId: string): Promise<Respo
   }, ctx.rid);
 };
 
-export const setBotService = async (ctx: Ctx, rawBotId: string): Promise<Response> => {
+const setBotService = async (ctx: Ctx, rawBotId: string): Promise<Response> => {
   const botId = await botIdOf(ctx, rawBotId);
   const { values } = await strictBody(ctx.request, {
     service: { kind: "str", required: true },

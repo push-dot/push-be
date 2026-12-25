@@ -14,8 +14,8 @@ import { ensureThread } from "./bot-chat.ts";
 import { recordCheckFeedback } from "./check-feedback.ts";
 import { ensureEventTriggers } from "./event-triggers.ts";
 
-export const ROUTINE_INTERVALS = [240, 720, 1440] as const;
-export const ROUTINE_KINDS = ["look_around", "check"] as const;
+const ROUTINE_INTERVALS = [240, 720, 1440] as const;
+const ROUTINE_KINDS = ["look_around", "check"] as const;
 type RoutineKind = (typeof ROUTINE_KINDS)[number];
 type Interval = (typeof ROUTINE_INTERVALS)[number];
 
@@ -170,7 +170,7 @@ const recentLines = async (ctx: Ctx, userId: string, now: Date): Promise<Array<s
     `- ${String(row.kind)} · ${String(row.action)} · ${lineOf(row) || String(row.item_key)}`);
 };
 
-export const routinePrompt = (
+const routinePrompt = (
   kind: RoutineKind,
   candidates: ReadonlyArray<Candidate>,
   recent: ReadonlyArray<string>,
@@ -216,7 +216,7 @@ const routineDto = (row: Row) => ({
   nextRunAt: row.next_run_at ?? null,
 });
 
-export const listRoutines = async (ctx: Ctx, rawBotId: string): Promise<Response> => {
+const listRoutines = async (ctx: Ctx, rawBotId: string): Promise<Response> => {
   const botId = await botIdOf(ctx, rawBotId);
   const rows = await query(ctx.deps.query,
     "SELECT * FROM bot_routines WHERE bot_id = $1 ORDER BY kind", [botId]);
@@ -231,7 +231,7 @@ const intervalOf = (value: unknown): Interval => {
   return interval;
 };
 
-export const createRoutine = async (ctx: Ctx, rawBotId: string): Promise<Response> => {
+const createRoutine = async (ctx: Ctx, rawBotId: string): Promise<Response> => {
   const botId = await botIdOf(ctx, rawBotId);
   const { values } = await strictBody(ctx.request, {
     kind: { kind: "str", required: true },
@@ -272,7 +272,7 @@ const ownRoutine = async (ctx: Ctx, rawId: string): Promise<Row> => {
   return row;
 };
 
-export const patchRoutine = async (ctx: Ctx, rawId: string): Promise<Response> => {
+const patchRoutine = async (ctx: Ctx, rawId: string): Promise<Response> => {
   await ownRoutine(ctx, rawId);
   const { values, present } = await strictBody(ctx.request, {
     intervalMinutes: { kind: "int" },
@@ -306,14 +306,14 @@ const auditDelete = async (ctx: Ctx, eventCode: string, step: string, targetId: 
   await recordAuditEvent(ctx.deps.query, { eventCode, trigger: "user", step, actor: { kind: "user", userId: ctx.user.id }, targetId });
 };
 
-export const deleteRoutine = async (ctx: Ctx, rawId: string): Promise<Response> => {
+const deleteRoutine = async (ctx: Ctx, rawId: string): Promise<Response> => {
   await ownRoutine(ctx, rawId);
   await query(ctx.deps.query, "DELETE FROM bot_routines WHERE id = $1 AND user_id = $2", [rawId, ctx.user.id]);
   await auditDelete(ctx, "bot.routine.deleted", "deleteRoutine", rawId);
   return data(200, { deleted: true }, ctx.rid);
 };
 
-export const listWakeups = async (ctx: Ctx, rawBotId: string): Promise<Response> => {
+const listWakeups = async (ctx: Ctx, rawBotId: string): Promise<Response> => {
   const botId = await botIdOf(ctx, rawBotId);
   const rows = await query(ctx.deps.query,
     `SELECT id, routine_id, source, slot_key, scheduled_for, status, reason, model_called, job_id, created_at,

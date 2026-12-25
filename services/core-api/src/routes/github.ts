@@ -106,7 +106,7 @@ export const CODE_PUSH = { contents: "write", pull_requests: "write", metadata: 
 /** Opening a pull request for a branch that is already pushed. The head and base refs are read through contents. */
 export const PULL_REQUEST_WRITE = { contents: "read", pull_requests: "write", metadata: "read" } as const;
 /** Listing the repositories an installation can reach. */
-export const METADATA_READ = { metadata: "read" } as const;
+const METADATA_READ = { metadata: "read" } as const;
 /** Reading files of one repository. */
 export const CONTENTS_READ = { contents: "read", metadata: "read" } as const;
 
@@ -179,7 +179,7 @@ const statusOf = (ctx: Ctx, row: Awaited<ReturnType<typeof load>>) => ({
 
 const notConnected = (): HttpError => new HttpError(409, "GITHUB_NOT_CONNECTED", "connect GitHub first");
 
-export const githubStatus = async (ctx: Ctx): Promise<Response> => {
+const githubStatus = async (ctx: Ctx): Promise<Response> => {
   const row = await load(ctx);
   // A user token reaches nothing without the installation, so it only counts while installed.
   const user = row ? await userAuthorization(ctx, ctx.user.id) : { authorized: false, login: null };
@@ -200,7 +200,7 @@ const newState = async (ctx: Ctx): Promise<IssuedState> => {
   return { state, expiresAt };
 };
 
-export const githubInstall = async (ctx: Ctx): Promise<Response> => {
+const githubInstall = async (ctx: Ctx): Promise<Response> => {
   const slug = ctx.env.GITHUB_APP_SLUG;
   if (!ctx.env.GITHUB_APP_ID || !slug || !termsApply(ctx)) {throw notConfigured("github app is not configured");}
   const { state, expiresAt } = await newState(ctx);
@@ -253,7 +253,7 @@ export const githubCallback = async (ctx: Ctx): Promise<Response> => {
   return redirect(setupAction || !code ? "updated" : "authorized", state);
 };
 
-export const githubDisconnect = async (ctx: Ctx): Promise<Response> => {
+const githubDisconnect = async (ctx: Ctx): Promise<Response> => {
   await revokeUserAuthorization(ctx, ctx.user.id);
   await query(ctx.deps.query, DISCONNECT, [ctx.user.id, ts(ctx.now)]);
   return noContent(ctx.rid);
@@ -270,7 +270,7 @@ const REPOS_PER_PAGE = 100;
 const REPO_PAGES_MAX = 10;
 
 /** Repositories the user's installation can reach, through a metadata-only installation token. */
-export const githubRepos = async (ctx: Ctx): Promise<Response> => {
+const githubRepos = async (ctx: Ctx): Promise<Response> => {
   const installationId = installationIdOf((await load(ctx))?.installation_id);
   if (installationId === null) {throw notConnected();}
   const token = await installationToken(ctx, installationId, { permissions: METADATA_READ });
@@ -423,7 +423,7 @@ const handleWorkflowRun = async (ctx: Ctx, payload: JsonObject): Promise<void> =
     [run.project_id, now]);
 };
 
-export const githubWebhook = async (ctx: Ctx): Promise<Response> => {
+const githubWebhook = async (ctx: Ctx): Promise<Response> => {
   const secret = ctx.env.GITHUB_APP_WEBHOOK_SECRET;
   if (!secret) {throw notConfigured("github webhook is not configured");}
   const raw = new Uint8Array(await ctx.request.arrayBuffer());
@@ -450,7 +450,7 @@ const REPO_FILES_MAX = 50;
  * Files and folders of one repository the user's GitHub App installation can read, for an @ file mention.
  * Default branch, whole tree, paths containing `query` (case ignored), at most 50 in tree order.
  */
-export const githubRepoFiles = async (ctx: Ctx): Promise<Response> => {
+const githubRepoFiles = async (ctx: Ctx): Promise<Response> => {
   const repo = ctx.url.searchParams.get("repo") ?? "";
   if (!REPO_NAME.test(repo) || repo.split("/").some((part) => part === "." || part === "..")) {
     throw new HttpError(400, "VALIDATION_ERROR", "repo must be owner/name", { field: "repo" });
@@ -504,7 +504,7 @@ const validContentPath = (path: string): boolean =>
   path.length > 0 && path.length <= 500 && !path.includes("\\") && printable(path);
 
 /** O-191: one file from a repository the user's GitHub App installation can read. */
-export const githubContents = async (ctx: Ctx): Promise<Response> => {
+const githubContents = async (ctx: Ctx): Promise<Response> => {
   if (ctx.env.GITHUB_READ_ENABLED !== "true" || !termsApply(ctx)) {
     throw new HttpError(403, "FEATURE_DISABLED", "github read tools are not enabled");
   }

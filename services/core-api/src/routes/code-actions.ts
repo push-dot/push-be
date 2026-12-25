@@ -37,7 +37,7 @@ const PULL_COMMENT_WRITE: Permissions = { pull_requests: "write", metadata: "rea
 const MAX_TITLE = 256;
 const MAX_BODY = 60_000;
 
-export type Mergeable = "clean" | "blocked" | "dirty" | "unstable" | "behind" | "draft" | "unknown";
+type Mergeable = "clean" | "blocked" | "dirty" | "unstable" | "behind" | "draft" | "unknown";
 
 export interface Checks {
   state: "success" | "failure" | "pending" | "none";

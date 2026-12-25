@@ -97,7 +97,7 @@ export const ensureMonthlyGrant = async (
   }
 };
 
-export const STORE_GRACE_MS = 16 * 86_400_000;
+const STORE_GRACE_MS = 16 * 86_400_000;
 
 const CURRENT_STORE = "SELECT original_transaction_id, expires_at, (expires_at IS NULL OR expires_at > $2::timestamptz) AS live, platform, bundle_id, product_id, sandbox, (SELECT plan FROM users WHERE id = $1) AS plan FROM iap_subscriptions WHERE user_id = $1 AND status = 'ACTIVE' ORDER BY live DESC, expires_at DESC NULLS FIRST, (SELECT max(l.seq) FROM billing_ledger l WHERE l.user_id = $1 AND l.type = 'PURCHASE' AND (l.reference_id = iap_subscriptions.original_transaction_id OR l.reference_id LIKE 'period:' || iap_subscriptions.original_transaction_id || ':%' OR l.reference_id LIKE 'grace:' || iap_subscriptions.original_transaction_id || ':%')) DESC NULLS LAST LIMIT 1";
 export const STRIPE_LAPSED = "(stripe_customer_id IS NULL OR period_ends_at IS NULL OR period_ends_at <= $2::timestamptz)";

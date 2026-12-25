@@ -83,7 +83,7 @@ export const companyLedger = async (ctx: Ctx, companyId: string, amount: number,
     [crypto.randomUUID(), companyId, amount, referenceId, ctx.now.toISOString(), payment.description, payment.amountUsdCents, payment.receiptUrl, type, payment.amountKrw ?? null]);
 };
 
-export const PLAN_LABEL = { BASIC: "Basic", PRO: "Pro", ULTRA: "Ultra" } as const;
+const PLAN_LABEL = { BASIC: "Basic", PRO: "Pro", ULTRA: "Ultra" } as const;
 export const planDescription = (plan: "BASIC" | "PRO" | "ULTRA"): string => PLAN_LABEL[plan] + " 월 구독";
 export const TOPUP_DESCRIPTION = "크레딧 구매";
 const TOPUP_REFUND_DESCRIPTION = "크레딧 구매 환불";

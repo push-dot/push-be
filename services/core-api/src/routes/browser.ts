@@ -15,9 +15,9 @@ import type { Ctx } from "../types.ts";
 import { issueSessionToken, verifySessionToken } from "../vault/session-token.ts";
 import { readObject } from "./recruiting-shared.ts";
 
-export const BROWSER_ACTIONS = "/api/v1/internal/browser/actions";
-export const BROWSER_USAGE = "/api/v1/internal/browser/usage";
-export const BROWSER_VIEWER_TOKEN = "/api/v1/internal/browser/viewer-token";
+const BROWSER_ACTIONS = "/api/v1/internal/browser/actions";
+const BROWSER_USAGE = "/api/v1/internal/browser/usage";
+const BROWSER_VIEWER_TOKEN = "/api/v1/internal/browser/viewer-token";
 export const BROWSER_VIEWER = "/api/v1/browser/viewer";
 
 const VIEWER_TTL_MS = 60_000;

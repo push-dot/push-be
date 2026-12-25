@@ -5,7 +5,7 @@ import type { Ctx } from "./types.ts";
 import { outside } from "./outside.ts";
 import { errorForLog } from "./error-log.ts";
 
-export const MAIL_CATEGORIES = ["RECRUITING", "INTERVIEW", "RESULT", "OTHER"] as const;
+const MAIL_CATEGORIES = ["RECRUITING", "INTERVIEW", "RESULT", "OTHER"] as const;
 export type MailCategory = (typeof MAIL_CATEGORIES)[number];
 
 export type MailMessage = {

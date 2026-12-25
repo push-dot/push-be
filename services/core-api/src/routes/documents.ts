@@ -271,7 +271,7 @@ const listArchivedDocuments = async (ctx: Ctx): Promise<Response> => {
   return pageBody(paged.items.map(archivedDocumentDto), paged.nextCursor, paged.hasMore, ctx.rid);
 };
 
-export const listDocuments = async (ctx: Ctx): Promise<Response> => {
+const listDocuments = async (ctx: Ctx): Promise<Response> => {
   const archived = ctx.url.searchParams.get("archived");
   if (archived !== null && archived !== "0" && archived !== "1") {throw fieldError("archived", "must be 0 or 1");}
   if (archived === "1") {return listArchivedDocuments(ctx);}
@@ -287,7 +287,7 @@ export const listDocuments = async (ctx: Ctx): Promise<Response> => {
   return listPage(ctx.deps.query, ctx.rid, DOC_COLS, "documents", where, params, page, documentDto);
 };
 
-export const createDocument = async (ctx: Ctx): Promise<Response> => {
+const createDocument = async (ctx: Ctx): Promise<Response> => {
   const { values } = await strictBody(ctx.request, {
     applicationId: { kind: "uuid", nullable: true },
     title: { kind: "str", required: true },
@@ -315,10 +315,10 @@ export const createDocument = async (ctx: Ctx): Promise<Response> => {
   return data(201, documentDto(row), ctx.rid);
 };
 
-export const getDocument = async (ctx: Ctx, idRaw: string): Promise<Response> =>
+const getDocument = async (ctx: Ctx, idRaw: string): Promise<Response> =>
   data(200, documentDto(await loadDocument(ctx, requireUuid(idRaw, "id"))), ctx.rid);
 
-export const patchDocument = async (ctx: Ctx, idRaw: string): Promise<Response> => {
+const patchDocument = async (ctx: Ctx, idRaw: string): Promise<Response> => {
   const id = requireUuid(idRaw, "id");
   const { values } = await strictBody(ctx.request, {
     expectedRevision: { kind: "int", required: true },
@@ -352,21 +352,21 @@ export const patchDocument = async (ctx: Ctx, idRaw: string): Promise<Response> 
   return data(200, documentDto({ ...doc, revision: expected + 1, updated_at: now }), ctx.rid);
 };
 
-export const listVersions = async (ctx: Ctx, idRaw: string): Promise<Response> => {
+const listVersions = async (ctx: Ctx, idRaw: string): Promise<Response> => {
   const id = requireUuid(idRaw, "id");
   const page = pageOf(ctx.url);
   await loadDocument(ctx, id);
   return listPage(ctx.deps.query, ctx.rid, VERSION_COLS, "document_versions", ["user_id = $1", "document_id = $2"], [ctx.user.id, id], page, versionDto);
 };
 
-export const getVersion = async (ctx: Ctx, idRaw: string, versionRaw: string): Promise<Response> => {
+const getVersion = async (ctx: Ctx, idRaw: string, versionRaw: string): Promise<Response> => {
   const id = requireUuid(idRaw, "id");
   const versionId = requireUuid(versionRaw, "versionId");
   await loadDocument(ctx, id);
   return data(200, versionDto(await loadVersion(ctx, id, versionId)), ctx.rid);
 };
 
-export const diffVersions = async (ctx: Ctx, idRaw: string, versionRaw: string): Promise<Response> => {
+const diffVersions = async (ctx: Ctx, idRaw: string, versionRaw: string): Promise<Response> => {
   const id = requireUuid(idRaw, "id");
   const versionId = requireUuid(versionRaw, "versionId");
   const against = requireUuid(ctx.url.searchParams.get("against") ?? "", "against");
@@ -380,7 +380,7 @@ export const diffVersions = async (ctx: Ctx, idRaw: string, versionRaw: string):
   }, ctx.rid);
 };
 
-export const restoreVersion = async (ctx: Ctx, idRaw: string, versionRaw: string): Promise<Response> => {
+const restoreVersion = async (ctx: Ctx, idRaw: string, versionRaw: string): Promise<Response> => {
   const id = requireUuid(idRaw, "id");
   const versionId = requireUuid(versionRaw, "versionId");
   const { values } = await strictBody(ctx.request, {
@@ -393,7 +393,7 @@ export const restoreVersion = async (ctx: Ctx, idRaw: string, versionRaw: string
   return data(201, await saveVersion(ctx, doc, expected, version.content, blocksOf(version.blocks), "restored from v" + version.number), ctx.rid);
 };
 
-export const createVersion = async (ctx: Ctx, idRaw: string): Promise<Response> => {
+const createVersion = async (ctx: Ctx, idRaw: string): Promise<Response> => {
   const id = requireUuid(idRaw, "id");
   const { values } = await strictBody(ctx.request, {
     expectedRevision: { kind: "int", required: true },
@@ -408,7 +408,7 @@ export const createVersion = async (ctx: Ctx, idRaw: string): Promise<Response> 
   return data(201, await saveVersion(ctx, doc, expected, values.content, blocks, String(values.changeNote ?? "")), ctx.rid);
 };
 
-export const applyRevision = async (ctx: Ctx, idRaw: string, proposalRaw: string): Promise<Response> => {
+const applyRevision = async (ctx: Ctx, idRaw: string, proposalRaw: string): Promise<Response> => {
   const id = requireUuid(idRaw, "id");
   const proposalId = requireUuid(proposalRaw, "revisionId");
   const { values } = await strictBody(ctx.request, { expectedRevision: { kind: "int", required: true } });
@@ -453,7 +453,7 @@ const findCopy = async (ctx: Ctx, baseId: string, targetId: string): Promise<Row
     [ctx.user.id, baseId, targetId]);
 
 /** Chat edits (the harness `edit_document` tool): `DocumentService.apply_hunks`. */
-export const applyEdits = async (ctx: Ctx, idRaw: string): Promise<Response> => {
+const applyEdits = async (ctx: Ctx, idRaw: string): Promise<Response> => {
   const id = requireUuid(idRaw, "id");
   let parsed: unknown;
   try { parsed = JSON.parse(await ctx.request.text()); } catch { throw new HttpError(400, "VALIDATION_ERROR", "invalid request body"); }
@@ -506,7 +506,7 @@ export const applyEdits = async (ctx: Ctx, idRaw: string): Promise<Response> => 
   return data(200, await saveVersion(ctx, copyRow, 1, edit.content, edit.blocks, "posting copy"), ctx.rid);
 };
 
-export const reviewDocument = async (ctx: Ctx, idRaw: string): Promise<Response> => {
+const reviewDocument = async (ctx: Ctx, idRaw: string): Promise<Response> => {
   const id = requireUuid(idRaw, "id");
   const { values } = await strictBody(ctx.request, { versionId: { kind: "uuid", required: true } });
   await loadDocument(ctx, id);
@@ -516,7 +516,7 @@ export const reviewDocument = async (ctx: Ctx, idRaw: string): Promise<Response>
   return data(200, { quality: computeQuality(blocks), blocks }, ctx.rid);
 };
 
-export const finalizeDocument = async (ctx: Ctx, idRaw: string): Promise<Response> => {
+const finalizeDocument = async (ctx: Ctx, idRaw: string): Promise<Response> => {
   const id = requireUuid(idRaw, "id");
   const { values } = await strictBody(ctx.request, {
     expectedRevision: { kind: "int", required: true },
@@ -573,7 +573,7 @@ export const finalizeDocument = async (ctx: Ctx, idRaw: string): Promise<Respons
   return data(200, documentDto({ ...doc, revision: expected + 1, status: "FINALIZED", finalized_version_id: versionId, updated_at: now }), ctx.rid);
 };
 
-export const archiveDocument = async (ctx: Ctx, idRaw: string): Promise<Response> => {
+const archiveDocument = async (ctx: Ctx, idRaw: string): Promise<Response> => {
   const id = requireUuid(idRaw, "id");
   const { values } = await strictBody(ctx.request, { expectedRevision: { kind: "int", required: true } });
   const expected = Number(values.expectedRevision);
@@ -619,7 +619,7 @@ export const unarchiveDoc = async (ctx: Ctx, id: string, revision: number | null
   return String(row.status);
 };
 
-export const restoreDocument = async (ctx: Ctx, idRaw: string): Promise<Response> => {
+const restoreDocument = async (ctx: Ctx, idRaw: string): Promise<Response> => {
   const id = requireUuid(idRaw, "id");
   const { values } = await strictBody(ctx.request, { expectedRevision: { kind: "int", required: true } });
   const expected = Number(values.expectedRevision);
@@ -630,7 +630,7 @@ export const restoreDocument = async (ctx: Ctx, idRaw: string): Promise<Response
   return data(200, documentDto({ ...doc, revision: expected + 1, status, updated_at: ts(ctx.now) }), ctx.rid);
 };
 
-export const createExport = async (ctx: Ctx, idRaw: string): Promise<Response> => {
+const createExport = async (ctx: Ctx, idRaw: string): Promise<Response> => {
   const id = requireUuid(idRaw, "id");
   const { values } = await strictBody(ctx.request, {
     versionId: { kind: "uuid", required: true },
@@ -662,14 +662,14 @@ export const createExport = async (ctx: Ctx, idRaw: string): Promise<Response> =
   return data(201, exportDto(row), ctx.rid);
 };
 
-export const listExports = async (ctx: Ctx, idRaw: string): Promise<Response> => {
+const listExports = async (ctx: Ctx, idRaw: string): Promise<Response> => {
   const id = requireUuid(idRaw, "id");
   const page = pageOf(ctx.url);
   await loadDocument(ctx, id);
   return listPage(ctx.deps.query, ctx.rid, EXPORT_COLS, "document_exports", ["user_id = $1", "document_id = $2"], [ctx.user.id, id], page, exportDto);
 };
 
-export const recordExportResult = async (ctx: Ctx, idRaw: string, exportRaw: string): Promise<Response> => {
+const recordExportResult = async (ctx: Ctx, idRaw: string, exportRaw: string): Promise<Response> => {
   const id = requireUuid(idRaw, "id");
   const exportId = requireUuid(exportRaw, "exportId");
   const { values } = await strictBody(ctx.request, {
@@ -998,7 +998,7 @@ const convertHubDocument = async (
   return data(200, { target, ...copied }, ctx.rid);
 };
 
-export const convertProfile = async (ctx: Ctx, idRaw: string): Promise<Response> => {
+const convertProfile = async (ctx: Ctx, idRaw: string): Promise<Response> => {
   const id = requireUuid(idRaw, "id");
   const { values, present } = await strictBody(ctx.request, {
     target: { kind: "str" },
@@ -1015,7 +1015,7 @@ export const convertProfile = async (ctx: Ctx, idRaw: string): Promise<Response>
   return convertOwnedSource(ctx, id);
 };
 
-export const setBaseProfile = async (ctx: Ctx, idRaw: string): Promise<Response> => {
+const setBaseProfile = async (ctx: Ctx, idRaw: string): Promise<Response> => {
   const id = requireUuid(idRaw, "id");
   const { values, present } = await strictBody(ctx.request, { sections: { kind: "any" } });
   const doc = await loadMutable(ctx, id);
