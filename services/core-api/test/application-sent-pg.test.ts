@@ -302,3 +302,13 @@ test("a company sees what was sent, never a person's own record on the same job"
     [file, record.id, app.id]);
   assert.equal((await send(w.boss, "GET", `/api/v1/postings/${w.posting}/applicants/${record.id}/files/${file}`)).status, 404);
 });
+
+test("a company chat links only an application that was sent", skip, async () => {
+  const w = await world();
+  const sent = await apply(w);
+  const record = (await ok<One<Application>>(w.me, "POST", "/api/v1/applications", { jobId: sent.jobId })).data;
+  const link = async (applicationId: string): Promise<number> =>
+    (await send(w.boss, "POST", "/api/v1/conversations", { audience: "EMPLOYER", title: "chat", applicationId })).status;
+  assert.equal(await link(sent.id), 201);
+  assert.equal(await link(record.id), 404);
+});

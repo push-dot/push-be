@@ -23,7 +23,7 @@ import type { Ctx } from "../types.ts";
 import { DOCUMENT_MAX_BYTES, assertCompanyStorageRoom, declaredTooLarge, isPdf } from "../upload-rules.ts";
 import { langOf } from "./agenda.ts";
 import { rejectArchived } from "./documents.ts";
-import { readObject } from "./recruiting-shared.ts";
+import { readObject, sentByApply } from "./recruiting-shared.ts";
 
 const AI_PROVIDERS = new Set(["OPENAI", "OPENROUTER", "CLAUDE", "GEMINI", "GROK"]);
 const EFFORTS = new Set(["LOW", "MEDIUM", "HIGH", "MAX"]);
@@ -111,7 +111,7 @@ const memberOfCaller = (companyExpr: string, userParam: string): string =>
 const visibleConversation = (idParam: string, userParam: string): string =>
   `id = ${idParam} AND ((company_id IS NULL AND user_id = ${userParam}) OR (${memberOfCaller("company_id", userParam)}))`;
 
-const COMPANY_APPLICATION = "SELECT a.id FROM applications a JOIN jobs j ON j.id = a.job_id JOIN job_postings p ON p.id = j.source_posting_id WHERE a.id = $1 AND p.company_id = $2";
+const COMPANY_APPLICATION = "SELECT a.id FROM applications a JOIN jobs j ON j.id = a.job_id JOIN job_postings p ON p.id = j.source_posting_id WHERE a.id = $1 AND p.company_id = $2 AND " + sentByApply("a");
 
 const createEmployerConversation = async (ctx: Ctx, body: JsonObject): Promise<Response> => {
   forbidExtra(body, ["audience", "title", "postingId", "applicationId"]);

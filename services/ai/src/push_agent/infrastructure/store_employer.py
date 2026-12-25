@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from uuid import UUID, uuid4
 
-from app.infrastructure.store_common import Store
+from app.infrastructure.store_common import SENT_BY_APPLY, Store
 
 
 def _uuid(value) -> UUID | None:
@@ -67,7 +67,7 @@ class EmployerStore(Store):
             "p.career_max, p.description, p.requirements, p.preferred "
             "FROM applications a JOIN jobs j ON j.id = a.job_id "
             "JOIN job_postings p ON p.id = j.source_posting_id "
-            "WHERE a.id = $1 AND p.company_id = $2",
+            "WHERE a.id = $1 AND p.company_id = $2 AND " + SENT_BY_APPLY,
             _uuid(application_id),
             _uuid(company_id),
         )
@@ -77,7 +77,8 @@ class EmployerStore(Store):
             "SELECT s.title, s.content, s.created_at FROM application_snapshots s "
             "JOIN applications a ON a.id = s.application_id "
             "JOIN jobs j ON j.id = a.job_id JOIN job_postings p ON p.id = j.source_posting_id "
-            "WHERE s.application_id = $1 AND p.company_id = $2 ORDER BY s.created_at, s.id",
+            "WHERE s.application_id = $1 AND p.company_id = $2 AND " + SENT_BY_APPLY
+            + " ORDER BY s.created_at, s.id",
             _uuid(application_id),
             _uuid(company_id),
         )

@@ -5,6 +5,13 @@ from app.db import DB, NotFoundError
 from app.domain.pagination import Page, PageRequest, new_page
 
 
+# A company reads only what was sent with the apply button; the same words as sentByApply("a") in core.
+SENT_BY_APPLY = (
+    "EXISTS (SELECT 1 FROM application_events ae "
+    "WHERE ae.application_id = a.id AND ae.type = 'APPLIED')"
+)
+
+
 class Store:
     def __init__(self, db: DB):
         self.d = db
