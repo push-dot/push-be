@@ -21,7 +21,7 @@ from app.harness.personal.resume.subagent import (
     run_subagent,
     timed,
 )
-from app.ingest.web_page import (
+from app.ingest.web_github import (
     GithubRateLimited,
     fetch_github_commit,
     fetch_github_commits,

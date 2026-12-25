@@ -4,7 +4,7 @@ import { one } from "../db.ts";
 import { HttpError, data, fieldError, requireUuid } from "../http.ts";
 import { ts } from "../page.ts";
 import { initialFiles } from "../project-repo-files.ts";
-import { installationToken } from "./github.ts";
+import { installationToken } from "./github-app.ts";
 import type { Ctx } from "../types.ts";
 import { notFound, num, str, obj } from "./project-rows.ts";
 import type { Row } from "./project-rows.ts";

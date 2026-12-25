@@ -4,7 +4,7 @@
  */
 
 import type { JsonObject } from "./http.ts";
-import { isoTimestamp } from "./postgres.ts";
+import { isoTimestamp } from "./postgres-rows.ts";
 import type { KeySource } from "./models.ts";
 import type { Action, ActionStatus } from "./actions.ts";
 import type { Publish, PublishStatus } from "./publish.ts";

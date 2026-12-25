@@ -20,7 +20,6 @@ from typing import Any
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-from app.domain.storable import storable_text
 from app.browser.site_session import (
     _MAX_LABEL,
     _SENSITIVE_LABELS,
@@ -30,8 +29,10 @@ from app.browser.site_session import (
 )
 from app.clock import utcnow
 from app.config import site_writes_off
+from app.domain.storable import storable_text
 from app.harness.personal.fill_secret import canonical_host
-from app.ingest.web_page import _html_to_text, _resolve_public, is_public_ip
+from app.ingest.web_address import _resolve_public, is_public_ip
+from app.ingest.web_text import _html_to_text
 
 _log = logging.getLogger(__name__)
 

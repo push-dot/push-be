@@ -7,7 +7,7 @@ import { deleteRunSecret, putRunSecret, RUN_SECRET } from "../github-secrets.ts"
 import { issueRunKey, revokeRunKey } from "../openrouter-keys.ts";
 import { availableThisMonth, releaseRunCredits, reserveRunCredits } from "../project-run-credits.ts";
 import { tasksMarkdown, WORKFLOW_FILE } from "../project-repo-files.ts";
-import { installationToken } from "./github.ts";
+import { installationToken } from "./github-app.ts";
 import type { Ctx } from "../types.ts";
 import { RUN_COLS, PEV_COLS, str, transition, failedUpdate, runDto, obj, list, notFound, approvalRequired, approvalStale, conflict, evidenceDto } from "./project-rows.ts";
 import type { Row } from "./project-rows.ts";

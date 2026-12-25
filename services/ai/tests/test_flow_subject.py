@@ -334,7 +334,7 @@ def test_github_links_accepts_a_list_or_an_older_lone_string():
 
 
 def test_materials_card_labels_a_github_list_as_links():
-    from app.harness.personal.resume.progress import intake_panel
+    from app.harness.personal.resume.progress_resume import intake_panel
 
     inputs = {"github": ["https://github.com/acme-labs", "https://github.com/a/b"]}
     materials = next(s for s in intake_panel(inputs, {}) if s["id"] == "materials")

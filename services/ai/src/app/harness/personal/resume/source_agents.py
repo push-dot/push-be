@@ -23,7 +23,9 @@ from app.harness.personal.resume.subagent import (
     single_call,
     squash,
 )
-from app.ingest.web_page import LeftSite, fetch_page, find_urls
+from app.ingest.web_http import LeftSite
+from app.ingest.web_page import fetch_page
+from app.ingest.web_text import find_urls
 
 _PAGE_LIMIT = 8000
 _DOC_LIMIT = 20_000

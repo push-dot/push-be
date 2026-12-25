@@ -7,7 +7,7 @@ import { complete } from "./fakes.ts";
 import {
   CONVERSATION_STATUS, LAST_LINE, LAST_MSG_LATERAL, liveOwnerJoin,
   personalOwnerPc,
-} from "../src/middleware/ratelimit.ts";
+} from "../src/middleware/ratelimit-sql.ts";
 import { encodeCursor } from "../src/time.ts";
 import type { JsonObject } from "../src/types.ts";
 
@@ -347,7 +347,7 @@ test("both list queries bind the escaped q and keep audience scope", async () =>
 });
 
 test("an expired approval card does not flag the conversation as NEEDS_APPROVAL", async () => {
-  const { LIST_SQL, conversationListAuxCtes } = await import("../src/middleware/ratelimit.ts");
+  const { LIST_SQL, conversationListAuxCtes } = await import("../src/middleware/ratelimit-sql.ts");
   for (const sql of [LIST_SQL, conversationListAuxCtes(personalOwnerPc("$1"))]) {
     assert.match(sql, /a\.status = 'PENDING' AND \(a\.expires_at IS NULL OR a\.expires_at > now\(\)\)/);
   }

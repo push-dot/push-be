@@ -13,10 +13,16 @@ from uuid import UUID
 
 import pytest
 
-from app import pgproto
-from app.pgproto import (
-    ByteStream, PgConnection, PgError, UniqueViolationError, _bind_param,
-    _decode_text, _parse_array, _parse_ts,
+from app import pg_values, pgproto
+from app.pg_connection import PgConnection
+from app.pg_stream import ByteStream
+from app.pg_values import (
+    PgError,
+    UniqueViolationError,
+    _bind_param,
+    _decode_text,
+    _parse_array,
+    _parse_ts,
 )
 
 U1 = UUID("11111111-1111-1111-1111-111111111111")
@@ -474,7 +480,7 @@ def test_parse_dsn_defaults_and_postgres_scheme():
 
 
 def test_error_fields_default_when_missing():
-    e = pgproto._pg_error(pgproto._parse_error_fields(b"\x00"))
+    e = pg_values._pg_error(pg_values._parse_error_fields(b"\x00"))
     assert (e.sqlstate, e.message) == ("XX000", "postgres error")
     assert str(e) == "XX000: postgres error"
 

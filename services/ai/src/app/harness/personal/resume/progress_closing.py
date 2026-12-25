@@ -1,0 +1,334 @@
+"""What closes a step: drafts, checks, strategy, project plans and feedback."""
+
+from __future__ import annotations
+
+from app.harness.personal.resume.progress import _josa, _line, _to, marked_text
+
+
+def done_summary(source: str, fit_from, fit_to, bullets: list) -> dict:
+    lines = [str(item) for item in bullets][:3]
+    if fit_from is not None and fit_to is not None and float(fit_to) > float(fit_from):
+        start, end = f"{float(fit_from):.1f}", f"{float(fit_to):.1f}"
+        return {
+            "summary": f"다 됐어요! 적합도를 {start} → {_to(end)} 올렸어요.",
+            "fitFrom": float(fit_from),
+            "fitTo": float(fit_to),
+            "bullets": lines,
+        }
+    what = "이력서를" if source == "external" else "프로필을"
+    return {"summary": f"다 됐어요! {what} 고쳤어요.", "bullets": lines}
+
+
+def _verify_item(finding: dict) -> str:
+    rule, detail = finding.get("rule"), str(finding.get("detail") or "")
+    if rule == "unknown_evidence":
+        return f"근거 목록에 없는 {_josa(detail, '을', '를')} 인용했어요."
+    if rule == "fact_mismatch":
+        return f"서류·근거와 맞지 않는 문장이 있어요: {detail}"
+    if rule == "unsupported_number":
+        return f"출처를 찾지 못한 숫자가 있어요: {detail}"
+    return detail
+
+
+def verify_items(findings: list[dict]) -> list[str]:
+    """What the retry left, worded for the user, P0 first."""
+    ordered = sorted(findings, key=lambda item: item.get("level") != "P0")
+    return [text for text in map(_verify_item, ordered) if text]
+
+
+def verify_text(findings: list[dict[str, object]], more: list[str] | None = None) -> str:
+    """The "확인이 필요한 점" block for what the retry left; "" when nothing is left."""
+    items = [*verify_items(findings), *(more or [])]
+    return marked_text("확인할 게 있어요.", items) if items else ""
+
+
+def quality_text(labels: list[str]) -> str:
+    return marked_text("품질 검사를 마치고 추천한 곳까지 고쳤어요.", labels) + "\n"
+
+
+def draft_link(document_id: str, label: str) -> str:
+    return f"[{label}](/docs/push/{document_id})"
+
+
+def craft_text(
+    version: int, changes: list[str], document_id: str = "", kind: str = "이력서"
+) -> str | None:
+    if not changes:
+        return None
+    head = f"초안(v{version})을 다시 만들었어요."
+    if version == 1:
+        head = "첫 번째 초안(v1)을 만들었어요."
+    text = marked_text(head, changes[:4])
+    if document_id:
+        text += "\n" + draft_link(document_id, f"{kind} 초안 v{version}") + " · 미리보기"
+    return text
+
+
+_ACTION_TAG = {
+    "expand": "강화",
+    "modify": "수정",
+    "add": "추가",
+    "condense": "축소",
+    "remove": "축소",
+}
+
+
+def strategy_plan(output: dict) -> dict | None:
+    if not isinstance(output, dict):
+        return None
+    sections = output.get("sections")
+    if not isinstance(sections, list):
+        return None
+    rows: list[dict] = []
+    keywords: list[str] = []
+    seen: set[str] = set()
+    for item in sections:
+        if len(rows) >= 6:
+            break
+        if not isinstance(item, dict):
+            continue
+        tag = _ACTION_TAG.get(str(item.get("action") or "").strip().lower())
+        if tag is None:
+            continue
+        label = str(item.get("section") or "").strip()
+        if not label:
+            continue
+        reason = item.get("reason")
+        if not isinstance(reason, str) or not reason.strip():
+            focus = item.get("suggested_focus")
+            reason = focus if isinstance(focus, str) else ""
+        rows.append({"tag": tag, "label": label, "note": str(reason).strip()[:60]})
+        words = item.get("suggested_keywords")
+        if isinstance(words, str):
+            words = [words]
+        if not isinstance(words, list):
+            continue
+        for word in words:
+            text = str(word).strip()
+            key = text.casefold()
+            if text and key not in seen and len(keywords) < 6:
+                seen.add(key)
+                keywords.append(text)
+    if not rows:
+        return None
+    plan = {
+        "type": "plan",
+        "id": "strategy",
+        "title": "수정 전략",
+        "meta": f"섹션 {len(rows)}개",
+        "rows": rows,
+    }
+    if keywords:
+        plan["keywords"] = keywords
+    return plan
+
+
+_BLUEPRINT_CAP = 6
+_CONDITIONAL = ("conditional", "조건부", "⚠")
+_FAILED = ("fail", "failed", "탈락", "❌")
+
+
+def titled_projects(projects) -> list[dict]:
+    items = projects if isinstance(projects, list) else []
+    return [p for p in items if isinstance(p, dict) and str(p.get("title") or p.get("name") or "").strip()]
+
+
+def blueprints_text(output: dict) -> str | None:
+    count = len(titled_projects(output.get("projects") if isinstance(output, dict) else None))
+    return f"프로젝트 기획서 {count}개를 만들었어요." if count else None
+
+
+def _verdict_of(project: dict, verdicts: dict) -> str:
+    key = str(project.get("id") or "")
+    raw = str(verdicts.get(key) or "").strip().lower() if key else ""
+    if any(word in raw for word in _FAILED):
+        return "fail"
+    return "conditional" if any(word in raw for word in _CONDITIONAL) else "pass"
+
+
+def blueprints_plan(projects, checked: dict) -> tuple[list[dict], dict | None]:
+    """Plans that passed the check, plus the card listing them. `checked.projects` is [{id, verdict}]."""
+    found = checked.get("projects") if isinstance(checked, dict) else None
+    verdicts = {
+        str(item.get("id") or ""): item.get("verdict")
+        for item in (found if isinstance(found, list) else [])
+        if isinstance(item, dict)
+    }
+    kept: list[dict] = []
+    rows: list[dict] = []
+    for project in titled_projects(projects):
+        verdict = _verdict_of(project, verdicts)
+        if verdict == "fail":
+            continue
+        kept.append(project)
+        stack = project.get("stack")
+        stack = ", ".join(str(item).strip() for item in stack if str(item).strip()) if isinstance(stack, list) else str(stack or "").strip()
+        note = " · ".join(part for part in (str(project.get("category") or "").strip(), stack) if part)
+        rows.append({
+            "tag": "조건부" if verdict == "conditional" else "통과",
+            "label": str(project.get("title") or project.get("name")).strip(),
+            "note": note[:60],
+        })
+    if not rows:
+        return kept, None
+    rows = rows[:_BLUEPRINT_CAP]
+    return kept, {
+        "type": "plan",
+        "id": "blueprints",
+        "title": "프로젝트 기획서",
+        "meta": f"{len(rows)}개",
+        "rows": rows,
+    }
+
+
+def strategy_line(plan: dict) -> dict:
+    rows = plan.get("rows") if isinstance(plan, dict) else None
+    words = plan.get("keywords") if isinstance(plan, dict) else None
+    count = len(rows) if isinstance(rows, list) else 0
+    keywords = len(words) if isinstance(words, list) else 0
+    result = f"섹션 {count}개"
+    if keywords:
+        result = f"{result} · 추가할 키워드 {keywords}개"
+    return _line("strategy", "전략 세우기", target="공고 요건 ↔ 내 경력", resultLine=result)
+
+
+_PAPER_KIND = {
+    "resume": "이력서",
+    "portfolio": "포트폴리오",
+    "cover_letter": "자기소개서",
+}
+
+
+def paper_kind(target: str) -> str:
+    return _PAPER_KIND.get(target, target)
+
+
+def _strip_md(text: str) -> str:
+    return text.replace("#", "").replace("*", "").replace("_", "").replace("`", "")
+
+
+def _md_heading(line: str) -> str | None:
+    if line.startswith("# "):
+        return line[2:].strip()
+    if line.startswith("## "):
+        return line[3:].strip()
+    return None
+
+
+def _body_line(line: str) -> str:
+    text = line.strip()
+    if text.startswith("- "):
+        text = "• " + text[2:]
+    return _strip_md(text).strip()
+
+
+def paper_event(
+    target: str, version: int, markdown: str, fallback_heading: str = ""
+) -> dict | None:
+    if not isinstance(markdown, str) or not markdown.strip():
+        return None
+    heading = ""
+    lines: list[str] = []
+    for raw in markdown.splitlines():
+        stripped = raw.strip()
+        if not stripped:
+            continue
+        found = _md_heading(stripped)
+        if found is not None and not heading:
+            heading = _strip_md(found).strip()
+            continue
+        cleaned = _body_line(stripped)
+        if cleaned:
+            lines.append(cleaned[:120])
+    kind = paper_kind(target)
+    number = int(version)
+    return {
+        "type": "paper",
+        "id": f"draft-{target}-v{number}",
+        "label": f"{kind} 초안 v{number}",
+        "heading": heading or fallback_heading or "",
+        "lines": lines[:6],
+    }
+
+
+def quality_line(auto_fixes, recommendations) -> dict:
+    fixes = auto_fixes if isinstance(auto_fixes, list) else []
+    recs = recommendations if isinstance(recommendations, list) else []
+    fixed, offered = len(fixes), len(recs)
+    if fixed and offered:
+        result = f"바로 고친 것 {fixed}개 · 추천 {offered}개"
+    elif fixed:
+        result = f"바로 고친 것 {fixed}개"
+    elif offered:
+        result = f"추천 {offered}개"
+    else:
+        result = "고칠 곳이 없어요"
+    return _line(
+        "quality_check",
+        "품질 검사",
+        target="오타 · 문법 · 말투 · ATS",
+        resultLine=result,
+    )
+
+
+def quality_diff(auto_fixes) -> dict | None:
+    hunks = []
+    for fix in auto_fixes if isinstance(auto_fixes, list) else []:
+        if not isinstance(fix, dict):
+            continue
+        line = fix.get("line") if isinstance(fix.get("line"), int) else None
+        hunks.append({"line": line, "sign": "-", "text": str(fix.get("before") or "")})
+        hunks.append({"line": line, "sign": "+", "text": str(fix.get("after") or "")})
+    if not hunks:
+        return None
+    return {"type": "diff", "documentId": "", "revisionId": "", "hunks": hunks}
+
+
+def apply_recommendations_line(labels: list[str]) -> dict | None:
+    picked = [str(item) for item in labels if str(item).strip()]
+    if not picked:
+        return None
+    return {
+        "type": "tool",
+        "name": "apply_recommendations",
+        "state": "ok",
+        "tier": "SAFE_WRITE",
+        "summary": "추천한 곳 고치기",
+        "target": f"{len(picked)}개",
+        "resultLine": " · ".join(picked),
+    }
+
+
+def feedback_line(count: int) -> dict:
+    return _line(
+        "feedback",
+        "피드백 정리",
+        target="공고 요건 ↔ 내 이력서",
+        resultLine=f"고칠 점 {count}개",
+    )
+
+
+def feedback_plan(analysis: dict) -> dict | None:
+    raw = analysis.get("feedback") if isinstance(analysis, dict) else None
+    if not isinstance(raw, list):
+        return None
+    rows = []
+    for item in raw:
+        if len(rows) >= 5:
+            break
+        if not isinstance(item, dict):
+            continue
+        label = str(item.get("problem") or "").strip()
+        if not label:
+            continue
+        note = str(item.get("fix") or "").strip()[:60]
+        rows.append({"tag": str(item.get("tag") or "").strip(), "label": label, "note": note})
+    if not rows:
+        return None
+    return {
+        "type": "plan",
+        "id": "feedback",
+        "title": "고칠 점",
+        "meta": f"{len(rows)}개",
+        "rows": rows,
+    }

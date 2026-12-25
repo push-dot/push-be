@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 from datetime import datetime, timezone
 from uuid import uuid4
 
@@ -8,12 +7,17 @@ import pytest
 
 from app.domain import entities as ent
 from app.domain.reference_text import (
-    eligible, features_of, prompt_lines, score_band,
+    eligible,
+    features_of,
+    prompt_lines,
+    score_band,
 )
 from app.domain.services.job import JobService
-from app.pgproto import PgError
+from app.pg_values import PgError
 from tests.stubs import (
-    StubApplicationStore, StubEvidenceStore, StubJobStore,
+    StubApplicationStore,
+    StubEvidenceStore,
+    StubJobStore,
 )
 
 _SENTENCE = (
@@ -464,6 +468,7 @@ def test_part_scores_are_integer_percents():
 ], ids=["latin", "hangul", "open-quotes", "at-signs", "phone-like"])
 def test_long_single_tokens_scan_in_linear_time(text):
     import time
+
     from app.domain.reference_text import features_of
     started = time.process_time()
     features_of(text)

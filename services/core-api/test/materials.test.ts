@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { dispatch } from "../src/handler.ts";
+import { dispatch } from "../src/dispatch.ts";
 import { HttpError } from "../src/http.ts";
 import type { Ctx, UserRow } from "../src/types.ts";
 

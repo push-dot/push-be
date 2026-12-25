@@ -20,7 +20,7 @@ from app.harness.model import GateModel, settle_turn
 from app.infrastructure.store_ai import AiUsageStore
 from app.infrastructure.store_chat_jobs import ChatJobStore
 from app.queue.credits import close_each
-from app.queue.dispatcher import PgJobs
+from app.queue.pg_jobs import PgJobs
 from tests.credit_helpers import NOW, available, grant, job, settle, write_offs
 from tests.permits import PERMIT
 from tests.test_turn_charge_pg import (

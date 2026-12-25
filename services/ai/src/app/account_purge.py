@@ -251,7 +251,7 @@ WAKEUPS_SQL = (
     "DELETE FROM bot_wakeups WHERE ctid IN (SELECT ctid FROM bot_wakeups "
     "WHERE status NOT IN ('QUEUED', 'RUNNING') AND updated_at < now() - $1::text::interval LIMIT $2)"
 )
-# The keys with a user id: deadline:<user>:.., watch:closed:<user>:.., watch:new:<user>:.. (core-api notification-jobs.ts).
+# The keys with a user id: deadline:<user>:.., watch:closed:<user>:.., watch:new:<user>:.. (core-api notification-briefing.ts, notification-watches.ts).
 ORPHAN_DEDUPES_SQL = (
     "DELETE FROM notification_dedupes WHERE dedupe_key IN (SELECT d.dedupe_key FROM notification_dedupes d "
     "WHERE d.dedupe_key ~ '^(deadline|watch:closed|watch:new):[0-9a-f-]{36}:' "

@@ -7,33 +7,26 @@
  * A value is never logged, never put in an error and never stored outside vault_secrets.
  */
 
-import { enqueueResumeJob } from "../ai-jobs.ts";
-import { kickAfterCommit } from "../jobs/enqueue.ts";
 import { one, query } from "../db.ts";
 import type { Query, Row } from "../db.ts";
-import { HttpError, data, fieldError, noContent, parseUuid, requireUuid, sha256Hex, uuid5Url } from "../http.ts";
+import { HttpError, data, fieldError, noContent, requireUuid } from "../http.ts";
 import type { JsonObject } from "../json.ts";
 import { ts } from "../page.ts";
 import { refuseSwitchedOff } from "../switches.ts";
 import type { Ctx } from "../types.ts";
-import { readCapped } from "../upload-body.ts";
-import { dataKeyOf, openFields, openJson, ringFromEnv, sealFields, sealJson, secretAad, siteSessionAad } from "../vault/crypto.ts";
-import type { KekSource, SecretFields } from "../vault/crypto.ts";
-import { VAULT_KINDS, normalizeDomain, payloadAsksForRefused, refusedValue, urlMatchesDomain } from "../vault/guards.ts";
+import { dataKeyOf, openFields, sealFields, secretAad } from "../vault/crypto.ts";
+import type { SecretFields } from "../vault/crypto.ts";
+import { refusedValue, urlMatchesDomain } from "../vault/guards.ts";
 import { forbidExtra } from "./conversation-shared.ts";
-import { isJsonObject, readObject, textOf } from "./recruiting-shared.ts";
+import { isJsonObject, readObject } from "./recruiting-shared.ts";
+import { oneOf, KINDS, MODES, siteOf, payloadSite, refused, kekOf, LIST_LIMIT, inTransaction } from "./vault-shared.ts";
+import type { SecretKind } from "./vault-shared.ts";
+import { pendingRequest, REQUEST_MS, answered, claim, resumeRun, createRequest, secretStatus, cancelRequest, answerSecretUse, listRequests } from "./vault-requests.ts";
+import { saveSiteSession, readSiteSession, deleteSiteSession, listSites, deleteSite } from "./vault-sites.ts";
 
 const SECRETS = "/api/v1/vault/secrets";
 const INTERNAL = "/api/v1/internal/vault/";
-const REQUEST_MS = 10 * 60 * 1000;
 const REVEAL_WINDOW_MS = 5 * 60 * 1000;
-const LIST_LIMIT = 200;
-const SESSION_BODY_MAX = 256 * 1024;
-const GOOGLE_HOST = /(^|\.)google\.[a-z.]+$/i;
-
-const KINDS = ["login", "otp", "secret"] as const;
-const MODES = ["persistent", "ephemeral"] as const;
-type SecretKind = (typeof KINDS)[number];
 
 // What each kind may carry. The first name of each list is required.
 const FIELDS: Record<SecretKind, ReadonlyArray<string>> = {
@@ -42,9 +35,6 @@ const FIELDS: Record<SecretKind, ReadonlyArray<string>> = {
   secret: ["value"],
 };
 const FIELD_MAX = 2000;
-
-const notFound = (): HttpError => new HttpError(404, "REQUEST_NOT_FOUND", "request not found");
-const refused = (): HttpError => new HttpError(400, "SECRET_KIND_REFUSED", "this kind of value cannot be saved here");
 const revealRefused = (code: string): HttpError => new HttpError(403, code, "the secret cannot be used here");
 
 /** The calls that never go through the idempotency store: one holds a secret in its body, one returns a secret. */
@@ -52,92 +42,6 @@ export const skipsIdempotency = (method: string, path: string): boolean =>
   method === "POST" && (path === SECRETS || /^\/api\/v1\/internal\/vault\/secrets\/[^/]+\/reveal$/.test(path));
 
 export const isVaultInternal = (path: string): boolean => path.startsWith(INTERNAL);
-
-const inTransaction = (ctx: Ctx) => ctx.deps.transaction ?? (<T>(work: (q: Query) => Promise<T>) => work(ctx.deps.query));
-
-const kekOf = (ctx: Ctx): KekSource => ringFromEnv(ctx.env) ?? ctx.env.VAULT_MASTER_KEY;
-
-const oneOf = <T extends string>(allowed: ReadonlyArray<T>, value: unknown, field: string): T => {
-  const found = allowed.find((item) => item === value);
-  if (!found) {throw fieldError(field, `must be one of ${allowed.join(", ")}`);}
-  return found;
-};
-
-const jsonOf = (value: unknown): JsonObject => {
-  let raw = value;
-  if (typeof raw === "string") {
-    try { raw = JSON.parse(raw); } catch { return {}; }
-  }
-  return isJsonObject(raw) ? raw : {};
-};
-
-type Site = { domain: string; name: string };
-
-const siteOf = (raw: unknown, field: string): Site | null => {
-  if (raw === null || raw === undefined) {return null;}
-  if (!isJsonObject(raw)) {throw fieldError(field, "must be an object");}
-  forbidExtra(raw, ["domain", "name"]);
-  if (typeof raw.domain !== "string") {throw fieldError(`${field}.domain`, "must be a site domain");}
-  const domain = normalizeDomain(raw.domain);
-  if (!domain) {throw fieldError(`${field}.domain`, "must be a site domain");}
-  const name = raw.name === undefined || raw.name === null ? domain : textOf(raw.name, `${field}.name`, 1, 80);
-  return { domain, name };
-};
-
-const siteJson = (site: Site | null): JsonObject | null => (site ? { domain: site.domain, name: site.name } : null);
-
-const payloadSite = (payload: JsonObject): Site | null => {
-  const raw = payload.site;
-  if (!isJsonObject(raw) || typeof raw.domain !== "string") {return null;}
-  return { domain: raw.domain, name: typeof raw.name === "string" ? raw.name : raw.domain };
-};
-
-// ---------------------------------------------------------------- requests (approvals rows of the three vault kinds)
-
-type VaultRequest = { id: string; kind: string; conversationId: string | null; payload: JsonObject; expiresAt: string | null };
-
-const OPEN = "SELECT id, status, kind, expires_at, conversation_id, tool_args FROM approvals WHERE id = $1 AND user_id = $2 AND kind = ANY($3::text[])";
-const CLAIM = `UPDATE approvals SET status = $2, option_id = $3, decided_at = $4::timestamptz, decided_by = $5, updated_at = $4::timestamptz, revision = revision + 1
-  WHERE id = $1 AND user_id = $5 AND status = 'PENDING' AND (expires_at IS NULL OR expires_at > $4::timestamptz) RETURNING id`;
-
-/** The caller's own pending request of one of these kinds. 404 unknown, 410 expired, 409 already answered. */
-const pendingRequest = async (ctx: Ctx, raw: unknown, kinds: ReadonlyArray<string>): Promise<VaultRequest> => {
-  if (typeof raw !== "string") {throw fieldError("requestId", "must be a uuid");}
-  const id = requireUuid(raw, "requestId");
-  const row = await one(ctx.deps.query, OPEN, [id, ctx.user.id, kinds]);
-  if (!row) {throw notFound();}
-  const expired = row.status === "EXPIRED"
-    || (row.status === "PENDING" && row.expires_at !== null && row.expires_at !== undefined && Date.parse(String(row.expires_at)) <= ctx.now.getTime());
-  if (expired) {
-    await query(ctx.deps.query, "UPDATE approvals SET status = 'EXPIRED', updated_at = $2::timestamptz WHERE id = $1 AND status = 'PENDING'", [id, ctx.now.toISOString()]);
-    throw new HttpError(410, "REQUEST_EXPIRED", "request expired");
-  }
-  if (row.status !== "PENDING") {throw new HttpError(409, "REQUEST_NOT_PENDING", "request already answered");}
-  return {
-    id,
-    kind: String(row.kind),
-    conversationId: row.conversation_id === null || row.conversation_id === undefined ? null : String(row.conversation_id),
-    payload: jsonOf(row.tool_args),
-    expiresAt: ts(row.expires_at),
-  };
-};
-
-const claim = async (q: Query, ctx: Ctx, req: VaultRequest, status: "APPROVED" | "REJECTED", optionId: string): Promise<void> => {
-  const row = await one(q, CLAIM, [req.id, status, optionId, ctx.now.toISOString(), ctx.user.id]);
-  if (!row) {throw new HttpError(409, "REQUEST_NOT_PENDING", "request already answered");}
-};
-
-/** Wakes the run that waits on the card. */
-const resumeRun = async (ctx: Ctx, req: VaultRequest, resume: JsonObject): Promise<void> => {
-  if (!req.conversationId) {return;}
-  await enqueueResumeJob(ctx, {
-    conversationId: req.conversationId, userId: ctx.user.id, payload: { resume: { approvalId: req.id, ...resume } }, idempotencyKey: `approval:${req.id}`,
-  });
-};
-
-/** One transaction for the answer and the wake-up: a run that cannot go on leaves the card open and nothing changed. */
-const answered = (ctx: Ctx, work: (tx: Ctx) => Promise<void>): Promise<void> => kickAfterCommit(() =>
-  inTransaction(ctx)((q) => work({ ...ctx, deps: { ...ctx.deps, query: q, transaction: (inner) => inner(q) } })));
 
 // ---------------------------------------------------------------- the app: secrets
 
@@ -209,20 +113,6 @@ const saveSecret = async (ctx: Ctx): Promise<Response> => {
   return data(201, { secretRef, status: "saved" }, ctx.rid);
 };
 
-const answer = (ctx: Ctx, status: "APPROVED" | "REJECTED", optionId: string, req: VaultRequest): Promise<void> =>
-  answered(ctx, async (tx) => {
-    await claim(tx.deps.query, ctx, req, status, optionId);
-    await resumeRun(tx, req, { optionId });
-  });
-
-const cancelRequest = async (ctx: Ctx): Promise<Response> => {
-  const body = await readObject(ctx.request);
-  forbidExtra(body, ["requestId"]);
-  const req = await pendingRequest(ctx, body.requestId, ["SECURE_INPUT"]);
-  await answer(ctx, "REJECTED", "canceled", req);
-  return data(200, { requestId: req.id, status: "canceled" }, ctx.rid);
-};
-
 const SECRET_ITEMS = `SELECT s.id, s.kind, s.label, s.site_domain, s.mode, s.created_at, s.last_used_at, l.name AS site_name
   FROM vault_secrets s LEFT JOIN site_logins l ON l.user_id = s.user_id AND l.domain = s.site_domain
   WHERE s.user_id = $1 AND (s.expires_at IS NULL OR s.expires_at > $2::timestamptz)
@@ -247,259 +137,6 @@ const deleteSecret = async (ctx: Ctx, refRaw: string): Promise<Response> => {
   const ref = requireUuid(refRaw, "secretRef");
   await query(ctx.deps.query, "DELETE FROM vault_secrets WHERE id = $1 AND user_id = $2", [ref, ctx.user.id]);
   return noContent(ctx.rid);
-};
-
-// ---------------------------------------------------------------- the app: sites
-
-const googleOf = async (ctx: Ctx): Promise<{ connected: boolean; email: string | null }> => {
-  const [integration, user] = await Promise.all([
-    one(ctx.deps.query, "SELECT 1 AS present FROM google_integrations WHERE user_id = $1", [ctx.user.id]),
-    one(ctx.deps.query, "SELECT email, provider FROM users WHERE id = $1", [ctx.user.id]),
-  ]);
-  const email = user && user.provider === "google" && typeof user.email === "string" && user.email ? user.email : null;
-  return { connected: Boolean(integration), email: integration ? email : null };
-};
-
-const siteItem = (row: Row): JsonObject => ({
-  domain: String(row.domain),
-  name: String(row.name),
-  method: String(row.method),
-  connectedAt: ts(row.connected_at),
-  lastLoginAt: ts(row.last_login_at),
-});
-
-const SITE_COLS = "domain, name, method, connected_at, last_login_at";
-
-const listSites = async (ctx: Ctx): Promise<Response> => {
-  const [rows, google] = await Promise.all([
-    query(ctx.deps.query, `SELECT ${SITE_COLS} FROM site_logins WHERE user_id = $1 ORDER BY connected_at DESC, domain LIMIT ${LIST_LIMIT}`, [ctx.user.id]),
-    googleOf(ctx),
-  ]);
-  return data(200, { googleConnected: google.connected, googleEmail: google.email, items: rows.rows.map(siteItem) }, ctx.rid);
-};
-
-const siteDomain = (raw: string): string => {
-  let decoded: string;
-  try { decoded = decodeURIComponent(raw); } catch { throw fieldError("domain", "must be a site domain"); }
-  const domain = normalizeDomain(decoded);
-  if (!domain) {throw fieldError("domain", "must be a site domain");}
-  return domain;
-};
-
-/** Disconnect: the site's secrets, its stored cookies and its login go in one transaction. */
-const deleteSite = async (ctx: Ctx, domainRaw: string): Promise<Response> => {
-  const domain = siteDomain(domainRaw);
-  await inTransaction(ctx)(async (q) => {
-    await query(q, "DELETE FROM vault_secrets WHERE user_id = $1 AND site_domain = $2", [ctx.user.id, domain]);
-    await query(q, "DELETE FROM site_sessions WHERE user_id = $1 AND domain = $2", [ctx.user.id, domain]);
-    await query(q, "DELETE FROM site_logins WHERE user_id = $1 AND domain = $2", [ctx.user.id, domain]);
-  });
-  return noContent(ctx.rid);
-};
-
-// ---------------------------------------------------------------- the AI: a site's stored cookies (stage 2)
-
-const badSite = (): HttpError => new HttpError(400, "BAD_SITE", "invalid site domain");
-const sessionNotFound = (): HttpError => new HttpError(404, "SESSION_NOT_FOUND", "no stored session for this site");
-
-const sessionDomain = (raw: string): string => {
-  let decoded: string;
-  try { decoded = decodeURIComponent(raw); } catch { throw badSite(); }
-  const domain = normalizeDomain(decoded);
-  if (!domain) {throw badSite();}
-  return domain;
-};
-
-const isGoogleHost = (host: string): boolean => GOOGLE_HOST.test(host) || host === "accounts.google.com";
-
-// Cookie domains are case-insensitive and may carry a leading dot; a trailing dot is the same host.
-const cookieHost = (raw: unknown): string | null => {
-  if (typeof raw !== "string") {return null;}
-  const host = raw.trim().replace(/^\.+/, "").replace(/\.$/, "").toLowerCase();
-  return host || null;
-};
-
-const isSiteHost = (host: string, domain: string): boolean => host === domain || host.endsWith(`.${domain}`);
-
-const sessionCookies = (raw: unknown, domain: string): Array<unknown> => {
-  if (!Array.isArray(raw)) {throw fieldError("cookies", "must be an array");}
-  return raw.filter((cookie) => {
-    if (!isJsonObject(cookie)) {return false;}
-    const host = cookieHost(cookie.domain);
-    return host !== null && !isGoogleHost(host) && isSiteHost(host, domain);
-  });
-};
-
-const sessionOrigins = (raw: unknown, domain: string): Array<unknown> => {
-  if (raw === undefined || raw === null) {return [];}
-  if (!Array.isArray(raw)) {throw fieldError("origins", "must be an array");}
-  return raw.filter((entry) => isJsonObject(entry) && typeof entry.origin === "string" && urlMatchesDomain(entry.origin, domain));
-};
-
-const readSessionBody = async (request: Request): Promise<JsonObject> => {
-  const raw = new TextDecoder().decode(await readCapped(request, SESSION_BODY_MAX));
-  if (!raw) {throw new HttpError(400, "VALIDATION_ERROR", "request body required");}
-  let parsed: unknown;
-  try { parsed = JSON.parse(raw); } catch { throw new HttpError(400, "VALIDATION_ERROR", "invalid request body"); }
-  if (!isJsonObject(parsed)) {throw new HttpError(400, "VALIDATION_ERROR", "invalid request body");}
-  return parsed;
-};
-
-const saveSiteSession = async (ctx: Ctx, domainRaw: string): Promise<Response> => {
-  const domain = sessionDomain(domainRaw);
-  if (isGoogleHost(domain)) {throw new HttpError(400, "GOOGLE_COOKIE_REFUSED", "a Google session is never stored");}
-  const body = await readSessionBody(ctx.request);
-  forbidExtra(body, ["cookies", "origins"]);
-  const cookies = sessionCookies(body.cookies, domain);
-  const origins = sessionOrigins(body.origins, domain);
-  const login = await one(ctx.deps.query, "SELECT 1 AS ok FROM site_logins WHERE user_id = $1 AND domain = $2", [ctx.user.id, domain]);
-  if (!login) {throw new HttpError(409, "SITE_NOT_CONNECTED", "save the site login first");}
-  await inTransaction(ctx)(async (q) => {
-    const dataKey = await dataKeyOf(q, kekOf(ctx), ctx.user.id, true);
-    if (!dataKey) {throw new HttpError(500, "INTERNAL", "internal error");}
-    const sealed = await sealJson(dataKey.key, dataKey.version, siteSessionAad(ctx.user.id, domain), { cookies, origins });
-    await query(q,
-      `INSERT INTO site_sessions (user_id, domain, ciphertext, nonce, key_version, updated_at)
-       VALUES ($1, $2, decode($3, 'base64'), decode($4, 'base64'), $5, $6::timestamptz)
-       ON CONFLICT (user_id, domain) DO UPDATE SET ciphertext = EXCLUDED.ciphertext, nonce = EXCLUDED.nonce,
-         key_version = EXCLUDED.key_version, updated_at = EXCLUDED.updated_at`,
-      [ctx.user.id, domain, sealed.ciphertext, sealed.nonce, sealed.keyVersion, ctx.now.toISOString()]);
-  });
-  return noContent(ctx.rid);
-};
-
-const readSiteSession = async (ctx: Ctx, domainRaw: string): Promise<Response> => {
-  const domain = sessionDomain(domainRaw);
-  const row = await one(ctx.deps.query,
-    "SELECT key_version, encode(ciphertext, 'base64') AS ciphertext, encode(nonce, 'base64') AS nonce FROM site_sessions WHERE user_id = $1 AND domain = $2",
-    [ctx.user.id, domain]);
-  if (!row) {throw sessionNotFound();}
-  const dataKey = await dataKeyOf(ctx.deps.query, kekOf(ctx), ctx.user.id, false);
-  if (!dataKey) {throw sessionNotFound();}
-  const stored = await openJson(dataKey.key, siteSessionAad(ctx.user.id, domain), String(row.ciphertext), String(row.nonce));
-  const res = data(200, {
-    cookies: Array.isArray(stored.cookies) ? stored.cookies : [],
-    origins: Array.isArray(stored.origins) ? stored.origins : [],
-  }, ctx.rid);
-  res.headers.set("cache-control", "no-store");
-  return res;
-};
-
-const deleteSiteSession = async (ctx: Ctx, domainRaw: string): Promise<Response> => {
-  const domain = sessionDomain(domainRaw);
-  await query(ctx.deps.query, "DELETE FROM site_sessions WHERE user_id = $1 AND domain = $2", [ctx.user.id, domain]);
-  return noContent(ctx.rid);
-};
-
-const answerSecretUse = async (ctx: Ctx): Promise<Response> => {
-  const body = await readObject(ctx.request);
-  forbidExtra(body, ["requestId", "approved"]);
-  if (typeof body.approved !== "boolean") {throw fieldError("approved", "must be true or false");}
-  const req = await pendingRequest(ctx, body.requestId, ["SECRET_USE"]);
-  await answer(ctx, body.approved ? "APPROVED" : "REJECTED", body.approved ? "approved" : "denied", req);
-  return data(200, { requestId: req.id, status: body.approved ? "approved" : "denied" }, ctx.rid);
-};
-
-// ---------------------------------------------------------------- the app: open requests after a reload
-
-const CARD_TYPES = new Map([["SECURE_INPUT", "request_secure_input"], ["SECRET_USE", "request_secret_use"]]);
-
-export const vaultFrame = (row: Row): JsonObject => {
-  const payload = jsonOf(row.tool_args);
-  const kind = String(row.kind);
-  const frame: JsonObject = { type: CARD_TYPES.get(kind) ?? kind, requestId: String(row.id) };
-  if (kind === "SECURE_INPUT") {
-    Object.assign(frame, { kind: payload.kind ?? null, label: payload.label ?? "", site: payload.site ?? null, mode: payload.mode ?? "persistent", identity: payload.identity === true });
-  } else {
-    Object.assign(frame, { secretRef: payload.secretRef ?? null, site: payload.site ?? null, label: payload.label ?? "" });
-  }
-  frame.status = "pending";
-  frame.expiresAt = ts(row.expires_at);
-  return frame;
-};
-
-const listRequests = async (ctx: Ctx): Promise<Response> => {
-  if (ctx.url.searchParams.get("status") !== "pending") {throw fieldError("status", "must be pending");}
-  const rows = await query(ctx.deps.query,
-    `SELECT id, kind, expires_at, tool_args FROM approvals WHERE user_id = $1 AND kind = ANY($2::text[]) AND status = 'PENDING' AND (expires_at IS NULL OR expires_at > $3::timestamptz)
-     ORDER BY created_at DESC, id LIMIT ${LIST_LIMIT}`,
-    [ctx.user.id, VAULT_KINDS, ctx.now.toISOString()]);
-  const items = rows.rows.map((row): JsonObject => vaultFrame(row));
-  return data(200, { items }, ctx.rid);
-};
-
-// ---------------------------------------------------------------- the AI: open a card, ask about a secret, reveal
-
-const AI_KINDS = ["SECURE_INPUT", "SECRET_USE"] as const;
-
-const OPTIONS: Record<(typeof AI_KINDS)[number], Array<JsonObject>> = {
-  SECURE_INPUT: [{ id: "done", label: "완료" }, { id: "canceled", label: "취소" }],
-  SECRET_USE: [{ id: "approved", label: "허용" }, { id: "denied", label: "거부" }],
-};
-
-const CARD_TITLES: Record<(typeof AI_KINDS)[number], string> = { SECURE_INPUT: "보안 입력", SECRET_USE: "저장한 정보 사용" };
-
-const OWN_SECRET = `SELECT s.id, s.kind, s.label, s.site_domain, s.mode, s.expires_at, l.name AS site_name
-  FROM vault_secrets s LEFT JOIN site_logins l ON l.user_id = s.user_id AND l.domain = s.site_domain
-  WHERE s.id = $1 AND s.user_id = $2 AND (s.expires_at IS NULL OR s.expires_at > $3::timestamptz)`;
-
-const requestPayload = async (ctx: Ctx, kind: (typeof AI_KINDS)[number], raw: JsonObject): Promise<JsonObject> => {
-  if (kind === "SECURE_INPUT") {
-    forbidExtra(raw, ["kind", "label", "site", "mode", "identity"]);
-    const secretKind = oneOf(KINDS, raw.kind, "payload.kind");
-    const site = siteOf(raw.site, "payload.site");
-    if (secretKind === "login" && !site) {throw fieldError("payload.site", "is required for a login");}
-    const identity = raw.identity === undefined ? false : raw.identity;
-    if (typeof identity !== "boolean") {throw fieldError("payload.identity", "must be true or false");}
-    if (identity) {throw fieldError("payload.identity", "identity documents are not accepted");}
-    return { kind: secretKind, label: textOf(raw.label, "payload.label", 1, 100), site: siteJson(site), mode: oneOf(MODES, raw.mode ?? "persistent", "payload.mode"), identity };
-  }
-  forbidExtra(raw, ["secretRef"]);
-  const ref = requireUuid(String(raw.secretRef ?? ""), "payload.secretRef");
-  const secret = await one(ctx.deps.query, OWN_SECRET, [ref, ctx.user.id, ctx.now.toISOString()]);
-  if (!secret) {throw new HttpError(404, "SECRET_NOT_FOUND", "secret not found");}
-  const domain = secret.site_domain === null || secret.site_domain === undefined ? null : String(secret.site_domain);
-  return { secretRef: ref, label: String(secret.label), site: domain ? { domain, name: String(secret.site_name ?? domain) } : null };
-};
-
-const createRequest = async (ctx: Ctx): Promise<Response> => {
-  const body = await readObject(ctx.request);
-  forbidExtra(body, ["conversationId", "jobId", "kind", "payload"]);
-  const kind = oneOf(AI_KINDS, body.kind, "kind");
-  const raw = isJsonObject(body.payload) ? body.payload : null;
-  if (!raw) {throw fieldError("payload", "must be an object");}
-  if (payloadAsksForRefused(raw)) {throw refused();}
-  const conversationId = requireUuid(String(body.conversationId ?? ""), "conversationId");
-  const jobId = requireUuid(String(body.jobId ?? ""), "jobId");
-  const payload = await requestPayload(ctx, kind, raw);
-  const owned = await one(ctx.deps.query,
-    "SELECT 1 AS ok FROM conversations c WHERE c.id = $1 AND c.user_id = $2 AND c.company_id IS NULL AND EXISTS (SELECT 1 FROM ai_jobs j WHERE j.id = $3 AND j.user_id = $2 AND j.conversation_id = c.id)",
-    [conversationId, ctx.user.id, jobId]);
-  if (!owned) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
-  // The AI tool body re-runs on resume: the same Idempotency-Key names the same request.
-  const retryKey = parseUuid(ctx.request.headers.get("idempotency-key") || "");
-  const requestId = retryKey ? await uuid5Url(`push:vault:request:${ctx.user.id}:${retryKey}`) : crypto.randomUUID();
-  const expiresAt = new Date(ctx.now.getTime() + REQUEST_MS).toISOString();
-  const options = JSON.stringify(OPTIONS[kind]);
-  const made = await one(ctx.deps.query,
-    `INSERT INTO approvals (id, user_id, kind, target_id, payload_hash, status, expires_at, conversation_id, title, options, tool_args, job_id, created_at, updated_at)
-     VALUES ($1, $2, $3, $1, $4, 'PENDING', $5::timestamptz, $6, $7, $8::jsonb, $9::jsonb, $10, $11::timestamptz, $11::timestamptz)
-     ON CONFLICT (id) DO NOTHING RETURNING id`,
-    [requestId, ctx.user.id, kind, await sha256Hex(options), expiresAt, conversationId, typeof payload.label === "string" ? payload.label : CARD_TITLES[kind], options, JSON.stringify(payload), jobId, ctx.now.toISOString()]);
-  if (!made) {
-    const same = await one(ctx.deps.query, "SELECT expires_at FROM approvals WHERE id = $1 AND user_id = $2", [requestId, ctx.user.id]);
-    if (!same) {throw new HttpError(409, "CONFLICT", "request conflict");}
-    return data(200, { requestId, expiresAt: ts(same.expires_at) }, ctx.rid);
-  }
-  return data(201, { requestId, expiresAt: ts(expiresAt) }, ctx.rid);
-};
-
-const secretStatus = async (ctx: Ctx, refRaw: string): Promise<Response> => {
-  const gone = { kind: null, domain: null, mode: null, exists: false };
-  const ref = refRaw.toLowerCase();
-  const row = /^[0-9a-f-]{36}$/.test(ref) ? await one(ctx.deps.query, OWN_SECRET, [ref, ctx.user.id, ctx.now.toISOString()]) : null;
-  if (!row) {return data(200, gone, ctx.rid);}
-  return data(200, { kind: String(row.kind), domain: row.site_domain === null || row.site_domain === undefined ? null : String(row.site_domain), mode: String(row.mode), exists: true }, ctx.rid);
 };
 
 const APPROVED_USE = `SELECT 1 AS ok FROM approvals WHERE user_id = $1 AND kind = 'SECRET_USE' AND status = 'APPROVED' AND option_id = 'approved'

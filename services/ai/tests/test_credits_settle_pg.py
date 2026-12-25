@@ -17,11 +17,19 @@ from app.db import DB
 from app.domain.entities import AiUsage
 from app.infrastructure.store_ai import AiUsageStore
 from app.queue.admin import AdminJobs
-from app.queue.credits import (ShortBalance, available_micro, charge_late, close_each, raise_hold, release_job,
-                                settle_job)
-from app.queue.dispatcher import PgJobs
+from app.queue.credits import (
+    ShortBalance,
+    available_micro,
+    charge_late,
+    close_each,
+    raise_hold,
+    release_job,
+    settle_job,
+)
+from app.queue.pg_jobs import PgJobs
 from tests.credit_helpers import NOW, available, grant, job, settle, write_offs
 from tests.permits import PERMIT
+
 
 async def use(pool, user, jid, used):
     await pool.execute(

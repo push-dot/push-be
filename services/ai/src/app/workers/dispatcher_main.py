@@ -6,7 +6,8 @@ import re
 from redis.asyncio import Redis
 
 from app.observability import init_observability, shutdown_observability
-from app.queue.dispatcher import Dispatcher, PgJobs
+from app.queue.dispatcher import Dispatcher
+from app.queue.pg_jobs import PgJobs
 from app.queue.streams import StreamQueue
 
 ADMIN_TOKEN_NAME = re.compile(r"[a-z0-9-]{1,32}")
@@ -42,8 +43,8 @@ async def main() -> None:
     import httpx
 
     from app.queue.alerts import alerts_from_env
+    from app.queue.done_notices import core_from_env
     from app.queue.notices import resend_batch
-    from app.queue.worker import core_from_env
     from app.workers.handlers.notify import expo_push, remember_tickets
 
     logging.basicConfig(level=logging.INFO, format="%(message)s")

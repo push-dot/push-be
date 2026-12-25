@@ -13,7 +13,7 @@ from app.domain.errors import DomainError
 from app.domain.services.ai import AIGate
 from app.framework import tasks
 from app.harness.model import GateModel, settle_turn
-from app.queue.dispatcher import PgJobs
+from app.queue.pg_jobs import PgJobs
 from tests.credit_helpers import NOW, available, grant, job, settle, write_offs
 from tests.permits import PERMIT
 from tests.test_reported_cost import DEEPSEEK, SONNET, _Gate, _OpenRouter, _say, _turn, _usage

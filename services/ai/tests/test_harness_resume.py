@@ -868,7 +868,7 @@ def test_projects_gate_offers_every_blueprint():
 
 
 def test_unchecked_materials_are_dropped_from_the_inputs():
-    from app.harness.personal.resume.progress import intake_panel, without_materials
+    from app.harness.personal.resume.progress_resume import intake_panel, without_materials
 
     inputs = {"fileName": "a.pdf", "postingId": "p1", "posting": {"title": "백엔드"}, "github": "github.com/x"}
     materials = next(s for s in intake_panel(inputs) if s["id"] == "materials")

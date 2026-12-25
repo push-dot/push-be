@@ -22,7 +22,8 @@ from app.harness.personal.tool_args import PageArgs, ReadGuideArgs, RecallResult
 from app.harness.source_text import read_source_text
 from app.harness.tools import ToolContext
 from app.harness.turn import _dictated, turn_model
-from app.ingest.web_page import LeftSite, fetch_page
+from app.ingest.web_http import LeftSite
+from app.ingest.web_page import fetch_page
 
 _GUIDES = Path(__file__).resolve().parents[1] / "guides"
 _APPLY_STEP = ("5. 지원하기 전에 list_applications로 지금 상태를 확인해요. "

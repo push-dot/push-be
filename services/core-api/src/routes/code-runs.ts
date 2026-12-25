@@ -39,8 +39,8 @@ import { userAccessToken } from "../github-user.ts";
 import { RUN_CAP_MICRO, grantedAvailableMicro } from "../project-run-credits.ts";
 import { chargeRun, dropRunKey, endRun, freeLostRun, kstDayStart, setDelivers, settleLeftRuns, closeSoon } from "../run-settle.ts";
 import type { Ctx } from "../types.ts";
-import { CODE_PUSH, CONTENTS_READ, PULL_REQUEST_WRITE, installationToken } from "./github.ts";
-import type { TokenScope } from "./github.ts";
+import { CODE_PUSH, CONTENTS_READ, PULL_REQUEST_WRITE, installationToken } from "./github-app.ts";
+import type { TokenScope } from "./github-app.ts";
 
 export const CODE_RUNS = "/api/v1/internal/code-runs";
 

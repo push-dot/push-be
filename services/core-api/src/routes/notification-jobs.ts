@@ -1,9 +1,8 @@
 import { one, query } from "../db.ts";
-import type { Query, Row } from "../db.ts";
-import { HttpError, asBool, data, fieldError, requireUuid, sha256Hex, uuid5Url } from "../http.ts";
+import type { Query } from "../db.ts";
+import { HttpError, asBool, data, fieldError, requireUuid, sha256Hex } from "../http.ts";
 import { errorForLog } from "../error-log.ts";
-import { kickAfterCommit } from "../jobs/enqueue.ts";
-import { queued, sendNotification } from "../push/notify.ts";
+import { sendNotification } from "../push/notify.ts";
 import type { Notice } from "../push/notify.ts";
 import type { Ctx } from "../types.ts";
 import { plainLine } from "./bots.ts";
@@ -11,9 +10,9 @@ import { isJsonObject, readObject } from "./recruiting-shared.ts";
 import { runEventTriggers } from "./event-wakeups.ts";
 import { routineJobOutcome } from "./routine-outcomes.ts";
 import { runProposedFollowups, runRoutines } from "./routine-runs.ts";
-import { switchedOff, termsSql } from "../switches.ts";
-
-const DAY_MS = 24 * 60 * 60 * 1000;
+import { switchedOff } from "../switches.ts";
+import { claimedSend, CLAIM, runBriefings, utcDay, DAY_MS } from "./notification-briefing.ts";
+import { watchNotices, DUE_WATCH, runTaskReminders } from "./notification-watches.ts";
 
 const sameSecret = async (left: string, right: string): Promise<boolean> => {
   const a = await sha256Hex(left);
@@ -41,9 +40,6 @@ const THREAD = `SELECT c.bot_id, c.company_id, b.notifications_muted, COALESCE(b
   LEFT JOIN user_settings us ON us.user_id = $2
   WHERE c.id = $1 AND ((c.company_id IS NULL AND c.user_id = $2) OR (c.company_id IS NOT NULL
     AND EXISTS (SELECT 1 FROM company_members m WHERE m.company_id = c.company_id AND m.user_id = $2)))`;
-
-export const CLAIM = `INSERT INTO notification_dedupes (dedupe_key, created_at) VALUES ($1, $2::timestamptz)
-  ON CONFLICT (dedupe_key) DO NOTHING RETURNING dedupe_key`;
 
 type Outcome = "done" | "waiting" | "failed";
 
@@ -96,309 +92,6 @@ const DUE_DEADLINES = claimed(`SELECT b.user_id, p.id, p.title, 'deadline:' || b
 const DUE_REMINDERS = claimed(`SELECT e.user_id, e.id, e.title, 'remind:' || e.id AS dedupe_key
     FROM calendar_events e LEFT JOIN user_settings s ON s.user_id = e.user_id
     WHERE e.remind_at IS NOT NULL AND e.remind_at <= $1::timestamptz AND e.remind_at > $3::timestamptz AND connection_consented(e.user_id, e.source) AND COALESCE(s.notify_deadline, true)`);
-
-// One row per user and posting: a bookmark or an application the user has not submitted yet. The push bot is
-// the delivery target, so its mute and the user's deadline setting decide whether the row leaves the query.
-// Starts from the postings due that day: the lateral part reads only their bookmarks and applications.
-export const BRIEFING_DEADLINES = `SELECT x.user_id, p.id, p.title, p.id::text AS source_id, 'posting' AS source_kind,
-      pb.id AS bot_id, c.id AS conversation_id
-    FROM job_postings p
-    CROSS JOIN LATERAL (
-      SELECT bk.user_id FROM users u0 JOIN bookmarks bk ON bk.user_id = u0.id WHERE bk.posting_id = p.id
-      UNION
-      SELECT a.user_id FROM jobs j JOIN applications a ON a.job_id = j.id
-      WHERE j.source_posting_id = p.id AND a.stage IN ('DISCOVERED', 'PREPARING', 'READY')
-    ) x
-    JOIN bots pb ON pb.user_id = x.user_id AND pb.kind = 'push' AND pb.deleted_at IS NULL AND NOT pb.notifications_muted
-    JOIN users u ON u.id = x.user_id AND u.deletion_requested_at IS NULL
-    LEFT JOIN user_settings s ON s.user_id = x.user_id
-    LEFT JOIN LATERAL (
-      SELECT id FROM conversations WHERE bot_id = pb.id ORDER BY created_at LIMIT 1
-    ) c ON true
-    WHERE p.deadline = $1::date AND p.closed_at IS NULL AND COALESCE(s.notify_deadline, true)`;
-
-const BRIEFING_INTERVIEWS = `SELECT e.user_id, e.id, e.title, e.starts_at, e.id::text AS source_id,
-      'calendar_event' AS source_kind, pb.id AS bot_id, c.id AS conversation_id
-    FROM users u
-    JOIN calendar_events e ON e.user_id = u.id AND e.type = 'INTERVIEW'
-      AND e.starts_at >= $1::timestamptz AND e.starts_at < $2::timestamptz
-      AND connection_consented(e.user_id, e.source)
-    JOIN bots pb ON pb.user_id = u.id AND pb.kind = 'push' AND pb.deleted_at IS NULL AND NOT pb.notifications_muted
-    LEFT JOIN user_settings s ON s.user_id = u.id
-    LEFT JOIN LATERAL (
-      SELECT id FROM conversations WHERE bot_id = pb.id ORDER BY created_at LIMIT 1
-    ) c ON true
-    WHERE u.deletion_requested_at IS NULL AND COALESCE(s.notify_deadline, true)
-      AND EXISTS (SELECT 1 FROM calendar_events src WHERE src.id = e.id)`;
-
-const KST_OFFSET_MS = 9 * 60 * 60 * 1000;
-
-const kstClock = (value: unknown): string => {
-  const at = value instanceof Date ? value : new Date(String(value));
-  return new Date(at.getTime() + KST_OFFSET_MS).toISOString().slice(11, 16);
-};
-
-type BriefingFact = {
-  sourceKind: "posting" | "calendar_event";
-  sourceId: string;
-  title: string;
-  line: string;
-};
-
-type Briefing = {
-  botId: string;
-  conversationId: string | null;
-  facts: Array<BriefingFact>;
-};
-
-const sourceKey = (kind: string, id: string): string => `${kind}:${id}`;
-
-/** N-56: a fact only reaches the card when its source row still exists. */
-const verifyBriefingSources = async (
-  q: Query,
-  facts: ReadonlyArray<BriefingFact>,
-): Promise<Array<BriefingFact>> => {
-  const postingIds = [...new Set(facts.flatMap((f) => (f.sourceKind === "posting" ? [f.sourceId] : [])))];
-  const eventIds = [...new Set(facts.flatMap((f) => (f.sourceKind === "calendar_event" ? [f.sourceId] : [])))];
-  const rows = await query(q,
-    `SELECT id::text AS id, 'posting' AS kind FROM job_postings WHERE id = ANY($1::uuid[])
-     UNION ALL
-     SELECT id::text AS id, 'calendar_event' AS kind FROM calendar_events WHERE id = ANY($2::uuid[])`,
-    [postingIds, eventIds]);
-  const found = new Set(rows.rows.map((row) => sourceKey(String(row.kind), String(row.id))));
-  return facts.filter((fact) => fact.sourceId && found.has(sourceKey(fact.sourceKind, fact.sourceId)));
-};
-
-type BriefingCard = {
-  type: "result";
-  source: "briefing";
-  heading: string;
-  title: string;
-  summary: string;
-  bullets: Array<string>;
-  sid: string;
-  sources: Array<{ kind: string; id: string }>;
-};
-
-const briefingResultCard = (facts: ReadonlyArray<BriefingFact>): BriefingCard => {
-  const first = facts[0]?.title ?? "";
-  return {
-    type: "result",
-    source: "briefing",
-    heading: "오늘 챙길 일이 있어요",
-    title: first,
-    summary: `${facts.length}건`,
-    bullets: facts.map((fact) => fact.line),
-    sid: crypto.randomUUID(),
-    sources: facts.map((fact) => ({ kind: fact.sourceKind, id: fact.sourceId })),
-  };
-};
-
-export const runBriefings = async (ctx: Ctx): Promise<number> => {
-  const kstNow = new Date(ctx.now.getTime() + KST_OFFSET_MS);
-  if (kstNow.getUTCHours() < 8) {return 0;}
-  const kstDay = utcDay(kstNow, 0);
-  const deadlineDay = utcDay(kstNow, 3);
-  const tomorrow = new Date(`${kstDay}T00:00:00+09:00`).getTime() + DAY_MS;
-  const nowIso = ctx.now.toISOString();
-  const [deadlines, interviews] = await Promise.all([
-    query(ctx.deps.query, BRIEFING_DEADLINES, [deadlineDay]),
-    query(ctx.deps.query, BRIEFING_INTERVIEWS, [new Date(tomorrow).toISOString(), new Date(tomorrow + DAY_MS).toISOString()]),
-  ]);
-  const byUser = new Map<string, Briefing>();
-  const bucketFor = (row: Row): Briefing => {
-    const userId = String(row.user_id);
-    const existing = byUser.get(userId);
-    if (existing) {return existing;}
-    const created: Briefing = {
-      botId: String(row.bot_id),
-      conversationId: row.conversation_id === null || row.conversation_id === undefined ? null : String(row.conversation_id),
-      facts: [],
-    };
-    byUser.set(userId, created);
-    return created;
-  };
-  for (const row of deadlines.rows) {
-    const title = plainLine(String(row.title ?? ""));
-    bucketFor(row).facts.push({
-      sourceKind: "posting",
-      sourceId: String(row.source_id ?? row.id),
-      title,
-      line: `- ${title}`,
-    });
-  }
-  for (const row of interviews.rows) {
-    const title = `${kstClock(row.starts_at)} ${plainLine(String(row.title ?? ""))}`;
-    bucketFor(row).facts.push({
-      sourceKind: "calendar_event",
-      sourceId: String(row.source_id ?? row.id),
-      title,
-      line: `- ${title}`,
-    });
-  }
-  if (!byUser.size) {return 0;}
-  return claimedSend(ctx, async (scoped) => {
-    const q = scoped.deps.query;
-    let sent = 0;
-    for (const [userId, briefing] of byUser) {
-      const claim = await one(q, CLAIM, [`briefing:${userId}:${kstDay}`, nowIso]);
-      if (!claim) {continue;}
-      const facts = await verifyBriefingSources(q, briefing.facts);
-      if (facts.length === 0) {continue;}
-      const deadlineFacts = facts.filter((fact) => fact.sourceKind === "posting");
-      const interviewFacts = facts.filter((fact) => fact.sourceKind === "calendar_event");
-      for (const fact of deadlineFacts) {
-        await one(q, CLAIM, [`deadline:${userId}:${fact.sourceId}:${deadlineDay}`, nowIso]);
-      }
-      const parts: Array<string> = [];
-      if (deadlineFacts.length) {
-        parts.push(["마감 3일 전", ...deadlineFacts.map((fact) => fact.line)].join("\n"));
-      }
-      if (interviewFacts.length) {
-        parts.push(["내일 면접", ...interviewFacts.map((fact) => fact.line)].join("\n"));
-      }
-      const items = facts.map((fact) => fact.title);
-      const first = items[0] ?? "";
-      if (briefing.conversationId) {
-        const jobId = await uuid5Url(`briefing:${userId}:${kstDay}`);
-        const messageId = await uuid5Url(`push:chat:${jobId}:assistant`);
-        const card = briefingResultCard(facts);
-        await query(q,
-          `INSERT INTO chat_jobs (id, user_id, conversation_id, payload, status, created_at, updated_at)
-           VALUES ($1, $2, $3, $4::jsonb, 'DONE', $5, $5)`,
-          [jobId, userId, briefing.conversationId,
-            JSON.stringify({ origin: "briefing", sourceIds: card.sources }), nowIso]);
-        await query(q,
-          "INSERT INTO chat_events (job_id, type, payload, created_at) VALUES ($1, 'result', $2::jsonb, $3)",
-          [jobId, JSON.stringify(card), nowIso]);
-        await query(q,
-          "INSERT INTO messages (id, user_id, conversation_id, role, text, attachments, operation_id, created_at) VALUES ($1, $2, $3, 'ASSISTANT', $4, '[]'::jsonb, NULL, $5::timestamptz)",
-          [messageId, userId, briefing.conversationId, `오늘 챙길 일이에요.\n\n${parts.join("\n\n")}`, nowIso]);
-      }
-      await sendNotification(scoped, {
-        userId,
-        type: "AI_DONE",
-        title: "오늘 챙길 일이 있어요",
-        body: first,
-        pushBody: `${items.length}건: ${first} 외`,
-        target: { kind: "bot", id: briefing.botId },
-        app: "push-bot",
-        source: "bot",
-      });
-      sent += 1;
-    }
-    return sent;
-  });
-};
-
-// A company bot watches its posting and its company: a close after the bot was made, and open postings of the
-// same company made after the bot (a draft counts once it is published) that the user has no bot for yet. A bot
-// without a posting has no known company (bots.company_id is unused since 0053) and gets no new-posting alerts.
-// `watch:baseline`, claimed on the first run, is when watching began, so the first run announces nothing older.
-// A close is claimed once per user and posting. New postings are one row per user and company: the key
-// `watch:new:<user>:<company>` holds the newest posting announced, and a run claims it only by moving it forward,
-// so each run reads and writes at most 500 small rows and every user hears once per company per run. Closes go
-// first: they look back only 2 days, so a backlog of new postings must not push them out of that window.
-export const DUE_WATCH = `WITH mark AS (
-    INSERT INTO notification_dedupes (dedupe_key, created_at) VALUES ('watch:baseline', $1::timestamptz) ON CONFLICT (dedupe_key) DO NOTHING
-  ), base AS (
-    SELECT COALESCE((SELECT created_at FROM notification_dedupes WHERE dedupe_key = 'watch:baseline'), $1::timestamptz) AS at
-  ), closes AS (
-    SELECT b.user_id, min(b.id::text) AS bot_id, min(b.display_name) AS display_name, p.id, p.title, p.closed_at AS at, 1 AS n,
-      'closed' AS change, 'watch:closed:' || b.user_id || ':' || p.id AS dedupe_key
-    FROM bots b JOIN job_postings p ON p.id = b.posting_id CROSS JOIN base
-    WHERE b.kind = 'company' AND b.deleted_at IS NULL AND NOT b.notifications_muted
-      AND p.closed_at > GREATEST(b.created_at, base.at, $2::timestamptz)
-      AND NOT EXISTS (SELECT 1 FROM notification_dedupes d WHERE d.dedupe_key = 'watch:closed:' || b.user_id || ':' || p.id)
-    GROUP BY b.user_id, p.id, p.title, p.closed_at
-  ), news AS (
-    SELECT b.user_id, min(b.id::text) AS bot_id, min(b.display_name) AS display_name,
-      (array_agg(p.id ORDER BY p.created_at DESC))[1] AS id, (array_agg(p.title ORDER BY p.created_at DESC))[1] AS title,
-      max(p.created_at) AS at, count(DISTINCT p.id)::int AS n, 'new' AS change, 'watch:new:' || b.user_id || ':' || src.company_id AS dedupe_key
-    FROM bots b JOIN job_postings src ON src.id = b.posting_id AND src.company_id IS NOT NULL CROSS JOIN base
-    JOIN job_postings p ON p.company_id = src.company_id
-    LEFT JOIN notification_dedupes w ON w.dedupe_key = 'watch:new:' || b.user_id || ':' || src.company_id
-    WHERE b.kind = 'company' AND b.deleted_at IS NULL AND NOT b.notifications_muted
-      AND COALESCE(p.status, 'OPEN') = 'OPEN' AND p.closed_at IS NULL
-      AND p.created_at > $3::timestamptz AND p.created_at > base.at
-      AND p.created_at > GREATEST(b.created_at, base.at, $3::timestamptz, COALESCE(w.created_at, '-infinity'))
-      AND NOT EXISTS (SELECT 1 FROM bots own WHERE own.user_id = b.user_id AND own.posting_id = p.id AND own.deleted_at IS NULL)
-    GROUP BY b.user_id, src.company_id
-  ), batch AS (
-    SELECT c.* FROM (SELECT * FROM closes UNION ALL SELECT * FROM news) c
-    JOIN users u ON u.id = c.user_id AND u.deletion_requested_at IS NULL
-    LEFT JOIN user_settings s ON s.user_id = c.user_id
-    WHERE COALESCE(s.notify_ai_done, true)
-    ORDER BY c.change = 'closed' DESC, c.at, c.dedupe_key LIMIT 500
-  ), claimed AS (
-    INSERT INTO notification_dedupes (dedupe_key, created_at)
-    SELECT dedupe_key, CASE WHEN change = 'new' THEN at ELSE $1::timestamptz END FROM batch
-    ON CONFLICT (dedupe_key) DO UPDATE SET created_at = EXCLUDED.created_at
-      WHERE notification_dedupes.dedupe_key LIKE 'watch:new:%' AND notification_dedupes.created_at < EXCLUDED.created_at
-    RETURNING dedupe_key
-  ) SELECT batch.user_id, batch.bot_id, batch.display_name, batch.id, batch.title, batch.change, batch.n
-    FROM batch JOIN claimed USING (dedupe_key)`;
-
-/** One notice per row: a close, or the new postings of one company for one user (newest first). */
-export const watchNotices = (rows: ReadonlyArray<Row>): Array<Notice> => rows.map((row) => {
-  const title = String(row.title ?? "");
-  const name = String(row.display_name ?? "").trim();
-  const count = Number(row.n ?? 1);
-  if (row.change === "closed") {
-    return {
-      userId: String(row.user_id), type: "AI_DONE", title: "공고가 마감됐어요", body: title,
-      pushBody: `${title} 공고가 마감됐어요`, target: { kind: "posting", id: String(row.id) },
-    };
-  }
-  if (count <= 1) {
-    return {
-      userId: String(row.user_id), type: "AI_DONE", title: "새 공고가 올라왔어요", body: title,
-      pushBody: `${name}에 새 공고가 올라왔어요: ${title}`, target: { kind: "posting", id: String(row.id) },
-    };
-  }
-  const line = `${name}에 새 공고 ${count}개가 올라왔어요`;
-  return {
-    userId: String(row.user_id), type: "AI_DONE", title: "새 공고가 올라왔어요", body: line,
-    pushBody: line, target: { kind: "bot", id: String(row.bot_id) },
-  };
-});
-
-const dueWaitingTasks = (ctx: Ctx): string => `SELECT id, user_id, title, waiting_since FROM bot_tasks
-  WHERE status = 'waiting' AND waiting_since IS NOT NULL
-    AND waiting_since <= $1::timestamptz - interval '3 days'
-    AND ${termsSql(ctx.env, ctx.now, "bot_tasks.user_id")}
-  ORDER BY waiting_since LIMIT 500`;
-
-/**
- * O-92: one re-check push per waiting episode. The key carries waiting_since, so
- * leaving and re-entering waiting starts a new episode; hourly reruns do not repeat.
- */
-export const runTaskReminders = async (ctx: Ctx): Promise<number> => {
-  const due = await query(ctx.deps.query, dueWaitingTasks(ctx), [ctx.now.toISOString()]);
-  let sent = 0;
-  for (const row of due.rows) {
-    const waitingSince = new Date(String(row.waiting_since)).getTime();
-    const key = `task-waiting:${String(row.id)}:${waitingSince}`;
-    const id = await claimedSend(ctx, async (scoped) => {
-      const claim = await one(scoped.deps.query, CLAIM, [key, ctx.now.toISOString()]);
-      if (!claim) {return null;}
-      return sendNotification(scoped, {
-        userId: String(row.user_id),
-        type: "AI_DONE",
-        title: "할 일을 확인해 주세요",
-        body: String(row.title ?? ""),
-        target: { kind: "bot_task", id: String(row.id) },
-      });
-    });
-    if (id) {sent += 1;}
-  }
-  return sent;
-};
-
-const utcDay = (moment: Date, shiftDays: number): string => {
-  const day = new Date(Date.UTC(moment.getUTCFullYear(), moment.getUTCMonth(), moment.getUTCDate() + shiftDays));
-  return day.toISOString().slice(0, 10);
-};
 
 /** The user stopped this job, but its worker was already ending and still reports it. */
 const stoppedByUser = async (ctx: Ctx, jobId: string): Promise<boolean> =>
@@ -476,15 +169,6 @@ const recordDocDone = async (ctx: Ctx): Promise<Response> => {
     });
   });
   return data(201, { id }, ctx.rid);
-};
-
-
-// With the redis queue a send only writes a notify job, so claim and send share one transaction and a crash rolls
-// both back for the next run. Otherwise a send is an Expo push a rollback cannot take back, so each claim commits first.
-export const claimedSend = async <T>(ctx: Ctx, work: (scoped: Ctx) => Promise<T>): Promise<T> => {
-  const transaction = ctx.deps.transaction;
-  if (!queued(ctx) || !transaction) {return work(ctx);}
-  return kickAfterCommit(() => transaction((q) => work({ ...ctx, deps: { ...ctx.deps, query: q } })));
 };
 
 const claimAndSend = async (ctx: Ctx, claim: (q: Query) => Promise<Array<Notice>>): Promise<number> => claimedSend(ctx, async (scoped) => {

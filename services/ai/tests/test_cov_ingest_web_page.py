@@ -9,7 +9,15 @@ from types import ModuleType, SimpleNamespace
 import httpx
 import pytest
 
-from app.ingest import web_page
+from app.ingest import (
+    web_address,
+    web_browser,
+    web_github,
+    web_http,
+    web_page,
+    web_robots,
+    web_text,
+)
 
 _REAL_GETADDRINFO = socket.getaddrinfo
 _REAL_CLIENT = httpx.AsyncClient
@@ -28,7 +36,7 @@ def _dns(monkeypatch, table: dict) -> list:
             return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, 0)) for ip in ips]
         return _REAL_GETADDRINFO(host, *args, **kwargs)
 
-    monkeypatch.setattr(web_page.socket, "getaddrinfo", fake)
+    monkeypatch.setattr(web_address.socket, "getaddrinfo", fake)
     return lookups
 
 
@@ -42,8 +50,8 @@ def _raw_pinned(monkeypatch, handler) -> _MockPinned:
     """A fake transport with the real robots and per-site pause checks."""
     transport = _MockPinned(handler)
     monkeypatch.setattr(web_page, "_PinnedTransport", lambda: transport)
-    web_page._robots_cache.clear()
-    web_page._last_site_request.clear()
+    web_robots._robots_cache.clear()
+    web_robots._last_site_request.clear()
     return transport
 
 
@@ -67,7 +75,7 @@ def _no_pause(monkeypatch) -> None:
     async def no_pause(_host):
         return None
 
-    monkeypatch.setattr(web_page, "_pause_site", no_pause)
+    monkeypatch.setattr(web_http, "_pause_site", no_pause)
 
 
 def _html(body: str) -> str:
@@ -79,17 +87,17 @@ def _html(body: str) -> str:
 def test_find_urls_strips_trailing_punctuation_and_dedupes():
     text = ("see https://a.example/x, and (https://b.example/y) "
             "again https://a.example/x. <http://c.example/z>")
-    assert web_page.find_urls(text) == [
+    assert web_text.find_urls(text) == [
         "https://a.example/x", "https://b.example/y", "http://c.example/z"]
-    assert web_page.find_urls("") == []
-    assert web_page.find_urls(None) == []
+    assert web_text.find_urls("") == []
+    assert web_text.find_urls(None) == []
 
 
 def test_html_to_text_drops_scripts_styles_and_tags():
     html = ("<script>var secret=1;</script><STYLE>p{}</STYLE>"
             "<noscript>enable js</noscript><svg><path d='x'/></svg>"
             "<h1>Title</h1>\n\n<p>Body&nbsp;text</p>")
-    assert web_page._html_to_text(html) == "Title Body text"
+    assert web_text._html_to_text(html) == "Title Body text"
 
 
 @pytest.mark.parametrize("html", [
@@ -97,18 +105,18 @@ def test_html_to_text_drops_scripts_styles_and_tags():
 def test_html_to_text_is_linear_on_adversarial_markup(html):
     import time
     start = time.process_time()
-    web_page._html_to_text(html)
+    web_text._html_to_text(html)
     # CPU time, not wall time: a busy runner is not a failure, square work still is.
     assert time.process_time() - start < 5
 
 
 def test_html_to_text_stops_parsing_once_text_cap_is_reached():
     html = "<p>word</p>" * 1_000_000
-    assert len(web_page._html_to_text(html)) == web_page._MAX_TEXT
+    assert len(web_text._html_to_text(html)) == web_text._MAX_TEXT
 
 
 def test_html_to_text_truncates_to_max_text():
-    assert len(web_page._html_to_text("<p>" + "a" * 20000 + "</p>")) == web_page._MAX_TEXT
+    assert len(web_text._html_to_text("<p>" + "a" * 20000 + "</p>")) == web_text._MAX_TEXT
 
 
 # --- SSRF guard ---------------------------------------------------------------
@@ -118,7 +126,7 @@ def test_html_to_text_truncates_to_max_text():
     "https:///nohost"])
 def test_assert_public_rejects_bad_urls(url):
     with pytest.raises(ValueError):
-        web_page._assert_public_sync(url)
+        web_address._assert_public_sync(url)
 
 
 @pytest.mark.parametrize("url", [
@@ -127,7 +135,7 @@ def test_assert_public_rejects_bad_urls(url):
     "https://router.home/", "https://api.localhost/"])
 def test_assert_public_rejects_blocked_hostnames(url):
     with pytest.raises(ValueError, match="host not allowed"):
-        web_page._assert_public_sync(url)
+        web_address._assert_public_sync(url)
 
 
 @pytest.mark.parametrize("ip", [
@@ -138,42 +146,42 @@ def test_assert_public_rejects_blocked_hostnames(url):
     "224.0.0.1", "[ff02::1]"])
 def test_assert_public_rejects_private_ip_literals(ip):
     with pytest.raises(ValueError, match="private"):
-        web_page._assert_public_sync(f"https://{ip}/")
+        web_address._assert_public_sync(f"https://{ip}/")
 
 
 def test_assert_public_returns_public_ip_literal_without_dns(monkeypatch):
     lookups = _dns(monkeypatch, {})
-    assert web_page._assert_public_sync("https://1.1.1.1/") == ["1.1.1.1"]
+    assert web_address._assert_public_sync("https://1.1.1.1/") == ["1.1.1.1"]
     assert lookups == []
 
 
 def test_assert_public_resolves_hostname(monkeypatch):
     _dns(monkeypatch, {"jobs.example": ["93.184.216.34"]})
-    assert web_page._assert_public_sync("https://Jobs.Example/path") == ["93.184.216.34"]
+    assert web_address._assert_public_sync("https://Jobs.Example/path") == ["93.184.216.34"]
 
 
 def test_assert_public_rejects_if_any_record_is_private(monkeypatch):
     _dns(monkeypatch, {"rebind.example": ["93.184.216.34", "10.1.2.3"]})
     with pytest.raises(ValueError, match="private"):
-        web_page._assert_public_sync("https://rebind.example/")
+        web_address._assert_public_sync("https://rebind.example/")
 
 
 def test_assert_public_rejects_nat64_dns_answer(monkeypatch):
     _dns(monkeypatch, {"nat64.example": ["64:ff9b::a9fe:a9fe"]})
     with pytest.raises(ValueError, match="private"):
-        web_page._assert_public_sync("https://nat64.example/")
+        web_address._assert_public_sync("https://nat64.example/")
 
 
 def test_assert_public_resolves_idna_host(monkeypatch):
     lookups = _dns(monkeypatch, {"xn--bcher-kva.de": ["93.184.216.34"]})
-    assert web_page._assert_public_sync("https://bücher.de/") == ["93.184.216.34"]
+    assert web_address._assert_public_sync("https://bücher.de/") == ["93.184.216.34"]
     assert lookups == ["xn--bcher-kva.de"]
 
 
 def test_assert_public_maps_dns_failure(monkeypatch):
     _dns(monkeypatch, {"nx.example": None})
     with pytest.raises(ValueError, match="cannot resolve host"):
-        web_page._assert_public_sync("https://nx.example/")
+        web_address._assert_public_sync("https://nx.example/")
 
 
 # --- pinned transport (real sockets on loopback) -----------------------------
@@ -204,7 +212,7 @@ def _closed_port() -> int:
 async def test_pinned_transport_connects_to_pinned_ip_and_keeps_host_header():
     seen: list = []
     server, port = await _http_server(seen)
-    transport = web_page._PinnedTransport()
+    transport = web_http._PinnedTransport()
     # The first IP refuses, the second one serves: failover inside the pin set.
     transport.pins["pinned.invalid"] = ["::1", "127.0.0.1"]
     try:
@@ -223,7 +231,7 @@ async def test_pinned_transport_refuses_unpinned_host():
     # Fails closed: an unvalidated host must never fall back to fresh DNS.
     seen: list = []
     server, port = await _http_server(seen)
-    transport = web_page._PinnedTransport()
+    transport = web_http._PinnedTransport()
     try:
         async with httpx.AsyncClient(transport=transport) as client:
             with pytest.raises(httpx.ConnectError, match="not validated"):
@@ -235,7 +243,7 @@ async def test_pinned_transport_refuses_unpinned_host():
 
 
 async def test_pinned_transport_raises_when_every_pinned_ip_fails():
-    transport = web_page._PinnedTransport()
+    transport = web_http._PinnedTransport()
     transport.pins["pinned.invalid"] = ["127.0.0.1"]
     async with httpx.AsyncClient(transport=transport) as client:
         with pytest.raises(httpx.ConnectError):
@@ -243,17 +251,17 @@ async def test_pinned_transport_raises_when_every_pinned_ip_fails():
 
 
 def test_pinned_backend_delegates_other_attributes():
-    backend = web_page._PinnedBackend({})
+    backend = web_http._PinnedBackend({})
     assert backend.sleep == backend._inner.sleep
 
 
 # --- egress proxy -------------------------------------------------------------
 
 async def test_proxy_returns_502_when_no_validated_ip_accepts(monkeypatch):
-    monkeypatch.setattr(web_page, "_resolve_public", lambda host: ["127.0.0.1"])
+    monkeypatch.setattr(web_browser, "_resolve_public", lambda host: ["127.0.0.1"])
     closed = _closed_port()
-    monkeypatch.setattr(web_page, "_PORTS", frozenset({closed}))
-    server, port = await web_page._start_egress_proxy()
+    monkeypatch.setattr(web_browser, "_PORTS", frozenset({closed}))
+    server, port = await web_browser._start_egress_proxy()
     try:
         reader, writer = await asyncio.open_connection("127.0.0.1", port)
         writer.write(f"CONNECT pub.example:{closed} HTTP/1.1\r\n"
@@ -270,8 +278,8 @@ async def test_proxy_names_only_the_type_when_a_tunnel_fails(monkeypatch, caplog
     def broken(line):
         raise RuntimeError("secret.example")
 
-    monkeypatch.setattr(web_page, "_parse_connect_target", broken)
-    server, port = await web_page._start_egress_proxy()
+    monkeypatch.setattr(web_browser, "_parse_connect_target", broken)
+    server, port = await web_browser._start_egress_proxy()
     try:
         reader, writer = await asyncio.open_connection("127.0.0.1", port)
         writer.write(b"CONNECT secret.example:443 HTTP/1.1\r\n\r\n")
@@ -290,8 +298,8 @@ async def test_pipe_says_the_end_of_a_connection_and_closes(caplog):
         async def read(self, _size):
             raise ConnectionResetError("10.0.0.1")
 
-    with caplog.at_level(logging.DEBUG, logger=web_page.__name__):
-        await web_page._pipe(Reader(), SimpleNamespace(close=lambda: closed.append(True)))
+    with caplog.at_level(logging.DEBUG, logger=web_browser.__name__):
+        await web_browser._pipe(Reader(), SimpleNamespace(close=lambda: closed.append(True)))
     assert caplog.messages == ["tunnel side ended: ConnectionResetError"]
     assert closed == [True]
 
@@ -437,8 +445,8 @@ async def test_fetch_page_text_stops_reading_after_max_bytes(monkeypatch):
     _pinned(monkeypatch, _no_robots(lambda r: httpx.Response(
         200, headers={"content-type": "text/plain"}, content=body())))
     text = await web_page.fetch_page_text("https://big.example/")
-    assert text == "a" * web_page._MAX_TEXT
-    assert len(sent) * 65536 <= web_page._MAX_BYTES + 65536
+    assert text == "a" * web_text._MAX_TEXT
+    assert len(sent) * 65536 <= web_http._MAX_BYTES + 65536
 
 
 async def test_fetch_page_text_short_page_uses_longer_render(monkeypatch):
@@ -539,7 +547,7 @@ async def test_render_text_guards_subrequests_and_cleans_up(monkeypatch):
         "http://127.0.0.1:8080/admin",
         "https://169.254.169.254/latest/meta-data",
     ])
-    text = await web_page._render_text("https://cdn.example/")
+    text = await web_browser._render_text("https://cdn.example/")
     assert text == "Senior Engineer role"
     assert rec.routes == [
         ("data:image/png;base64,AAAA", "continue"),
@@ -562,8 +570,8 @@ async def test_render_text_guards_subrequests_and_cleans_up(monkeypatch):
 async def test_render_text_keeps_sandbox_by_default(monkeypatch, caplog):
     monkeypatch.delenv("PLAYWRIGHT_NO_SANDBOX", raising=False)
     rec = _fake_playwright(monkeypatch, [])
-    with caplog.at_level(logging.INFO, logger=web_page.__name__):
-        await web_page._render_text("https://example.com/")
+    with caplog.at_level(logging.INFO, logger=web_browser.__name__):
+        await web_browser._render_text("https://example.com/")
     assert "page still loading, read as it is" in caplog.messages
     assert "--no-sandbox" not in rec.launch["args"]
     # Loopback must go through the validating proxy too.
@@ -587,7 +595,7 @@ async def test_fetch_github_context_formats_owned_repos():
              "pushed_at": None, "description": None},
         ])
 
-    out = await web_page.fetch_github_context("alice", transport=httpx.MockTransport(handler))
+    out = await web_github.fetch_github_context("alice", transport=httpx.MockTransport(handler))
     assert out == ("github.com/alice 공개 레포 (2개, 최근 push 순)\n"
                    "- widget | Python | ★5 | pushed 2026-01-02 | A widget\n"
                    "- bare | - | ★0 | pushed ")
@@ -598,8 +606,8 @@ async def test_fetch_github_context_formats_owned_repos():
 def test_github_targets_keep_repo_segment_and_skip_reserved_paths():
     text = ("코드는 github.com/Acme-Labs (공개) https://github.com/ada/cli.git "
             "github.com/orgs/acme github.com/settings/profile github.com/acme-labs")
-    assert web_page.github_targets(text) == [("acme-labs", None), ("ada", "cli")]
-    assert web_page.github_targets(None) == []
+    assert web_github.github_targets(text) == [("acme-labs", None), ("ada", "cli")]
+    assert web_github.github_targets(None) == []
 
 
 def _github(readmes):
@@ -623,7 +631,7 @@ def _github(readmes):
 
 async def test_fetch_github_context_reads_org_and_appends_readmes():
     seen, transport = _github({"shop-api": "# shop-api\n" + "x" * 3000, "shop-web": "# web"})
-    out = await web_page.fetch_github_context("acme-labs", transport=transport)
+    out = await web_github.fetch_github_context("acme-labs", transport=transport)
     assert seen[0].startswith("https://api.github.com/users/acme-labs/repos")
     assert "(4개, 최근 push 순)" in out
     assert "## shop-api README\n# shop-api\n" in out
@@ -636,14 +644,14 @@ async def test_fetch_github_context_reads_org_and_appends_readmes():
 
 async def test_fetch_github_context_reads_named_repos_only():
     seen, transport = _github({"extra": "extra docs"})
-    out = await web_page.fetch_github_context("acme-labs", transport=transport, repos=["extra"])
+    out = await web_github.fetch_github_context("acme-labs", transport=transport, repos=["extra"])
     assert out.endswith("## extra README\nextra docs")
     assert seen[1:] == ["https://raw.githubusercontent.com/acme-labs/extra/HEAD/README.md"]
 
 
 async def test_fetch_github_context_returns_empty_when_forbidden_without_a_limit():
     forbidden = httpx.MockTransport(lambda r: httpx.Response(403))
-    assert await web_page.fetch_github_context("acme-labs", transport=forbidden) == ""
+    assert await web_github.fetch_github_context("acme-labs", transport=forbidden) == ""
 
 
 @pytest.mark.parametrize("headers", [{"x-ratelimit-remaining": "0"}, {"retry-after": "60"}])
@@ -652,23 +660,23 @@ async def test_github_fetchers_raise_on_a_rate_limit(headers):
         limited = httpx.MockTransport(
             lambda r, status=status: httpx.Response(status, headers=headers))
         owner, repo = "acme-labs", "shop-api"
-        for fetch in (web_page.fetch_github_context(owner, transport=limited),
-                      web_page.fetch_github_tree(owner, repo, transport=limited),
-                      web_page.fetch_github_file(owner, repo, "a.py", transport=limited),
-                      web_page.fetch_github_commits(owner, repo, transport=limited),
-                      web_page.fetch_github_commit(owner, repo, "abc1234", transport=limited)):
-            with pytest.raises(web_page.GithubRateLimited):
+        for fetch in (web_github.fetch_github_context(owner, transport=limited),
+                      web_github.fetch_github_tree(owner, repo, transport=limited),
+                      web_github.fetch_github_file(owner, repo, "a.py", transport=limited),
+                      web_github.fetch_github_commits(owner, repo, transport=limited),
+                      web_github.fetch_github_commit(owner, repo, "abc1234", transport=limited)):
+            with pytest.raises(web_github.GithubRateLimited):
                 await fetch
 
 
 async def test_fetch_github_context_returns_empty_on_failure():
     not_found = httpx.MockTransport(lambda r: httpx.Response(404))
-    assert await web_page.fetch_github_context("ghost", transport=not_found) == ""
+    assert await web_github.fetch_github_context("ghost", transport=not_found) == ""
 
     def boom(request):
         raise httpx.ConnectError("down")
 
-    assert await web_page.fetch_github_context("x", transport=httpx.MockTransport(boom)) == ""
+    assert await web_github.fetch_github_context("x", transport=httpx.MockTransport(boom)) == ""
 
 
 async def test_fetch_page_text_decodes_declared_charset_and_asks_for_identity(monkeypatch):
@@ -686,7 +694,7 @@ async def test_fetch_page_text_decodes_declared_charset_and_asks_for_identity(mo
 
 
 def test_decode_falls_back_to_utf8_for_unknown_charset():
-    assert web_page._decode("é".encode(), "no-such-codec") == "é"
+    assert web_http._decode("é".encode(), "no-such-codec") == "é"
 
 
 async def test_render_text_runs_at_most_two_browsers_at_once(monkeypatch):
@@ -700,7 +708,7 @@ async def test_render_text_runs_at_most_two_browsers_at_once(monkeypatch):
         live -= 1
         return url
 
-    monkeypatch.setattr(web_page, "_render_with_browser", fake_render)
-    monkeypatch.setattr(web_page, "_RENDER_SLOTS", asyncio.Semaphore(2))
-    await asyncio.gather(*(web_page._render_text(f"https://e{i}.example/") for i in range(6)))
+    monkeypatch.setattr(web_browser, "_render_with_browser", fake_render)
+    monkeypatch.setattr(web_browser, "_RENDER_SLOTS", asyncio.Semaphore(2))
+    await asyncio.gather(*(web_browser._render_text(f"https://e{i}.example/") for i in range(6)))
     assert peak == 2

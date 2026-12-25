@@ -24,7 +24,17 @@ from app.harness.evidence_loop import ask as evidence_ask
 from app.harness.evidence_loop import final as evidence_final
 from app.harness.personal import card_rows, code_session, document_tools, interview_prep, tool_core
 from app.harness.personal import tools as personal_tools
-from app.harness.personal.resume import analysis_nodes, closing, gates, posting_input, progress
+from app.harness.personal.resume import (
+    analysis_nodes,
+    closing,
+    gates,
+    posting_input,
+    progress,
+    progress_closing,
+    progress_fit,
+    progress_posting,
+    progress_resume,
+)
 from app.harness.personal.resume import tools as resume_tools
 from app.harness.tools import _description
 from app.korean_style import REPLY_STYLE, chat_issues, plan_issues
@@ -145,11 +155,11 @@ def fixed_strings() -> dict[str, str]:
             progress._COMPANY,
             progress._POSTING,
             progress._FIT,
-            progress._FIT_TARGET,
-            progress._TONE_OPTIONS,
-            progress._ACTION_TAG,
-            progress._PAPER_KIND,
-            progress._BOOST_CHANGED,
+            progress_fit._FIT_TARGET,
+            progress_resume._TONE_OPTIONS,
+            progress_closing._ACTION_TAG,
+            progress_closing._PAPER_KIND,
+            progress_fit._BOOST_CHANGED,
         ],
     )
     _add(
@@ -206,61 +216,61 @@ def fixed_strings() -> dict[str, str]:
         "# 포트폴리오\n## 기술 스택\n- Next.js\n## 확인이 필요한 점\n- 공개할 프로젝트",
     )
     for score in (8.4, 6.9, 4.0):
-        bag[f"fit_band.{score}"] = progress.fit_band(score)
-    bag["fit_summary"] = progress.fit_summary(
+        bag[f"fit_band.{score}"] = progress_fit.fit_band(score)
+    bag["fit_summary"] = progress_fit.fit_summary(
         {"techStack": 8, "experienceLink": 7, "careerLevel": 8, "keyword": 4, "domain": 5}
     )
-    bag["done_summary.fit"] = progress.done_summary("external", 6.9, 8.1, ["Kafka"])["summary"]
-    bag["done_summary.resume"] = progress.done_summary("external", None, None, [])["summary"]
-    bag["done_summary.profile"] = progress.done_summary("profile", None, None, [])["summary"]
-    bag["quality_text"] = progress.quality_text(["오타"])
-    bag["craft_text.first"] = progress.craft_text(1, ["Kafka"])
-    bag["craft_text.next"] = progress.craft_text(2, ["Kafka"], "d1")
-    bag["verify_text"] = progress.verify_text([{"rule": "unsupported_number", "detail": "40%"}])
-    bag["boost_line"] = progress.boost_line(
+    bag["done_summary.fit"] = progress_closing.done_summary("external", 6.9, 8.1, ["Kafka"])["summary"]
+    bag["done_summary.resume"] = progress_closing.done_summary("external", None, None, [])["summary"]
+    bag["done_summary.profile"] = progress_closing.done_summary("profile", None, None, [])["summary"]
+    bag["quality_text"] = progress_closing.quality_text(["오타"])
+    bag["craft_text.first"] = progress_closing.craft_text(1, ["Kafka"])
+    bag["craft_text.next"] = progress_closing.craft_text(2, ["Kafka"], "d1")
+    bag["verify_text"] = progress_closing.verify_text([{"rule": "unsupported_number", "detail": "40%"}])
+    bag["boost_line"] = progress_fit.boost_line(
         1, 6.9, 7.5, {"keyword": 5}, {"keyword": 7}, added=["정산 배치"]
     )["resultLine"]
-    bag["strategy_line"] = progress.strategy_line({"rows": [{}], "keywords": ["Kafka"]})[
+    bag["strategy_line"] = progress_closing.strategy_line({"rows": [{}], "keywords": ["Kafka"]})[
         "resultLine"
     ]
-    bag["quality_line.both"] = progress.quality_line([{}], [{}])["resultLine"]
-    bag["quality_line.empty"] = progress.quality_line([], [])["resultLine"]
-    bag["feedback_line"] = progress.feedback_line(3)["resultLine"]
-    bag["read_failed_text"] = progress.read_failed_text("로그인이 필요한 영역")
-    bag["company_line.empty"] = progress.company_line([])["resultLine"]
-    bag["company_line.found"] = progress.company_line(["https://example.com"])["resultLine"]
-    bag["resume_line"] = progress.resume_line(
+    bag["quality_line.both"] = progress_closing.quality_line([{}], [{}])["resultLine"]
+    bag["quality_line.empty"] = progress_closing.quality_line([], [])["resultLine"]
+    bag["feedback_line"] = progress_closing.feedback_line(3)["resultLine"]
+    bag["read_failed_text"] = progress_posting.read_failed_text("로그인이 필요한 영역")
+    bag["company_line.empty"] = progress_posting.company_line([])["resultLine"]
+    bag["company_line.found"] = progress_posting.company_line(["https://example.com"])["resultLine"]
+    bag["resume_line"] = progress_resume.resume_line(
         {"fileName": "이력서.pdf"}, {"experience": [1], "projects": [1, 2], "links": [1]}
     )["resultLine"]
-    bag["github_line"] = progress.github_line(
+    bag["github_line"] = progress_resume.github_line(
         {"github": {"repos_scanned": 12, "repos_matched": 3}}
     )["resultLine"]
-    bag["posting_line"] = progress.posting_line(
+    bag["posting_line"] = progress_posting.posting_line(
         {"jobs": {"company": "모아페이", "title": "백엔드", "required": [1, 2], "preferred": [1]}}
     )["resultLine"]
     _add(
         bag,
         "feedback_plan",
-        progress.feedback_plan(
+        progress_closing.feedback_plan(
             {"feedback": [{"problem": "키워드가 없어요", "fix": "넣어요", "tag": "키워드"}]}
         ),
     )
     _add(
         bag,
         "strategy_plan",
-        progress.strategy_plan(
+        progress_closing.strategy_plan(
             {"sections": [{"section": "경력", "action": "expand", "reason": "성과"}]}
         ),
     )
     _add(
         bag,
         "blueprints_plan",
-        progress.blueprints_plan(
+        progress_closing.blueprints_plan(
             [{"id": "p1", "title": "결제", "category": "안정성", "stack": ["Kafka"]}],
             {"projects": [{"id": "p1", "verdict": "pass"}]},
         ),
     )
-    _add(bag, "intake_panel", progress.intake_panel({"fileName": "이력서.pdf"}))
+    _add(bag, "intake_panel", progress_resume.intake_panel({"fileName": "이력서.pdf"}))
     _add(
         bag,
         "document_event",

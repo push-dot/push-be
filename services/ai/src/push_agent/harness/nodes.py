@@ -16,6 +16,9 @@ from typing import TypeVar
 
 from pydantic import BaseModel
 
+from app.harness.evidence_loop.subagent import Corpus
+from app.harness.evidence_loop.verify import unsupported_numbers
+from app.ingest.web_text import find_urls
 from push_agent.domain.employer_baseline import baseline_lines
 from push_agent.domain.fair_hiring import banned_in_interview, banned_in_posting, verdicts_in
 from push_agent.harness.recruit_prompts import node_prompt
@@ -29,9 +32,6 @@ from push_agent.harness.schemas import (
     ReviewReport,
     RoleSpec,
 )
-from app.harness.evidence_loop.subagent import Corpus
-from app.harness.evidence_loop.verify import unsupported_numbers
-from app.ingest.web_page import find_urls
 
 M = TypeVar("M", bound=BaseModel)
 Generate = Callable[[type[M], str, str], Awaitable[M]]
