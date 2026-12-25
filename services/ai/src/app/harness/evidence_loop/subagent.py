@@ -95,9 +95,9 @@ def _derived(chat, tier: str, update: dict):
         def bind_tools(self, tools, **kwargs):
             return _Tier(self.gate, self.user_id, self.ai, self.job_id, self.turn, tools, self.cls)
 
-        async def _open(self, messages, *, tools: bool = True, hold: bool = True):
+        async def _open(self, messages, *, tools: bool = True, hold: bool = True, model: str | None = None):
             await self._hold(messages, chat.ai)
-            return await super()._open(messages, tools=tools, hold=False)
+            return await super()._open(messages, tools=tools, hold=False, model=model)
 
     _Tier.tier = tier
     derived = _Tier(chat.gate, chat.user_id, chat.ai, chat.job_id, chat.turn, chat.tools, chat.cls)
