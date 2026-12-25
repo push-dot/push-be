@@ -12,7 +12,7 @@ import type { JsonObject } from "../json.ts";
 import { ts } from "../page.ts";
 import { noteSignup } from "../signup-risk.ts";
 import type { Ctx, UserRow } from "../types.ts";
-import { revokeAppleGrant } from "./apple-auth.ts";
+import { revokeAppleGrant, takeWebToken } from "./apple-auth.ts";
 import { NEWEST_TERMS_VERSION } from "../terms-versions.ts";
 import { fillProviderProfile } from "./provider-profile.ts";
 import { readObject } from "./recruiting-shared.ts";
@@ -480,7 +480,17 @@ export async function exchange(ctx: Ctx): Promise<Response> {
   if (!marked) {throw new HttpError(401, "UNAUTHENTICATED", "code expired or already used");}
   const provider = (rec.provider === null || rec.provider === undefined) || rec.provider === "" ? "" : String(rec.provider);
   const accountType = rec.account_type === "EMPLOYER" ? "EMPLOYER" : "PERSONAL";
-  if (provider && accountType === "PERSONAL") {return completePersonalSocial(ctx, rec);}
+  // Off the code at once, so that a used code holds no token even when the sign-in ends here.
+  const keepToken = provider === "apple" ? await takeWebToken(ctx, code) : null;
+  if (provider && accountType === "PERSONAL") {
+    const res = await completePersonalSocial(ctx, rec);
+    if (keepToken) {
+      const subject = String(rec.provider_subject ?? "");
+      const account = await one(ctx.deps.query, IDENTITY_USER, [provider, subject]) ?? await one(ctx.deps.query, BY_PROVIDER, [provider, subject]);
+      if (account) {await keepToken(String(account.id));}
+    }
+    return res;
+  }
   const userId = await resolveOAuthUser(ctx, rec);
   await clearDeletion(ctx, userId);
   return data(200, await issue(ctx, userId), ctx.rid);
