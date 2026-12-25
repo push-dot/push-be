@@ -273,8 +273,7 @@ def _tool_ctx(**overrides):
 async def test_remember_tool_marks_only_a_user_turn_without_untrusted_text_as_a_user_request(
     monkeypatch,
 ):
-    from app.harness.personal import tool_args
-    from app.harness.personal import tools as personal_tools
+    from app.harness.personal import memory_tools, tool_args
 
     seen = {}
 
@@ -285,11 +284,11 @@ async def test_remember_tool_marks_only_a_user_turn_without_untrusted_text_as_a_
     monkeypatch.setattr(memories, "remember", fake_remember)
     args = tool_args.RememberArgs(text="퇴사 시기는 내가 정해", kind="decision")
 
-    await personal_tools._remember(_tool_ctx(exposure=Exposure.RUN), args)
+    await memory_tools._remember(_tool_ctx(exposure=Exposure.RUN), args)
     assert seen["user_request"] is False
-    await personal_tools._remember(_tool_ctx(origin="routine"), args)
+    await memory_tools._remember(_tool_ctx(origin="routine"), args)
     assert seen["user_request"] is False
-    await personal_tools._remember(_tool_ctx(), args)
+    await memory_tools._remember(_tool_ctx(), args)
     assert seen["user_request"] is True
 
 
@@ -297,8 +296,7 @@ async def test_remember_tool_marks_only_a_user_turn_without_untrusted_text_as_a_
 async def test_forget_tool_marks_only_a_user_turn_without_untrusted_text_as_a_user_request(
     monkeypatch,
 ):
-    from app.harness.personal import tool_args
-    from app.harness.personal import tools as personal_tools
+    from app.harness.personal import memory_tools, tool_args
 
     seen = {}
 
@@ -309,9 +307,9 @@ async def test_forget_tool_marks_only_a_user_turn_without_untrusted_text_as_a_us
     monkeypatch.setattr(memories, "forget", fake_forget)
     args = tool_args.ForgetMemoryArgs(memory_id=uuid4())
 
-    await personal_tools._forget_memory(_tool_ctx(exposure=Exposure.THREAD), args)
+    await memory_tools._forget_memory(_tool_ctx(exposure=Exposure.THREAD), args)
     assert seen["user_request"] is False
-    await personal_tools._forget_memory(_tool_ctx(), args)
+    await memory_tools._forget_memory(_tool_ctx(), args)
     assert seen["user_request"] is True
 
 

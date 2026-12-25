@@ -9,7 +9,14 @@ from uuid import uuid4
 import pytest
 
 from app.harness.core_client import CoreError
-from app.harness.personal import code_session, google_tools, linked_file_tools, terms, tools
+from app.harness.personal import (
+    code_session,
+    google_tools,
+    linked_file_tools,
+    memory_tools,
+    terms,
+    tools,
+)
 from app.harness.personal.tools import enabled_personal_tools
 from app.harness.registry import REGISTRY
 from app.harness.runtime import HarnessRuntime
@@ -110,7 +117,7 @@ async def test_the_code_session_and_the_tools_refuse(monkeypatch, version, publi
     if not on:
         # No card is stored or shown, and no tool reaches the database or core.
         await code_session.ask_open_code(db, {"user_id": str(USER)}, "# 계획")
-        for call in (tools._list_tasks, tools._upsert_task, tools._suggest, tools._offer_check,
+        for call in (memory_tools._list_tasks, memory_tools._upsert_task, memory_tools._suggest, memory_tools._offer_check,
                      linked_file_tools._github_list_files, google_tools._search_calendar_events, google_tools._find_free_slots):
             assert await call(ctx, None) == {"error": "FEATURE_DISABLED"}
 

@@ -3,8 +3,8 @@ from uuid import uuid4
 import pytest
 
 from app.harness.personal import memory_topics
+from app.harness.personal.memory_tools import _read_memory_topic
 from app.harness.personal.tool_args import ReadMemoryTopicArgs
-from app.harness.personal.tools import _read_memory_topic
 from app.harness.tools import ToolContext
 
 
