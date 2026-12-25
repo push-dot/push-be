@@ -1,4 +1,4 @@
-import { DISPLAY_MICRO, STRIPE_LAPSED, botTopups, boundTransaction, currentStore, ensureMonthlyGrant, grantMicro, grantStorePeriod, lockOwner, monthGranted, storeCutoff, storeExpiry, topupMicro } from "../billing/credits.ts";
+import { DISPLAY_MICRO, STRIPE_LAPSED, botTopups, boundTransaction, currentStore, ensureMonthlyGrant, grantMicro, grantStorePeriod, lockOwner, monthGranted, refillDay, storeCutoff, storeExpiry, topupMicro } from "../billing/credits.ts";
 import { availableMicro, reservedMicro } from "../jobs/credits.ts";
 import { createStoreReceipts, googlePlayPubsub } from '../billing/stores.ts';
 import type { StoreReceipts } from '../billing/stores.ts';
@@ -21,11 +21,8 @@ const utcMonth = (now: Date) => {
   return { monthStart, monthEnd };
 };
 
-// Plan credits are granted once per UTC calendar month (ensureMonthlyGrant), so the next ones come at the end of this month.
-// A company has no such date once it is on a Stripe period: grantPeriod pays out when a renewal invoice is paid, at a time
-// only Stripe knows. Without a plan it is granted nothing. The key is left out then, because pyJson writes undefined as null.
-const creditsRefill = (now: Date, company?: { plan: string | null; periodStart: unknown }): { creditsRefillAt?: string } =>
-  company && (company.plan === null || (company.periodStart !== null && company.periodStart !== undefined)) ? {} : { creditsRefillAt: utcMonth(now).monthEnd };
+// The key is left out when there is no day, because pyJson writes undefined as null.
+const creditsRefill = (day: string | undefined): { creditsRefillAt?: string } => (day === undefined ? {} : { creditsRefillAt: day });
 
 const monthlyMicro = (audience: "PERSONAL" | "EMPLOYER", plan: string | null): number => {
   const named = plan?.trim() ?? "";
@@ -212,7 +209,7 @@ export async function billingStatus(ctx: Ctx): Promise<Response> {
       renewsAt: tossRenewal ? ts(toss.next_charge_at) : null,
       canceled: tossActive && (toss.canceled_at !== null && toss.canceled_at !== undefined),
       paymentsEnabled: paymentsEnabled(ctx),
-      ...creditsRefill(ctx.now, { plan, periodStart: company.credit_period_start }),
+      ...creditsRefill(refillDay(ctx.now, { company: { plan, periodStart: company.credit_period_start } })),
     }, ctx.rid);
   }
   const plan = ctx.user.plan || null;
@@ -245,7 +242,7 @@ export async function billingStatus(ctx: Ctx): Promise<Response> {
     source,
     sourceBundleId: (platform && store?.bundle_id) ? String(store.bundle_id) : null,
     paymentsEnabled: paymentsEnabled(ctx),
-    ...(storeEnd === undefined ? creditsRefill(ctx.now) : Date.parse(storeEnd) > ctx.now.getTime() ? { creditsRefillAt: storeEnd } : {}),
+    ...creditsRefill(refillDay(ctx.now, { storeEnd })),
   }, ctx.rid);
 }
 

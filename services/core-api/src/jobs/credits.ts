@@ -1,8 +1,9 @@
+import { readRefillDay } from "../billing/credits.ts";
 import type { Query } from "../db.ts";
 import { isMissingRelation, one } from "../db.ts";
 import { HttpError } from "../http.ts";
 
-/** Plan credits renew with the UTC monthly grant (billing/credits.ts monthKey). */
+/** The managed AI usage limit counts per UTC calendar month. */
 export const nextMonthlyReset = (now: Date): string =>
   new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString();
 
@@ -56,10 +57,9 @@ export const reserveCredits = async (
   if (available < least) {
     // Enough once the running turns end: the user only has to wait, not to buy.
     const running = available + await reservedMicro(tx, input.userId, input.companyId) >= least;
-    throw new HttpError(402, "INSUFFICIENT_CREDITS", "insufficient credits", {
-      reason: running ? "RUNNING_TURNS" : "BALANCE",
-      resetAt: nextMonthlyReset(input.now ?? new Date()),
-    });
+    const resetAt = await readRefillDay(tx, input.now ?? new Date(), input.userId, input.companyId);
+    const reason = running ? "RUNNING_TURNS" : "BALANCE";
+    throw new HttpError(402, "INSUFFICIENT_CREDITS", "insufficient credits", resetAt === undefined ? { reason } : { reason, resetAt });
   }
   return available;
 };

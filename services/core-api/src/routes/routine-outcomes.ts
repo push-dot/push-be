@@ -14,25 +14,39 @@ const EXCLUDED_FAILURES = new Set([
 const escapeHtml = (value: string): string => value
   .replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 
+/** A mail of its own. With one, a database that cannot take the row does not stop the mail. */
+type AlertMail = { subject: string; key: string; keyIfUnwritten: string };
+
 export const recordOpsAlert = async (
-  ctx: Ctx,
+  ctx: Pick<Ctx, "env" | "deps" | "now">,
   kind: string,
   detail: string,
   userId: string | null = null,
+  mail?: AlertMail,
 ): Promise<void> => {
-  await query(ctx.deps.query,
-    "INSERT INTO ops_alerts (kind, detail, user_id, created_at) VALUES ($1,$2,$3,$4)",
-    [kind, detail.slice(0, 1000), userId, ctx.now.toISOString()]);
+  let written = true;
+  try {
+    await query(ctx.deps.query,
+      "INSERT INTO ops_alerts (kind, detail, user_id, created_at) VALUES ($1,$2,$3,$4)",
+      [kind, detail.slice(0, 1000), userId, ctx.now.toISOString()]);
+  } catch (error) {
+    if (!mail) {throw error;}
+    written = false;
+    console.error(`ops alert ${kind} not written: ${errorForLog(error)}`);
+  }
   const to = (ctx.env.ALERT_EMAIL_TO || "").trim();
   if (!to) {return;}
+  // Both environments share one mail account: the subject says which server, and staging's keys are its own.
+  const staging = (ctx.env.SENTRY_ENVIRONMENT ?? "").trim() === "staging";
+  const key = (written ? mail?.key : mail?.keyIfUnwritten) ?? `ops:${kind}:${ctx.now.toISOString().slice(0, 13)}`;
   try {
     const { createMailer } = await import("../mail/mailer.ts");
     await createMailer(ctx.env, ctx.deps.fetch).send({
       to,
-      subject: `[push-be] ${kind}`,
+      subject: `[${staging ? "push-be staging" : "push-be"}] ${mail?.subject ?? kind}`,
       text: detail.slice(0, 2000),
       html: `<pre>${escapeHtml(detail.slice(0, 2000))}</pre>`,
-      idempotencyKey: `ops:${kind}:${ctx.now.toISOString().slice(0, 13)}`,
+      idempotencyKey: staging ? `staging:${key}` : key,
     });
   } catch {
     console.error(JSON.stringify({ opsAlertMailFailed: kind }));
