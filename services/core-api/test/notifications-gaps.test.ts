@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import type { QueryResult, Row } from "../src/db.ts";
 import { handle } from '../src/handler.ts';
-import { watchNotices } from "../src/routes/notification-jobs.ts";
+import { watchNotices } from "../src/routes/notification-watches.ts";
 import type { CoreEnv, Deps } from '../src/handler.ts';
 import { resetLimits } from "../src/ratelimit.ts";
 import type { Ctx, UserRow } from "../src/types.ts";
