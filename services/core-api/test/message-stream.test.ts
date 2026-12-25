@@ -114,7 +114,7 @@ test("the stream route rejects before queueing: plan gate, unverified company, c
   assert.equal(queued.progress.phase, "queued");
   assert.equal(queued.progress.ahead, 1_000_000);
   assert.equal(queued.progress.text, "앞에 1000000개 대기");
-  assert.equal(busyDb.sqls.some((sql) => sql.includes("run_after")), true);
+  assert.equal(busyDb.sqls.some((sql) => sql.includes("run_after")), false, "over the limit a turn is not held back");
 });
 
 test("redis idempotent stream retry does not re-run approval rejection or status events", async () => {
