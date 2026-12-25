@@ -342,6 +342,7 @@ class ResumeGraphState(TypedDict, total=False):
     boost_rounds: dict
     boost_stopped: str
     profile_document_id: str
+    profile_unsaved: bool
     source_saved: bool | None
     intake_asks: int
     gate_epoch: int
@@ -2020,7 +2021,9 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
                     emit(plan)
             if phase == "craft":
                 await _emit_papers(db, current, stored)
-                doc_id = await save_profile_document({**current, **stored})
+                view = {**current, **stored}
+                doc_id = await save_profile_document(view)
+                stored["profile_unsaved"] = bool(view.get("profile_unsaved"))
                 if doc_id:
                     stored["profile_document_id"] = doc_id
             saved_to = ""
@@ -2044,8 +2047,12 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
                         working(SAVE_DOCUMENT)
                         emit({"token": "Push 프로필에 저장하는 중…"})
                         doc_id = await save_profile_document(view) or known
+                        stored["profile_unsaved"] = bool(view.get("profile_unsaved"))
                     if doc_id:
                         stored["profile_document_id"] = doc_id
+                    if view.get("profile_unsaved"):
+                        doc_id = ""
+                    if doc_id:
                         saved_to = "Push 프로필에 저장"
                     name, headline = await profile_card_names(db, view)
                     emit(_todo(_PROFILE_STEPS))
@@ -2057,7 +2064,8 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
                 reply = craft_text(
                     int(current.get("draft_version") or 1),
                     [str(item) for item in changes] if isinstance(changes, list) else [],
-                    str(stored.get("profile_document_id") or current.get("profile_document_id") or ""),
+                    "" if stored.get("profile_unsaved")
+                    else str(stored.get("profile_document_id") or current.get("profile_document_id") or ""),
                     kind=paper_kind(_targets(current)[0]),
                 ) or reply
                 left = verify_text(findings)

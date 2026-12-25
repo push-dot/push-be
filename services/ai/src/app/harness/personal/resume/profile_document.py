@@ -316,7 +316,10 @@ async def save_profile_document(state: dict, title: str | None = None) -> str:
             await stamp_created_by(getattr(svc, "db", None), doc.id, state.get("conversation_id"))
         await document_svc.create_version(
             user_id, doc.id, doc.revision, content, blocks, "resume flow")
-    except Exception:
-        # Keep the created document's id so a retry adds a version.
+        state["profile_unsaved"] = False
+    except Exception as exc:
+        logging.getLogger(__name__).warning("profile document not saved: %s", type(exc).__name__)
+        # The caller must not say it was saved. Keep the created document's id so a retry adds a version.
+        state["profile_unsaved"] = True
         return str(doc.id) if doc is not None else ""
     return str(doc.id)
