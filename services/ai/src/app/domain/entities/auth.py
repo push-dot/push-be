@@ -32,45 +32,6 @@ class User(Model):
     created_at: datetime
 
 
-class OAuthState(BaseModel):
-    state: str
-    provider: str
-    purpose: str = "LOGIN"
-    user_id: Optional[UUID] = None
-    code_challenge: str
-    redirect_uri: str
-    final_uri: str = ""
-    expires_at: datetime
-    created_at: datetime
-
-
-class ExchangeCode(BaseModel):
-    code: str
-    user_id: UUID
-    code_challenge: str
-    expires_at: datetime
-    used_at: Optional[datetime] = None
-    created_at: datetime
-
-
-class AccessToken(BaseModel):
-    id: UUID
-    user_id: UUID
-    token_hash: str
-    refresh_token_id: UUID
-    expires_at: datetime
-    created_at: datetime
-
-
-class RefreshToken(BaseModel):
-    id: UUID
-    user_id: UUID
-    token_hash: str
-    expires_at: datetime
-    revoked_at: Optional[datetime] = None
-    created_at: datetime
-
-
 class Session(BaseModel):
     access_token: str
     refresh_token: str

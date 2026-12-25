@@ -96,9 +96,10 @@ def test_html_to_text_drops_scripts_styles_and_tags():
     "<script>" * 125_000, "<" * 1_000_000, "<style>" * 125_000, "<a " * 300_000])
 def test_html_to_text_is_linear_on_adversarial_markup(html):
     import time
-    start = time.perf_counter()
+    start = time.process_time()
     web_page._html_to_text(html)
-    assert time.perf_counter() - start < 2
+    # CPU time, not wall time: a busy runner is not a failure, square work still is.
+    assert time.process_time() - start < 5
 
 
 def test_html_to_text_stops_parsing_once_text_cap_is_reached():

@@ -17,7 +17,7 @@ from app.db import DB
 from app.embedding import tei
 from app.framework import tasks
 from app.harness.personal import conversation_memory as cm
-from app.harness.runtime import _stable_ids
+from app.harness.runtime_state import _stable_ids
 from tests.provider_turn import Provider, answer, chat, shorten
 
 

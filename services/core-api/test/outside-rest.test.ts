@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { LIMIT_MS } from "../src/outside.ts";
 import { deliverPush } from "../src/push/notifier.ts";
 import { stopCodeSession } from "../src/routes/code-session.ts";
-import { postNts } from "../src/routes/companies.ts";
+import { postNts } from "../src/routes/company-business.ts";
 import { ctxWith } from "../test-support/ctx.ts";
 import { faulty } from "../test-support/faulty.ts";
 import type { Fault } from "../test-support/faulty.ts";

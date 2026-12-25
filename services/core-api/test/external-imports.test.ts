@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { bytesToBase64, encryptAes, masterKey } from "../src/crypto.ts";
 import { handle } from "../src/handler.ts";
 import type { CoreEnv } from "../src/handler.ts";
-import { notionRead } from "../src/routes/notion.ts";
+import { notionRead } from "../src/routes/notion-client.ts";
 import { open, seal } from "../src/token-seal.ts";
 import { USER, ctxFor, parseJson, recorder } from "../test-support/recorder.ts";
 

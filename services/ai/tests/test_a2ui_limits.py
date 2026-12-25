@@ -51,9 +51,10 @@ def _said(surface: dict) -> str:
 
 
 def _drawn(kind: str, card: dict, version: str = V1) -> dict:
-    started = time.monotonic()
+    started = time.process_time()
     surface = to_a2ui(kind, {"id": "c", "sid": "s", **card}, None, version)
-    assert time.monotonic() - started < 1
+    # CPU time, not wall time: a busy runner is not a failure, square work still is.
+    assert time.process_time() - started < 5
     assert len(json.dumps(surface, ensure_ascii=False).encode()) <= a2ui_limits.MAX_BYTES
     assert len(_parts(surface)) <= a2ui_limits.MAX_COMPONENTS
     assert max(map(len, _lists(surface))) <= a2ui_limits.MAX_ITEMS

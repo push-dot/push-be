@@ -4,7 +4,7 @@ import pytest
 
 from app.harness.approval import approval_id_for
 from app.harness.policy import Tier
-from app.harness.runtime import _state
+from app.harness.runtime_state import _state
 from app.harness.tools import ToolContext
 from push_agent.harness.tools import EMPLOYER_TOOLS
 

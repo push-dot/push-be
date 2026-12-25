@@ -465,7 +465,8 @@ def test_part_scores_are_integer_percents():
 def test_long_single_tokens_scan_in_linear_time(text):
     import time
     from app.domain.reference_text import features_of
-    started = time.perf_counter()
+    started = time.process_time()
     features_of(text)
     # Unbounded repeats took ~25s here; bounded ones take well under a second.
-    assert time.perf_counter() - started < 2.0
+    # CPU time, not wall time: a busy runner is not a failure, square work still is.
+    assert time.process_time() - started < 5

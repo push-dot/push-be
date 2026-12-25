@@ -6,7 +6,7 @@ import { HttpError } from "../src/http.ts";
 import { handle } from "../src/handler.ts";
 import { revokeNotion } from "../src/oauth-revocations.ts";
 import type { CoreEnv } from "../src/handler.ts";
-import { notionFetch } from "../src/routes/notion.ts";
+import { notionFetch } from "../src/routes/notion-client.ts";
 import { open, seal } from "../src/token-seal.ts";
 import { USER, ctxFor, parseJson, recorder } from "../test-support/recorder.ts";
 

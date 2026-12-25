@@ -187,7 +187,7 @@ async def test_basic_interview_plan_gate_is_core_only():
 
     core = Path(__file__).resolve().parents[2] / "core-api" / "src"
     assert 'employer_interview: { plan: "PRO"' in (core / "jobs" / "config.ts").read_text()
-    assert 'assertPlanAllows(owned.plan, "employer_interview")' in (core / "routes" / "conversations.ts").read_text()
+    assert 'assertPlanAllows(owned.plan, "employer_interview")' in (core / "routes" / "conversation-messages.ts").read_text()
     assert not (Path(__file__).resolve().parents[1] / "src" / "app" / "harness" / "employer" / "guard.py").exists()
     svc = service(Rows({"company_id": "co-1", "resume_state": None}))
 

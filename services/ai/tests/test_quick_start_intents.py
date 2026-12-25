@@ -295,7 +295,7 @@ async def test_boost_quick_start_with_markdown_enters_p3c_boost(monkeypatch):
 
 
 async def test_boost_with_a_draft_does_not_reenter(monkeypatch):
-    monkeypatch.setattr("app.harness.runtime.about_flow", AsyncMock(return_value=True))
+    monkeypatch.setattr("app.harness.chat_turn.about_flow", AsyncMock(return_value=True))
     seen = _flat_fit(monkeypatch)
     runtime, _rows, items = await _open("boost", _bag())
     assert _choice(items)["gate"] == "boost"

@@ -7,7 +7,7 @@ from typing import ClassVar
 
 import pytest
 
-from app.harness import runtime as runtime_module
+from app.harness import runtime_state
 from app.harness.personal.resume.subject import (
     resume_request,
     saved_for_turn,
@@ -78,7 +78,7 @@ async def _quick_start(
     async def fit(*_args, **_kwargs):
         return {"fitScore": 50.0, "parts": {}, "topGap": "도메인", "plan": "FREE"}
 
-    monkeypatch.setattr(runtime_module, "fetch_page_text", fetch)
+    monkeypatch.setattr(runtime_state, "fetch_page_text", fetch)
     monkeypatch.setattr("app.framework.fit_judge.judge_fit", fit)
     SeeingLC.seen = []
     ScriptedLC.replies = [

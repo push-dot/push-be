@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { HttpError } from "../src/http.ts";
-import { oauthStart } from "../src/routes/auth.ts";
+import { oauthStart } from "../src/routes/auth-oauth.ts";
 import { ctxFor, recorder } from "../test-support/recorder.ts";
 
 const config = readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8");

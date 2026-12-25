@@ -251,7 +251,7 @@ test("a revoked refresh token answers NEEDS_REAUTH and stores nothing", async ()
 });
 
 test("a repeated event id reads the existing Google event instead of adding it", async () => {
-  const { googleCreateEvent } = await import("../src/routes/integrations.ts");
+  const { googleCreateEvent } = await import("../src/routes/google-calendar.ts");
   const { ctxFor } = await import("../test-support/recorder.ts");
   const integration = await integrationRow();
   const google = fakeGoogle();
