@@ -13,6 +13,8 @@ export const LIMIT_MS = {
   // Google's token, Gmail, Calendar and Drive metadata endpoints.
   google: 10_000,
   mail: 10_000,
+  // Apple and Google Play.
+  store: 10_000,
   modelKey: 10_000,
   // A file's content: a run's usage file or a Drive file.
   download: 30_000,
