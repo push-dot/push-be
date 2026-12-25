@@ -184,7 +184,8 @@ async def test_three_bad_outputs_disable_tidy_and_leave_a_notice(tx_db):
         "SELECT failure_count, disabled_at FROM memory_tidy_state WHERE user_id = $1", user
     )
     assert state["failure_count"] == 3 and state["disabled_at"] is not None
-    notice = await tx_db.q().fetchrow("SELECT type, title FROM notifications WHERE user_id = $1", user)
+    notice = await tx_db.q().fetchrow(
+        "SELECT type, title FROM notifications WHERE user_id = $1", user)
     assert notice is not None and notice["type"] == "NOTICE"
     still = await tx_db.q().fetchrow(
         "SELECT archived_at, pinned, kind FROM user_memories WHERE id = $1", rule["memory_id"]
@@ -200,7 +201,8 @@ async def test_provider_5xx_does_not_count_as_a_bad_output(tx_db):
     async def broken(_brief):
         raise ProviderHttpError(503)
 
-    assert await memory_tidy.run_for_user(tx_db, user, propose=broken) == {"status": "retry_provider"}
+    result = await memory_tidy.run_for_user(tx_db, user, propose=broken)
+    assert result == {"status": "retry_provider"}
     assert (
         await tx_db.q().fetchval("SELECT count(*) FROM memory_tidy_state WHERE user_id = $1", user)
         == 0
@@ -236,7 +238,8 @@ async def test_run_due_runs_a_user_once_per_day(tx_db):
         tx_db, propose_factory=lambda _uid: propose, now=now + timedelta(hours=1)
     )
     assert (
-        await tx_db.q().fetchval("SELECT last_run_at FROM memory_tidy_state WHERE user_id = $1", user)
+        await tx_db.q().fetchval(
+            "SELECT last_run_at FROM memory_tidy_state WHERE user_id = $1", user)
         == ran_at
     )
 

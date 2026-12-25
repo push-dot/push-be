@@ -1,4 +1,4 @@
-"""Stand-ins for Redis, the HTTP client, the database pool and the worker of a process entrypoint."""
+"""Stand-ins for Redis, the HTTP client, the database pool and the worker of a process start."""
 
 
 class Env:
@@ -43,8 +43,9 @@ class FakeWorker:
     fail = None
 
     def __init__(self, queue, db, group, consumer, queues, handlers, concurrency, **kwargs):
-        self.__dict__.update(queue=queue, db=db, group=group, consumer=consumer, queues=queues,
-                             handlers=handlers, concurrency=concurrency, kwargs=kwargs, stopped=False)
+        self.__dict__.update(
+            queue=queue, db=db, group=group, consumer=consumer, queues=queues,
+            handlers=handlers, concurrency=concurrency, kwargs=kwargs, stopped=False)
         Env.made["worker"] = self
 
     async def run_forever(self):

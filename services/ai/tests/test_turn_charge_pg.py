@@ -145,7 +145,8 @@ async def _cut(pool, user, books):
     return gate, turn, jid
 
 
-async def test_a_cost_known_while_the_job_is_still_closing_is_charged_at_the_next_try(credit_db, monkeypatch):
+async def test_a_cost_known_while_the_job_is_still_closing_is_charged_at_the_next_try(
+        credit_db, monkeypatch):
     pool, new_user, _ = credit_db
     user, books = await new_user(), _Books(RECORD)
     gate, turn, jid = await _cut(pool, user, books)
@@ -185,7 +186,8 @@ async def test_a_usage_after_a_cut_stream_is_charged_once_the_job_has_closed(pg,
 
 
 @pytest.mark.parametrize(("status", "expected_tries"), [("RUNNING", 4), ("QUEUED", 1), ("RETRY", 1)])
-async def test_a_job_that_never_closes_is_not_charged(credit_db, monkeypatch, status, expected_tries):
+async def test_a_job_that_never_closes_is_not_charged(
+        credit_db, monkeypatch, status, expected_tries):
     pool, new_user, _ = credit_db
     user, books = await new_user(), _Books(RECORD)
     gate, turn, jid = await _cut(pool, user, books)

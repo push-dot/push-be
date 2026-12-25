@@ -11,9 +11,11 @@ NOW = datetime(2026, 11, 9, 12, 0, tzinfo=timezone.utc)
 
 async def grant(pool, amount, user=None, company=None):
     await pool.execute(
-        "INSERT INTO billing_ledger (id, user_id, company_id, type, amount_micro_credits, balance_after, reference_id) "
-        "SELECT $1, $2, $3, 'PURCHASE', $4, COALESCE((SELECT balance_after FROM billing_ledger WHERE user_id = $2 "
-        "ORDER BY seq DESC LIMIT 1), 0) + $4, $5", uuid4(), user, company, amount, "grant:" + str(uuid4()))
+        "INSERT INTO billing_ledger "
+        "(id, user_id, company_id, type, amount_micro_credits, balance_after, reference_id) "
+        "SELECT $1, $2, $3, 'PURCHASE', $4, COALESCE((SELECT balance_after FROM billing_ledger "
+        "WHERE user_id = $2 ORDER BY seq DESC LIMIT 1), 0) + $4, $5",
+        uuid4(), user, company, amount, "grant:" + str(uuid4()))
 
 
 async def job(pool, user, reserve, used, *, company=None, status="RUNNING", reservation="RESERVED",
@@ -30,15 +32,17 @@ async def job(pool, user, reserve, used, *, company=None, status="RUNNING", rese
             "VALUES ($1, $2, $3, $4, $5)", jid, user, company, reserve, reservation)
     if used:
         await pool.execute(
-            "INSERT INTO ai_usage (id, user_id, provider, model, managed, input_tokens, output_tokens, "
-            "cost_micro_credits, status, job_id) VALUES ($1, $2, 'OPENAI', 'm', true, 1, 1, $3, 'SETTLED', $4)",
+            "INSERT INTO ai_usage (id, user_id, provider, model, managed, input_tokens, "
+            "output_tokens, cost_micro_credits, status, job_id) "
+            "VALUES ($1, $2, 'OPENAI', 'm', true, 1, 1, $3, 'SETTLED', $4)",
             uuid4(), user, used, jid)
     return jid
 
 
 async def write_offs(pool, owner_col, owner):
     return [int(r["amount_micro_credits"]) for r in await pool.fetch(
-        f"SELECT amount_micro_credits FROM billing_ledger WHERE {owner_col} = $1 AND type = 'WRITE_OFF' ORDER BY seq",
+        f"SELECT amount_micro_credits FROM billing_ledger WHERE {owner_col} = $1 "
+        "AND type = 'WRITE_OFF' ORDER BY seq",
         owner)]
 
 

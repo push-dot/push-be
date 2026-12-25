@@ -130,7 +130,8 @@ class _Embedder:
         return [[0.1] * 1024 for _ in texts]
 
 
-async def test_the_search_for_past_talk_marks_the_embedding_on_its_own(chat_pool, caplog, monkeypatch):
+async def test_the_search_for_past_talk_marks_the_embedding_on_its_own(
+        chat_pool, caplog, monkeypatch):
     monkeypatch.setattr(conversation_memory, "shared_embedder", _Embedder)
     async with Provider(answer()) as provider:
         person = await chat(chat_pool, provider.url)

@@ -1,4 +1,4 @@
-"""Fixtures that more than one test file uses. tests/conftest.py names this plugin, so no test imports one.
+"""Fixtures that more than one test file uses, loaded by tests/conftest.py so no test imports one.
 
 asyncpg is imported inside the fixtures: the CI job test-ai runs without it.
 """
@@ -26,7 +26,7 @@ from tests.worker_fakes import Env, FakeClient, FakePool, FakeRedis, FakeWorker
 
 @pytest.fixture
 async def credit_db():
-    """(pool, new user, new company) on the migrated database; what they made is deleted at the end."""
+    """(pool, new user, new company) on the migrated database; what they made is deleted after."""
     url = os.environ.get("BILLING_PG_URL")
     if not url:
         pytest.skip("BILLING_PG_URL not set")
@@ -37,7 +37,8 @@ async def credit_db():
     async def user():
         uid = uuid4()
         await pool.execute(
-            "INSERT INTO users (id, provider, provider_subject, display_name) VALUES ($1, 'email', $2, 'a')",
+            "INSERT INTO users (id, provider, provider_subject, display_name) "
+            "VALUES ($1, 'email', $2, 'a')",
             uid, str(uid))
         users.append(uid)
         return uid
@@ -46,7 +47,8 @@ async def credit_db():
         cid = uuid4()
         await pool.execute("INSERT INTO companies (id, name) VALUES ($1, 'c')", cid)
         await pool.execute(
-            "INSERT INTO company_members (company_id, user_id, role) VALUES ($1, $2, 'ADMIN')", cid, member)
+            "INSERT INTO company_members (company_id, user_id, role) VALUES ($1, $2, 'ADMIN')",
+            cid, member)
         companies.append(cid)
         return cid
 
