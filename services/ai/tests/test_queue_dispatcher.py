@@ -4,15 +4,22 @@ from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid4
 
 import pytest
-from fakeredis.aioredis import FakeRedis
 from fastapi.testclient import TestClient
 
 from app.queue.backoff import backoff_seconds
 from app.queue.config import (
-    FOLLOWUP_KEY, FOLLOWUP_SLACK_S, IDLE_OUTBOX_S, PROMOTE_S, RELEASE_S, SWEEP_S, heartbeat_limits, visibility_limits,
+    FOLLOWUP_KEY,
+    FOLLOWUP_SLACK_S,
+    IDLE_OUTBOX_S,
+    PROMOTE_S,
+    RELEASE_S,
+    SWEEP_S,
+    heartbeat_limits,
+    visibility_limits,
 )
 from app.queue.dispatcher import Dispatcher, kick_app
 from app.queue.streams import StreamQueue
+from tests.queue_redis import GroupCheckedRedis as FakeRedis
 
 NOW = datetime(2026, 10, 22, 12, 0, tzinfo=timezone.utc)
 CHAT = UUID("11111111-1111-4111-8111-111111111111")

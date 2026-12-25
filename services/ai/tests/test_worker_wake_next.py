@@ -5,10 +5,9 @@ import time
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
-from fakeredis.aioredis import FakeRedis
-
 from app.queue.streams import Message, StreamQueue
 from app.queue.worker import JobContext, Worker
+from tests.queue_redis import GroupCheckedRedis as FakeRedis
 
 NOW = datetime(2026, 10, 22, 12, 0, tzinfo=UTC)
 FIRST = UUID("11111111-1111-4111-8111-111111111111")

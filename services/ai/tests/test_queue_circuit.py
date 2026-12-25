@@ -2,10 +2,10 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 import pytest
-from fakeredis.aioredis import FakeRedis
 
 from app.framework.provider_failure import AUTH, CREDIT, ProviderHttpError
 from app.queue.circuit import FAIL_WINDOW_S, ProviderCircuit
+from tests.queue_redis import GroupCheckedRedis as FakeRedis
 from tests.test_queue_worker import CONV, MemoryJobs, queued, worker
 
 NOW = datetime(2026, 10, 22, 12, 0, tzinfo=UTC)

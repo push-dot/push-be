@@ -11,7 +11,6 @@ from typing import cast
 
 import httpx
 import pytest
-from fakeredis.aioredis import FakeRedis
 
 from app.clock import utcnow
 from app.queue import dispatcher as dispatcher_module
@@ -19,6 +18,7 @@ from app.queue.alerts import Alerts
 from app.queue.dispatcher import Dispatcher
 from app.queue.streams import StreamQueue
 from app.workers.dispatcher_main import open_db
+from tests.queue_redis import GroupCheckedRedis as FakeRedis
 
 asyncpg = pytest.importorskip("asyncpg")
 

@@ -7,7 +7,6 @@ from uuid import uuid4
 
 import httpx
 import pytest
-from fakeredis.aioredis import FakeRedis
 from fastapi.testclient import TestClient
 
 from app.config import Config
@@ -18,6 +17,7 @@ from app.main import REQUIRED_ENV, create_app
 from app.queue.streams import Message, StreamQueue
 from app.queue.worker import Worker
 from app.workers.handlers.notify import expo_push
+from tests.queue_redis import GroupCheckedRedis as FakeRedis
 
 
 class _Query:

@@ -9,7 +9,6 @@ import os
 from types import SimpleNamespace
 from uuid import uuid4
 
-from fakeredis.aioredis import FakeRedis
 from langgraph.checkpoint.memory import MemorySaver
 
 from app.clock import utcnow
@@ -27,6 +26,7 @@ from app.queue.streams import StreamQueue
 from app.queue.worker import Worker
 from tests.harness_fakes import Gate, service
 from tests.permits import PERMIT
+from tests.queue_redis import GroupCheckedRedis as FakeRedis
 
 MODEL = "deepseek/deepseek-v4.1-flash-1017"
 GRANT = 1_000_000

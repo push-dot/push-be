@@ -1,15 +1,14 @@
 """Operator alerts that must work without Datadog: refused provider calls, 5xx answers, money left at OpenRouter."""
-from datetime import UTC, datetime, timedelta
-
 import asyncio
 import json
 import logging
+from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
-from fakeredis.aioredis import FakeRedis
 from fastapi.testclient import TestClient
 
+from app.framework.tasks import running
 from app.queue.alerts import (
     SERVER_ERROR_LIMIT,
     SERVER_ERROR_WINDOW,
@@ -18,13 +17,13 @@ from app.queue.alerts import (
     provider_conditions,
     record_balance,
     record_server_error,
-    report_conditions,
     redis_conditions,
+    report_conditions,
 )
-from app.framework.tasks import running
 from app.queue.circuit import ProviderCircuit
 from app.queue.dispatcher import Dispatcher, kick_app
 from app.queue.streams import StreamQueue
+from tests.queue_redis import GroupCheckedRedis as FakeRedis
 
 NOW = datetime(2026, 12, 23, 3, 0, tzinfo=UTC)
 SECRET = "dispatch-secret-for-tests"

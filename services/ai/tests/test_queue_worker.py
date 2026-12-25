@@ -6,7 +6,6 @@ from unittest.mock import Mock
 from uuid import UUID, uuid4
 
 import pytest
-from fakeredis.aioredis import FakeRedis
 from redis.exceptions import ConnectionError as RedisConnectionError
 from redis.exceptions import TimeoutError as RedisTimeoutError
 
@@ -15,6 +14,7 @@ from app.queue.fairness import SLOT_STALE_S, try_slot
 from app.queue.load_log import log_load
 from app.queue.streams import StreamQueue
 from app.queue.worker import REDIS_SOCKET_TIMEOUT_S, JobContext, Worker
+from tests.queue_redis import GroupCheckedRedis as FakeRedis
 
 NOW = datetime(2026, 10, 22, 12, 0, tzinfo=timezone.utc)
 FIRST = UUID("11111111-1111-4111-8111-111111111111")

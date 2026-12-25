@@ -7,11 +7,11 @@ import os
 from uuid import uuid4
 
 import pytest
-from fakeredis.aioredis import FakeRedis
 
 from app.infrastructure.store_chat_jobs import ChatJobStore, QueueJobs
 from app.queue.dispatcher import Dispatcher
 from app.queue.streams import StreamQueue
+from tests.queue_redis import GroupCheckedRedis as FakeRedis
 from tests.test_background_completion_pg import NOW, URL
 
 pytestmark = pytest.mark.skipif(not URL, reason="BILLING_PG_URL is not set")
