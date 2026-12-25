@@ -444,6 +444,20 @@ export const routes: Array<Route> = [
     params: [...pageParams, query("sort", { type: "string", enum: ["latest", "views", "comments"], default: "latest" })],
     responses: { 200: okPage(ref("Post")) },
   }),
+  del("core", "/api/v1/posts/{id}", {
+    tag,
+    summary: "Delete my post",
+    description: "Its comments, saves and pictures go with it. 403 FORBIDDEN for anyone but the author, 404 when the post does not exist.",
+    params: [id],
+    responses: { 204: noContent },
+  }),
+  del("core", "/api/v1/posts/{id}/comments/{commentId}", {
+    tag,
+    summary: "Delete my comment",
+    description: "A comment with replies stays as a place without its text. 403 FORBIDDEN for anyone but the author, 404 for an unknown or already deleted comment or one on another post.",
+    params: [id, pathParam("commentId")],
+    responses: { 204: noContent },
+  }),
   post("core", "/api/v1/posts/{id}/save", {
     tag,
     summary: "Save a post",
@@ -499,7 +513,7 @@ export const routes: Array<Route> = [
   get("core", "/api/v1/posts/{id}/comments", {
     tag,
     summary: "List post comments",
-    description: "Newest first.",
+    description: "Newest first. A deleted comment that has replies stays with deleted true, a fixed body and an author with empty id and name.",
     params: [id, ...pageParams],
     responses: { 200: okPage(ref("Comment")) },
   }),
@@ -627,5 +641,5 @@ export const schemas = {
     saved: bool,
     createdAt: dateTime,
   }),
-  Comment: obj({ id: uuid, author, body: str, parentId: nullable(uuid), createdAt: dateTime }),
+  Comment: obj({ id: uuid, author, body: str, parentId: nullable(uuid), createdAt: dateTime, deleted: bool }),
 } satisfies Record<string, Schema>;

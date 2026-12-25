@@ -1,8 +1,8 @@
 import { isMissingRelation, isUndefinedColumn, one, query } from "../db.ts";
 import { queryForms, searchFields } from "../hangul.ts";
-import { asBool, codePoints, data, fieldError, jsonList, noContent, pageBody, requireUuid } from "../http.ts";
+import { asBool, codePoints, data, fieldError, HttpError, jsonList, noContent, pageBody, requireUuid } from "../http.ts";
 import { pageOf, pageResult, ts } from "../page.ts";
-import type { Row } from "../db.ts";
+import type { Query, Row } from "../db.ts";
 import type { Ctx } from "../types.ts";
 import { VERIFIED_COMPANY_NAME, liveVerificationJoin } from "./company-verification.ts";
 import {
@@ -80,7 +80,7 @@ function postDto(row: Row) {
 
 // viewer is the SQL placeholder of the reading user; a guest id matches no post_saves row, so saved is false.
 const postSql = (viewer: string): string => `p.id, p.user_id, ${AUTHOR_COLS}, p.category, p.title, p.body, p.image_keys, p.view_count, p.created_at,
-  (SELECT count(*)::int FROM post_comments c WHERE c.post_id = p.id) AS comment_count,
+  (SELECT count(*)::int FROM post_comments c WHERE c.post_id = p.id AND c.deleted_at IS NULL) AS comment_count,
   EXISTS (SELECT 1 FROM post_saves ps WHERE ps.post_id = p.id AND ps.user_id = ${viewer}) AS saved
   FROM posts p JOIN users u ON u.id = p.user_id AND ${NOT_DELETING}${AUTHOR_JOINS}`;
 
@@ -209,13 +209,26 @@ async function getPost(ctx: Ctx, idRaw: string): Promise<Response> {
   return data(200, postDto(full), ctx.rid);
 }
 
+// A deleted comment with replies stays as a place for them; nothing about who wrote it leaves the server.
+function commentDto(row: Row) {
+  const deleted = row.deleted_at !== null && row.deleted_at !== undefined;
+  return {
+    id: String(row.id),
+    author: authorDto(deleted ? {} : row),
+    body: deleted ? "삭제된 댓글이에요" : String(row.body ?? ""),
+    parentId: (row.parent_id === null || row.parent_id === undefined) || row.parent_id === "" ? null : String(row.parent_id),
+    createdAt: ts(row.created_at),
+    deleted,
+  };
+}
+
 async function listComments(ctx: Ctx, idRaw: string): Promise<Response> {
   const id = requireUuid(idRaw, "id");
   const post = await one(ctx.deps.query, "SELECT id FROM posts WHERE id = $1", [id]);
   if (!post) {throw notFound();}
   const page = pageOf(ctx.url);
   const params: Array<unknown> = [id];
-  let sql = `SELECT c.id, c.user_id, ${AUTHOR_COLS}, c.body, c.created_at, to_jsonb(c) ->> 'parent_id' AS parent_id
+  let sql = `SELECT c.id, c.user_id, ${AUTHOR_COLS}, c.body, c.created_at, c.deleted_at, to_jsonb(c) ->> 'parent_id' AS parent_id
     FROM post_comments c JOIN users u ON u.id = c.user_id${AUTHOR_JOINS} WHERE c.post_id = $1`;
   if (page.cursor) {
     params.push(page.cursor.createdAt, page.cursor.id);
@@ -225,13 +238,7 @@ async function listComments(ctx: Ctx, idRaw: string): Promise<Response> {
   sql += ` ORDER BY c.created_at DESC, c.id DESC LIMIT $${params.length}`;
   const rows = await queryPosts(ctx, sql, params);
   const mapped = rows.rows.map((row) => ({
-    item: {
-      id: String(row.id),
-      author: authorDto(row),
-      body: String(row.body ?? ""),
-      parentId: (row.parent_id === null || row.parent_id === undefined) || row.parent_id === "" ? null : String(row.parent_id),
-      createdAt: ts(row.created_at),
-    },
+    item: commentDto(row),
     createdAt: row.created_at,
     id: String(row.id),
   }));
@@ -246,36 +253,118 @@ async function createComment(ctx: Ctx, idRaw: string): Promise<Response> {
   const body = await readObject(ctx.request);
   const text = textOf(body.body, "body", 1, 1000);
   let parentId: string | null = null;
-  let parentAuthor = "";
   if ((body.parentId !== null && body.parentId !== undefined) && body.parentId !== "") {
     parentId = requireUuid(String(body.parentId), "parentId");
-    const parent = await one(ctx.deps.query,
-      "SELECT id, user_id FROM post_comments WHERE id = $1 AND post_id = $2",
-      [parentId, id]);
-    if (!parent) {throw notFound();}
-    parentAuthor = String(parent.user_id);
   }
   const commentId = crypto.randomUUID();
   const now = ctx.now.toISOString();
-  try {
-    await query(ctx.deps.query,
+  // The post row lock orders this against a delete, so a reply never loses its place.
+  const parentAuthor = await inTransactionOf(ctx, async (q) => {
+    await lockPost(q, id);
+    let author = "";
+    if (parentId) {
+      const parent = await one(q,
+        "SELECT id, user_id FROM post_comments WHERE id = $1 AND post_id = $2 AND deleted_at IS NULL",
+        [parentId, id]);
+      if (!parent) {throw notFound();}
+      author = String(parent.user_id);
+    }
+    await query(q,
       "INSERT INTO post_comments (id, post_id, user_id, body, created_at, parent_id) VALUES ($1,$2,$3,$4,$5,$6)",
       [commentId, id, ctx.user.id, text, now, parentId]);
-  } catch (error) {
-    if (!isUndefinedColumn(error)) {throw error;}
-    await query(ctx.deps.query,
-      "INSERT INTO post_comments (id, post_id, user_id, body, created_at) VALUES ($1,$2,$3,$4,$5)",
-      [commentId, id, ctx.user.id, text, now]);
-  }
-  await notify(ctx, String(post.user_id), "COMMENT", "새 댓글", text, { kind: "post", id });
-  if (parentAuthor) {await notify(ctx, parentAuthor, "COMMENT", "답글을 남겼어요", text, { kind: "post", id });}
+    return author;
+  });
+  await notify(ctx, String(post.user_id), "COMMENT", "새 댓글", text, { kind: "post", id, commentId });
+  if (parentAuthor) {await notify(ctx, parentAuthor, "COMMENT", "답글을 남겼어요", text, { kind: "post", id, commentId });}
   return data(201, {
     id: commentId,
     author: authorDto(await authorRowOf(ctx)),
     body: text,
     parentId,
     createdAt: ts(now),
+    deleted: false,
   }, ctx.rid);
+}
+
+const inTransactionOf = <T>(ctx: Ctx, work: (q: Query) => Promise<T>): Promise<T> =>
+  ctx.deps.transaction ? ctx.deps.transaction(work) : work(ctx.deps.query);
+
+const lockPost = async (q: Query, id: string): Promise<Row> => {
+  const post = await one(q, "SELECT id, user_id FROM posts WHERE id = $1 FOR UPDATE", [id]);
+  if (!post) {throw notFound();}
+  return post;
+};
+
+// The comment text also waits in the queued notify jobs of a post.
+const BLANK_NOTIFY_JOBS = `UPDATE ai_jobs SET payload = payload || '{"body":""}'::jsonb
+    || CASE WHEN payload ? 'pushBody' THEN '{"pushBody":""}'::jsonb ELSE '{}'::jsonb END
+  WHERE type = 'notify' AND payload->>'kind' = 'COMMENT' AND payload->'target'->>'kind' = 'post' AND payload->'target'->>'id' = $1`;
+
+// A repeat of the POST still gets its stored answer, so nothing is created again; only the text is gone from it.
+const BLANK_COMMENT_ANSWERS = `UPDATE idempotency_keys SET response_body = convert_to(jsonb_set(convert_from(response_body, 'UTF8')::jsonb, '{data,body}', '""')::text, 'UTF8')
+  WHERE method = 'POST' AND lower(path) = $1 AND response_status = 201`;
+
+async function deletePost(ctx: Ctx, idRaw: string): Promise<Response> {
+  const id = requireUuid(idRaw, "id").toLowerCase();
+  await inTransactionOf(ctx, async (q) => {
+    const post = await lockPost(q, id);
+    if (String(post.user_id) !== ctx.user.id) {throw new HttpError(403, "FORBIDDEN", "not your post");}
+    await query(q, "DELETE FROM notifications WHERE type = 'COMMENT' AND target->>'id' = $1 AND target->>'kind' = 'post'", [id]);
+    await query(q, BLANK_NOTIFY_JOBS, [id]);
+    await query(q, BLANK_COMMENT_ANSWERS, [`/api/v1/posts/${id}/comments`]);
+    await query(q,
+      `UPDATE idempotency_keys SET response_body = convert_to(jsonb_set(jsonb_set(convert_from(response_body, 'UTF8')::jsonb, '{data,title}', '""'), '{data,body}', '""')::text, 'UTF8')
+       WHERE user_id = $1 AND method = 'POST' AND path = '/api/v1/posts' AND response_status = 201
+         AND convert_from(response_body, 'UTF8')::jsonb->'data'->>'id' = $2`,
+      [ctx.user.id, id]);
+    // Comments and saves go by their foreign keys, the pictures by the posts_release_image trigger.
+    await query(q, "DELETE FROM posts WHERE id = $1", [id]);
+  });
+  return noContent(ctx.rid);
+}
+
+async function deleteComment(ctx: Ctx, idRaw: string, commentRaw: string): Promise<Response> {
+  const id = requireUuid(idRaw, "id").toLowerCase();
+  const commentId = requireUuid(commentRaw, "commentId").toLowerCase();
+  await inTransactionOf(ctx, async (q) => {
+    const post = await lockPost(q, id);
+    const comment = await one(q,
+      `SELECT c.user_id, c.body, c.created_at::text AS created_at, c.parent_id, p.user_id AS parent_author
+       FROM post_comments c LEFT JOIN post_comments p ON p.id = c.parent_id
+       WHERE c.id = $1 AND c.post_id = $2 AND c.deleted_at IS NULL`,
+      [commentId, id]);
+    if (!comment) {throw notFound();}
+    if (String(comment.user_id) !== ctx.user.id) {throw new HttpError(403, "FORBIDDEN", "not your comment");}
+    if (await one(q, "SELECT id FROM post_comments WHERE parent_id = $1 LIMIT 1", [commentId])) {
+      await query(q, "UPDATE post_comments SET body = '', deleted_at = $2 WHERE id = $1", [commentId, ctx.now.toISOString()]);
+    } else {
+      await query(q, "DELETE FROM post_comments WHERE id = $1", [commentId]);
+      let parentId = comment.parent_id;
+      while (parentId) {
+        const parent = await one(q,
+          `DELETE FROM post_comments p WHERE p.id = $1 AND p.deleted_at IS NOT NULL
+             AND NOT EXISTS (SELECT 1 FROM post_comments r WHERE r.parent_id = p.id) RETURNING p.parent_id`,
+          [parentId]);
+        parentId = parent?.parent_id ?? null;
+      }
+    }
+    // Notices written before commentId are found by post, text and time, for the two people who got them.
+    const told = [post.user_id, comment.parent_author].flatMap((user) => (user ? [String(user)] : []));
+    await query(q,
+      `DELETE FROM notifications WHERE type = 'COMMENT' AND target->>'id' = $1 AND target->>'kind' = 'post'
+         AND (target->>'commentId' = $2 OR (target->>'commentId' IS NULL AND user_id = ANY($3::uuid[]) AND body = $4
+           AND created_at BETWEEN $5::timestamptz - interval '60 seconds' AND $5::timestamptz + interval '60 seconds'))`,
+      [id, commentId, told, comment.body, comment.created_at]);
+    await query(q,
+      `${BLANK_NOTIFY_JOBS} AND (payload->'target'->>'commentId' = $2 OR (payload->'target'->>'commentId' IS NULL
+         AND payload->>'userId' = ANY($3::text[]) AND payload->>'body' = $4
+         AND (payload->>'createdAt')::timestamptz BETWEEN $5::timestamptz - interval '60 seconds' AND $5::timestamptz + interval '60 seconds'))`,
+      [id, commentId, told, comment.body, comment.created_at]);
+    await query(q,
+      `${BLANK_COMMENT_ANSWERS} AND user_id = $2 AND convert_from(response_body, 'UTF8')::jsonb->'data'->>'id' = $3`,
+      [`/api/v1/posts/${id}/comments`, ctx.user.id, commentId]);
+  });
+  return noContent(ctx.rid);
 }
 
 const MY_SORTS = new Map([
@@ -293,7 +382,7 @@ const mySortOf = (url: URL): string => {
 type OwnedList = { join: string; where: string; at: string };
 const OWN_POSTS: OwnedList = { join: "", where: "p.user_id = $1", at: "p.created_at" };
 const SAVED_POSTS: OwnedList = { join: "JOIN post_saves s ON s.post_id = p.id", where: "s.user_id = $1", at: "s.created_at" };
-const COMMENTED_POSTS: OwnedList = { join: "", where: "p.id IN (SELECT post_id FROM post_comments WHERE user_id = $1)", at: "p.created_at" };
+const COMMENTED_POSTS: OwnedList = { join: "", where: "p.id IN (SELECT post_id FROM post_comments WHERE user_id = $1 AND deleted_at IS NULL)", at: "p.created_at" };
 
 // shortcut: views and comments ignore the cursor and answer the first `limit` rows without a next page, since the
 // (created_at, id) cursor is not their rank. A reader has few posts; upgrade to a rank cursor if lists pass the limit of 100.
@@ -342,10 +431,13 @@ export const dispatchPosts = async (ctx: Ctx, path: string): Promise<Response | 
   const comments = path.match(/^\/api\/v1\/posts\/([^/]+)\/comments$/);
   if (comments && method === "GET") {return listComments(ctx, comments[1]);}
   if (comments && method === "POST") {return createComment(ctx, comments[1]);}
+  const comment = path.match(/^\/api\/v1\/posts\/([^/]+)\/comments\/([^/]+)$/);
+  if (comment && method === "DELETE") {return deleteComment(ctx, comment[1], comment[2]);}
   const save = path.match(/^\/api\/v1\/posts\/([^/]+)\/save$/);
   if (save && method === "POST") {return savePost(ctx, save[1]);}
   if (save && method === "DELETE") {return unsavePost(ctx, save[1]);}
   const post = path.match(/^\/api\/v1\/posts\/([^/]+)$/);
   if (post && method === "GET") {return getPost(ctx, post[1]);}
+  if (post && method === "DELETE") {return deletePost(ctx, post[1]);}
   return null;
 };

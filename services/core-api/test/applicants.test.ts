@@ -613,7 +613,7 @@ test("comment authors carry the same shape as post authors in the list and the c
   const authorRow = { display_name: "Ada", is_employer: false, company_name: null, logo_key: null, avatar_key: "me.png", verified_company_name: "푸시컴퍼니" };
   const author = { id: USER, displayName: "Ada", employer: false, companyName: null, verifiedCompany: { name: "푸시컴퍼니" }, avatarUrl: "/api/v1/uploads/images/me.png", logoUrl: null };
   const base = authed(seen, false, async (sql) => {
-    if (sql.startsWith("SELECT id FROM posts") || sql.startsWith("SELECT id, user_id, title FROM posts")) {return { rows: [{ id: POSTING, user_id: OTHER, title: "글" }], rowCount: 1 };}
+    if (sql.startsWith("SELECT id FROM posts") || sql.startsWith("SELECT id, user_id, title FROM posts") || sql.startsWith("SELECT id, user_id FROM posts")) {return { rows: [{ id: POSTING, user_id: OTHER, title: "글" }], rowCount: 1 };}
     if (sql.includes("FROM post_comments c")) {return { rows: [{ ...authorRow, id: APP, user_id: USER, body: "hi", created_at: NOW, parent_id: null }], rowCount: 1 };}
     return empty;
   });

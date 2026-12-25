@@ -274,6 +274,10 @@ def make_notify(query, push):
         conversation_id = UUID(raw_conversation) if raw_conversation else None
         # Jobs queued before this field existed carry no source; AI_DONE is the Bot kind.
         source = payload.get("source") or ("bot" if payload["kind"] == "AI_DONE" else "push")
+        comment_id = target.get("commentId") if payload["kind"] == "COMMENT" else None
+        if comment_id and not await query().fetchval(
+                "SELECT 1 FROM post_comments WHERE id = $1 AND deleted_at IS NULL", UUID(comment_id)):
+            return {"notificationId": str(note_id), "pushed": 0}
         try:
             inserted = await query().fetchval(
                 "INSERT INTO notifications (id, user_id, type, title, body, target, read_at, created_at, conversation_id, source) "

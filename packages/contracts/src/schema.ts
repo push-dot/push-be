@@ -5476,7 +5476,11 @@ export interface paths {
         get: operations["getPostsById"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Delete my post
+         * @description Its comments, saves and pictures go with it. 403 FORBIDDEN for anyone but the author, 404 when the post does not exist.
+         */
+        delete: operations["deletePostsById"];
         options?: never;
         head?: never;
         patch?: never;
@@ -5491,13 +5495,33 @@ export interface paths {
         };
         /**
          * List post comments
-         * @description Newest first.
+         * @description Newest first. A deleted comment that has replies stays with deleted true, a fixed body and an author with empty id and name.
          */
         get: operations["getPostsByIdComments"];
         put?: never;
         /** Comment on a post */
         post: operations["postPostsByIdComments"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/posts/{id}/comments/{commentId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete my comment
+         * @description A comment with replies stays as a place without its text. 403 FORBIDDEN for anyone but the author, 404 for an unknown or already deleted comment or one on another post.
+         */
+        delete: operations["deletePostsByIdCommentsByCommentId"];
         options?: never;
         head?: never;
         patch?: never;
@@ -7925,6 +7949,7 @@ export interface components {
             body: string;
             /** Format: date-time */
             createdAt: string;
+            deleted: boolean;
             /** Format: uuid */
             id: string;
             parentId: string | null;
@@ -20866,6 +20891,27 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    deletePostsById: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     getPostsByIdComments: {
         parameters: {
             query?: {
@@ -20928,6 +20974,28 @@ export interface operations {
                         data: components["schemas"]["Comment"];
                     };
                 };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deletePostsByIdCommentsByCommentId: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                commentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Error"];
         };
