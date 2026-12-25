@@ -13,7 +13,7 @@ from app.domain import entities as ent
 from app.domain.pagination import PageRequest
 from app.harness import binding
 from app.harness.core_client import CoreClient
-from app.harness.personal import document_tools, tool_args
+from app.harness.personal import career_tools, document_tools, tool_args
 from app.harness.tools import ToolContext
 from tests.cov_fakes import entity
 
@@ -135,7 +135,7 @@ async def test_fit_score_without_a_user_row_is_free(monkeypatch):
             "parts": {}, "topGap": "", "plan": plan,
         }
 
-    monkeypatch.setattr(tools, "judge_fit", fake, raising=False)
+    monkeypatch.setattr(career_tools, "judge_fit", fake, raising=False)
     out = await _run("get_fit_score", {
         "requirements": ["Python"], "keywords": ["Kafka"],
         "description": "", "content": "Python Kafka 경험"})
@@ -347,7 +347,7 @@ async def test_fit_score_treats_empty_ids_as_none(monkeypatch):
     async def fake(requirements, keywords, description, content, plan, **kwargs):
         return {"fitScore": 1.0, "parts": {}, "topGap": "", "plan": plan}
 
-    monkeypatch.setattr(tools, "judge_fit", fake, raising=False)
+    monkeypatch.setattr(career_tools, "judge_fit", fake, raising=False)
     assert tool_args.FitArgs.model_validate({"posting_id": "", "document_id": ""}).document_id is None
     out = await _run(
         "get_fit_score",

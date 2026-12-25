@@ -16,18 +16,24 @@ from uuid import UUID
 from pydantic import BaseModel
 
 from app.config import site_writes_off
-from app.domain.pagination import PageRequest
-from app.framework.fit_judge import judge_fit
-from app.framework.permit import AiPermit
 from app.framework.untrusted import as_data, page_text
 from app.harness.approval import approval_id_for, site_granted, site_host, user_supplied
-from app.harness.binding import current_ai_gate
 from app.harness.card_rows import kst_times
 from app.harness.core_client import CoreError, idempotency_key
 from app.harness.evidence_loop.ledger import add_evidence, empty_notes
 from app.harness.evidence_loop.stage import Task, run_stage
 from app.harness.evidence_loop.subagent import Corpus, light_model, single_call
 from app.harness.personal.card_rows import _apply_rows, _profile_rows, _stage_rows
+from app.harness.personal.career_tools import (
+    _find_matching_postings,
+    _get_fit_score,
+    _list_applications,
+    _list_bookmarks,
+    _prepare_interview,
+    _search_career,
+    _search_postings,
+    _update_stage,
+)
 from app.harness.personal.code_session import OpenCodeSessionArgs, code_card, open_code_session
 from app.harness.personal.document_tools import (
     _document_lines,
@@ -109,17 +115,14 @@ from app.harness.personal.tool_args import (
     UpsertTaskArgs,
     WriteMemoryTopicArgs,
 )
-from app.harness.personal.tool_core import _cell, _flag_on, _svc, _with_due_text
+from app.harness.personal.tool_core import _flag_on, _with_due_text
 from app.harness.personal.vault import VAULT_TOOLS
 from app.harness.policy import ALWAYS_ASK_TOOLS, Exposure, Origin, Tier
-from app.harness.reply_lang import turn_lang
 from app.harness.source_text import read_source_text
 from app.harness.tools import ToolContext, ToolSpec, emit
 from app.harness.turn import _dictated, turn_model
-from app.infrastructure.posting_fit_cache import load_fit, read_plan
 from app.infrastructure.store_chat_jobs import user_message_id
 from app.ingest.web_page import LeftSite, fetch_page
-from app.jsonutil import to_jsonable
 
 
 def _core(name, tier, model, summary, method, path_of, *, write=False, drop=(), display=None,
@@ -153,51 +156,6 @@ def _core(name, tier, model, summary, method, path_of, *, write=False, drop=(), 
         name, tier, model, run,
         summary if callable(summary) else lambda _args: summary,
         display=display, card_args=card_args,
-    )
-
-
-_APPLICATION_FOR_STAGE = "SELECT revision, notes FROM applications WHERE id = $1 AND user_id = $2"
-
-
-async def _update_stage(ctx: ToolContext, args: StageArgs) -> dict:
-    if ctx.db is None:
-        raise CoreError(503, "UNAVAILABLE", "no database")
-    row = await ctx.db.q().fetchrow(_APPLICATION_FOR_STAGE, args.application_id, ctx.user_id)
-    if row is None:
-        raise CoreError(404, "NOT_FOUND", "resource not found")
-    body = {"stage": args.stage, "expectedRevision": int(_cell(row, "revision"))}
-    if args.note:
-        existing = str(_cell(row, "notes") or "")
-        body["notes"] = f"{existing}\n{args.note}" if existing else args.note
-    return await ctx.core.call(
-        "PATCH",
-        f"/api/v1/applications/{args.application_id}",
-        user_id=ctx.user_id,
-        company_id=ctx.company_id,
-        json=body,
-        idempotency_key=idempotency_key(ctx.job_id, ctx.tool_call_id),
-    )
-
-
-async def _list_applications(ctx: ToolContext, _args: EmptyArgs) -> dict:
-    svc = _svc()
-    application_svc = getattr(svc, "application_svc", None) if svc else None
-    if application_svc is None:
-        return {"items": []}
-    page = await application_svc.list(UUID(ctx.user_id), None, "", PageRequest())
-    return {"items": to_jsonable(page.items)}
-
-
-def _user_id(ctx: ToolContext):
-    try:
-        return UUID(ctx.user_id)
-    except ValueError:
-        return None
-
-
-async def _list_bookmarks(ctx: ToolContext, _args: EmptyArgs) -> dict:
-    return await ctx.core.call(
-        "GET", "/api/v1/me/bookmarks", user_id=ctx.user_id, company_id=ctx.company_id,
     )
 
 
@@ -358,111 +316,6 @@ async def _offer_check(ctx: ToolContext, args: OfferCheckArgs) -> dict[str, Any]
         return {"error": "FEATURE_DISABLED"}
     from app.harness.personal.suggestions import offer_check
     return await offer_check(ctx, title=args.title, question=args.question)
-
-
-async def _get_fit_score(ctx: ToolContext, args: FitArgs) -> dict:
-    gate = current_ai_gate()
-    job_id = ctx.usage_job_id or None
-    if args.posting_id is not None and ctx.db is not None:
-        view = await load_fit(
-            ctx.db.q(), UUID(ctx.user_id), args.posting_id,
-            args.document_id or UUID(int=0), gate=gate, job_id=job_id)
-        return view if view is not None else {"error": "NOT_FOUND"}
-    query = None if ctx.db is None else ctx.db.q()
-    user_id = None if query is None else _user_id(ctx)
-    return await judge_fit(
-        args.requirements, args.keywords, args.description, args.content,
-        await read_plan(query, user_id), permit=AiPermit(ctx.db.q if ctx.db else None, user_id), gate=gate, job_id=job_id, user_id=user_id)
-
-
-async def _prepare_interview(ctx: ToolContext, args: PrepareArgs) -> dict:
-    svc = _svc()
-    interviews = getattr(svc, "interviews", None) if svc else None
-    if interviews is None:
-        return {"error": "UNAVAILABLE"}
-    from app.harness.personal.interview_prep import not_checked
-
-    missed: list[bool] = []
-    token = not_checked.set(missed)
-    try:
-        op = await interviews.prepare(
-            UUID(ctx.user_id), args.interview_id, args.expected_revision, None,
-            model=turn_model.get())
-    finally:
-        not_checked.reset(token)
-    result: dict[str, object] = to_jsonable(op)
-    if missed:
-        result["note"] = (
-            "The answers were not compared with the sources. Tell the user they are unchecked."
-            if turn_lang.get() == "en" else
-            "답변을 서류·근거와 대조하지 못했어요. "
-            "사용자에게 대조하지 않은 답변이라고 알려 주세요.")
-    return result
-
-
-async def _find_matching_postings(ctx: ToolContext, args: MatchArgs) -> dict:
-    from app.domain.quick_starts import conditions_from_chips
-    from app.domain.services.posting_match import run_quick_match
-
-    conditions = conditions_from_chips(args.chips)
-    conditions["minFit"] = args.min_fit
-    if args.document_id is not None:
-        conditions["documentId"] = str(args.document_id)
-    result = await run_quick_match(ctx.db, ctx.user_id, conditions, job_id=ctx.usage_job_id) or {}
-    from app.harness.personal.upcoming import with_days_left
-
-    return {
-        "items": with_days_left(list(result.get("items") or [])),
-        "text": result.get("text") or "",
-    }
-
-
-async def _search_postings(ctx: ToolContext, args: SearchPostings) -> dict:
-    """Core matches q as one substring; a phrase with no hit is retried word by word."""
-    async def search(q: str) -> dict:
-        path = "/api/v1/postings" + ("?" + urlencode({"q": q}) if q else "")
-        result = await ctx.core.call(
-            "GET", path, user_id=ctx.user_id, company_id=ctx.company_id, json=None,
-            idempotency_key=None, approval_id=None)
-        return result or {}
-
-    q = args.q.strip()
-    result = await search(q)
-    found = list(result.get("data") or [])
-    words = [w for w in q.split() if len(w) >= 2]
-    if found or len(words) < 2:
-        return _with_days_left(result)
-    seen, merged = set(), []
-    for word in words:
-        for item in (await search(word)).get("data") or []:
-            key = item.get("id")
-            if key not in seen:
-                seen.add(key)
-                merged.append(item)
-    return _with_days_left(
-        {"data": merged[:20], "note": f"'{q}' 전체로는 없어서 단어마다 찾았어요."}
-    )
-
-
-def _with_days_left(result: dict[str, Any]) -> dict[str, Any]:
-    from app.harness.personal.upcoming import with_days_left
-
-    if isinstance(result.get("data"), list):
-        return {**result, "data": with_days_left(result["data"])}
-    return result
-
-
-async def _search_career(ctx: ToolContext, args: CareerQuery) -> dict:
-    svc = _svc()
-    if svc is None or getattr(svc, "ai", None) is None:
-        return {"text": ""}
-    from app.framework.rag import search_career_context
-    text = await search_career_context(
-        svc,
-        {"text": args.query, "user_id": ctx.user_id, "job_id": ctx.usage_job_id},
-        set(),
-    )
-    return {"text": text or ""}
 
 
 _GUIDES = Path(__file__).resolve().parents[1] / "guides"

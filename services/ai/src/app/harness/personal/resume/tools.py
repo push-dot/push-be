@@ -386,7 +386,7 @@ async def _fit(ctx: ToolContext, args: FitArgs) -> dict:
         except ValueError:
             user_id = None
     plan = await read_plan(query, user_id)
-    from app.harness.personal.tools import current_ai_gate
+    from app.harness.binding import current_ai_gate
     return await judge_fit(
         args.requirements, args.keywords, args.description, content, plan,
         permit=AiPermit(None if ctx.db is None else ctx.db.q, user_id), gate=current_ai_gate(), job_id=ctx.usage_job_id or None, user_id=user_id)

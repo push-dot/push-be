@@ -2,7 +2,7 @@
 from types import SimpleNamespace
 
 from app.harness import binding
-from app.harness.personal import tools
+from app.harness.personal import career_tools, tools
 from app.harness.reply_lang import turn_lang
 from tests.evidence_loop_fakes import RoleModel
 from tests.test_cov_svc_interview import A
@@ -27,7 +27,7 @@ async def _ask(lang: str, check) -> dict:
     model = tools.turn_model.set(RoleModel(script))
     language = turn_lang.set(lang)
     try:
-        return await tools._prepare_interview(
+        return await career_tools._prepare_interview(
             SimpleNamespace(user_id=str(A)),
             SimpleNamespace(interview_id=iv.id, expected_revision=2))
     finally:

@@ -208,9 +208,8 @@ async def test_judge_attaches_the_usage_callback():
 
 
 async def test_personal_fit_passes_the_gate_into_the_cache(monkeypatch):
-    import app.harness.personal.tools as tools
     from app.harness import binding
-    from app.harness.personal import tool_args
+    from app.harness.personal import career_tools, tool_args
 
     gate = SimpleNamespace(_reserve=object())
     seen = {}
@@ -220,10 +219,10 @@ async def test_personal_fit_passes_the_gate_into_the_cache(monkeypatch):
         seen["job_id"] = kwargs.get("job_id")
         return {"fitScore": 7.4, "parts": {}, "topGap": "", "plan": "PRO"}
 
-    monkeypatch.setattr(tools, "load_fit", fake_load, raising=False)
+    monkeypatch.setattr(career_tools, "load_fit", fake_load, raising=False)
     token = binding.bound_services.set(SimpleNamespace(ai=gate))
     try:
-        await tools._get_fit_score(_ctx(_PlanDb("PRO")), tool_args.FitArgs(
+        await career_tools._get_fit_score(_ctx(_PlanDb("PRO")), tool_args.FitArgs(
             posting_id=uuid4(), document_id=uuid4()))
     finally:
         binding.bound_services.reset(token)
@@ -232,8 +231,7 @@ async def test_personal_fit_passes_the_gate_into_the_cache(monkeypatch):
 
 
 async def test_personal_fit_uses_the_posting_and_the_user_plan(monkeypatch):
-    import app.harness.personal.tools as tools
-    from app.harness.personal import tool_args
+    from app.harness.personal import career_tools, tool_args
 
     seen = {}
 
@@ -253,13 +251,13 @@ async def test_personal_fit_uses_the_posting_and_the_user_plan(monkeypatch):
         seen["plan"] = args[4]
         return {"fitScore": 1.0, "parts": {}, "topGap": "", "plan": args[4]}
 
-    monkeypatch.setattr(tools, "load_fit", fake_load, raising=False)
-    monkeypatch.setattr(tools, "judge_fit", fake_judge, raising=False)
+    monkeypatch.setattr(career_tools, "load_fit", fake_load, raising=False)
+    monkeypatch.setattr(career_tools, "judge_fit", fake_judge, raising=False)
     posting_id = uuid4()
     document_id = uuid4()
-    loaded = await tools._get_fit_score(_ctx(_PlanDb("PRO")), tool_args.FitArgs(
+    loaded = await career_tools._get_fit_score(_ctx(_PlanDb("PRO")), tool_args.FitArgs(
         posting_id=posting_id, document_id=document_id, content="ignored"))
-    inline = await tools._get_fit_score(_ctx(_PlanDb("ULTRA")), tool_args.FitArgs(
+    inline = await career_tools._get_fit_score(_ctx(_PlanDb("ULTRA")), tool_args.FitArgs(
         requirements=["Python"], content="Python"))
     assert seen["load"] == (USER, posting_id, document_id)
     assert loaded["plan"] == "PRO"
