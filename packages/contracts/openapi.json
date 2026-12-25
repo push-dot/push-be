@@ -6355,6 +6355,20 @@
           "deleted": {
             "type": "boolean"
           },
+          "editedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "hidden": {
+            "type": "boolean"
+          },
           "id": {
             "format": "uuid",
             "type": "string"
@@ -6377,6 +6391,8 @@
           "body",
           "parentId",
           "createdAt",
+          "editedAt",
+          "hidden",
           "deleted"
         ],
         "type": "object"
@@ -10255,7 +10271,7 @@
             "description": "When the caller archived this offer. Null when not archived. Per caller."
           },
           "canSend": {
-            "description": "Whether POST /me/offers/{id}/messages would succeed for the caller: status ACCEPTED and the other party has not blocked the caller.",
+            "description": "Whether POST /me/offers/{id}/messages would succeed for the caller: status ACCEPTED.",
             "type": "boolean"
           },
           "createdAt": {
@@ -10813,6 +10829,20 @@
             "format": "date-time",
             "type": "string"
           },
+          "editedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "hidden": {
+            "type": "boolean"
+          },
           "id": {
             "format": "uuid",
             "type": "string"
@@ -10843,7 +10873,9 @@
           "commentCount",
           "viewCount",
           "saved",
-          "createdAt"
+          "createdAt",
+          "editedAt",
+          "hidden"
         ],
         "type": "object"
       },
@@ -11425,6 +11457,10 @@
               }
             ]
           },
+          "blocked": {
+            "description": "Whether the caller blocked this user.",
+            "type": "boolean"
+          },
           "careerStatus": {
             "anyOf": [
               {
@@ -11578,7 +11614,8 @@
           "verifiedCompany",
           "updatedAt",
           "following",
-          "offered"
+          "offered",
+          "blocked"
         ],
         "type": "object"
       },
@@ -11641,6 +11678,9 @@
                 "type": "null"
               }
             ]
+          },
+          "blocked": {
+            "type": "boolean"
           },
           "careerStatus": {
             "anyOf": [
@@ -11800,7 +11840,8 @@
           "verifiedCompany",
           "updatedAt",
           "following",
-          "offered"
+          "offered",
+          "blocked"
         ],
         "type": "object"
       },
@@ -33745,7 +33786,7 @@
         "x-owner": "core"
       },
       "post": {
-        "description": "400 when userId is the caller, 404 when the user does not exist. Idempotent. A blocked user cannot send the caller offers (403 BLOCKED), and offers between the two leave the caller's offer lists.",
+        "description": "400 when userId is the caller, 404 when the user does not exist. Idempotent. A block works both ways until it is taken back: neither reads the other's posts, comments or profile, finds them, follows them, offers to them or notifies them (404 as for something that does not exist). The follows between the two are deleted and do not come back. The caller alone still gets GET /profiles/{id} of the blocked user, with blocked true. Offers between the two are gone for both, in the lists, by address and in old notices, until the unblock; the one who blocked can still report them. Applications between a company and a person are not touched.",
         "operationId": "postMeBlocks",
         "parameters": [
           {
@@ -35325,6 +35366,135 @@
           }
         },
         "summary": "Verify the contact phone",
+        "tags": [
+          "auth"
+        ],
+        "x-owner": "core"
+      }
+    },
+    "/api/v1/me/content-reports": {
+      "post": {
+        "description": "Stores a report with a copy of the text and picture keys of the moment; the API never gives either back. A thing the caller reported before is 200 with the first id, whatever has happened since. A note of only spaces counts as none. 404 NOT_FOUND when the thing does not exist, its author is being deleted, or a block hides the post or comment; a person is 404 only if they blocked the caller. 400 VALIDATION_ERROR with details.field for a bad field, or targetId for the caller's own post, comment or account. 429 RATE_LIMITED with details.reason TOO_MANY_REPORTS after 20 new reports in a Korean day. A picture only a report still holds is 404.",
+        "operationId": "postMeContentReports",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "note": {
+                    "maxLength": 500,
+                    "type": "string"
+                  },
+                  "reason": {
+                    "enum": [
+                      "spam",
+                      "abuse",
+                      "sexual",
+                      "privacy",
+                      "impersonation",
+                      "other"
+                    ],
+                    "type": "string"
+                  },
+                  "targetId": {
+                    "format": "uuid",
+                    "type": "string"
+                  },
+                  "targetType": {
+                    "enum": [
+                      "post",
+                      "comment",
+                      "user"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "targetType",
+                  "targetId",
+                  "reason"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "id": {
+                          "format": "uuid",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Already reported"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "id": {
+                          "format": "uuid",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "400": {
+            "description": "VALIDATION_ERROR: a bad field, or the caller's own content"
+          },
+          "404": {
+            "description": "NOT_FOUND: no such thing for the caller"
+          },
+          "429": {
+            "description": "RATE_LIMITED: more than 20 new reports in the Korean day"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Report a post, a comment or a person",
         "tags": [
           "auth"
         ],
@@ -37133,7 +37303,7 @@
         "x-owner": "core"
       },
       "post": {
-        "description": "409 unless the offer is ACCEPTED. 403 BLOCKED when the other party blocked the caller; existing messages stay visible.",
+        "description": "409 unless the offer is ACCEPTED. 404 across a block.",
         "operationId": "postMeOffersByIdMessages",
         "parameters": [
           {
@@ -40848,6 +41018,99 @@
           "social"
         ],
         "x-owner": "core"
+      },
+      "patch": {
+        "description": "Only the fields sent change; imageKeys replaces the list, and a picture taken out is deleted unless a report names it. editedAt is set only when something really changed. No view is counted and nobody is notified. 400 VALIDATION_ERROR when no field is sent or one is out of the limits of creating, 422 for an unknown category, 403 FORBIDDEN for anyone but the author, 404 when the post does not exist or a block hides it.",
+        "operationId": "patchPostsById",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "body": {
+                    "maxLength": 5000,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "category": {
+                    "enum": [
+                      "work",
+                      "dev",
+                      "daily",
+                      "career",
+                      "talk",
+                      "coffeechat",
+                      "marketing"
+                    ],
+                    "type": "string"
+                  },
+                  "imageKeys": {
+                    "anyOf": [
+                      {
+                        "items": {
+                          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$",
+                          "type": "string"
+                        },
+                        "maxItems": 4,
+                        "type": "array"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "title": {
+                    "maxLength": 100,
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Post"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Edit my post",
+        "tags": [
+          "social"
+        ],
+        "x-owner": "core"
       }
     },
     "/api/v1/posts/{id}/comments": {
@@ -41032,6 +41295,78 @@
           }
         },
         "summary": "Delete my comment",
+        "tags": [
+          "social"
+        ],
+        "x-owner": "core"
+      },
+      "patch": {
+        "description": "The notices of this comment take the new text and keep their time and read state; nobody is notified again. 400 VALIDATION_ERROR for a body that is not 1 to 1000 characters, 403 FORBIDDEN for anyone but the author, 404 when the comment does not exist, is deleted or a block hides it or its post.",
+        "operationId": "patchPostsByIdCommentsByCommentId",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "commentId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "body": {
+                    "maxLength": 1000,
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "body"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Comment"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Edit my comment",
         "tags": [
           "social"
         ],
@@ -41259,7 +41594,7 @@
     },
     "/api/v1/profiles/{id}/offer": {
       "post": {
-        "description": "403 when the profile is not open to offers, 409 when an offer was already sent. postingId must belong to the sender's company and have closed_at null. A DRAFT with no closed_at is accepted. A private profile is 404. 403 BLOCKED when the profile owner blocked the sender. 403 COMPANY_NOT_VERIFIED when a personal sender outside a company has no live company mail verification; this check runs before the profile, block and open-to-offers checks.",
+        "description": "403 when the profile is not open to offers, 409 when an offer was already sent. postingId must belong to the sender's company and have closed_at null. A DRAFT with no closed_at is accepted. A private profile is 404, and so is one behind a block, whichever side made it. 403 COMPANY_NOT_VERIFIED when a personal sender outside a company has no live company mail verification; this check runs before the profile and open-to-offers checks.",
         "operationId": "postProfilesByIdOffer",
         "parameters": [
           {

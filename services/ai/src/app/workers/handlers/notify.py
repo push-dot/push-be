@@ -276,7 +276,19 @@ def make_notify(query, push):
         source = payload.get("source") or ("bot" if payload["kind"] == "AI_DONE" else "push")
         comment_id = target.get("commentId") if payload["kind"] == "COMMENT" else None
         if comment_id and not await query().fetchval(
-                "SELECT 1 FROM post_comments WHERE id = $1 AND deleted_at IS NULL", UUID(comment_id)):
+                "SELECT 1 FROM post_comments WHERE id = $1 AND deleted_at IS NULL "
+                "AND (user_id = $2 OR hidden_at IS NULL OR hidden_until <= now())", UUID(comment_id), user_id):
+            return {"notificationId": str(note_id), "pushed": 0}
+        # A post hidden after this job was queued: only its author still reads it.
+        if payload["kind"] == "COMMENT" and target.get("kind") == "post" and await query().fetchval(
+                "SELECT 1 FROM posts WHERE id = $1 AND user_id <> $2 AND hidden_at IS NOT NULL "
+                "AND (hidden_until IS NULL OR hidden_until > now())", UUID(target["id"]), user_id):
+            return {"notificationId": str(note_id), "pushed": 0}
+        # A block made after this job was queued stops it: no row, no push.
+        actor = payload.get("actorId")
+        if actor and await query().fetchval(
+                "SELECT 1 FROM user_blocks WHERE (blocker_id = $1 AND blocked_id = $2) OR (blocker_id = $2 AND blocked_id = $1)",
+                user_id, UUID(actor)):
             return {"notificationId": str(note_id), "pushed": 0}
         try:
             inserted = await query().fetchval(

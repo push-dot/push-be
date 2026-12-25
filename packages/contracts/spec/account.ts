@@ -15,6 +15,12 @@ const messageReportBody = closed({
   reason: enumOf("harmful", "wrong", "other"),
   note: { type: "string", maxLength: 500 },
 }, ["messageId", "botId", "reason"]);
+const contentReportBody = closed({
+  targetType: enumOf("post", "comment", "user"),
+  targetId: uuid,
+  reason: enumOf("spam", "abuse", "sexual", "privacy", "impersonation", "other"),
+  note: { type: "string", maxLength: 500 },
+}, ["targetType", "targetId", "reason"]);
 const crashReportBody = closed({
   appVersion: { type: "string", minLength: 1, maxLength: 32 },
   build: { type: "string", minLength: 1, maxLength: 32 },
@@ -436,6 +442,19 @@ export const routes: Array<Route> = [
       200: ok(obj({ id: uuid }), "Already reported"),
       400: { description: "VALIDATION_ERROR: bad reason, messageId or botId, or note" },
       404: { description: "NOT_FOUND: the message is not in the caller's conversation with that bot" },
+    },
+  }),
+  post("core", "/api/v1/me/content-reports", {
+    tag: "auth",
+    summary: "Report a post, a comment or a person",
+    description: "Stores a report with a copy of the text and picture keys of the moment; the API never gives either back. A thing the caller reported before is 200 with the first id, whatever has happened since. A note of only spaces counts as none. 404 NOT_FOUND when the thing does not exist, its author is being deleted, or a block hides the post or comment; a person is 404 only if they blocked the caller. 400 VALIDATION_ERROR with details.field for a bad field, or targetId for the caller's own post, comment or account. 429 RATE_LIMITED with details.reason TOO_MANY_REPORTS after 20 new reports in a Korean day. A picture only a report still holds is 404.",
+    body: body(contentReportBody),
+    responses: {
+      201: ok(obj({ id: uuid }), "Created"),
+      200: ok(obj({ id: uuid }), "Already reported"),
+      400: { description: "VALIDATION_ERROR: a bad field, or the caller's own content" },
+      404: { description: "NOT_FOUND: no such thing for the caller" },
+      429: { description: "RATE_LIMITED: more than 20 new reports in the Korean day" },
     },
   }),
   post("core", "/api/v1/me/crash-reports", {

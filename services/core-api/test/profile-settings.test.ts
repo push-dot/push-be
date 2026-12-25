@@ -122,7 +122,7 @@ test("profile returns followingCount and postCount from the follow and post tabl
   assert.equal(body.data.postCount, 7);
   const select = seen.find((call) => call.sql.includes("AS follower_count"));
   assert.match(select?.sql ?? "", /follower_id = p\.user_id\) AS following_count/);
-  assert.match(select?.sql ?? "", /FROM posts po WHERE po\.user_id = p\.user_id\) AS post_count/);
+  assert.match(select?.sql ?? "", /FROM posts po WHERE po\.user_id = p\.user_id AND \(po\.user_id = \$1 OR NOT /);
 });
 
 test("profile contact follows the visibility setting", async () => {
