@@ -36,6 +36,9 @@ x-bot-image: &bot-image
     context: ../../services/ai
     dockerfile: Dockerfile
     target: push-bot
+    # "false" is dropped by compose's bake path; this value reaches the builder. A build record would give every build a new image.
+    provenance: "disabled=true"
+    sbom: false
   image: push-bot:local
   user: "10001:10001"
   pids_limit: 512
@@ -49,6 +52,8 @@ x-agent-image: &agent-image
     context: ../../services/ai
     dockerfile: Dockerfile
     target: push-agent
+    provenance: "disabled=true"
+    sbom: false
   image: push-agent:local
   user: "10001:10001"
   pids_limit: 256
@@ -147,7 +152,12 @@ services:
 
   proxy:
     <<: *hardened
-    image: traefik:v3.8.1@sha256:e7db1d52872c35deece0a5094549bd49ff8f63f940b88b92b9fc6a48a80c729a
+    image: push-proxy:local
+    build:
+      context: ./traefik
+      target: proxy
+      provenance: "disabled=true"
+      sbom: false
     user: "65532:65532"
     command: ["--configFile=/etc/traefik/traefik.yml"]
     mem_limit: 128m
@@ -168,8 +178,6 @@ services:
       - "0.0.0.0:80:80"
       - "0.0.0.0:443:443"
     volumes:
-      - ./traefik/traefik.yml:/etc/traefik/traefik.yml:ro
-      - ./traefik/dynamic.yml:/etc/traefik/dynamic.yml:ro
       - traefik-acme:/acme
     depends_on:
       volume-init:
@@ -180,6 +188,7 @@ services:
 
   dispatcher:
     <<: *bot-image
+    image: push-dispatcher:local
     command: ["python", "-m", "app.workers.dispatcher_main"]
     stop_grace_period: 30s
     mem_limit: 256m
@@ -234,6 +243,8 @@ services:
     <<: *hardened
     build:
       context: ../../services/sms-api
+      provenance: "disabled=true"
+      sbom: false
     image: sms-api:local
     user: "10001:10001"
     mem_limit: 64m
@@ -312,6 +323,7 @@ services:
 
   ingest-worker:
     <<: *bot-image
+    image: push-ingest-worker:local
     healthcheck:
       disable: true
     command: ["python", "-m", "app.workers.ingest_worker_main"]
@@ -331,6 +343,7 @@ services:
 
   notify-worker:
     <<: *bot-image
+    image: push-notify-worker:local
     healthcheck:
       disable: true
     command: ["python", "-m", "app.workers.notify_worker_main"]

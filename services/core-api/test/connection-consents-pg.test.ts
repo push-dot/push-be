@@ -101,6 +101,19 @@ test("disconnecting withdraws the agreement and keeps its record", async (t) => 
   assert.equal(await count(db.pg, "SELECT count(*)::int AS n FROM connection_consents WHERE user_id = $1::uuid AND withdrawn_at IS NOT NULL", [user.id]), 1);
 });
 
+test("disconnect without a connection ends the agreement", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const services = ["calendar", "drive", "notion"];
+  for (const service of services) {
+    const user = await db.person("PRO");
+    for (const each of services) {await db.call(user, "PUT", `/me/consents/connections/${each}`, AGREE);}
+    assert.equal((await db.call(user, "DELETE", `/integrations/${service === "calendar" ? "google" : service}`, undefined, { fetch: ok }, { env: ENV })).status, 204);
+    const rows = await db.pg.query(
+      "SELECT service, withdrawn_at IS NOT NULL AS withdrawn FROM connection_consents WHERE user_id = $1::uuid ORDER BY service", [user.id]);
+    assert.deepEqual(rows.rows, services.map((each) => ({ service: each, withdrawn: each === service })), service);
+  }
+});
+
 test("deleting the account removes every connection at once although no service answers, and ends the grants later", async (t) => {
   if (!db) {return t.skip(SKIP);}
   const user = await connected(db);

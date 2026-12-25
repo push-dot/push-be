@@ -11,7 +11,7 @@ updates:
       actions:
         patterns: ["*"]
   - package-ecosystem: docker
-    directories: [/services/ai, /services/sms-api]
+    directories: [/services/ai, /services/sms-api, /infra/vps/traefik]
     schedule:
       interval: weekly
     open-pull-requests-limit: 0
