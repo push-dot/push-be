@@ -209,6 +209,21 @@ test("locale-only skips user_settings writes and an empty body returns current s
   assert.equal(settingsUpdates.length, 0);
 });
 
+test("an empty object, an unknown field and the stored values again write nothing", async () => {
+  const writes: Array<string> = [];
+  const query = authed([], async (sql) => {
+    if (sql.includes("INSERT INTO user_settings")) {return empty;}
+    if (sql.startsWith("UPDATE")) {writes.push(sql);}
+    if (sql.includes("FROM user_settings s JOIN users")) {return { rows: [settingsRow(initialState())], rowCount: 1 };}
+    return empty;
+  });
+  for (const body of [{}, { somethingNew: true }, { notifyDeadline: true, locale: "ko", aiAccessMode: "AUTO" }]) {
+    resetLimits();
+    assert.equal((await handle(patch(body), env(), deps(query))).status, 200, JSON.stringify(body));
+  }
+  assert.deepEqual(writes.filter((sql) => !sql.includes("idempotency_keys") && !sql.includes("access_tokens")), []);
+});
+
 test("dynamic update drops legacy columns the schema does not have yet", async () => {
   resetLimits();
   const state = initialState();

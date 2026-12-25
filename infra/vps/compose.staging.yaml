@@ -77,9 +77,7 @@ x-ai-env: &ai-env
   <<: *queue-env
   PORT: "8080"
   STORAGE_DIR: /data/sources
-  PUSH_RESUME_DIR: /data/resume
   CHAT_EXECUTOR: local
-  BLOB_STORE: db
   CHECKPOINTER: postgres
   PLAYWRIGHT_NO_SANDBOX: "1"
   AI_SHARED_SECRET: ${AI_SHARED_SECRET:?AI_SHARED_SECRET is required}

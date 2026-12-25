@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { bytesToBase64, decryptAes, encryptAes, masterKey } from "../src/crypto.ts";
 import { handle } from "../src/handler.ts";
 import type { CoreEnv } from "../src/handler.ts";
-import { userAccessToken } from "../src/github-user.ts";
+import { revokeGithubGrant, userAccessToken } from "../src/github-user.ts";
 import { USER, ctxFor, recorder } from "../test-support/recorder.ts";
 import type { Row } from "../test-support/recorder.ts";
 
@@ -299,4 +299,15 @@ test("the user token is used while live, refreshed when about to expire, and dro
   const unconfigured = await tokenFor({ token: await tokenRow() }, { ...ENV, GITHUB_APP_CLIENT_SECRET: "" });
   assert.equal(unconfigured.token, null);
   assert.equal((await tokenFor({})).token, null);
+});
+
+test("an answer that is not a JSON object decides nothing about the grant", async () => {
+  for (const unreadable of [new Response("<html>"), Response.json(["x"])]) {
+    const refreshed = await tokenFor({ token: await tokenRow({ accessExpiresAt: "2026-12-06T00:00:00Z" }), refresh: unreadable });
+    assert.equal(refreshed.token, null);
+    assert.equal(refreshed.calls.some((call) => call.sql.startsWith("DELETE FROM github_user_tokens")), false);
+  }
+  const ctx = ctxFor({ query: recorder().query, now: () => NOW, fetch: fetcher({ refresh: new Response("<html>") }, []) }, ENV, NOW);
+  // False keeps the revocation queued.
+  assert.equal(await revokeGithubGrant(ctx, "ghr_stored", async () => {}), false);
 });

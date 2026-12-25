@@ -1,17 +1,20 @@
 """A résumé written without the attached file or without the evidence says so."""
 from types import SimpleNamespace
 
+import pytest
+
 from app.domain.ui_text import english_text
-from app.harness.personal.resume import graph
+from app.harness.personal.resume import closing, graph, phase_model
 from tests.test_harness_resume import (
     _Approvals,
     _base,
     _config,
     _drive,
-    _flat_fit,  # noqa: F401 (autouse fixture)
     _graph,
     _PhaseModel,
 )
+
+pytestmark = pytest.mark.usefixtures("flat_fit")
 
 _FILE = "첨부 파일을 읽지 못해 빼고 썼는데, 다시 첨부하면 넣을 수 있어요."
 _EVIDENCE = "근거 자료를 불러오지 못해 빼고 썼는데, 자료를 다시 첨부하면 넣을 수 있어요."
@@ -22,7 +25,7 @@ async def _fail(*_args, **_kwargs):
 
 
 async def test_the_closing_message_names_an_attached_file_that_was_left_out(monkeypatch):
-    monkeypatch.setattr(graph, "read_source_text", _fail)
+    monkeypatch.setattr(phase_model, "read_source_text", _fail)
     craft = {"markdown": "# 김서준\n- 결제 API", "changes": ["x"]}
     state = _base(phase="analyze", user_id="00000000-0000-4000-8000-000000000001")
     state["inputs"] = {**(state.get("inputs") or {}), "attachments": [{"kind": "file", "id": "f"}]}
@@ -41,12 +44,12 @@ async def test_evidence_that_could_not_be_loaded_is_named(monkeypatch):
     async def no_profile(*_args):
         return "", ""
 
-    monkeypatch.setattr(graph, "load_document_markdown", nothing)
-    monkeypatch.setattr(graph, "load_profile_resume", no_profile)
-    monkeypatch.setattr(graph, "_fit_document", _fail)
+    monkeypatch.setattr(phase_model, "load_document_markdown", nothing)
+    monkeypatch.setattr(phase_model, "load_profile_resume", no_profile)
+    monkeypatch.setattr(phase_model, "_fit_document", _fail)
     state = {"inputs": {}}
-    await graph.resume_source_for(None, state, ctx=SimpleNamespace())
-    assert _EVIDENCE in graph.present_message(state, {}, extras=False)
+    await phase_model.resume_source_for(None, state, ctx=SimpleNamespace())
+    assert _EVIDENCE in closing.present_message(state, {}, extras=False)
 
 
 def test_both_lines_have_english():

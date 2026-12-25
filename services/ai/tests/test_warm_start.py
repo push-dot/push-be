@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 from app.queue import worker as queue_worker
 from app.workers import ai_worker_main, warm_start
-from tests.test_cov_workers_mains import FakeWorker, env  # noqa: F401
+from tests.worker_fakes import FakeWorker
 
 # A process of its own: in this one the SDK is imported long ago.
 _FRESH = """
@@ -54,7 +54,7 @@ async def test_a_failed_warm_start_does_not_stop_the_worker(caplog):
     assert "warm start failed" in caplog.text
 
 
-async def test_the_worker_warms_up_before_it_takes_work(env, monkeypatch):  # noqa: F811
+async def test_the_worker_warms_up_before_it_takes_work(worker_env, monkeypatch):
     import app.main
 
     order = []
@@ -83,4 +83,4 @@ async def test_the_worker_warms_up_before_it_takes_work(env, monkeypatch):  # no
         SimpleNamespace(state=state), queues=["q:chat"], handlers=lambda _deps, _q: {},
         group="ai", consumer="c")
     assert order == ["warm", "work"]
-    assert isinstance(env["worker"], FakeWorker)
+    assert isinstance(worker_env["worker"], FakeWorker)

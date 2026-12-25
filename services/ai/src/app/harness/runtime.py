@@ -4,54 +4,72 @@ import asyncio
 import json
 import logging
 import time
+from datetime import UTC, datetime, timezone
 from types import SimpleNamespace
 from typing import Any
-from datetime import UTC, datetime, timezone
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
-from langchain_core.messages import AIMessage, HumanMessage, RemoveMessage, SystemMessage, ToolMessage
+from langchain_core.messages import (
+    AIMessage,
+    HumanMessage,
+    RemoveMessage,
+    SystemMessage,
+    ToolMessage,
+)
 from langgraph.errors import GraphRecursionError
 from langgraph.types import Command
 
 from app.domain import entities as ent
 from app.domain.a2ui import CARD_KINDS
-from app.domain.quick_starts import quick_start_seed
 from app.domain.access_mode import AccessMode, resolve_access_mode
 from app.domain.errors import EMPTY_REPLY, FAILED_REPLY, INTERNAL, PROVIDER_ERROR, DomainError
+from app.domain.quick_starts import quick_start_seed
 from app.domain.ui_text import english, english_text
 from app.framework.log_event import TURN_DONE, log_event
 from app.framework.models import _content
 from app.framework.tasks import MEMORY_SAVE, side_by_side, spawn
 from app.framework.turn_times import mark, note
 from app.framework.untrusted import as_data, strip_exfil
-from app.harness.document_edits import env_core
-from app.harness.consent import require_consent
-from app.harness.graph import (
-    RECURSION_LIMIT, _open_calls, _seen_text, build_harness_graph, quick_start_resume,
-)
-from app.harness.evidence_loop import stats
-from app.harness.model import GateModel, StubModel, settle_turn
 from app.harness.binding import bound_core, bound_services
-from app.harness.personal.prompt import made_for_note
+from app.harness.consent import require_consent
+from app.harness.document_edits import env_core
+from app.harness.evidence_loop import stats
+from app.harness.graph import (
+    RECURSION_LIMIT,
+    _open_calls,
+    _seen_text,
+    build_harness_graph,
+    quick_start_resume,
+)
+from app.harness.model import GateModel, StubModel, settle_turn
 from app.harness.personal.code_session import (
-    OPEN_CODE_GATE, code_build_card_request, code_session_request)
-from app.harness.personal.resume.graph import (
-    DECISION_GATES,
+    OPEN_CODE_GATE,
+    code_build_card_request,
+    code_session_request,
+)
+from app.harness.personal.connections import unconnected
+from app.harness.personal.memory_consent import switch_state
+from app.harness.personal.prompt import made_for_note
+from app.harness.personal.resume.graph import DECISION_GATES
+from app.harness.personal.resume.material import turn_material
+from app.harness.personal.resume.posting_input import (
     _pasted_material,
     _remember_pasted_posting,
     merge_inputs,
 )
-from app.harness.personal.resume.material import turn_material
 from app.harness.personal.resume.profile_document import resolve_uploaded_source
-from app.harness.personal.resume.turn_intent import (
-    _ANSWER_WORDS, about_flow, obvious_flow_reply,
-)
 from app.harness.personal.resume.subject import (
-    resume_request, saved_for_turn, turn_links, turn_posting,
+    resume_request,
+    saved_for_turn,
+    turn_links,
+    turn_posting,
 )
-from app.harness.personal.connections import unconnected
+from app.harness.personal.resume.turn_intent import (
+    _ANSWER_WORDS,
+    about_flow,
+    obvious_flow_reply,
+)
 from app.harness.personal.terms import terms_apply
-from app.harness.personal.memory_consent import switch_state
 from app.harness.personal.upcoming import upcoming_context
 from app.harness.policy import Tier
 from app.harness.reply_lang import app_lang, lang_of_turn, turn_lang
@@ -70,7 +88,6 @@ from app.harness.turn import drop_flow_notes, turn_model
 from app.infrastructure.store_chat_jobs import assistant_message_id, user_message_id
 from app.ingest.web_page import fetch_page_text
 from app.jsonutil import to_jsonable
-
 
 _PLACEHOLDER_TITLES = {"새 채팅", "New chat", ""}
 _TEXT_GATES = ("RESUME_GATE", "EMPLOYER_GATE")
@@ -1077,7 +1094,12 @@ class HarnessRuntime:
 
     async def _remember_turn(self, payload: dict, reply: str) -> None:
         from app.harness.personal.conversation_memory import (
-            SAVE_TIMEOUT_S, note_failed_save, remember_turn, self_hosted, shared_embedder)
+            SAVE_TIMEOUT_S,
+            note_failed_save,
+            remember_turn,
+            self_hosted,
+            shared_embedder,
+        )
         if not self_hosted():
             return
         try:

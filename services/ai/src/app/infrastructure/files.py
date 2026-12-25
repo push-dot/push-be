@@ -31,7 +31,7 @@ def _config() -> tuple[str, str, str, str] | None:
         os.environ.get(name, "").strip()
         for name in ("R2_ENDPOINT", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_FILES_BUCKET")
     )
-    return values if all(values) else None  # type: ignore[return-value]
+    return values if all(values) else None  # type: ignore[return-value]  # there are four names
 
 
 def configured() -> bool:

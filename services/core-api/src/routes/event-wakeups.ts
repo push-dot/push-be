@@ -193,7 +193,11 @@ export const classifyEvents = async (
     console.error(`event classification failed: ${candidates.length} not decided, status ${res.status}`);
     return null;
   }
-  const body = asJsonObject(await res.json().catch(() => null));
+  const body: unknown = await res.json().catch(() => null);
+  if (!isJsonObject(body)) {
+    console.error(`event classification failed: ${candidates.length} not decided, no JSON`);
+    return null;
+  }
   const payload = asJsonObject(body.data);
   const raw = asJsonObject(payload.decisions);
   const out = new Map<string, Decision>();

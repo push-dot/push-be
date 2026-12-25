@@ -1,5 +1,5 @@
 """Every app screen the backend names comes from app_screens.SCREENS (push-bot's own menu names)."""
-# ruff: noqa: RUF001
+# ruff: noqa: RUF001 - menu paths as the app writes them
 from __future__ import annotations
 
 import re

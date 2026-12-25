@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
+import { BAD_FORMS } from "../test-support/bad-forms.ts";
 import { MemoryBucket } from "../test-support/memory-bucket.ts";
 import { recorder, USER as RECORDER_USER } from "../test-support/recorder.ts";
 
@@ -77,6 +78,18 @@ const upload = (file: File | null, kind: string | null = "RESUME") => {
     body: form,
   });
 };
+
+test("a source upload whose body is no readable form is a 400", async () => {
+  for (const [name, type, body] of BAD_FORMS) {
+    resetLimits();
+    const request = new Request("https://core.example/api/v1/sources", {
+      method: "POST", headers: { authorization: "Bearer t", "idempotency-key": KEY, "content-type": type }, body,
+    });
+    const res = await handle(request, env, deps([]));
+    assert.equal(res.status, 400, name);
+    assert.match(await res.text(), /VALIDATION_ERROR/, name);
+  }
+});
 
 test("source upload stores the bytes in R2, the key in postgres and enqueues an ingest job", async () => {
   resetLimits();

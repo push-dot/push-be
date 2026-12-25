@@ -29,7 +29,7 @@ from uuid import NAMESPACE_URL, uuid5
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT)]
 
-from scripts.eval_stats import build  # noqa: E402
+from scripts.eval_stats import build  # noqa: E402 - sys.path is set above
 
 KEEP = "그대로"
 MANAGED = {"provider": "OPENAI", "model": "managed", "effort": "LOW"}

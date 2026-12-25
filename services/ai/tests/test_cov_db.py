@@ -7,7 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
-import langgraph.checkpoint.postgres.aio  # noqa: F401  (import before patching psycopg_pool)
+import langgraph.checkpoint.postgres.aio  # noqa: F401 - import before patching psycopg_pool
 import pytest
 
 from app import db as dbmod

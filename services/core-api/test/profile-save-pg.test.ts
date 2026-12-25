@@ -86,6 +86,27 @@ test("two saves of different fields at the same moment are both kept", skip, asy
   assert.deepEqual([now.displayName, now.headline, now.intro, now.skills], ["after", "one", "two", ["Go"]]);
 });
 
+test("a save of nothing new keeps updatedAt; one new value among the same ones is written", skip, async () => {
+  const user = await person();
+  const body = {
+    displayName: "after", skills: ["Go"], contact: "010",
+    careers: [{ company: "A", role: "dev", startedOn: "2025-01-01", endedOn: null, description: "" }],
+  };
+  assert.equal((await patch(user, body)).status, 200);
+  const was = await read(user);
+  const nothingNew: Array<JsonObject> = [{}, { somethingNew: 1 }, body];
+  for (const same of nothingNew) {
+    const answer = await patch(user, same, crypto.randomUUID());
+    assert.equal(answer.status, 200, JSON.stringify(same));
+    assert.equal(answer.data.changeId, undefined);
+    assert.deepEqual(await read(user), was, JSON.stringify(same));
+  }
+  assert.equal((await patch(user, { ...body, headline: "new" })).status, 200);
+  const now = await read(user);
+  assert.equal(now.headline, "new");
+  assert.notEqual(now.updatedAt, was.updatedAt);
+});
+
 test("a stale expectedUpdatedAt is refused and nothing is written", skip, async () => {
   const user = await person();
   const stale = (await read(user)).updatedAt;

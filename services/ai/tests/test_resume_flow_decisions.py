@@ -424,7 +424,7 @@ async def test_readable_page_skips_read_failed_gate_despite_read_error(monkeypat
 
 
 def test_normalize_analysis_coerces_every_job_shape():
-    from app.harness.personal.resume.graph import normalize_analysis
+    from app.harness.personal.resume.posting_input import normalize_analysis
 
     one = {"company": "잡보드", "title": "FE", "requirements": ["React"], "preferred": ["Next.js"]}
     shapes = [
@@ -446,7 +446,7 @@ def test_normalize_analysis_coerces_every_job_shape():
 
 
 def test_normalize_analysis_fills_terms_from_what_we_hold():
-    from app.harness.personal.resume.graph import normalize_analysis, posting_unreadable
+    from app.harness.personal.resume.posting_input import normalize_analysis, posting_unreadable
 
     posting = {"company": "모아페이", "title": "백엔드", "requirements": ["Kotlin"]}
     filled = normalize_analysis({"posting": posting}, {"jobs": {"read_error": "차단"}})
@@ -468,7 +468,7 @@ def test_normalize_analysis_fills_terms_from_what_we_hold():
 
 
 def test_only_user_named_sections_that_the_plan_cuts_or_condenses_are_asked():
-    from app.harness.personal.resume.graph import strategy_asks
+    from app.harness.personal.resume.gates import strategy_asks
 
     output = {"sections": [
         {"section": "프로젝트", "action": "remove", "reason": "공고와 멀어요"},

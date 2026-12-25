@@ -5,6 +5,7 @@ import type { FilesBucket } from "../files.ts";
 import { HttpError, data, fieldError } from "../http.ts";
 import { stripImageMetadata } from "../image-metadata.ts";
 import type { Ctx } from "../types.ts";
+import { readForm } from "./recruiting-shared.ts";
 import { tooLarge } from "../upload-body.ts";
 import { IMAGE_MAX_BYTES, assertStorageRoom, declaredTooLarge, sniffImage, storageUsage } from "../upload-rules.ts";
 
@@ -46,7 +47,7 @@ export const storeImage = async (q: Query, bucket: FilesBucket | undefined, user
 
 export const uploadImage = async (ctx: Ctx): Promise<Response> => {
   if (declaredTooLarge(ctx.request, IMAGE_MAX_BYTES)) {throw tooLarge();}
-  const form = await ctx.request.formData();
+  const form = await readForm(ctx.request);
   const file = form.get("file");
   if (!(file instanceof File)) {throw fieldError("file", "required");}
   if (file.size > IMAGE_MAX_BYTES) {throw tooLarge();}

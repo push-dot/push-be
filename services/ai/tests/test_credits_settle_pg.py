@@ -5,7 +5,6 @@ Runs on a migrated Postgres (BILLING_PG_URL, set by the CI test-db job) and skip
 
 import asyncio
 import json
-import os
 import random
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -21,83 +20,8 @@ from app.queue.admin import AdminJobs
 from app.queue.credits import (ShortBalance, available_micro, charge_late, close_each, raise_hold, release_job,
                                 settle_job)
 from app.queue.dispatcher import PgJobs
+from tests.credit_helpers import NOW, available, grant, job, settle, write_offs
 from tests.permits import PERMIT
-
-NOW = datetime(2026, 11, 9, 12, 0, tzinfo=timezone.utc)
-
-
-@pytest.fixture
-async def pg():
-    url = os.environ.get("BILLING_PG_URL")
-    if not url:
-        pytest.skip("BILLING_PG_URL not set")
-    asyncpg = pytest.importorskip("asyncpg")
-    pool = await asyncpg.create_pool(url, min_size=1, max_size=4)
-    users, companies = [], []
-
-    async def user():
-        uid = uuid4()
-        await pool.execute(
-            "INSERT INTO users (id, provider, provider_subject, display_name) VALUES ($1, 'email', $2, 'a')",
-            uid, str(uid))
-        users.append(uid)
-        return uid
-
-    async def company(member):
-        cid = uuid4()
-        await pool.execute("INSERT INTO companies (id, name) VALUES ($1, 'c')", cid)
-        await pool.execute(
-            "INSERT INTO company_members (company_id, user_id, role) VALUES ($1, $2, 'ADMIN')", cid, member)
-        companies.append(cid)
-        return cid
-
-    yield pool, user, company
-    for cid in companies:
-        await pool.execute("DELETE FROM billing_ledger WHERE company_id = $1", cid)
-    for uid in users:
-        await pool.execute("DELETE FROM ai_usage WHERE user_id = $1", uid)
-        await pool.execute("DELETE FROM ai_jobs WHERE user_id = $1", uid)
-        await pool.execute("DELETE FROM billing_ledger WHERE user_id = $1", uid)
-        await pool.execute("DELETE FROM company_members WHERE user_id = $1", uid)
-    for cid in companies:
-        await pool.execute("DELETE FROM companies WHERE id = $1", cid)
-    for uid in users:
-        await pool.execute("DELETE FROM users WHERE id = $1", uid)
-    await pool.close()
-
-
-async def grant(pool, amount, user=None, company=None):
-    await pool.execute(
-        "INSERT INTO billing_ledger (id, user_id, company_id, type, amount_micro_credits, balance_after, reference_id) "
-        "SELECT $1, $2, $3, 'PURCHASE', $4, COALESCE((SELECT balance_after FROM billing_ledger WHERE user_id = $2 "
-        "ORDER BY seq DESC LIMIT 1), 0) + $4, $5", uuid4(), user, company, amount, "grant:" + str(uuid4()))
-
-
-async def job(pool, user, reserve, used, *, company=None, status="RUNNING", reservation="RESERVED",
-             error=None):
-    jid = uuid4()
-    await pool.execute(
-        "INSERT INTO ai_jobs (id, type, queue, user_id, company_id, status, max_attempts, payload, "
-        "error, updated_at) VALUES ($1, 'chat', 'q:chat', $2, $3, $4, 3, '{}', $5, $6)",
-        jid, user, company, status, json.dumps(error) if error is not None else None,
-        NOW - timedelta(hours=1))
-    if reservation is not None:
-        await pool.execute(
-            "INSERT INTO credit_reservations (job_id, user_id, company_id, amount_micro, status) "
-            "VALUES ($1, $2, $3, $4, $5)", jid, user, company, reserve, reservation)
-    if used:
-        await pool.execute(
-            "INSERT INTO ai_usage (id, user_id, provider, model, managed, input_tokens, output_tokens, "
-            "cost_micro_credits, status, job_id) VALUES ($1, $2, 'OPENAI', 'm', true, 1, 1, $3, 'SETTLED', $4)",
-            uuid4(), user, used, jid)
-    return jid
-
-
-async def write_offs(pool, owner_col, owner):
-    return [int(r["amount_micro_credits"]) for r in await pool.fetch(
-        f"SELECT amount_micro_credits FROM billing_ledger WHERE {owner_col} = $1 AND type = 'WRITE_OFF' ORDER BY seq",
-        owner)]
-
 
 async def use(pool, user, jid, used):
     await pool.execute(
@@ -106,19 +30,9 @@ async def use(pool, user, jid, used):
         uuid4(), user, used, jid)
 
 
-async def settle(pool, jid):
-    async with pool.acquire() as conn:
-        return await settle_job(conn, jid, NOW)
-
-
-async def available(pool, user, company=None):
-    async with pool.acquire() as conn:
-        return await available_micro(conn, user, company)
-
-
 @pytest.mark.asyncio
-async def test_settle_writes_off_only_the_overrun_past_the_balance(pg):
-    pool, new_user, _ = pg
+async def test_settle_writes_off_only_the_overrun_past_the_balance(credit_db):
+    pool, new_user, _ = credit_db
     user = await new_user()
     await grant(pool, 100, user=user)
     jid = await job(pool, user, 80, 150)
@@ -131,8 +45,8 @@ async def test_settle_writes_off_only_the_overrun_past_the_balance(pg):
 
 
 @pytest.mark.asyncio
-async def test_settle_charges_an_overrun_the_balance_covers(pg):
-    pool, new_user, _ = pg
+async def test_settle_charges_an_overrun_the_balance_covers(credit_db):
+    pool, new_user, _ = credit_db
     user = await new_user()
     await grant(pool, 1000, user=user)
     jid = await job(pool, user, 80, 150)
@@ -142,8 +56,8 @@ async def test_settle_charges_an_overrun_the_balance_covers(pg):
 
 
 @pytest.mark.asyncio
-async def test_settle_caps_a_company_overrun(pg):
-    pool, new_user, new_company = pg
+async def test_settle_caps_a_company_overrun(credit_db):
+    pool, new_user, new_company = credit_db
     user = await new_user()
     company = await new_company(user)
     await grant(pool, 100, company=company)
@@ -154,8 +68,8 @@ async def test_settle_caps_a_company_overrun(pg):
 
 
 @pytest.mark.asyncio
-async def test_concurrent_overruns_of_one_owner_write_off_exactly_the_shortfall(pg):
-    pool, new_user, _ = pg
+async def test_concurrent_overruns_of_one_owner_write_off_exactly_the_shortfall(credit_db):
+    pool, new_user, _ = credit_db
     user = await new_user()
     await grant(pool, 200, user=user)
     jobs = [await job(pool, user, 50, 120) for _ in range(4)]
@@ -166,8 +80,8 @@ async def test_concurrent_overruns_of_one_owner_write_off_exactly_the_shortfall(
 
 
 @pytest.mark.asyncio
-async def test_reconcile_settles_a_finished_job_through_the_same_cap(pg):
-    pool, new_user, _ = pg
+async def test_reconcile_settles_a_finished_job_through_the_same_cap(credit_db):
+    pool, new_user, _ = credit_db
     user = await new_user()
     await grant(pool, 100, user=user)
     jid = await job(pool, user, 80, 150, status="DONE")
@@ -178,8 +92,8 @@ async def test_reconcile_settles_a_finished_job_through_the_same_cap(pg):
 
 
 @pytest.mark.asyncio
-async def test_retry_reserves_again_only_when_the_balance_covers_it(pg):
-    pool, new_user, _ = pg
+async def test_retry_reserves_again_only_when_the_balance_covers_it(credit_db):
+    pool, new_user, _ = credit_db
     user = await new_user()
     await grant(pool, 100, user=user)
     await job(pool, user, 70, 0)
@@ -219,8 +133,8 @@ async def release_by_lost_heartbeat(pool, jid):
 @pytest.mark.parametrize("status,release", [
     ("FAILED", release_directly), ("CANCELLED", release_directly), ("FAILED", release_by_reconcile),
     ("DEAD", release_by_reconcile), ("CANCELLED", release_by_reconcile)])
-async def test_release_writes_off_the_overrun_of_a_job_that_did_not_finish(pg, status, release):
-    pool, new_user, _ = pg
+async def test_release_writes_off_the_overrun_of_a_job_that_did_not_finish(credit_db, status, release):
+    pool, new_user, _ = credit_db
     user = await new_user()
     await grant(pool, 100, user=user)
     jid = await job(pool, user, 80, 150, status=status)
@@ -232,8 +146,8 @@ async def test_release_writes_off_the_overrun_of_a_job_that_did_not_finish(pg, s
 
 
 @pytest.mark.asyncio
-async def test_a_chat_job_lost_for_the_last_time_costs_nothing(pg):
-    pool, new_user, _ = pg
+async def test_a_chat_job_lost_for_the_last_time_costs_nothing(credit_db):
+    pool, new_user, _ = credit_db
     user = await new_user()
     await grant(pool, 100, user=user)
     jid = await job(pool, user, 80, 150, status="RUNNING")
@@ -244,8 +158,8 @@ async def test_a_chat_job_lost_for_the_last_time_costs_nothing(pg):
 
 
 @pytest.mark.asyncio
-async def test_release_caps_a_company_overrun(pg):
-    pool, new_user, new_company = pg
+async def test_release_caps_a_company_overrun(credit_db):
+    pool, new_user, new_company = credit_db
     user = await new_user()
     company = await new_company(user)
     await grant(pool, 100, company=company)
@@ -256,8 +170,8 @@ async def test_release_caps_a_company_overrun(pg):
 
 
 @pytest.mark.asyncio
-async def test_release_within_the_hold_writes_nothing_off(pg):
-    pool, new_user, _ = pg
+async def test_release_within_the_hold_writes_nothing_off(credit_db):
+    pool, new_user, _ = credit_db
     user = await new_user()
     await grant(pool, 100, user=user)
     jid = await job(pool, user, 80, 30, status="FAILED")
@@ -267,8 +181,8 @@ async def test_release_within_the_hold_writes_nothing_off(pg):
 
 
 @pytest.mark.asyncio
-async def test_a_running_jobs_hold_is_not_counted_twice_in_the_shortfall(pg):
-    pool, new_user, _ = pg
+async def test_a_running_jobs_hold_is_not_counted_twice_in_the_shortfall(credit_db):
+    pool, new_user, _ = credit_db
     user = await new_user()
     await grant(pool, 110, user=user)
     running = await job(pool, user, 80, 70)
@@ -283,8 +197,8 @@ async def test_a_running_jobs_hold_is_not_counted_twice_in_the_shortfall(pg):
 
 
 @pytest.mark.asyncio
-async def test_a_retried_job_is_written_off_again_under_a_new_reference(pg):
-    pool, new_user, _ = pg
+async def test_a_retried_job_is_written_off_again_under_a_new_reference(credit_db):
+    pool, new_user, _ = credit_db
     user = await new_user()
     await grant(pool, 100, user=user)
     jid = await job(pool, user, 80, 150, status="FAILED")
@@ -302,8 +216,8 @@ async def test_a_retried_job_is_written_off_again_under_a_new_reference(pg):
 
 
 @pytest.mark.asyncio
-async def test_reconcile_skips_an_owner_whose_row_stays_locked(pg):
-    pool, new_user, _ = pg
+async def test_reconcile_skips_an_owner_whose_row_stays_locked(credit_db):
+    pool, new_user, _ = credit_db
     busy, free = await new_user(), await new_user()
     for user in (busy, free):
         await grant(pool, 100, user=user)
@@ -335,8 +249,8 @@ async def cancel(pool, jid):
 
 
 @pytest.mark.asyncio
-async def test_usage_after_an_admin_cancel_is_refused(pg):
-    pool, new_user, _ = pg
+async def test_usage_after_an_admin_cancel_is_refused(credit_db):
+    pool, new_user, _ = credit_db
     user = await new_user()
     await grant(pool, 100, user=user)
     jid = await job(pool, user, 80, 0)
@@ -354,13 +268,13 @@ async def test_usage_after_an_admin_cancel_is_refused(pg):
 
 
 @pytest.mark.asyncio
-async def test_a_fit_judge_on_a_cancelled_job_releases_its_reservation(pg, monkeypatch):
+async def test_a_fit_judge_on_a_cancelled_job_releases_its_reservation(credit_db, monkeypatch):
     from langchain_core.messages import AIMessage
 
     from app.domain.services.ai import AIGate
     from app.framework.fit_judge import judge_fit
 
-    pool, new_user, _ = pg
+    pool, new_user, _ = credit_db
     monkeypatch.setenv("QUEUE_BACKEND", "redis")
     user = await new_user()
     await grant(pool, 100, user=user)
@@ -395,8 +309,8 @@ async def test_a_fit_judge_on_a_cancelled_job_releases_its_reservation(pg, monke
 
 
 @pytest.mark.asyncio
-async def test_usage_of_a_job_without_a_reservation_is_refused(pg):
-    pool, new_user, _ = pg
+async def test_usage_of_a_job_without_a_reservation_is_refused(credit_db):
+    pool, new_user, _ = credit_db
     user = await new_user()
     await grant(pool, 100, user=user)
     jid = await job(pool, user, 0, 0, reservation=None)
@@ -406,8 +320,8 @@ async def test_usage_of_a_job_without_a_reservation_is_refused(pg):
 
 
 @pytest.mark.asyncio
-async def test_a_cancel_waits_for_a_usage_write_in_flight_and_caps_it(pg):
-    pool, new_user, _ = pg
+async def test_a_cancel_waits_for_a_usage_write_in_flight_and_caps_it(credit_db):
+    pool, new_user, _ = credit_db
     user = await new_user()
     await grant(pool, 100, user=user)
     jid = await job(pool, user, 80, 0)
@@ -435,8 +349,8 @@ async def deadlocks(pool):
 
 
 @pytest.mark.asyncio
-async def test_usage_racing_a_close_never_leaves_a_negative_balance(pg):
-    pool, new_user, new_company = pg
+async def test_usage_racing_a_close_never_leaves_a_negative_balance(credit_db):
+    pool, new_user, new_company = credit_db
     rng = random.Random(254)
     before = await deadlocks(pool)
     for round_ in range(30):
@@ -472,10 +386,10 @@ async def test_usage_racing_a_close_never_leaves_a_negative_balance(pg):
 
 
 @pytest.mark.asyncio
-async def test_a_busy_owner_costs_the_pass_one_lock_attempt_not_one_per_reservation(pg, monkeypatch):
+async def test_a_busy_owner_costs_the_pass_one_lock_attempt_not_one_per_reservation(credit_db, monkeypatch):
     from app.queue import credits
 
-    pool, new_user, _ = pg
+    pool, new_user, _ = credit_db
     attempts = []
     real_lock_owner = credits.lock_owner
 
@@ -512,14 +426,14 @@ async def test_a_busy_owner_costs_the_pass_one_lock_attempt_not_one_per_reservat
 
 
 @pytest.mark.asyncio
-async def test_a_stale_fit_attempt_cannot_release_the_retried_reservation(pg, monkeypatch):
+async def test_a_stale_fit_attempt_cannot_release_the_retried_reservation(credit_db, monkeypatch):
     """The old attempt's release waits on the row the retry is reserving, then must not clear it."""
     from app.domain import entities as ent
     from app.domain.services.ai import AIGate
     from app.framework.llm import AiUsageCallback
 
     monkeypatch.setenv("QUEUE_BACKEND", "redis")
-    pool, new_user, _ = pg
+    pool, new_user, _ = credit_db
     user = await new_user()
     await grant(pool, 100, user=user)
     jid = await job(pool, user, 80, 0)
@@ -573,14 +487,14 @@ async def test_a_stale_fit_attempt_cannot_release_the_retried_reservation(pg, mo
 
 
 @pytest.mark.asyncio
-async def test_settle_with_a_stale_generation_keeps_the_newer_reservation(pg, monkeypatch):
+async def test_settle_with_a_stale_generation_keeps_the_newer_reservation(credit_db, monkeypatch):
     """A stale generation must not bill the reservation a retry just opened."""
     from app.domain import entities as ent
     from app.domain.services.ai import AIGate
     from app.framework.llm import AiUsageCallback
 
     monkeypatch.setenv("QUEUE_BACKEND", "redis")
-    pool, new_user, _ = pg
+    pool, new_user, _ = credit_db
     user = await new_user()
     await grant(pool, 100, user=user)
     jid = await job(pool, user, 80, 0)
@@ -623,8 +537,8 @@ def empty_reply_error() -> dict:
 
 
 @pytest.mark.asyncio
-async def test_release_waives_a_blank_failed_turn(pg):
-    pool, new_user, _ = pg
+async def test_release_waives_a_blank_failed_turn(credit_db):
+    pool, new_user, _ = credit_db
     user = await new_user()
     await grant(pool, 100, user=user)
     jid = await job(pool, user, 80, 30, status="FAILED", error=empty_reply_error())
@@ -640,8 +554,8 @@ async def test_release_waives_a_blank_failed_turn(pg):
 
 
 @pytest.mark.asyncio
-async def test_settle_waives_a_silent_blank_background_run(pg):
-    pool, new_user, _ = pg
+async def test_settle_waives_a_silent_blank_background_run(credit_db):
+    pool, new_user, _ = credit_db
     user = await new_user()
     await grant(pool, 100, user=user)
     jid = await job(pool, user, 80, 30, status="DONE")
@@ -657,8 +571,8 @@ async def test_settle_waives_a_silent_blank_background_run(pg):
 
 
 @pytest.mark.asyncio
-async def test_a_retried_blank_job_writes_off_only_the_new_usage(pg):
-    pool, new_user, _ = pg
+async def test_a_retried_blank_job_writes_off_only_the_new_usage(credit_db):
+    pool, new_user, _ = credit_db
     user = await new_user()
     await grant(pool, 100, user=user)
     jid = await job(pool, user, 80, 30, status="FAILED", error=empty_reply_error())
@@ -681,8 +595,8 @@ async def test_a_retried_blank_job_writes_off_only_the_new_usage(pg):
 
 
 @pytest.mark.asyncio
-async def test_release_still_charges_a_failure_with_another_cause(pg):
-    pool, new_user, _ = pg
+async def test_release_still_charges_a_failure_with_another_cause(credit_db):
+    pool, new_user, _ = credit_db
     user = await new_user()
     await grant(pool, 100, user=user)
     jid = await job(
@@ -696,8 +610,8 @@ async def test_release_still_charges_a_failure_with_another_cause(pg):
 
 
 @pytest.mark.asyncio
-async def test_release_waives_a_blank_failed_company_turn(pg):
-    pool, new_user, new_company = pg
+async def test_release_waives_a_blank_failed_company_turn(credit_db):
+    pool, new_user, new_company = credit_db
     user = await new_user()
     company = await new_company(user)
     await grant(pool, 100, company=company)
@@ -711,8 +625,8 @@ async def test_release_waives_a_blank_failed_company_turn(pg):
 
 
 @pytest.mark.asyncio
-async def test_three_blank_turns_a_day_are_free_and_the_fourth_is_charged(pg):
-    pool, new_user, _ = pg
+async def test_three_blank_turns_a_day_are_free_and_the_fourth_is_charged(credit_db):
+    pool, new_user, _ = credit_db
     user = await new_user()
     await grant(pool, 1000, user=user)
     for _ in range(3):
@@ -729,8 +643,8 @@ async def test_three_blank_turns_a_day_are_free_and_the_fourth_is_charged(pg):
 
 
 @pytest.mark.asyncio
-async def test_blank_turns_from_yesterday_kst_do_not_use_todays_free_slots(pg):
-    pool, new_user, _ = pg
+async def test_blank_turns_from_yesterday_kst_do_not_use_todays_free_slots(credit_db):
+    pool, new_user, _ = credit_db
     user = await new_user()
     await grant(pool, 1000, user=user)
     yesterday = NOW - timedelta(days=1)
@@ -747,8 +661,8 @@ async def test_blank_turns_from_yesterday_kst_do_not_use_todays_free_slots(pg):
 
 
 @pytest.mark.asyncio
-async def test_the_free_blank_day_starts_at_kst_midnight(pg):
-    pool, new_user, _ = pg
+async def test_the_free_blank_day_starts_at_kst_midnight(credit_db):
+    pool, new_user, _ = credit_db
     user = await new_user()
     await grant(pool, 1000, user=user)
     # 2026-11-09 01:00 KST: today in Korea, still 2026-11-08 in UTC.
@@ -766,8 +680,8 @@ async def test_the_free_blank_day_starts_at_kst_midnight(pg):
 
 
 @pytest.mark.asyncio
-async def test_another_users_blank_turns_do_not_use_the_free_slots(pg):
-    pool, new_user, _ = pg
+async def test_another_users_blank_turns_do_not_use_the_free_slots(credit_db):
+    pool, new_user, _ = credit_db
     user = await new_user()
     other = await new_user()
     await grant(pool, 1000, user=user)
@@ -784,8 +698,8 @@ async def test_another_users_blank_turns_do_not_use_the_free_slots(pg):
 
 
 @pytest.mark.asyncio
-async def test_a_retried_blank_job_counts_once_toward_the_daily_free_limit(pg):
-    pool, new_user, _ = pg
+async def test_a_retried_blank_job_counts_once_toward_the_daily_free_limit(credit_db):
+    pool, new_user, _ = credit_db
     user = await new_user()
     await grant(pool, 1000, user=user)
     first = await job(pool, user, 80, 30, status="FAILED", error=empty_reply_error())
@@ -818,8 +732,8 @@ async def held(pool, jid):
 
 
 @pytest.mark.asyncio
-async def test_a_hold_grows_while_the_balance_covers_it_and_never_shrinks(pg):
-    pool, user, _ = pg
+async def test_a_hold_grows_while_the_balance_covers_it_and_never_shrinks(credit_db):
+    pool, user, _ = credit_db
     uid = await user()
     await grant(pool, 1000, user=uid)
     jid = await job(pool, uid, 100, 0)
@@ -830,8 +744,8 @@ async def test_a_hold_grows_while_the_balance_covers_it_and_never_shrinks(pg):
 
 
 @pytest.mark.asyncio
-async def test_a_hold_that_only_other_running_turns_block_says_so(pg):
-    pool, user, _ = pg
+async def test_a_hold_that_only_other_running_turns_block_says_so(credit_db):
+    pool, user, _ = credit_db
     uid = await user()
     await grant(pool, 1000, user=uid)
     jid = await job(pool, uid, 100, 0)
@@ -843,8 +757,8 @@ async def test_a_hold_that_only_other_running_turns_block_says_so(pg):
 
 
 @pytest.mark.asyncio
-async def test_two_parallel_raises_never_both_take_the_last_credits(pg):
-    pool, user, _ = pg
+async def test_two_parallel_raises_never_both_take_the_last_credits(credit_db):
+    pool, user, _ = credit_db
     uid = await user()
     await grant(pool, 1000, user=uid)
     jobs = [await job(pool, uid, 100, 0) for _ in range(2)]
@@ -856,8 +770,8 @@ async def test_two_parallel_raises_never_both_take_the_last_credits(pg):
 
 
 @pytest.mark.asyncio
-async def test_usage_already_written_is_not_taken_twice_from_the_balance(pg):
-    pool, user, _ = pg
+async def test_usage_already_written_is_not_taken_twice_from_the_balance(credit_db):
+    pool, user, _ = credit_db
     uid = await user()
     await grant(pool, 1000, user=uid)
     jid = await job(pool, uid, 100, 400)
@@ -868,8 +782,8 @@ async def test_usage_already_written_is_not_taken_twice_from_the_balance(pg):
 
 
 @pytest.mark.asyncio
-async def test_the_turns_own_usage_row_is_not_added_to_its_total(pg):
-    pool, user, _ = pg
+async def test_the_turns_own_usage_row_is_not_added_to_its_total(credit_db):
+    pool, user, _ = credit_db
     uid = await user()
     await grant(pool, 1000, user=uid)
     jid = await job(pool, uid, 100, 300)
@@ -881,8 +795,8 @@ async def test_the_turns_own_usage_row_is_not_added_to_its_total(pg):
 
 
 @pytest.mark.asyncio
-async def test_a_company_hold_grows_from_the_company_balance(pg):
-    pool, user, company = pg
+async def test_a_company_hold_grows_from_the_company_balance(credit_db):
+    pool, user, company = credit_db
     uid = await user()
     cid = await company(uid)
     await grant(pool, 500, company=cid)
@@ -901,8 +815,8 @@ async def charge(pool, row, jid):
         await charge_late(conn, AiUsageStore(SimpleNamespace(q=lambda: conn)), row, jid)
 
 
-async def test_a_cut_request_is_charged_once_after_its_job_closed(pg):
-    pool, user, _ = pg
+async def test_a_cut_request_is_charged_once_after_its_job_closed(credit_db):
+    pool, user, _ = credit_db
     u = await user()
     await grant(pool, 1000, user=u)
     jid = await job(pool, u, 500, 100, status="CANCELLED")
@@ -913,8 +827,8 @@ async def test_a_cut_request_is_charged_once_after_its_job_closed(pg):
     assert await available(pool, u) == 860
 
 
-async def test_a_cut_request_never_takes_the_balance_below_zero(pg):
-    pool, user, company = pg
+async def test_a_cut_request_never_takes_the_balance_below_zero(credit_db):
+    pool, user, company = credit_db
     u = await user()
     await grant(pool, 30, user=u)
     jid = await job(pool, u, 30, 0, status="CANCELLED", reservation="RELEASED")
@@ -928,8 +842,8 @@ async def test_a_cut_request_never_takes_the_balance_below_zero(pg):
     assert await available(pool, None, c) == 0
 
 
-async def test_a_cut_request_of_a_blank_answer_stays_free(pg):
-    pool, user, _ = pg
+async def test_a_cut_request_of_a_blank_answer_stays_free(credit_db):
+    pool, user, _ = credit_db
     u = await user()
     await grant(pool, 1000, user=u)
     jid = await job(pool, u, 500, 0, status="FAILED", reservation="RELEASED", error=empty_reply_error())
@@ -955,8 +869,8 @@ async def queued_behind_owner(pool, user, *calls):
 
 
 @pytest.mark.asyncio
-async def test_two_closes_of_one_job_at_once_settle_and_write_off_once(pg):
-    pool, new_user, _ = pg
+async def test_two_closes_of_one_job_at_once_settle_and_write_off_once(credit_db):
+    pool, new_user, _ = credit_db
     user = await new_user()
     await grant(pool, 100, user=user)
     jid = await job(pool, user, 80, 150)
@@ -968,8 +882,8 @@ async def test_two_closes_of_one_job_at_once_settle_and_write_off_once(pg):
 
 
 @pytest.mark.asyncio
-async def test_a_raise_that_waited_does_not_shrink_the_hold_another_call_grew(pg):
-    pool, new_user, _ = pg
+async def test_a_raise_that_waited_does_not_shrink_the_hold_another_call_grew(credit_db):
+    pool, new_user, _ = credit_db
     user = await new_user()
     await grant(pool, 1000, user=user)
     jid = await job(pool, user, 100, 0)
@@ -980,8 +894,8 @@ async def test_a_raise_that_waited_does_not_shrink_the_hold_another_call_grew(pg
 
 
 @pytest.mark.asyncio
-async def test_a_close_that_fails_for_another_reason_than_a_busy_row_is_not_hidden(pg):
-    pool, new_user, _ = pg
+async def test_a_close_that_fails_for_another_reason_than_a_busy_row_is_not_hidden(credit_db):
+    pool, new_user, _ = credit_db
     user = await new_user()
     await grant(pool, 100, user=user)
     jid = await job(pool, user, 80, 30, status="DONE")
@@ -999,8 +913,8 @@ async def test_a_close_that_fails_for_another_reason_than_a_busy_row_is_not_hidd
 
 
 @pytest.mark.asyncio
-async def test_a_hold_grows_past_neither_the_runs_of_the_person_nor_on_a_job_that_is_not_a_chat(pg):
-    pool, user, _ = pg
+async def test_a_hold_grows_past_neither_the_runs_of_the_person_nor_on_a_job_that_is_not_a_chat(credit_db):
+    pool, user, _ = credit_db
     uid = await user()
     await grant(pool, 1000, user=uid)
     jid = await job(pool, uid, 100, 0)
@@ -1018,8 +932,8 @@ async def test_a_hold_grows_past_neither_the_runs_of_the_person_nor_on_a_job_tha
 
 
 @pytest.mark.asyncio
-async def test_a_short_hold_takes_all_that_is_left_only_from_the_least_it_needs(pg):
-    pool, user, _ = pg
+async def test_a_short_hold_takes_all_that_is_left_only_from_the_least_it_needs(credit_db):
+    pool, user, _ = credit_db
     uid = await user()
     await grant(pool, 1000, user=uid)
     jid = await job(pool, uid, 100, 0)
@@ -1033,8 +947,8 @@ async def test_a_short_hold_takes_all_that_is_left_only_from_the_least_it_needs(
 
 
 @pytest.mark.asyncio
-async def test_a_company_balance_counts_settled_usage_of_members_once_and_only_company_rows(pg):
-    pool, user, company = pg
+async def test_a_company_balance_counts_settled_usage_of_members_once_and_only_company_rows(credit_db):
+    pool, user, company = credit_db
     member = await user()
     cid = await company(member)
     await grant(pool, 1000, company=cid)
@@ -1055,8 +969,8 @@ async def test_a_company_balance_counts_settled_usage_of_members_once_and_only_c
 
 
 @pytest.mark.asyncio
-async def test_a_late_cost_of_a_person_already_below_zero_charges_and_pays_nothing(pg):
-    pool, user, _ = pg
+async def test_a_late_cost_of_a_person_already_below_zero_charges_and_pays_nothing(credit_db):
+    pool, user, _ = credit_db
     u = await user()
     await grant(pool, 30, user=u)
     await job(pool, u, 0, 50, reservation=None, status="DONE")

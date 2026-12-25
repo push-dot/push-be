@@ -48,4 +48,14 @@ test("a stale memory edit answers 409 with the current server row and writes one
   const events = await db.pg.query(
     "SELECT kind, text FROM user_memory_events WHERE memory_id = $1", [id]);
   assert.deepEqual(events.rows.map((r) => [r.kind, r.text]), [["updated", "주 2일 재택이면 괜찮아요"]]);
+
+  const again = await db.call(user, "PATCH", `/me/memories/${id}`, {
+    text: "주 2일  재택이면 괜찮아요", expectedUpdatedAt: first.data.updatedAt,
+  });
+  assert.equal(again.status, 200);
+  assert.equal(again.data.updatedAt, first.data.updatedAt, "the same sentence again changes nothing");
+  const staleSame = await db.call(user, "PATCH", `/me/memories/${id}`, { text: "주 2일 재택이면 괜찮아요", expectedUpdatedAt });
+  assert.equal(staleSame.status, 409);
+  const after_ = await db.pg.query("SELECT kind FROM user_memory_events WHERE memory_id = $1", [id]);
+  assert.equal(after_.rows.length, 1);
 });

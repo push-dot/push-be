@@ -162,7 +162,7 @@ def _patch(monkeypatch, *fails):
 async def test_pool_methods_share_the_local_connection(monkeypatch):
     opened = _patch(monkeypatch)
     pool = PgPool("postgresql://u:p@h/db")
-    assert await pool.executemany("I", [(1,)]) == None  # noqa: E711
+    assert await pool.executemany("I", [(1,)]) is None
     assert await pool.fetch("F", 1) == "fetch"
     assert await pool.fetchrow("R", 2) == "fetchrow"
     assert await pool.execute("E") == "execute"

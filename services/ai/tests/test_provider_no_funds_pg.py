@@ -10,8 +10,6 @@ import httpx
 import pytest
 from fakeredis.aioredis import FakeRedis
 
-asyncpg = pytest.importorskip("asyncpg")
-
 from app.clock import utcnow
 from app.db import DB, _init_conn
 from app.harness import jobs
@@ -22,12 +20,13 @@ from app.queue.circuit import FAIL_THRESHOLD, ProviderCircuit
 from app.queue.credits import release_job, settle_job
 from app.queue.streams import StreamQueue
 from app.queue.worker import Worker
+from tests.credit_helpers import available, grant, job
 from tests.harness_fakes import Rows, service
 from tests.permits import PERMIT
-from tests.test_credits_settle_pg import available, grant, job, pg  # noqa: F401 (pg: fixture)
 from tests.test_reported_cost import DEEPSEEK, _Gate, _Lines, _usage
 from tests.test_turn_charge_pg import _open_holds
 
+asyncpg = pytest.importorskip("asyncpg")
 GRANT = 100_000
 NO_FUNDS = {"error": {"message": "This request requires more credits, or fewer max_tokens. To increase, visit "
                                  "https://openrouter.ai/settings/credits", "code": 402}}
@@ -128,8 +127,8 @@ async def _no():
 
 @pytest.mark.parametrize("bot", [False, True], ids=["chat", "push-bot"])
 @pytest.mark.parametrize(("text", "lang"), [("안녕하세요", "ko"), ("Can you help me with this?", "en")])
-async def test_a_refused_turn_says_one_plain_sentence_and_takes_nothing(pg, bot, text, lang):  # noqa: F811
-    pool, new_user, _ = pg
+async def test_a_refused_turn_says_one_plain_sentence_and_takes_nothing(credit_db, bot, text, lang):
+    pool, new_user, _ = credit_db
     user = await new_user()
     await grant(pool, GRANT, user=user)
     got = await _run(pool, user, text, bot=bot)
@@ -144,8 +143,8 @@ async def test_a_refused_turn_says_one_plain_sentence_and_takes_nothing(pg, bot,
     assert await _open_holds(pool, user) == 0
 
 
-async def test_a_paid_request_before_the_refusal_is_the_only_charge(pg):  # noqa: F811
-    pool, new_user, _ = pg
+async def test_a_paid_request_before_the_refusal_is_the_only_charge(credit_db):
+    pool, new_user, _ = credit_db
     user = await new_user()
     await grant(pool, GRANT, user=user)
     got = await _run(pool, user, "안녕하세요", paid=_usage(100, 10, 0.001))
@@ -156,8 +155,8 @@ async def test_a_paid_request_before_the_refusal_is_the_only_charge(pg):  # noqa
     assert error["message"] == SAID["ko"]
 
 
-async def test_the_turn_that_opens_the_circuit_leaves_no_hold(pg):  # noqa: F811
-    pool, new_user, _ = pg
+async def test_the_turn_that_opens_the_circuit_leaves_no_hold(credit_db):
+    pool, new_user, _ = credit_db
     redis = FakeRedis(decode_responses=True)
     results = []
     for _ in range(FAIL_THRESHOLD):

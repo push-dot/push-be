@@ -321,7 +321,7 @@ class ChatJobStore:
                 "UPDATE ai_jobs SET status='DONE', result=$2, updated_at=$3 "
                 "WHERE id=$1 AND status='RUNNING' "
                 "RETURNING id, type, user_id, company_id, conversation_id, payload",
-                job["id"], _dump(result), now)  # type: ignore[no-untyped-call]
+                job["id"], _dump(result), now)  # type: ignore[no-untyped-call]  # _dump is untyped
             if row is not None:
                 await insert_completion(conn, dict(row), result, now)
 
@@ -344,7 +344,7 @@ class ChatJobStore:
 
     async def _requeue(self, update: str, job_id, *args) -> None:
         """`update` puts the RUNNING job $1 back to QUEUED and returns its id."""
-        await self.db.q().execute(  # type: ignore[no-untyped-call]
+        await self.db.q().execute(  # type: ignore[no-untyped-call]  # DB.q is untyped
             emptying_usage_rows(update), job_id, *args)
 
     async def worker_release(self, job_id, now) -> None:

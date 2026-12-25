@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { Row } from "../src/db.ts";
+import { BAD_FORMS } from "../test-support/bad-forms.ts";
 import { MemoryBucket } from "../test-support/memory-bucket.ts";
 import { recorder } from "../test-support/recorder.ts";
 
@@ -38,6 +39,20 @@ const limit = 10 << 20;
   });
 }
 
+
+test("an image upload whose body is no readable form is a 400", async () => {
+  const { handle } = await import("../src/handler.ts");
+  const { resetLimits } = await import("../src/ratelimit.ts");
+  for (const [name, type, body] of BAD_FORMS) {
+    resetLimits();
+    const { query } = recorder();
+    const res = await handle(new Request("https://core.example/api/v1/uploads/images", {
+      method: "POST", headers: { authorization: "Bearer t", "idempotency-key": "00000000-0000-4000-8000-000000000003", "content-type": type }, body,
+    }), { ...ENV, IMAGES: new MemoryBucket() }, { query, now: () => NOW });
+    assert.equal(res.status, 400, name);
+    assert.match(await res.text(), /VALIDATION_ERROR/, name);
+  }
+});
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
 

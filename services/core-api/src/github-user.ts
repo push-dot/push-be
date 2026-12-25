@@ -96,7 +96,8 @@ const tokenRequest = async (ctx: Api, params: Readonly<Record<string, string>>):
   // Not GitHub's answer about the grant (outage, or our client credentials): keep what is stored.
   if (!res.ok) {throw new Error(`github token endpoint ${res.status}`);}
   const body: unknown = await res.json().catch(() => null);
-  if (!isJsonObject(body) || typeof body.access_token !== "string" || !body.access_token) {return null;}
+  if (!isJsonObject(body)) {throw new Error("github token endpoint answered no JSON");}
+  if (typeof body.access_token !== "string" || !body.access_token) {return null;}
   return {
     accessToken: body.access_token,
     accessExpiresAt: expiryOf(ctx, body.expires_in),

@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from "node:util";
+
 import { hasBlocked, isBlockedBetween, lockPair, noBlockBetween, hiddenNow } from "../blocks.ts";
 import { isUndefinedColumn, isUnique, one, query } from '../db.ts';
 import type { Query } from '../db.ts';
@@ -479,8 +481,14 @@ async function patchMyProfile(ctx: Ctx): Promise<Response> {
     const was = valuesOf(current);
     const values: ProfileValues = { ...was, ...next };
     const nextByKey = new Map(Object.entries(values));
-    const before = Object.fromEntries(changeId ? Object.entries(was).filter(([key, value]) => JSON.stringify(value) !== JSON.stringify(nextByKey.get(key))) : []);
-    if (changeId && Object.keys(before).length) {
+    // jsonb gives object keys back in its own order, so the comparison must not depend on it.
+    const changed = Object.entries(was).filter(([key, value]) => !isDeepStrictEqual(value, nextByKey.get(key)));
+    const stored = contact === null ? null
+      : await one(q, "SELECT to_jsonb(p) ->> 'contact' AS contact FROM profiles p WHERE p.user_id = $1", [ctx.user.id]);
+    // A save of nothing new writes nothing, so updatedAt stays and another device gets no conflict.
+    if (!changed.length && (contact === null || contact === String(stored?.contact ?? ""))) {return;}
+    const before = Object.fromEntries(changeId ? changed : []);
+    if (changeId && changed.length) {
       await query(q,
         "INSERT INTO profile_changes (user_id, id, before, created_at) VALUES ($1,$2,$3::jsonb,$4) ON CONFLICT (user_id, id) DO NOTHING",
         [ctx.user.id, changeId, JSON.stringify(before), ctx.now.toISOString()]);

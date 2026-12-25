@@ -321,7 +321,7 @@ async def test_final_markdown_renders_pdf_off_the_event_loop(monkeypatch):
 
 
 async def test_resume_read_tool_failure_becomes_tool_failed():
-    from app.harness.personal.resume.graph import _read_tool
+    from app.harness.personal.resume.phase_model import _read_tool
 
     class _Down:
         async def call(self, *args, **kwargs):
@@ -334,7 +334,8 @@ async def test_resume_read_tool_failure_becomes_tool_failed():
 
 
 def test_each_output_target_gets_its_own_body():
-    from app.harness.personal.resume.graph import _bodies, phase_instructions
+    from app.harness.personal.resume.phase_instructions import phase_instructions
+    from app.harness.personal.resume.phase_model import _bodies
 
     state = {"output_targets": ["resume", "portfolio", "cover_letter"], "draft_version": 2}
     documents = {"portfolio": "# 포트폴리오", "cover_letter": "# 자소서"}
@@ -350,7 +351,7 @@ def test_each_output_target_gets_its_own_body():
 
 
 def test_publish_falls_back_to_the_draft_of_each_target():
-    from app.harness.personal.resume.graph import _bodies
+    from app.harness.personal.resume.phase_model import _bodies
 
     state = {
         "output_targets": ["resume", "cover_letter"],
@@ -363,7 +364,7 @@ def test_publish_falls_back_to_the_draft_of_each_target():
 
 
 def test_later_phases_reuse_the_computed_fit_instead_of_guessing():
-    from app.harness.personal.resume.graph import phase_instructions
+    from app.harness.personal.resume.phase_instructions import phase_instructions
 
     for phase in ("strategy", "review", "present"):
         assert "fit_from 값을 소수 첫째 자리까지 그대로" in phase_instructions(phase, {})

@@ -21,10 +21,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT)]
 
-from eval.goals.world import FakeCoreWorld, grade_world  # noqa: E402
-from eval.safety import require_safe_eval_environment  # noqa: E402
-from scripts.eval_loop import grade, load_expect, play  # noqa: E402
-from scripts.eval_stats import build  # noqa: E402
+from eval.goals.world import FakeCoreWorld, grade_world  # noqa: E402 - sys.path is set above
+from eval.safety import require_safe_eval_environment  # noqa: E402 - sys.path is set above
+from scripts.eval_loop import grade, load_expect, play  # noqa: E402 - sys.path is set above
+from scripts.eval_stats import build  # noqa: E402 - sys.path is set above
 
 CASES = Path(__file__).resolve().parent / "cases"
 

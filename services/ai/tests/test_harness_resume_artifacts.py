@@ -48,8 +48,7 @@ class _Docs:
 
 
 @pytest.mark.asyncio
-async def test_final_resume_is_stored_in_the_database(tmp_path, monkeypatch):
-    monkeypatch.setenv("PUSH_RESUME_DIR", str(tmp_path))
+async def test_final_resume_is_stored_in_the_database(monkeypatch):
     events = []
     monkeypatch.setattr(
         "app.harness.tools.get_stream_writer",
@@ -74,7 +73,6 @@ async def test_final_resume_is_stored_in_the_database(tmp_path, monkeypatch):
     finally:
         bound_services.reset(token)
 
-    assert list(tmp_path.iterdir()) == []
     md = db.rows[(str(conversation_id), "05_final_resume.md")]
     pdf = db.rows[(str(conversation_id), "05_final_resume.pdf")]
     assert md["body"].startswith("# 이력서")
@@ -87,8 +85,7 @@ async def test_final_resume_is_stored_in_the_database(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_markdown_artifacts_never_emit_a_file_event(tmp_path, monkeypatch):
-    monkeypatch.setenv("PUSH_RESUME_DIR", str(tmp_path))
+async def test_markdown_artifacts_never_emit_a_file_event(monkeypatch):
     events = []
     monkeypatch.setattr(
         "app.harness.tools.get_stream_writer",
