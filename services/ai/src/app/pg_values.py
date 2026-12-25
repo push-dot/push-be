@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import json
 import struct
-from datetime import datetime, timezone
-from typing import Any, Optional
+from datetime import UTC, datetime
+from typing import Any
 from uuid import UUID
 
 
@@ -91,7 +91,7 @@ def _parse_ts(text: str) -> datetime:
         s = s[:-2] + ":" + s[-2:]
     dt = datetime.fromisoformat(s)
     if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
+        dt = dt.replace(tzinfo=UTC)
     return dt
 
 
@@ -130,7 +130,7 @@ def _parse_array(text: str) -> list[str | None]:
     return out
 
 
-def _decode_text(oid: int, text: Optional[str]) -> Any:
+def _decode_text(oid: int, text: str | None) -> Any:
     if text is None:
         return None
     if oid == _BOOLOID:
@@ -167,7 +167,7 @@ def _decode_text(oid: int, text: Optional[str]) -> Any:
     return text
 
 
-def _bind_param(value: Any) -> tuple[int, Optional[bytes]]:
+def _bind_param(value: Any) -> tuple[int, bytes | None]:
     """Return (type oid, text bytes or None for SQL NULL)."""
     if value is None:
         return 0, None
@@ -181,7 +181,7 @@ def _bind_param(value: Any) -> tuple[int, Optional[bytes]]:
         return 0, str(value).encode()
     if isinstance(value, datetime):
         if value.tzinfo is None:
-            value = value.replace(tzinfo=timezone.utc)
+            value = value.replace(tzinfo=UTC)
         return 0, value.isoformat().encode()
     if isinstance(value, (bytes, bytearray)):
         return _BYTEAOID, b"\\x" + bytes(value).hex().encode()

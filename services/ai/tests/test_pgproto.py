@@ -8,7 +8,7 @@ import ssl
 import struct
 import subprocess
 import threading
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
@@ -87,7 +87,7 @@ async def test_roundtrip_types_transaction_and_unique():
             "blob bytea, at timestamptz, ids uuid[], tags jsonb)")
         uid = uuid4()
         other = uuid4()
-        when = datetime(2026, 10, 17, 12, 30, tzinfo=timezone.utc)
+        when = datetime(2026, 10, 17, 12, 30, tzinfo=UTC)
         async with pool.acquire() as conn:
             async with conn.transaction():
                 await conn.execute(

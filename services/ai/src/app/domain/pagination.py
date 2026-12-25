@@ -1,8 +1,9 @@
 from __future__ import annotations
+
 import base64
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Final
 from uuid import UUID
 
@@ -16,7 +17,7 @@ class Cursor:
     id: UUID
 
     def encode(self) -> str:
-        ts = self.created_at.astimezone(timezone.utc)
+        ts = self.created_at.astimezone(UTC)
         frac = f".{ts.microsecond:06d}" if ts.microsecond else ""
         raw = ts.strftime("%Y-%m-%dT%H:%M:%S") + frac + "Z|" + str(self.id)
         return base64.urlsafe_b64encode(raw.encode()).rstrip(b"=").decode()

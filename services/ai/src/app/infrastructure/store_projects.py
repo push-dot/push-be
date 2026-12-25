@@ -1,12 +1,15 @@
 from __future__ import annotations
-from typing import Optional
+
 from uuid import UUID
 
 from app.domain.entities import (
-    BLUEPRINT_ARCHIVED, CliRun, ProjectBlueprint, ProjectEvidence,
+    BLUEPRINT_ARCHIVED,
+    CliRun,
+    ProjectBlueprint,
+    ProjectEvidence,
 )
-from app.jsonutil import dump
 from app.infrastructure.store_common import Store
+from app.jsonutil import dump
 
 _BP_COLS = ("id, user_id, revision, application_id, gap_analysis_id, title, skills, problem, "
             "solution, tasks, completion_criteria, metrics, estimated_effort, state, "
@@ -50,7 +53,7 @@ class ProjectStore(Store):
             dump(b.skills), b.problem, b.solution, dump(b.tasks), dump(b.completion_criteria),
             dump(b.metrics), dump(b.estimated_effort), b.state, b.created_at, b.updated_at)
 
-    async def create_graph_blueprint(self, id_: UUID, user_id: UUID, chat_thread_id: Optional[UUID],
+    async def create_graph_blueprint(self, id_: UUID, user_id: UUID, chat_thread_id: UUID | None,
                                      title: str, content: dict) -> None:
         await self.q().execute(
             "INSERT INTO project_blueprints (id, user_id, revision, source, chat_thread_id, title, "

@@ -15,7 +15,6 @@ from app.harness.status import acting_user, job_of
 from app.harness.tools import ToolContext, call_structured, emit
 from app.harness.turn import turn_model
 
-
 _GATE = ("SELECT 1 FROM approvals WHERE id = $1 AND conversation_id = $2 "
          "AND kind = 'EMPLOYER_GATE' AND status = 'CONSUMED' AND option_id = $3 "
          "AND consumed_key = $4 "

@@ -7,6 +7,7 @@ import asyncio
 import json
 import os
 import uuid
+from datetime import UTC
 
 import pytest
 
@@ -569,11 +570,11 @@ async def test_archived_documents_are_hard_deleted_after_30_days(db):
 
 
 async def test_the_30_day_purge_keeps_a_bots_turns_and_deletes_every_other_old_job(db):
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
 
     from app.queue.admin import AdminJobs
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     old = now - timedelta(days=31)
     user, company, bot, thread, web, employer = (uuid.uuid4() for _ in range(6))
     await db.execute(

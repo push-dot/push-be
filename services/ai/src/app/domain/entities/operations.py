@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta
-from typing import Any, Optional
+from typing import Any
 from uuid import UUID
 
 from pydantic import Field, computed_field
@@ -39,14 +39,14 @@ class Approval(Model):
     user_id: UUID = Field(exclude=True)
     revision: int = 1
     kind: str
-    application_id: Optional[UUID] = None
+    application_id: UUID | None = None
     target_id: UUID
-    target_revision: Optional[int] = None
+    target_revision: int | None = None
     payload_hash: str
     status: str = "PENDING"
-    expires_at: Optional[datetime] = None
-    decided_at: Optional[datetime] = None
-    consumed_at: Optional[datetime] = None
+    expires_at: datetime | None = None
+    decided_at: datetime | None = None
+    consumed_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -109,19 +109,19 @@ class Operation(Model):
     id: UUID
     user_id: UUID = Field(exclude=True)
     type: str
-    application_id: Optional[UUID] = None
+    application_id: UUID | None = None
     status: str
-    progress: Optional[int] = None
-    result: Optional[OperationResult] = None
-    error: Optional[OperationError] = None
-    input_request: Optional[InputRequest] = None
+    progress: int | None = None
+    result: OperationResult | None = None
+    error: OperationError | None = None
+    input_request: InputRequest | None = None
     pending_payload: Any = Field(default=None, exclude=True)
     created_at: datetime
     updated_at: datetime
 
     @computed_field
     @property
-    def outcome(self) -> Optional[str]:
+    def outcome(self) -> str | None:
         return {
             OP_SUCCEEDED: "succeeded",
             OP_NEEDS_INPUT: "interrupted",
@@ -131,5 +131,5 @@ class Operation(Model):
 
     @computed_field
     @property
-    def ended_at(self) -> Optional[datetime]:
+    def ended_at(self) -> datetime | None:
         return self.updated_at if self.outcome is not None else None

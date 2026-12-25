@@ -6,8 +6,7 @@ ConflictError, so ownership and optimistic locking are exercised for real.
 """
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
-from typing import Optional
+from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 from app.db import ConflictError, NotFoundError
@@ -18,7 +17,7 @@ NIL = UUID(int=0)
 
 
 def now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 class FakeDB:
@@ -223,7 +222,7 @@ class Boom:
 
 
 class AIGate:
-    def __init__(self, err: Optional[Exception] = None):
+    def __init__(self, err: Exception | None = None):
         self.err = err
         self.checked: list = []
 

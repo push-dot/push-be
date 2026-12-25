@@ -6,16 +6,16 @@ import logging
 import os
 import re
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Final
 from uuid import UUID, uuid4
 
 from starlette.types import Message, Receive, Scope, Send
 
-from app.domain.entities import IdempotencyRecord
-from app.domain.errors import DomainError
 from app.api.errors import error_body
 from app.api.gateway_secret import secrets_match
+from app.domain.entities import IdempotencyRecord
+from app.domain.errors import DomainError
 from app.ratelimit import SlidingWindow, allow_redis, redis_configured
 
 # Everything else under /api/v1 needs a bearer token. Auth, OAuth callbacks,
@@ -66,7 +66,7 @@ class ApiMiddleware:
             await self.app(scope, receive, send)
             return
         rid = (scope.get("state") or {}).get("request_id", "")
-        now = datetime.now(timezone.utc).timestamp()
+        now = datetime.now(UTC).timestamp()
         if _is_public(path, scope.get("method", "GET")):
             if not await self._limited(
                     scope, "ip", _client_ip(scope), self._public_rl, 60, now):
@@ -143,7 +143,7 @@ class ApiMiddleware:
         rec = IdempotencyRecord(
             id=uuid4(), user_id=user.id, key=key, method="POST", path=path,
             request_hash=request_hash,
-            created_at=datetime.now(timezone.utc))
+            created_at=datetime.now(UTC))
         try:
             inserted = await idem.insert_pending(rec)
         except Exception as e:
@@ -162,7 +162,7 @@ class ApiMiddleware:
                 await self._error(send, 500, "INTERNAL", "internal error", rid)
                 return
             if existing.response_status is None and datetime.now(
-                    timezone.utc) - existing.created_at > _PENDING_TTL:
+                    UTC) - existing.created_at > _PENDING_TTL:
                 try:
                     await idem.delete_pending(existing.id)
                     inserted = await idem.insert_pending(rec)

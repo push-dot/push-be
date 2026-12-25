@@ -8,7 +8,7 @@ import hashlib
 import hmac
 import math
 import struct
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta, timezone
 from uuid import UUID
 
 import pytest
@@ -299,7 +299,7 @@ async def test_fetch_decodes_typed_columns():
     row = await c.fetchrow("SELECT ...")
     assert dict(row) == {
         "id": U1, "n": 7, "flag": True, "note": {"a": 1}, "blob": b"\x00\xff",
-        "at": datetime(2026, 10, 17, 12, 30, tzinfo=timezone.utc),
+        "at": datetime(2026, 10, 17, 12, 30, tzinfo=UTC),
         "ids": [U1, U2], "null": None, "missing": None,
     }
 
@@ -419,7 +419,7 @@ async def test_failed_rollback_marks_connection_closed():
     (1700, "12.50", 12.5),
     (114, "[1, 2]", [1, 2]),
     (1082, "2026-10-17", date(2026, 10, 17)),
-    (1114, "2026-10-17 12:30:00", datetime(2026, 10, 17, 12, 30, tzinfo=timezone.utc)),
+    (1114, "2026-10-17 12:30:00", datetime(2026, 10, 17, 12, 30, tzinfo=UTC)),
     (17, "\\x6869", b"hi"),
     (17, "zz", b"zz"),
     (1009, '{a,"b,c","d\\"e",""}', ["a", "b,c", 'd"e', ""]),

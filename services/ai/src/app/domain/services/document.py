@@ -1,32 +1,34 @@
 from __future__ import annotations
-from app.clock import utcnow
+
 import copy
 import json
 from dataclasses import dataclass
-from datetime import datetime
-from typing import Optional
 from uuid import UUID, uuid4
 
+from app.clock import utcnow
 from app.db import DB, NotFoundError
 from app.domain import content as dc
 from app.domain import entities as ent
+from app.domain.content import code_point_slice
 from app.domain.errors import (
-    document_not_finalized, internal,
-    invalid_transition, map_revision_err, not_found, revision_conflict,
-    unsupported_claim, validation_field,
+    document_not_finalized,
+    internal,
+    invalid_transition,
+    map_revision_err,
+    not_found,
+    revision_conflict,
+    unsupported_claim,
+    validation_field,
 )
 from app.domain.services.ai import AIGate
 from app.domain.services.approval import ApprovalService, hash_json
 from app.domain.services.evidence import request_ingest
-from app.domain.content import code_point_slice
 from app.domain.validators import code_point_len, hash_bytes
 from app.infrastructure.store_applications import ApplicationStore
 from app.infrastructure.store_documents import DocumentStore
 from app.infrastructure.store_evidence import EvidenceStore
 from app.infrastructure.store_operations import OperationStore
 from app.jsonutil import to_jsonable
-
-
 
 EXPORT_PDF = "PDF"
 EXPORT_DOCX = "DOCX"
@@ -81,8 +83,8 @@ class DocumentService:
         self.ai = ai
         self.core = None
 
-    async def list(self, user_id: UUID, application_id: Optional[UUID],
-                   kind: Optional[str], page):
+    async def list(self, user_id: UUID, application_id: UUID | None,
+                   kind: str | None, page):
         try:
             return await self.documents.list(user_id, application_id, kind, page)
         except Exception:
@@ -96,7 +98,7 @@ class DocumentService:
         except Exception:
             raise internal()
 
-    async def create(self, user_id: UUID, application_id: Optional[UUID],
+    async def create(self, user_id: UUID, application_id: UUID | None,
                      title: str, kind: str, template: str,
                      language: str) -> ent.Document:
         if application_id is not None:
@@ -234,9 +236,9 @@ class DocumentService:
             raise internal()
 
     async def generate(self, user_id: UUID, doc_id: UUID, expected: int,
-                       evidence_ids: list[UUID], analysis_id: Optional[UUID],
-                       ai: Optional[ent.AiOptions],
-                       language: Optional[str]) -> ent.Operation:
+                       evidence_ids: list[UUID], analysis_id: UUID | None,
+                       ai: ent.AiOptions | None,
+                       language: str | None) -> ent.Operation:
         await self.ai.check(user_id, ai)
         op = None
 
@@ -303,7 +305,7 @@ class DocumentService:
     async def create_revision(self, user_id: UUID, doc_id: UUID, expected: int,
                               version_id: UUID, selection: ent.Selection,
                               action: str, instruction: str,
-                              ai: Optional[ent.AiOptions]) -> ent.Operation:
+                              ai: ent.AiOptions | None) -> ent.Operation:
         await self.ai.check(user_id, ai)
         if not ent.valid_revision_action(action):
             raise validation_field("action", "unsupported action")

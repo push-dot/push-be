@@ -1,4 +1,5 @@
 from __future__ import annotations
+
 from urllib.parse import urlparse
 
 from app.domain.entities import Block

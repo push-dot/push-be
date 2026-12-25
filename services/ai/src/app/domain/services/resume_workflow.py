@@ -1,11 +1,8 @@
 from __future__ import annotations
-from app.clock import utcnow
-from datetime import datetime
-from typing import Optional
+
 from uuid import UUID, uuid4
 
-from app.jsonutil import to_jsonable
-
+from app.clock import utcnow
 from app.db import DB, NotFoundError
 from app.domain import entities as ent
 from app.domain.errors import DomainError, not_found, validation_field
@@ -16,7 +13,7 @@ from app.domain.services.document import MAX_DOCUMENT_TITLE, DocumentService
 from app.domain.services.evidence import EvidenceService
 from app.domain.services.job import JobService
 from app.infrastructure.store_operations import OperationStore
-
+from app.jsonutil import to_jsonable
 
 
 class ResumeWorkflowService:
@@ -43,7 +40,7 @@ class ResumeWorkflowService:
             user_id, a.id, a.revision, ent.APPROVAL_APPROVED)
 
     async def run(self, user_id: UUID, application_id: UUID,
-                  ai: Optional[ent.AiOptions]) -> ent.Operation:
+                  ai: ent.AiOptions | None) -> ent.Operation:
         try:
             app = await self.applications.get(user_id, application_id)
         except NotFoundError:

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import hashlib
-from typing import Optional
 from uuid import UUID
 
 from app.db import NotFoundError
@@ -32,7 +31,7 @@ class EvidenceStore(Store):
             f"SELECT {_EVIDENCE_COLS} FROM career_evidence WHERE id = $1 AND user_id = $2",
             id_, user_id))
 
-    async def list(self, user_id: UUID, kind: Optional[str], query: str, page) -> Page:
+    async def list(self, user_id: UUID, kind: str | None, query: str, page) -> Page:
         c = Conds()
         c.add("user_id = {}", user_id)
         c.add("NOT archived")

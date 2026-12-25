@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Optional
 from uuid import UUID
 
 from app.clock import utcnow
@@ -160,7 +159,7 @@ class ConversationService:
         self.application_svc = application_svc
         self.interviews = InterviewService(db, ai)
         self._sem = asyncio.Semaphore(MAX_INFLIGHT_JOBS)
-        self._worker_task: Optional[asyncio.Task] = None
+        self._worker_task: asyncio.Task | None = None
         self._inflight: set[asyncio.Task] = set()
         self._wake = asyncio.Event()
         self._scheduler_installed = False

@@ -130,8 +130,8 @@ def play(case: dict, *, real: bool = False, world=None) -> tuple[list[dict], str
     ``world`` is the goal-eval fake core-api: it supplies the DB rows core-backed tools read and the
     CoreClient transport, so the same bot code runs without a real core or network.
     """
-    from push_agent.harness.spec import register
     from app.harness.runtime import HarnessRuntime
+    from push_agent.harness.spec import register
     from tests.harness_fakes import CONV, USER
     from tests.loop.scripted import model_cls, offline, service, stored_card
 

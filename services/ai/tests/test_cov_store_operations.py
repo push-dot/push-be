@@ -3,13 +3,21 @@ from uuid import uuid4
 import pytest
 
 from app.db import ConflictError, NotFoundError
-from app.domain.errors import DomainError
 from app.domain.entities import (
-    Approval, InputField, InputRequest, Operation, OperationError, OperationResult,
+    Approval,
+    InputField,
+    InputRequest,
+    Operation,
+    OperationError,
+    OperationResult,
 )
+from app.domain.errors import DomainError
 from app.domain.pagination import Cursor
 from app.infrastructure.store_operations import (
-    _APPR_COLS, _OP_COLS, ApprovalStore, OperationStore,
+    _APPR_COLS,
+    _OP_COLS,
+    ApprovalStore,
+    OperationStore,
 )
 from tests.cov_fakes import NOW, USER, assert_scoped, entity, fake_db, page, row
 

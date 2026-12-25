@@ -9,7 +9,7 @@ import socket
 import ssl
 import struct
 import unicodedata
-from typing import Any, Optional
+from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
 
@@ -71,7 +71,7 @@ def _ssl_context(sslmode: str) -> ssl.SSLContext:
 
 
 def _negotiate_tls(host: str, port: int, sslmode: str
-                   ) -> tuple[socket.socket, Optional[ssl.SSLContext]]:
+                   ) -> tuple[socket.socket, ssl.SSLContext | None]:
     """Open TCP and finish the Postgres SSLRequest.
 
     The returned socket is still a plain ``socket.socket``. Python 3.12

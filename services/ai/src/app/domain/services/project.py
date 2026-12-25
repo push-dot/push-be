@@ -1,14 +1,18 @@
 from __future__ import annotations
-from app.clock import utcnow
+
 from datetime import datetime
-from typing import Optional
 from uuid import UUID, uuid4
 
+from app.clock import utcnow
 from app.db import DB, NotFoundError
 from app.domain import entities as ent
 from app.domain.errors import (
-    invalid_transition, map_revision_err, not_found, plan_required,
-    revision_conflict, validation_field,
+    invalid_transition,
+    map_revision_err,
+    not_found,
+    plan_required,
+    revision_conflict,
+    validation_field,
 )
 from app.domain.services.ai import AIGate
 from app.domain.services.approval import ApprovalService
@@ -75,7 +79,7 @@ class ProjectService:
 
     async def generate_blueprints(self, user_id: UUID, application_id: UUID,
                                   gap_analysis_id: UUID,
-                                  ai: Optional[ent.AiOptions]) -> ent.Operation:
+                                  ai: ent.AiOptions | None) -> ent.Operation:
         await self.ai.check(user_id, ai)
         try:
             user = await self.ai.users.get(user_id)

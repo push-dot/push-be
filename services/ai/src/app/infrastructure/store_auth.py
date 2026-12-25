@@ -1,5 +1,5 @@
 from __future__ import annotations
-from typing import Optional
+
 from uuid import UUID
 
 from app.db import unique_violation
@@ -58,7 +58,7 @@ class IdempotencyStore(Store):
             user_id, method, path, key))
 
     async def complete(self, id_: UUID, status: int, body: bytes,
-                       headers: Optional[list] = None) -> None:
+                       headers: list | None = None) -> None:
         await self.q().execute(
             "UPDATE idempotency_keys SET response_status = $2, response_body = $3, "
             "response_headers = $4 WHERE id = $1",

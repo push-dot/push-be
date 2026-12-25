@@ -6,7 +6,9 @@ from uuid import uuid4
 import pytest
 
 from app.domain.content import (
-    build_excerpt_content, code_point_slice, validate_document_content,
+    build_excerpt_content,
+    code_point_slice,
+    validate_document_content,
 )
 from app.domain.entities import Block
 from app.domain.errors import DomainError

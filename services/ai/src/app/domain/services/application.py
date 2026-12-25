@@ -1,9 +1,8 @@
 from __future__ import annotations
-from app.clock import utcnow
-from datetime import datetime
-from typing import Optional
+
 from uuid import UUID, uuid4
 
+from app.clock import utcnow
 from app.db import DB, NotFoundError
 from app.domain import entities as ent
 from app.domain.errors import internal, not_found
@@ -19,7 +18,7 @@ class ApplicationService:
         self.applications = ApplicationStore(db)
         self.jobs = JobStore(db)
 
-    async def list(self, user_id: UUID, stage: Optional[str], query: str, page):
+    async def list(self, user_id: UUID, stage: str | None, query: str, page):
         try:
             return await self.applications.list(user_id, stage, query, page)
         except Exception:

@@ -10,8 +10,14 @@ from uuid import NAMESPACE_URL, UUID, uuid5
 from langgraph.types import interrupt
 from pydantic import BaseModel
 
-from push_agent.domain.fair_hiring import DECISION_DISCLAIMER
 from app.harness.approvals import insert_chat_approval
+from app.harness.evidence_loop.ask import needs_ask
+from app.harness.evidence_loop.final import late_lines
+from app.harness.evidence_loop.ledger import empty_notes
+from app.harness.evidence_loop.review import Reviewer
+from app.harness.evidence_loop.subagent import line, single_call, squash
+from app.harness.tools import emit
+from push_agent.domain.fair_hiring import DECISION_DISCLAIMER
 from push_agent.harness.nodes import DOC_LIMIT
 from push_agent.harness.recruit_prompts import CLAIM_READER, POSTING_REVIEWERS
 from push_agent.harness.schemas import (
@@ -21,12 +27,6 @@ from push_agent.harness.schemas import (
     PostingDraft,
     RoleSpec,
 )
-from app.harness.evidence_loop.ask import needs_ask
-from app.harness.evidence_loop.final import late_lines
-from app.harness.evidence_loop.ledger import empty_notes
-from app.harness.evidence_loop.review import Reviewer
-from app.harness.evidence_loop.subagent import line, single_call, squash
-from app.harness.tools import emit
 
 _PLAN_RANK = {"": 0, "BASIC": 1, "PRO": 2, "ULTRA": 3}
 _MAX_REWRITES = 3

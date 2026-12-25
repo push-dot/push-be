@@ -1,9 +1,9 @@
 from __future__ import annotations
+
 from typing import Any
 
 from app.db import DB, NotFoundError
 from app.domain.pagination import Page, PageRequest, new_page
-
 
 # A company reads only what was sent with the apply button; the same words as sentByApply("a") in core.
 SENT_BY_APPLY = (

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta
-from typing import Optional
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -24,7 +23,7 @@ class IntegrationCode(BaseModel):
     code_challenge: str
     payload: dict
     expires_at: datetime
-    used_at: Optional[datetime] = None
+    used_at: datetime | None = None
     created_at: datetime
 
 
@@ -32,13 +31,13 @@ class GoogleIntegration(BaseModel):
     user_id: UUID
     access_ciphertext: bytes = b""
     access_nonce: bytes = b""
-    refresh_ciphertext: Optional[bytes] = None
-    refresh_nonce: Optional[bytes] = None
+    refresh_ciphertext: bytes | None = None
+    refresh_nonce: bytes | None = None
     scopes: list[str] = []
-    token_expires_at: Optional[datetime] = None
-    gmail_history_id: Optional[str] = None
-    calendar_sync_token: Optional[str] = None
-    last_synced_at: Optional[datetime] = None
+    token_expires_at: datetime | None = None
+    gmail_history_id: str | None = None
+    calendar_sync_token: str | None = None
+    last_synced_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -48,11 +47,11 @@ class GoogleMessage(Model):
     user_id: UUID = Field(exclude=True)
     external_id: str = Field(exclude=True, default="")
     thread_id: str = ""
-    application_id: Optional[UUID] = None
+    application_id: UUID | None = None
     sender: str = ""
     subject: str = ""
     snippet: str = ""
-    received_at: Optional[datetime] = None
+    received_at: datetime | None = None
     created_at: datetime
 
 
@@ -69,7 +68,7 @@ class GoogleMessageMeta(BaseModel):
     from_: str = ""
     subject: str = ""
     snippet: str = ""
-    received_at: Optional[datetime] = None
+    received_at: datetime | None = None
 
 
 class GoogleEvent(BaseModel):
@@ -87,4 +86,4 @@ class GoogleStatus(Model):
     scopes: list[str] = []
     gmail_status: str = ""
     calendar_status: str = ""
-    last_synced_at: Optional[datetime] = None
+    last_synced_at: datetime | None = None

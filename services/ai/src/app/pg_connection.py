@@ -10,7 +10,6 @@ import json
 import logging
 import os
 import struct
-from typing import Optional
 
 from websockets.exceptions import ConnectionClosed
 
@@ -195,7 +194,7 @@ class PgConnection:
         rows, _tag = await self._extended(sql, args)
         return rows
 
-    async def fetchrow(self, sql: str, *args) -> Optional[Row]:
+    async def fetchrow(self, sql: str, *args) -> Row | None:
         rows = await self.fetch(sql, *args)
         return rows[0] if rows else None
 

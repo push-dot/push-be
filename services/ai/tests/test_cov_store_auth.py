@@ -9,7 +9,10 @@ import pytest
 from app.db import NotFoundError
 from app.domain.entities import IdempotencyRecord, User
 from app.infrastructure.store_auth import (
-    _USER_COLS, IdempotencyStore, SessionStore, UserStore,
+    _USER_COLS,
+    IdempotencyStore,
+    SessionStore,
+    UserStore,
 )
 from tests.cov_fakes import NOW, USER, assert_scoped, entity, fake_db, row
 

@@ -5,10 +5,10 @@ import json
 from fastapi import APIRouter, Request
 from fastapi.responses import StreamingResponse
 
+from app.api import schemas as s
+from app.api.deps import bind_json, current_user, data, deps, param_id
 from app.domain import entities as ent
 from app.jsonutil import to_jsonable
-from app.api import schemas as s
-from app.api.deps import deps, bind_json, current_user, data, param_id
 
 router = APIRouter()
 

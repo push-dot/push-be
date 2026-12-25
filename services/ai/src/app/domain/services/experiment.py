@@ -1,14 +1,13 @@
 from __future__ import annotations
-from app.clock import utcnow
+
 import hashlib
-from datetime import datetime
 from uuid import UUID, uuid4
 
+from app.clock import utcnow
 from app.db import DB, NotFoundError
 from app.domain import entities as ent
 from app.domain.errors import internal, not_found, validation_field
 from app.infrastructure.store_experiments import ExperimentStore
-
 
 
 def bucket_variant(user_id: UUID, key: str, variants: list[str]) -> str:

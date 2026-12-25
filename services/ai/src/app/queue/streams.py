@@ -6,7 +6,15 @@ from uuid import UUID
 
 from redis.exceptions import ResponseError
 
-from app.queue.config import DEAD_QUEUE, DELAYED_KEY, FOLLOWUP_KEY, PAUSE_PREFIX, QUEUE_GROUPS, STREAM_KEEP, STREAM_MAXLEN
+from app.queue.config import (
+    DEAD_QUEUE,
+    DELAYED_KEY,
+    FOLLOWUP_KEY,
+    PAUSE_PREFIX,
+    QUEUE_GROUPS,
+    STREAM_KEEP,
+    STREAM_MAXLEN,
+)
 
 logger = logging.getLogger(__name__)
 

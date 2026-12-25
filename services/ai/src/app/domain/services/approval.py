@@ -1,28 +1,31 @@
 from __future__ import annotations
-from app.clock import utcnow
-from datetime import datetime
-from typing import Optional
+
+import json
 from uuid import UUID, uuid4
 
-from app.framework.log_event import APPROVAL_CONSUMED, log_event
-
+from app.clock import utcnow
 from app.db import DB, NotFoundError
 from app.domain import entities as ent
 from app.domain.errors import (
-    DomainError, approval_required, approval_stale, internal,
-    invalid_transition, map_revision_err, not_found, revision_conflict,
+    DomainError,
+    approval_required,
+    approval_stale,
+    internal,
+    invalid_transition,
+    map_revision_err,
+    not_found,
+    revision_conflict,
     validation_field,
 )
 from app.domain.pagination import PageRequest
 from app.domain.validators import hash_bytes
+from app.framework.log_event import APPROVAL_CONSUMED, log_event
 from app.infrastructure.store_applications import ApplicationStore, SubmissionStore
 from app.infrastructure.store_documents import DocumentStore
 from app.infrastructure.store_evidence import EvidenceStore
 from app.infrastructure.store_operations import ApprovalStore
 from app.infrastructure.store_projects import ProjectStore
 from app.jsonutil import to_jsonable
-import json
-
 
 
 def hash_json(v) -> str:
@@ -40,8 +43,8 @@ class ApprovalService:
         self.submissions = SubmissionStore(db)
         self.projects = ProjectStore(db)
 
-    async def list(self, user_id: UUID, application_id: Optional[UUID],
-                   status: Optional[str], page):
+    async def list(self, user_id: UUID, application_id: UUID | None,
+                   status: str | None, page):
         try:
             return await self.approvals.list(user_id, application_id, status, page)
         except Exception:
@@ -81,8 +84,8 @@ class ApprovalService:
         return {}
 
     async def create(self, user_id: UUID, kind: str,
-                     application_id: Optional[UUID],
-                     target_id: UUID, target_revision: Optional[int]) -> ent.Approval:
+                     application_id: UUID | None,
+                     target_id: UUID, target_revision: int | None) -> ent.Approval:
         if not ent.valid_approval_kind(kind):
             raise validation_field("kind", "unsupported kind")
         if application_id is not None:
@@ -107,7 +110,7 @@ class ApprovalService:
         return a
 
     async def _hash_target(self, user_id: UUID, kind: str,
-                           application_id: Optional[UUID],
+                           application_id: UUID | None,
                            target_id: UUID) -> str:
         nil = UUID(int=0)
         try:
@@ -193,7 +196,7 @@ class ApprovalService:
         return out
 
     async def consume(self, user_id: UUID, approval_id: UUID, kind: str,
-                      application_id: Optional[UUID], target_id: UUID,
+                      application_id: UUID | None, target_id: UUID,
                       expected_hash: str) -> ent.Approval:
         try:
             a = await self.approvals.get(user_id, approval_id)
@@ -240,7 +243,7 @@ class ApprovalService:
         return {a.target_id for a in page.items if a.kind == ent.APPROVAL_EVIDENCE_USE}
 
     async def require_evidence_use(self, user_id: UUID,
-                                   application_id: Optional[UUID],
+                                   application_id: UUID | None,
                                    evidence_id: UUID) -> None:
         try:
             a = await self.approvals.find_active(

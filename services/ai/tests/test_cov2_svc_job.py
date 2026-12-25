@@ -1,7 +1,6 @@
 """JobService live paths: create (chat graph), get (resume workflow), analyze."""
 from __future__ import annotations
 
-from datetime import timedelta
 from uuid import uuid4
 
 import pytest

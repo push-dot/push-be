@@ -2,7 +2,7 @@
 and verify_evidence (POST /projects/{id}/evidence/{eid}/verify)."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
@@ -11,12 +11,19 @@ from app.db import ConflictError, NotFoundError
 from app.domain import entities as ent
 from app.domain.errors import DomainError
 from app.domain.services.project import (
-    PEV_PENDING, PEV_SELF_REPORTED, PEV_VERIFIED, RUN_FAILED, RUN_VERIFIED, RUN_VERIFYING,
-    ProjectService, blueprint_cap, build_blueprints,
+    PEV_PENDING,
+    PEV_SELF_REPORTED,
+    PEV_VERIFIED,
+    RUN_FAILED,
+    RUN_VERIFIED,
+    RUN_VERIFYING,
+    ProjectService,
+    blueprint_cap,
+    build_blueprints,
 )
 from tests.stubs import FakeDB, StubOperationStore, StubUserStore
 
-T0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
+T0 = datetime(2026, 1, 1, tzinfo=UTC)
 
 
 def _code(info) -> str:

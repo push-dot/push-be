@@ -1,10 +1,10 @@
 from __future__ import annotations
-from app.clock import utcnow
+
 import re
 from datetime import datetime
-from typing import Optional
 from uuid import UUID, uuid4
 
+from app.clock import utcnow
 from app.db import DB, NotFoundError
 from app.domain import entities as ent
 from app.domain.errors import internal, not_found, revision_conflict, validation_field
@@ -17,8 +17,6 @@ from app.infrastructure.store_evidence import EvidenceStore
 from app.infrastructure.store_jobs import GapAnalysisStore, JobStore, ReferenceSampleStore
 from app.infrastructure.store_operations import OperationStore
 from app.jsonutil import to_jsonable
-
-
 
 _WORD_RE = re.compile(r"[a-z0-9+#가-힣]+")
 # Each id costs an evidence read and an approval check inside one transaction.
@@ -128,7 +126,7 @@ def run_gap_analysis(j: ent.JobPosting, app_id: UUID,
 
 
 def validate_job_input(company: str, title: str, kind: str,
-                       source_url: Optional[str], source_text: str) -> None:
+                       source_url: str | None, source_text: str) -> None:
     if not 1 <= len(company) <= 200:
         raise validation_field("company", "company must be 1-200 characters")
     if not 1 <= len(title) <= 300:
@@ -168,9 +166,9 @@ class JobService:
             raise internal()
 
     async def create(self, user_id: UUID, company: str, title: str, source_kind: str,
-                     source_url: Optional[str], source_text: str,
+                     source_url: str | None, source_text: str,
                      requirements: list[str], preferred: list[str],
-                     deadline: Optional[datetime], language: str) -> ent.JobPosting:
+                     deadline: datetime | None, language: str) -> ent.JobPosting:
         validate_job_input(company, title, source_kind, source_url, source_text)
         now = utcnow()
         j = ent.JobPosting(
@@ -187,7 +185,7 @@ class JobService:
 
     async def analyze(self, user_id: UUID, job_id: UUID, application_id: UUID,
                       expected: int, evidence_ids: list[UUID],
-                      ai: Optional[ent.AiOptions]) -> ent.Operation:
+                      ai: ent.AiOptions | None) -> ent.Operation:
         evidence_ids = list(dict.fromkeys(evidence_ids))
         if len(evidence_ids) > MAX_ANALYSIS_EVIDENCE:
             raise validation_field(

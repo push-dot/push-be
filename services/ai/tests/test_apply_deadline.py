@@ -11,7 +11,7 @@ CODES = json.loads((Path(__file__).resolve().parents[3] / "packages/contracts/er
 
 
 def test_the_sentence_for_the_model_is_the_one_of_the_contract():
-    assert SAID_TO_MODEL == {code: CODES[code]["ko"] for code in SAID_TO_MODEL}
+    assert {code: CODES[code]["ko"] for code in SAID_TO_MODEL} == SAID_TO_MODEL
 
 
 async def test_a_refused_apply_reaches_the_model_with_its_sentence_and_others_stay_a_bare_code():

@@ -4,8 +4,8 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from push_agent.domain.employer_baseline import baseline_lines, baseline_stats
 from app.framework.untrusted import as_data
+from push_agent.domain.employer_baseline import baseline_lines, baseline_stats
 from push_agent.harness import nodes
 from push_agent.harness.schemas import (
     CompanyProfile,

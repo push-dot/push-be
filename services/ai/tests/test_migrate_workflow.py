@@ -4,7 +4,6 @@ from pathlib import Path
 
 from app.db import pg_transport
 
-
 ROOT = Path(__file__).resolve().parents[3]
 WORKFLOW = ROOT / ".github" / "workflows" / "migrate.yml"
 

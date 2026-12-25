@@ -2,9 +2,9 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Request
 
-from app.domain import entities as ent
 from app.api import schemas as s
-from app.api.deps import ai_options, bind_json, current_user, deps, data, param_id
+from app.api.deps import ai_options, bind_json, current_user, data, deps, param_id
+from app.domain import entities as ent
 
 router = APIRouter()
 
@@ -33,8 +33,7 @@ async def export_version(id: str, versionId: str, request: Request):
     from fastapi.responses import Response
 
     from app.domain.errors import document_not_finalized, validation_field
-    from app.infrastructure.doc_render import (
-        render_docx, render_pdf, tiptap_to_lines)
+    from app.infrastructure.doc_render import render_docx, render_pdf, tiptap_to_lines
 
     d = deps(request)
     fmt = (request.query_params.get("format") or "PDF").upper()

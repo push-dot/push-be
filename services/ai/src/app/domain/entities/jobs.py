@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Optional
 from uuid import UUID
 
 from pydantic import Field
@@ -24,13 +23,13 @@ class JobPosting(Model):
     company: str
     title: str
     source_kind: str
-    source_url: Optional[str] = None
+    source_url: str | None = None
     source_text: str
     requirements: list[str] = []
     preferred: list[str] = []
     keywords: list[str] = []
     risks: list[str] = []
-    deadline: Optional[datetime] = None
+    deadline: datetime | None = None
     language: str = ""
     archived: bool = False
     created_at: datetime
@@ -53,7 +52,7 @@ class GapAnalysis(Model):
     missing: list[str] = []
     preferred_missing: list[str] = []
     risks: list[str] = []
-    fit_score: Optional[int] = None
+    fit_score: int | None = None
     method: str
     stale: bool = False
     part_scores: dict = Field(default_factory=dict)

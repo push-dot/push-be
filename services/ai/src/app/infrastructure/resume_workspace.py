@@ -1,7 +1,7 @@
 from __future__ import annotations
+
 import re
 from uuid import UUID
-
 
 _DOC_KINDS = (("career_statement", "CAREER_STATEMENT", "경력기술서"),
               ("cover_letter", "COVER_LETTER", "자기소개서"),

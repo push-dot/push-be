@@ -1,10 +1,11 @@
 from __future__ import annotations
-from app.clock import utcnow
-from datetime import datetime, timezone
-from typing import Any, Optional
+
+from datetime import datetime
+from typing import Any
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 from app.claimctx import LostClaim, bound_claim
+from app.clock import utcnow
 from app.db import DB
 from app.queue.requeue import emptying_usage_rows
 
@@ -58,11 +59,11 @@ _COMPANY_ONLY = " AND " + _COMPANY_JOB
 
 
 class ChatJobStore:
-    def __init__(self, db: DB, audience: Optional[str] = None):
+    def __init__(self, db: DB, audience: str | None = None):
         self.db = db
         self.audience = audience
 
-    async def claim(self) -> Optional[dict]:
+    async def claim(self) -> dict | None:
         owns = (_PERSONAL_ONLY if self.audience == "personal"
                 else _COMPANY_ONLY if self.audience == "company" else "")
         row = await self.db.pool.fetchrow(
@@ -80,7 +81,7 @@ class ChatJobStore:
         return dict(row) if row else None
 
     async def finish(self, job_id: UUID, status: str,
-                     error: Optional[str] = None) -> None:
+                     error: str | None = None) -> None:
         # DONE, FAILED, and CANCELLED stay. A later finish cannot reopen them.
         token = bound_claim(job_id)
         if token:
@@ -110,7 +111,7 @@ class ChatJobStore:
 
         await self.db.do(work)
 
-    async def reset_stale(self, max_age_s: Optional[float] = None) -> int:
+    async def reset_stale(self, max_age_s: float | None = None) -> int:
         """Requeue RUNNING jobs whose heartbeat is older than ``max_age_s``.
 
         The default is longer than a Workflow's timeouts and retries.
@@ -159,7 +160,7 @@ class ChatJobStore:
             "INSERT INTO chat_events (job_id, type, payload) "
             "VALUES ($1,$2,$3)", job_id, type_, _dump(payload))
 
-    async def status(self, job_id: UUID) -> Optional[str]:
+    async def status(self, job_id: UUID) -> str | None:
         return await self.db.q().fetchval(
             "SELECT status FROM chat_jobs WHERE id=$1", job_id)
 
@@ -169,7 +170,7 @@ class ChatJobStore:
             "WHERE job_id=$1 AND id>$2 ORDER BY id", job_id, after_id)
         return [dict(r) for r in rows]
 
-    async def claim_with_token(self, job_id: UUID, claim: str) -> Optional[dict]:
+    async def claim_with_token(self, job_id: UUID, claim: str) -> dict | None:
         row = await self.db.pool.fetchrow(
             "UPDATE chat_jobs SET status='RUNNING', attempt=attempt+1, "
             "updated_at=$2, checkpoint = jsonb_set("
@@ -179,7 +180,7 @@ class ChatJobStore:
             job_id, utcnow(), claim)
         return dict(row) if row else None
 
-    async def get(self, job_id: UUID) -> Optional[dict]:
+    async def get(self, job_id: UUID) -> dict | None:
         row = await self.db.q().fetchrow(
             "SELECT id, user_id, conversation_id, payload, attempt, status, "
             "checkpoint FROM chat_jobs WHERE id=$1", job_id)
@@ -210,7 +211,7 @@ class ChatJobStore:
             "ORDER BY created_at LIMIT $1", limit, min_age_s)
         return [r["id"] for r in rows]
 
-    async def worker_claim(self, job_id, now) -> Optional[dict]:
+    async def worker_claim(self, job_id, now) -> dict | None:
         row = await self.db.q().fetchrow(
             "UPDATE ai_jobs SET status='RUNNING', heartbeat_at=$2, updated_at=$2, "
             "started_at=COALESCE(started_at, $2) "
@@ -253,7 +254,7 @@ class ChatJobStore:
             if row is not None:
                 await insert_completion(conn, dict(row), result, now)
 
-    async def worker_fail(self, job_id, error, now) -> Optional[dict]:
+    async def worker_fail(self, job_id, error, now) -> dict | None:
         # RUNNING only: a job finished, cancelled or requeued meanwhile must stay that way.
         row = await self.db.q().fetchrow(
             emptying_usage_rows(
@@ -306,7 +307,7 @@ class ChatJobStore:
             "WHERE id=$1 AND status IN ('QUEUED','RETRY','RUNNING')",
             job_id, now)
 
-    async def worker_status(self, job_id) -> Optional[str]:
+    async def worker_status(self, job_id) -> str | None:
         return await self.db.q().fetchval("SELECT status FROM ai_jobs WHERE id=$1", job_id)
 
 

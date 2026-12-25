@@ -2,14 +2,14 @@ from __future__ import annotations
 
 import os
 import re
-from uuid import UUID, uuid5, NAMESPACE_URL
+from uuid import NAMESPACE_URL, UUID, uuid5
 
 from pydantic import BaseModel, Field
 
 from app.clock import utcnow
-from app.harness.code_client import CodeClient, CodeError, code_from_env
 from app.harness.approvals import insert_chat_approval
 from app.harness.card_rows import LABELS
+from app.harness.code_client import CodeClient, CodeError, code_from_env
 from app.harness.personal.terms import terms_apply
 from app.harness.status import waiting
 from app.harness.tools import ToolContext, emit

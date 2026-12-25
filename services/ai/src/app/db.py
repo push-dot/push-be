@@ -6,8 +6,9 @@ import json
 import logging
 import os
 import socket
+from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Any, Awaitable, Callable
+from typing import Any
 
 from app.domain.storable import storable_json, storable_text
 from app.framework.turn_times import count_query

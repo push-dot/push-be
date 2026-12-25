@@ -295,7 +295,7 @@ def test_tool_args_cannot_carry_a_value():
 
 def test_tools_are_registered_and_wait_alone():
     names = {tool.name for tool in PERSONAL_TOOLS}
-    assert WAITING_TOOLS <= names and WAITING_TOOLS <= TRUSTED_READS
+    assert names >= WAITING_TOOLS and WAITING_TOOLS <= TRUSTED_READS
     assert all(tool.tier is Tier.READ for tool in PERSONAL_TOOLS if tool.name in WAITING_TOOLS)
     # Only site_fill_secret fills a secret, and it returns the fill result, never the value.
     assert [n for n in names if n.startswith("site_fill")] == ["site_fill_secret"]

@@ -1,14 +1,13 @@
 from __future__ import annotations
-from app.clock import utcnow
-from datetime import datetime
-from typing import Optional
+
 from uuid import UUID, uuid4
 
+from app.clock import utcnow
 from app.db import DB, NotFoundError
 from app.domain import entities as ent
+from app.domain.content import code_point_slice
 from app.domain.errors import internal, not_found, revision_conflict
 from app.domain.services.ai import AIGate
-from app.domain.content import code_point_slice
 from app.domain.validators import code_point_len
 from app.infrastructure.store_applications import ApplicationStore
 from app.infrastructure.store_calendar import InterviewStore
@@ -16,7 +15,6 @@ from app.infrastructure.store_evidence import EvidenceStore
 from app.infrastructure.store_jobs import JobStore
 from app.infrastructure.store_operations import OperationStore
 from app.jsonutil import _ts
-
 
 
 class InterviewService:
@@ -30,7 +28,7 @@ class InterviewService:
         self.ai = ai
 
     async def prepare(self, user_id: UUID, id_: UUID, expected: int,
-                      ai: Optional[ent.AiOptions], model=None) -> ent.Operation:
+                      ai: ent.AiOptions | None, model=None) -> ent.Operation:
         """``model`` is the chat turn's model; None (the REST path) keeps the rule-based output."""
         await self.ai.check(user_id, ai)
 

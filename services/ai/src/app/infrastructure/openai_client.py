@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from typing import Any, Optional
+from typing import Any
 
 import httpx
 
@@ -84,7 +84,7 @@ class OpenAIClient:
 
     async def chat(self, api_key: str, model: str, system: str,
                    user: str, reasoning: str = "",
-                   extra_headers: Optional[dict] = None,
+                   extra_headers: dict | None = None,
                    vision: bool = False) -> dict:
         messages = ([{"role": "system", "content": system}] if system else []) + [
             {"role": "user", "content": user}]
@@ -112,7 +112,7 @@ class OpenAIClient:
 
     async def chat_stream(self, api_key: str, model: str, system: str,
                           user: str, usage: dict, reasoning: str = "",
-                          extra_headers: Optional[dict] = None,
+                          extra_headers: dict | None = None,
                           assistant_prefix: str = "",
                           vision: bool = False):
         messages = ([{"role": "system", "content": system}] if system else []) + [

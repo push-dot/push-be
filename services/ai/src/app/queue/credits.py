@@ -1,5 +1,5 @@
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from uuid import uuid4
 
 logger = logging.getLogger(__name__)
@@ -11,8 +11,8 @@ _BLANK_FREE_PER_DAY = 3
 
 def _kst_day_start(now: datetime) -> datetime:
     if now.tzinfo is None:
-        now = now.replace(tzinfo=timezone.utc)
-    return now.astimezone(_KST).replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
+        now = now.replace(tzinfo=UTC)
+    return now.astimezone(_KST).replace(hour=0, minute=0, second=0, microsecond=0).astimezone(UTC)
 
 # Keep in step with core-api jobs/credits.ts availableMicro: ledger credits - settled usage - open reservations.
 _USER = (

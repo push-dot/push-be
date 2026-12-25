@@ -20,7 +20,8 @@ from app.domain.errors import DomainError
 from app.domain.pagination import PageRequest
 from app.domain.services.document import DocumentService, compute_quality
 from tests import test_cov_svc_fakes as f
-from tests.test_cov_svc_approval import _AsUser, _svc as _approval_svc
+from tests.test_cov_svc_approval import _AsUser
+from tests.test_cov_svc_approval import _svc as _approval_svc
 
 A, B = uuid4(), uuid4()
 

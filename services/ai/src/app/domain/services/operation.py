@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import logging
 from types import SimpleNamespace
-from typing import Optional
 from uuid import UUID
 
 from app.clock import utcnow
@@ -53,7 +52,7 @@ class OperationService:
             raise internal()
 
     async def submit_input(self, user_id: UUID, id_: UUID, fields: dict,
-                           source_id: Optional[UUID]) -> ent.Operation:
+                           source_id: UUID | None) -> ent.Operation:
         out = None
         created = None
 

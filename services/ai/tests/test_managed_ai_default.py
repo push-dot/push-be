@@ -1,5 +1,5 @@
-from app.domain.managed_ai import with_managed_default
 from app.domain import entities as ent
+from app.domain.managed_ai import with_managed_default
 
 
 def test_missing_ai_uses_managed_plan_model_when_a_managed_key_exists(monkeypatch):

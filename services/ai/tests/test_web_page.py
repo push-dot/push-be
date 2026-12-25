@@ -75,7 +75,7 @@ async def test_proxy_pipes_to_validated_ip(monkeypatch):
         writer.close()
         try:
             await asyncio.wait_for(writer.wait_closed(), timeout=2)
-        except (asyncio.TimeoutError, TimeoutError):
+        except TimeoutError:
             pass
     finally:
         server.close()
@@ -88,7 +88,7 @@ async def test_proxy_pipes_to_validated_ip(monkeypatch):
         async def _wait(open_server):
             try:
                 await asyncio.wait_for(open_server.wait_closed(), timeout=2)
-            except (asyncio.TimeoutError, TimeoutError):
+            except TimeoutError:
                 pass
 
         await asyncio.gather(_wait(server), _wait(echo_server))

@@ -1,6 +1,7 @@
 import pytest
 
 from app.domain.access_mode import AccessMode
+from app.harness.personal.tools import PERSONAL_TOOLS
 from app.harness.policy import (
     ALWAYS_ASK_TOOLS,
     Decision,
@@ -10,7 +11,6 @@ from app.harness.policy import (
     decide,
     standing_options,
 )
-from app.harness.personal.tools import PERSONAL_TOOLS
 from app.harness.registry import REGISTRY
 
 _ASK = {

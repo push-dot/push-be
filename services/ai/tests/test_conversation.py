@@ -1,18 +1,22 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from uuid import uuid4
 
 from app.domain import entities as ent
 from app.domain.services.conversation import ConversationService
 from tests.stubs import (
-    FakeDB, StubAiUsageStore, StubApplicationStore,
-    StubDocumentStore, StubEvidenceStore, StubOperationStore,
+    FakeDB,
+    StubAiUsageStore,
+    StubApplicationStore,
+    StubDocumentStore,
+    StubEvidenceStore,
+    StubOperationStore,
 )
 
 
 def _now():
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def _conv(user_id=None, application_id=None, archived=False, revision=1):

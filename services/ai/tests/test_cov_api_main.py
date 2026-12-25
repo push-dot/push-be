@@ -90,9 +90,9 @@ async def test_bootstrap_external_jobs_skips_migrations_and_dev_seed(boot, monke
 
 
 async def test_bootstrap_existing_dev_user_is_not_reseeded(boot, monkeypatch):
-    from tests.cov_fakes import row
     from app.domain.entities import User
     from app.infrastructure.store_auth import _USER_COLS
+    from tests.cov_fakes import row
     boot["pool"].results.append(row(_USER_COLS, User))
     monkeypatch.setattr(main, "runs_local_chat_worker", lambda: False)
     monkeypatch.setenv("CHECKPOINTER", "memory")

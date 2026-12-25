@@ -6,7 +6,10 @@ from app.db import ConflictError, NotFoundError
 from app.domain.entities import Conversation, Message, MessageAttachment
 from app.domain.pagination import Cursor
 from app.infrastructure.store_conversations import (
-    _CONV_COLS, _MSG_COLS, ConversationStore, _artifact_item,
+    _CONV_COLS,
+    _MSG_COLS,
+    ConversationStore,
+    _artifact_item,
 )
 from tests.cov_fakes import NOW, OTHER, USER, assert_scoped, entity, fake_db, page, row
 
