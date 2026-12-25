@@ -24,21 +24,20 @@ import { listUsage, usageSummary } from "./routes/usage.ts";
 import { createJob, getJob, listAnalyses, listJobs, patchJob } from "./routes/jobs.ts";
 import { enqueueDocumentGenerate, enqueueFit, getQueueJob } from "./routes/job-status.ts";
 import { SOURCE_UPLOAD_BODY_CAP, dispatchSources } from "./routes/sources.ts";
-import { dispatchImages, isImageRead } from "./routes/images.ts";
+import { dispatchImages } from "./routes/images.ts";
 import { PDF_CHECK, answerPdfCheck } from "./pdf-check.ts";
 import { isMultipart, rawUploadFingerprint, readCapped } from "./upload-body.ts";
 import { dispatchEvidence } from "./routes/evidence.ts";
 import { dispatchExperiments } from "./routes/experiments.ts";
 import { dispatchInterviews } from "./routes/interviews.ts";
 import { dispatchProjects } from "./routes/projects.ts";
-import { dispatchIntegrations, isGoogleCallback } from "./routes/integrations.ts";
+import { dispatchIntegrations } from "./routes/integrations.ts";
 import { CODE_ACTIONS, dispatchCodeActions } from "./routes/code-actions.ts";
 import { CODE_SESSIONS, dispatchCodeEvidence } from "./routes/code-evidence.ts";
 import { CODE_NOTIFICATION, dispatchCodeNotification } from "./routes/code-notifications.ts";
 import { CODE_RUNS, dispatchCodeRuns } from "./routes/code-runs.ts";
 import { dispatchCodeSessions } from "./routes/code-sessions.ts";
-import { dispatchGithub, isGithubCallback } from "./routes/github.ts";
-import { isGithubWebhook } from "./routes/github-webhook.ts";
+import { dispatchGithub } from "./routes/github.ts";
 import { dispatchDocuments } from "./routes/documents.ts";
 import { dispatchApplications } from "./routes/applications.ts";
 import { dispatchCompanies } from "./routes/companies.ts";
@@ -49,9 +48,9 @@ import { dispatchSignupReviews } from "./routes/signup-reviews.ts";
 import { dispatchNotificationJobs } from "./routes/notification-jobs.ts";
 import { dispatchMemoryJobs } from "./routes/memory-jobs.ts";
 import { dispatchEmailAliases, receiveInboundEmail } from "./routes/inbound-email.ts";
-import { dispatchCalendarWebhook, isCalendarWebhook, renewCalendarWatches } from "./routes/calendar-webhook.ts";
-import { dispatchDrive, isDriveCallback } from "./routes/drive.ts";
-import { dispatchNotion, isNotionCallback } from "./routes/notion.ts";
+import { dispatchCalendarWebhook, renewCalendarWatches } from "./routes/calendar-webhook.ts";
+import { dispatchDrive } from "./routes/drive.ts";
+import { dispatchNotion } from "./routes/notion.ts";
 import { dispatchMe } from "./routes/me.ts";
 import { dispatchMemories } from "./routes/memories.ts";
 import { dispatchCheckFeedback, dispatchSuggestionOutcomes } from "./routes/check-feedback.ts";
@@ -72,13 +71,14 @@ import { dispatchBots } from "./routes/bots.ts";
 import { dispatchMaterials } from "./routes/materials.ts";
 import { dispatchBotAccess } from "./routes/bot-access.ts";
 import { dispatchVault, dispatchVaultInternal, isVaultInternal, skipsIdempotency } from "./routes/vault.ts";
-import { dispatchBrowserInternal, dispatchBrowserPublic, isBrowserInternal, isBrowserViewer } from "./routes/browser.ts";
+import { dispatchBrowserInternal, dispatchBrowserPublic, isBrowserInternal } from "./routes/browser.ts";
 import { legalDocuments, termsValid } from "./terms-versions.ts";
 import type { CoreEnv, Ctx, Deps, UserRow } from "./types.ts";
 import { observabilityConfig, reportError } from "./observability.ts";
 import { giveRefreshCookie, takeRefreshCookie } from "./web-session.ts";
 import { storableCtx } from "./storable.ts";
-import { errorForLog } from "./error-log.ts";
+import { isPublic, isGuestRead, termsOpen, LEGAL_PATH } from "./routes/open-paths.ts";
+import { sha256Bytes, parseHeaders, bodyOf, keepAnswer } from "./idempotency-answers.ts";
 
 const SERVICE = "core-api";
 
@@ -87,59 +87,8 @@ const PAYMENT_PATHS = new Set([
   "/api/v1/billing/toss/billing-auth", "/api/v1/billing/toss/billing-confirm", "/api/v1/billing/toss/topup",
   "/api/v1/billing/toss/topup-confirm", "/api/v1/billing/toss/cancel",
 ]);
-
-const PUBLIC = new Set([
-  "/api/v1/auth/exchange",
-  "/api/v1/auth/refresh",
-  "/api/v1/auth/logout",
-  "/api/v1/billing/webhook/app-store",
-  "/api/v1/billing/webhook/google-play",
-]);
-const EMAIL_PUBLIC = new Set([
-  "/api/v1/auth/email/signup",
-  "/api/v1/auth/email/verify",
-  "/api/v1/auth/email/signup/code",
-  "/api/v1/auth/email/signup/business",
-  "/api/v1/auth/email/signup/phone/send",
-  "/api/v1/auth/email/signup/phone",
-  "/api/v1/auth/email/login",
-  "/api/v1/auth/email/password-reset",
-  "/api/v1/auth/email/password-reset/confirm",
-]);
-const PHONE_PUBLIC = new Set([
-  "/api/v1/auth/phone/send",
-  "/api/v1/auth/phone/verify",
-]);
-const LEGAL_PATH = "/api/v1/legal";
 const PENDING_MS = 5 * 60 * 1000;
 const GUEST_ID = "00000000-0000-0000-0000-000000000000";
-const POSTING_UUID = /^\/api\/v1\/postings\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const APPLICANT_COUNTS = /^\/api\/v1\/postings\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/applicant-counts$/i;
-
-const isGuestRead = (method: string, path: string): boolean => {
-  if (method !== "GET") {return false;}
-  return path === "/api/v1/postings"
-    || path === "/api/v1/postings/locations"
-    || path === "/api/v1/postings/facets"
-    || path === "/api/v1/skills"
-    || path === "/api/v1/search"
-    || path === "/api/v1/search/counts"
-    || path === "/api/v1/search/trending"
-    || POSTING_UUID.test(path)
-    || APPLICANT_COUNTS.test(path);
-};
-
-const TERMS_OPEN = new Set([
-  "GET /api/v1/me",
-  "DELETE /api/v1/me",
-  "GET /api/v1/me/consents",
-  "PUT /api/v1/me/consents",
-  "PUT /api/v1/me/consents/terms",
-]);
-
-// The terms screen, account deletion, and sign-out must work before the terms are accepted.
-const termsOpen = (method: string, path: string): boolean =>
-  TERMS_OPEN.has(`${method} ${path}`) || path.startsWith("/api/v1/auth/");
 
 const guestUser = (): UserRow => ({ ...anonymous(), id: GUEST_ID });
 
@@ -321,27 +270,6 @@ function anonymous(): UserRow {
 
 function base(request: Request, env: CoreEnv, deps: Deps, rid: string, url: URL, now: Date, user: UserRow): Ctx {
   return { request, env, deps, rid, traceId: traceIdOf(request) || rid, url, now, user };
-}
-
-function isPublic(method: string, path: string, authorization = ""): boolean {
-  if (PUBLIC.has(path)) {return true;}
-  if (method === "POST" && EMAIL_PUBLIC.has(path)) {return true;}
-  if (method === "POST" && PHONE_PUBLIC.has(path)) {return true;}
-  if (method === "GET" && /^\/api\/v1\/auth\/email\/password-reset\/[^/]+$/.test(path)) {return true;}
-  if (method === "POST" && (path === "/api/v1/auth/apple/callback" || path === "/api/v1/auth/apple/native")) {return true;}
-  if (method === "GET" && /^\/api\/v1\/auth\/[^/]+\/(start|callback)$/.test(path)) {return true;}
-  if (method === "GET" && /^\/api\/v1\/companies\/invites\/[^/]+$/.test(path)) {return true;}
-  if (method === "GET" && path === LEGAL_PATH) {return true;}
-  if (isImageRead(method, path)) {return true;}
-  if (isGoogleCallback(method, path)) {return true;}
-  if (isNotionCallback(method, path)) {return true;}
-  if (isDriveCallback(method, path)) {return true;}
-  if (isGithubCallback(method, path) || isGithubWebhook(method, path)) {return true;}
-  if (isCalendarWebhook(method, path)) {return true;}
-  if (method === "GET" && /^\/api\/v1\/documents\/shared\/[^/]+$/.test(path)) {return true;}
-  // J-31: the viewer URL is a one-time token, so it authenticates itself.
-  if (isBrowserViewer(method, path)) {return true;}
-  return authorization === "" && isGuestRead(method, path);
 }
 
 export async function dispatch(received: Ctx, path: string): Promise<Response> {
@@ -594,63 +522,4 @@ async function idempotent(ctx: Ctx, path: string, route: (ctx: Ctx, path: string
   const bytes = new Uint8Array(await response.arrayBuffer());
   await keepAnswer(ctx, id, response.status, bytes, [...response.headers.entries()]);
   return new Response(bytes, { status: response.status, headers: response.headers });
-}
-
-/**
- * Stores the answer of a request that was carried out. A key left pending runs again after PENDING_MS, so
- * an answer that cannot be stored is replaced by a small refusal: the client still receives the result now,
- * and a later retry gets the conflict instead of doing the thing twice.
- */
-async function keepAnswer(ctx: Ctx, id: string, status: number, body: Uint8Array, headers: Array<[string, string]>): Promise<void> {
-  const write = (kept: number, bytes: Uint8Array, named: Array<[string, string]>) => query(ctx.deps.query,
-    "UPDATE idempotency_keys SET response_status = $2, response_body = $3, response_headers = $4::jsonb WHERE id = $1",
-    [id, kept, bytes, JSON.stringify(named)]);
-  try {
-    await write(status, body, headers);
-    return;
-  } catch {
-    // Once more below: most failures of one statement pass.
-  }
-  try {
-    await write(status, body, headers);
-    return;
-  } catch (error) {
-    console.error(`idempotency answer not kept: ${errorForLog(error)}`);
-  }
-  const refusal = errorResponse(409, "IDEMPOTENCY_CONFLICT", "the request was carried out, its answer was not kept", ctx.rid);
-  try {
-    await write(refusal.status, new Uint8Array(await refusal.arrayBuffer()), [...refusal.headers.entries()]);
-  } catch (error) {
-    console.error(`idempotency key left open: ${errorForLog(error)}`);
-  }
-}
-
-async function sha256Bytes(bytes: Uint8Array): Promise<string> {
-  const copy = new ArrayBuffer(bytes.byteLength);
-  new Uint8Array(copy).set(bytes);
-  const buf = await crypto.subtle.digest("SHA-256", copy);
-  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
-}
-
-function parseHeaders(value: unknown): Array<[string, string]> {
-  let raw = value;
-  if (typeof raw === "string") {
-    try { raw = JSON.parse(raw); } catch { return []; }
-  }
-  if (!Array.isArray(raw)) {return [];}
-  return raw.filter((item: unknown): item is Array<unknown> => Array.isArray(item) && item.length >= 2).map((item): [string, string] => [String(item[0]), String(item[1])]);
-}
-
-function bodyOf(value: unknown): Uint8Array | string {
-  if (value instanceof Uint8Array) {return value;}
-  if (typeof value === "string") {
-    if (value.startsWith(String.raw`\x`)) {
-      const hex = value.slice(2);
-      const out = new Uint8Array(hex.length / 2);
-      for (let i = 0; i < out.length; i++) {out[i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);}
-      return out;
-    }
-    return value;
-  }
-  return "";
 }
