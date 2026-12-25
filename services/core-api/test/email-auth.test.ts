@@ -1333,12 +1333,14 @@ test("an unknown email still pays the password hash cost", async (t) => {
   const paid = async (email: string): Promise<Array<unknown>> => {
     const before = derive.mock.callCount();
     await logIn(email);
-    return derive.mock.calls.slice(before).map((call) => call.arguments[0]);
+    return derive.mock.calls.slice(before).map((call) => {
+      const algorithm = call.arguments[0];
+      return typeof algorithm === "object" && "iterations" in algorithm ? Number(algorithm.iterations) : 0;
+    });
   };
-  const cost = (calls: Array<unknown>) => calls.map((algorithm) => (algorithm as Pbkdf2Params).iterations);
-  const known = cost(await paid(EMAIL));
+  const known = await paid(EMAIL);
   assert.equal(known.length, 1);
-  assert.deepEqual(cost(await paid("nobody@push.app")), known);
+  assert.deepEqual(await paid("nobody@push.app"), known);
 });
 
 const resetSetup = async () => {
