@@ -179,7 +179,7 @@ Handled in the app and never sent to the server.
 | `open_posting` | `{postingId}` | PushJobCard tap |
 
 `result_action` runs only these ids:
-- `apply`: apply to the posting (label "{company}에 바로 지원하기").
+- `apply`: apply to the posting (label "{company}에 바로 지원하기"; while applying is web-only, "{company} 공고에서 지원하기").
 - `convert`: call `method` `path` (POST `/api/v1/documents/{id}/profile`).
 - `view`: open the Push profile.
 - `retry_save`: save-failed "다시 저장하기"; send the chat message "내 서류에 저장해 줘".

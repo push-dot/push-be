@@ -5,6 +5,7 @@ import os
 from functools import partial
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 from langchain_core.messages import SystemMessage
 
@@ -58,6 +59,71 @@ def _without_logins(line: str) -> str | None:
         if line.startswith(start):
             return instead or None
     return line
+
+
+# Lines that name applying, in web-only form: first words of the line, then (part, instead).
+_WEB_APPLY = {
+    "바꾸기 전에 읽기 도구로": (
+        ("지원, 제안 수락과 거절", "제안 수락과 거절"),),
+    "바꾸는 일은 글로 먼저": (
+        ("지원하기와 제안 수락은", "제안 수락은"),
+        ("지원하기, 제안 수락, 제안 거절은", "제안 수락, 제안 거절은")),
+    "새 이력서, 포트폴리오": (
+        (" 그 공고에 지원할 때는 공고용 사본을 document_ids로 넣어요.", ""),),
+    "- 버튼은": (('"지원하기"', '"저장하기"'),),
+    "사이트 일은 site_open": (
+        ("지원서나 이력서 칸은", "이력서 칸은"),
+        ("지원, 제출, 삭제, 저장처럼", "제출, 삭제, 저장처럼")),
+}
+
+
+def _without_applying(line: str) -> str:
+    for start, changes in _WEB_APPLY.items():
+        if line.startswith(start):
+            for part, instead in changes:
+                line = line.replace(part, instead)
+    return line
+
+
+def made_for_note(resume: dict[str, Any]) -> str | None:
+    """For the model only: the posting the conversation's document was made for, so it can answer
+    a request to apply with that posting's link."""
+    from app.framework.untrusted import as_data
+
+    if not apply_on_web_only():
+        return None
+    inputs = resume.get("inputs") or {}
+    analysis = resume.get("analysis") or {}
+    posting = inputs.get("posting") or analysis.get("jobs") or {}
+    if isinstance(posting, list):
+        posting = posting[0] if posting else {}
+    try:
+        posting_id = str(UUID(str(inputs["postingId"])))
+    except (KeyError, ValueError):
+        posting_id = ""
+    if not (posting_id or posting):
+        return None
+    company = str(posting.get("company") or "").strip()
+    lines = ["[시스템] 이 대화에서 서류를 맞춘 공고예요. 사용자가 다른 공고를 말하지 "
+             "않고 지원하겠다고 하거나 공고 링크를 달라고 하면 이 공고를 말하는 거예요."]
+    if company:
+        lines.append(as_data(company, "posting_company", None))
+    if posting_id:
+        lines.append(f"apply_link를 posting_id {posting_id}로 불러요. "
+                     "posting_id는 사용자에게 말하지 않아요.")
+        return "\n".join(lines)
+    pages = inputs.get("pages") or {}
+    address = str(posting.get("url") or next(
+        (url for url in pages
+         if str(url).startswith(("http://", "https://")) and "github.com" not in str(url).lower()),
+        ""))
+    lines.append("Push에 있는 공고가 아니라서 apply_link로 줄 링크가 없어요.")
+    if address:
+        lines.append("사용자에게 아래 원문 주소를 알려 줘요.\n"
+                     + as_data(address, "posting_address", None))
+    else:
+        lines.append("원문 주소도 없어요. 공고를 본 곳에서 직접 지원하면 된다고 말해요.")
+    return "\n".join(lines)
 
 
 def tasks_off() -> bool:
@@ -122,6 +188,8 @@ def _rules() -> str:
     lines = [line for line in rules.splitlines() if line not in drop]
     if site_writes_off():
         lines = [kept for line in lines if (kept := _without_logins(line)) is not None]
+    if apply_on_web_only():
+        lines = [_without_applying(line) for line in lines]
     return "\n".join(lines)
 
 
