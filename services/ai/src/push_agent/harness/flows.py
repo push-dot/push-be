@@ -28,6 +28,7 @@ from app.domain.plan_levers import levers_for
 from app.domain.resident_number import mask_resident_numbers
 from app.framework.tasks import spawn
 from push_agent.harness import nodes
+from push_agent.harness.flow_run import FlowRun, _chat, _light
 from push_agent.harness.flow_values import (
     _MAX_REWRITES,
     _POSTING_STEPS,
@@ -50,7 +51,6 @@ from push_agent.harness.flow_values import (
     _research_line,
     _title_key,
     _unfinished,
-    agent_light_model,
     cancelled,
     flow_of,
     flow_update,
@@ -77,7 +77,7 @@ from app.harness.evidence_loop.final import Final, render
 from app.harness.evidence_loop.ledger import add_evidence, ledger_text
 from app.harness.evidence_loop.review import run_reviewers
 from app.harness.evidence_loop.stage import Task, run_stage
-from app.harness.evidence_loop.subagent import Corpus, light_model, line, mid_model, squash
+from app.harness.evidence_loop.subagent import Corpus, line, mid_model, squash
 from app.harness.evidence_loop.verify import fact_check, unsupported_numbers
 from app.harness.status import job_of
 from app.harness.tools import emit
@@ -102,14 +102,10 @@ def build_flows(
     from app.harness.graph import HarnessState
     from app.harness.state import ThreadMemory
 
-    def _chat(state):
-        return model_for(state) if model_for is not None else None
-
-    def _light(state):
-        chat = _chat(state)
-        # shortcut: without the managed gate there is no light tier, so the turn model reads; fine for
-        # BYO keys and tests, revisit if a non-gate model ever runs in production.
-        return None if chat is None else (light_model(chat, agent_light_model()) or chat)
+    run = FlowRun(
+        db=db, generate_for=generate_for, research_text=research_text, plan_of=plan_of,
+        store=store, read_pdf=read_pdf, call_tool=call_tool, model_for=model_for,
+        claim_gate=claim_gate)
 
     class EmployerState(HarnessState, ThreadMemory, total=False):
         flow: dict | None
@@ -220,7 +216,7 @@ def build_flows(
 
     async def _objections(state, draft: PostingDraft, flow: dict) -> tuple[list[dict], dict]:
         count = budget_for(f"EMPLOYER:{plan_of(state) or ''}").reviewers
-        chat = _chat(state)
+        chat = _chat(run, state)
         if not count or chat is None:
             return [], {}
         items = [
@@ -474,7 +470,7 @@ def build_flows(
 
         # The match is what the review is: it runs outside the stage, so its failure stops the turn
         # instead of saving an empty review. Only the optional claim reader may be dropped.
-        light = _light(state)
+        light = _light(run, state)
         claims = None
         if light is not None:
             claims = spawn(
@@ -507,7 +503,7 @@ def build_flows(
     async def _fact_checked(state, flags: list[Flag], documents: str) -> tuple[list[Flag], list[str]]:
         """SUPPORTED flags say the documents back something up: a light checker compares them with the
         documents, and a mismatched flag is dropped, never rewritten. CHECK flags are questions, not claims."""
-        light = _light(state)
+        light = _light(run, state)
         supported = {f.title: f"{f.title}: {f.reason}" for f in flags if f.level == "SUPPORTED"}
         reasons = {f.title: squash(f.reason) for f in flags if f.level == "SUPPORTED"}
         if light is None or not supported:
