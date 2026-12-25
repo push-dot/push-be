@@ -7,9 +7,10 @@ import { queryToleratingCompany, STREAM_SQL } from "../middleware/ratelimit-sql.
 import { SCOPED_FOUND, ACTIVE_JOB, BOT_FOUND, BOT_SEEN, present } from "./conversation-shared.ts";
 import type { Row } from "./conversation-shared.ts";
 import { jobEvents } from "./conversation-events.ts";
+import type { Reader } from "./conversation-events.ts";
 
 const ACTIVE_JOB_SQL = SCOPED_FOUND
-  + " SELECT (SELECT id FROM found) AS conversation_id, (" + ACTIVE_JOB + ") AS job_id";
+  + " SELECT (SELECT id FROM found) AS conversation_id, (SELECT company_id FROM found) AS conversation_company_id, (" + ACTIVE_JOB + ") AS job_id";
 
 // A company conversation is shared, so any member may stop its running job. In a
 // personal or bot conversation only the job's creator may. `mine` is false when
@@ -35,11 +36,19 @@ const BOT_ACTIVE_JOB_SQL = BOT_FOUND + " SELECT " + BOT_SEEN + ", (" + ACTIVE_JO
 
 const BOT_CANCEL_SQL = cancelSql(BOT_FOUND, BOT_SEEN);
 
-/** The newest running job id, null when there is none, or a 404 when the conversation is not visible. */
-async function activeJobFor(deps: Deps, userId: string, id: string, companyId: string | null, rid: string): Promise<string | null | Response> {
+type Active = { jobId: string | null; reader: Reader | null };
+
+/** The running job of a found conversation; only a company's has a reader to check again. */
+const activeOf = (row: Row, userId: string): Active => ({
+  jobId: present(row.job_id) ? String(row.job_id) : null,
+  reader: present(row.conversation_company_id) ? { userId } : null,
+});
+
+/** The newest running job, or a 404 when the conversation is not visible. */
+async function activeJobFor(deps: Deps, userId: string, id: string, companyId: string | null, rid: string): Promise<Active | Response> {
   const rows = await deps.query(ACTIVE_JOB_SQL, [id, userId, companyId]);
   if (!present(rows[0]?.conversation_id)) {return errorResponse(404, "NOT_FOUND", "resource not found", rid);}
-  return present(rows[0].job_id) ? String(rows[0].job_id) : null;
+  return activeOf(rows[0], userId);
 }
 
 type Limits = { user: number; public: number; windowMs: number };
@@ -108,20 +117,20 @@ export async function streamActive(request: Request, env: FrontEnv, deps: Deps, 
   if (!id) {return fieldError("id", "must be a UUID", rid);}
   const ctx = await tokenContext(request, env, deps, rid, limits, now);
   if (ctx instanceof Response) {return ctx;}
-  let jobId: string | null;
+  let active: Active;
   try {
     if (ctx.user || ctx.revalidate) {
       const user = ctx.user ?? await revalidateAuth(ctx, env, deps, rid);
       if (user instanceof Response) {return user;}
       const found = await activeJobFor(deps, user.id, id, user.companyId, rid);
       if (found instanceof Response) {return found;}
-      jobId = found;
+      active = found;
     } else if (ctx.dev) {
       const user = await requireUser(request, env, deps, rid, limits, now);
       if (user instanceof Response) {return user;}
       const found = await activeJobFor(deps, user.id, id, user.companyId, rid);
       if (found instanceof Response) {return found;}
-      jobId = found;
+      active = found;
     } else {
       const rows = await queryToleratingCompany(deps.query, STREAM_SQL, [
         ...rateParams(ctx.hash, ctx.moment, limits.user, ctx.batch, ctx.release), id,
@@ -132,8 +141,7 @@ export async function streamActive(request: Request, env: FrontEnv, deps: Deps, 
       if ((conversationId === null || conversationId === undefined) || conversationId === "") {
         return errorResponse(404, "NOT_FOUND", "resource not found", rid);
       }
-      const rawJob = rows[0]?.job_id;
-      jobId = (rawJob === null || rawJob === undefined) || rawJob === "" ? null : String(rawJob);
+      active = activeOf(rows[0], user.id);
     }
   } catch {
     if (ctx.user || ctx.revalidate) {return errorResponse(500, "INTERNAL", "internal error", rid);}
@@ -142,13 +150,13 @@ export async function streamActive(request: Request, env: FrontEnv, deps: Deps, 
       if (user instanceof Response) {return user;}
       const found = await activeJobFor(deps, user.id, id, user.companyId, rid);
       if (found instanceof Response) {return found;}
-      jobId = found;
+      active = found;
     } catch {
       return errorResponse(500, "INTERNAL", "internal error", rid);
     }
   }
-  if (!jobId) {return new Response(null, { status: 204, headers: { "x-request-id": rid } });}
-  return jobEvents(request, jobId, resumeSeq(request, url), env, deps, rid, false, id);
+  if (!active.jobId) {return new Response(null, { status: 204, headers: { "x-request-id": rid } });}
+  return jobEvents(request, active.jobId, resumeSeq(request, url), env, deps, rid, false, id, null, active.reader);
 }
 
 const queuedJobId = (body: unknown): string => {
@@ -181,5 +189,6 @@ export const streamMessage = async (request: Request, env: FrontEnv, deps: Deps,
   const body = await queued.json().catch(() => null) as unknown;
   const jobId = queuedJobId(body);
   if (!parseUuid(jobId)) {return errorResponse(500, "INTERNAL", "internal error", rid);}
-  return jobEvents(request, jobId, 0, env, deps, rid, bot, conversationId, queuedUserMessage(body));
+  // A bot thread is personal. Core does not say whose another conversation is, so its stream looks that up later.
+  return jobEvents(request, jobId, 0, env, deps, rid, bot, conversationId, queuedUserMessage(body), bot ? null : { userId: null });
 };

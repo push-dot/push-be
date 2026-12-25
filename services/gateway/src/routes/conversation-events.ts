@@ -2,7 +2,7 @@ import { formatJsonTimestamp, pyJson } from "../time.ts";
 import type { DbValue, Deps, FrontEnv, JsonObject } from "../types.ts";
 import { observabilityConfig, reportError } from "../observability.ts";
 import { errorForLog } from "../error-log.ts";
-import { rateLimited, sha256Hex, unavailable } from "../http.ts";
+import { asBool, rateLimited, sha256Hex, unavailable } from "../http.ts";
 import { openSharedStream } from "../middleware/ratelimit-leases.ts";
 import { tsText } from "../middleware/ratelimit-sql.ts";
 import { rowOf } from "./conversation-shared.ts";
@@ -18,6 +18,16 @@ const EVENT_PAGE = 200;
 const POLL_RETRIES = 2;
 const POLL_RETRY_MS = 100;
 const SERVICE = "gateway";
+
+// A company conversation is read by current members only, so a stream of one asks again while it is open.
+const MEMBER_CHECK_MS = 10_000;
+// $1 job, $2 the reader; null is the job's own user, who is the reader of the stream a send opens.
+const MEMBER_SQL = "SELECT c.company_id, (c.company_id IS NULL OR EXISTS (SELECT 1 FROM company_members m "
+  + "WHERE m.company_id = c.company_id AND m.user_id = COALESCE($2::uuid, j.user_id))) AS member "
+  + "FROM chat_jobs j JOIN conversations c ON c.id = j.conversation_id WHERE j.id = $1::uuid";
+
+/** Who reads a stream whose conversation is, or may be, a company's. */
+export type Reader = { userId: string | null };
 
 const EVENTS_SQL = "SELECT id, type, payload, " + tsText("created_at") + " AS created_at FROM chat_events "
   + `WHERE job_id = $1::uuid AND id > $2 ORDER BY id LIMIT ${EVENT_PAGE}`;
@@ -38,7 +48,7 @@ const keepaliveFrame = (seq: number, at: unknown): string => "data: " + pyJson({
   turn: `keepalive:${crypto.randomUUID()}`,
 }) + "\n\n";
 
-export const jobEvents = async (request: Request, jobId: string, start: number, env: FrontEnv, deps: Deps, rid: string, bot = false, conversationId: string | null = null, first: JsonObject | null = null): Promise<Response> => {
+export const jobEvents = async (request: Request, jobId: string, start: number, env: FrontEnv, deps: Deps, rid: string, bot = false, conversationId: string | null = null, first: JsonObject | null = null, reader: Reader | null = null): Promise<Response> => {
   const slot = await openSharedStream(deps, await sha256Hex(request.headers.get("authorization") || ""));
   if (slot === "unavailable") {return unavailable(rid);}
   if (!slot) {return rateLimited(rid, Date.now(), "too many open streams");}
@@ -66,6 +76,17 @@ export const jobEvents = async (request: Request, jobId: string, start: number, 
       }
     }
   };
+  const clock = (): number => (deps.now?.() ?? new Date()).getTime();
+  let watched = reader;
+  let checkedAt = clock();
+  // False once the reader of a company conversation is no member of it. A personal conversation is asked once.
+  const stillReads = async (): Promise<boolean> => {
+    if (!watched || clock() - checkedAt < MEMBER_CHECK_MS) {return true;}
+    checkedAt = clock();
+    const row = (await deps.query(MEMBER_SQL, [jobId, watched.userId]))[0];
+    if (row && (row.company_id === null || row.company_id === undefined)) {watched = null;}
+    return asBool(row?.member);
+  };
   const encoder = new TextEncoder();
   let open = true;
   const stream = new ReadableStream({
@@ -92,6 +113,7 @@ export const jobEvents = async (request: Request, jobId: string, start: number, 
             await renew();
           }
           iteration = i;
+          if (!(await stillReads())) {break;}
           const { rows, waited } = await readEvents();
           let terminal = false;
           for (const row of rows) {
