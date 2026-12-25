@@ -23,7 +23,7 @@ from app.harness import approval, status
 from app.harness import graph as chat_graph
 from app.harness.evidence_loop import ask as evidence_ask
 from app.harness.evidence_loop import final as evidence_final
-from app.harness.personal import card_rows, code_session, interview_prep, tool_core
+from app.harness.personal import card_rows, code_session, document_tools, interview_prep, tool_core
 from app.harness.personal import tools as personal_tools
 from app.harness.personal.resume import analysis_nodes, closing, gates, posting_input, progress
 from app.harness.personal.resume import tools as resume_tools
@@ -265,7 +265,7 @@ def fixed_strings() -> dict[str, str]:
     _add(
         bag,
         "document_event",
-        personal_tools._document_event("j", "c", "d", [{"sign": "+", "text": "a"}]),
+        document_tools._document_event("j", "c", "d", [{"sign": "+", "text": "a"}]),
     )
     bag["interview_question"] = interview_prep._question("SQL")
     bag["resume_workflow.error"] = "이력서나 근거를 먼저 등록해 주세요."

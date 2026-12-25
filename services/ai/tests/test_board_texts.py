@@ -1,4 +1,5 @@
 from app.harness.approval import _ASKS
+from app.harness.personal.document_tools import _document_event
 from app.harness.personal.resume.gates import _GATES
 from app.harness.personal.resume.progress import (
     _TONE_OPTIONS,
@@ -7,7 +8,6 @@ from app.harness.personal.resume.progress import (
     fit_band,
     quality_text,
 )
-from app.harness.personal.tools import _document_event
 
 
 def test_page_permission_title_is_short_and_the_sentence_is_the_summary():

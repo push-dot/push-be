@@ -199,7 +199,7 @@ async def test_a_document_flow_step_works_with_its_node_sentence_and_its_gate_wa
 
 
 async def test_a_document_edit_card_waits_for_a_confirm():
-    from app.harness.personal.tools import _document_event
+    from app.harness.personal.document_tools import _document_event
 
     ScriptedLC.replies = [
         _call(
