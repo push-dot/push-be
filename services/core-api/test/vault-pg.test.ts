@@ -766,30 +766,80 @@ test("requesting account deletion clears the vault at once", async (t) => {
   }
 });
 
-const noWake: Deps["query"] = async (sql, params) => {
+/** Every statement runs for real except the wake-up's first read, inside a transaction or outside one. */
+const failingWake = (run: Deps["query"]): Deps["query"] => async (sql, params) => {
   if (sql.includes("FROM conversations c LEFT JOIN companies")) {throw new Error("down");}
-  return db!.pg.query(sql, params);
+  return run(sql, params);
 };
+const noWake = (): Partial<Deps> => ({
+  query: failingWake(db!.pg.query),
+  transaction: (work) => db!.pg.transaction!((q) => work(failingWake(q))),
+});
 const cardState = async (requestId: string): Promise<Row> =>
   ({ ...(await rows("SELECT status, option_id, decided_at FROM approvals WHERE id = $1::uuid", [requestId]))[0] });
 const OPEN_CARD = { status: "PENDING", option_id: null, decided_at: null };
+const secretsOf = (s: Scene) => rows("SELECT id, encode(ciphertext, 'base64') AS sealed FROM vault_secrets WHERE user_id = $1::uuid", [s.user.id]);
+const loginsOf = (s: Scene) => rows("SELECT domain, method, connected_at FROM site_logins WHERE user_id = $1::uuid", [s.user.id]);
+const resumesOf = async (s: Scene) =>
+  resumeOf(await rows("SELECT payload FROM ai_jobs WHERE conversation_id = $1::uuid AND payload ? 'resume' ORDER BY created_at", [s.conversation]));
+const loginAnswer = (requestId: string) =>
+  ({ requestId, kind: "login", site: { domain: "saramin.co.kr" }, mode: "persistent", fields: { username: USERNAME, password: PASSWORD } });
 
-test("a run that cannot wake up reopens the card and keeps no answer", async (t) => {
+test("a first password is not saved and its site not connected when the run cannot wake up", async (t) => {
   if (!db) {return t.skip(SKIP);}
   const s = await scene();
   const requestId = await secureCard(s, LOGIN);
-  const body = { requestId, kind: "login", site: { domain: "saramin.co.kr" }, mode: "persistent", fields: { username: USERNAME, password: PASSWORD } };
-  assert.equal((await call(s.user, "POST", "/vault/secrets", body, { key: null, deps: { query: noWake } })).status, 500);
+  assert.equal((await call(s.user, "POST", "/vault/secrets", loginAnswer(requestId), { key: null, deps: noWake() })).status, 500);
   assert.deepEqual(await cardState(requestId), OPEN_CARD);
-  assert.deepEqual(await rows("SELECT id FROM vault_secrets WHERE user_id = $1::uuid", [s.user.id]), []);
+  assert.deepEqual(await secretsOf(s), []);
+  assert.deepEqual(await loginsOf(s), []);
+});
+
+test("an earlier password stays when the run cannot wake up, and saving again replaces it", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const s = await scene();
+  const first = await saveLogin(s);
+  const [old, logins] = [await secretsOf(s), await loginsOf(s)];
+  const requestId = await secureCard(s, LOGIN);
+  assert.equal((await call(s.user, "POST", "/vault/secrets", loginAnswer(requestId), { key: null, deps: noWake() })).status, 500);
+  assert.deepEqual(await cardState(requestId), OPEN_CARD);
+  assert.deepEqual(await secretsOf(s), old);
+  assert.deepEqual(await loginsOf(s), logins);
 
   const { secretRef } = await saveLogin(s, "saramin.co.kr", requestId);
-  const use = await openCard(s, "SECRET_USE", { secretRef });
-  const answer = { requestId: use.data.requestId, approved: true };
-  assert.equal((await call(s.user, "POST", "/vault/secret-use", answer, { deps: { query: noWake } })).status, 500);
-  assert.deepEqual(await cardState(String(use.data.requestId)), OPEN_CARD);
-  const resumes = await rows("SELECT payload FROM ai_jobs WHERE conversation_id = $1::uuid AND payload ? 'resume'", [s.conversation]);
-  assert.deepEqual(resumeOf(resumes), [{ approvalId: requestId, optionId: "done", secretRef }], "only the save that worked woke the run");
+  assert.deepEqual((await secretsOf(s)).map((secret) => secret.id), [secretRef]);
+  assert.deepEqual(await resumesOf(s), [
+    { approvalId: first.requestId, optionId: "done", secretRef: first.secretRef },
+    { approvalId: requestId, optionId: "done", secretRef },
+  ]);
+});
+
+test("a card answered without a password stays open when the run cannot wake up", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const s = await scene();
+  const { secretRef } = await saveLogin(s);
+  const use = String((await openCard(s, "SECRET_USE", { secretRef })).data.requestId);
+  const res = await call(s.user, "POST", "/vault/secret-use", { requestId: use, approved: true }, { deps: noWake() });
+  assert.equal(res.status, 500);
+  assert.deepEqual(await cardState(use), OPEN_CARD);
+  assert.equal((await resumesOf(s)).length, 1, "only the save woke the run");
+});
+
+test("the dispatcher is told after the commit, and a kick that fails keeps the saved password", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const s = await scene();
+  const requestId = await secureCard(s, LOGIN);
+  const seenByKick: Array<number> = [];
+  const down: typeof fetch = async () => {
+    // Another connection sees the job only once it is committed.
+    seenByKick.push((await resumesOf(s)).length);
+    throw new Error("dispatcher down");
+  };
+  const res = await call(s.user, "POST", "/vault/secrets", loginAnswer(requestId),
+    { key: null, env: { DISPATCH_ORIGIN: "https://dispatch.example.test" }, deps: { fetch: down } });
+  assert.equal(res.status, 201, res.text);
+  assert.deepEqual(seenByKick, [1, 1], "one kick and its retry");
+  assert.deepEqual((await secretsOf(s)).map((secret) => secret.id), [String(res.data.secretRef)]);
 });
 
 test("open cards are rebuilt from the stored rows", async (t) => {
