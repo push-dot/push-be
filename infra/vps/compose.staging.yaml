@@ -114,9 +114,10 @@ x-ai-env: &ai-env
   NOTION_ENABLED: "true"
   GOOGLE_DRIVE_ENABLED: "true"
   GITHUB_READ_ENABLED: "true"
-  # Pages that need JavaScript open in services/browser-worker (8 hours a month, 2 at once). Without
-  # the secret the local browser is used. Site login and form filling stay off (BOT_SITE_ACTIONS_ENABLED).
-  BROWSER_BACKEND: cloudflare
+  # Pages that need JavaScript open in the image's own browser, as production does, so staging checks the
+  # image's Playwright. "cloudflare" uses services/browser-worker. Site login and form filling stay off
+  # (BOT_SITE_ACTIONS_ENABLED).
+  BROWSER_BACKEND: local
   BROWSER_WORKER_ORIGIN: https://push-be-browser-worker-staging.youngjoon568.workers.dev
   BROWSER_WORKER_HMAC_SECRET: ${BROWSER_WORKER_HMAC_SECRET:-}
   EMBEDDING_PROVIDER: tei
