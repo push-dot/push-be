@@ -126,8 +126,9 @@ export const routes: Array<Route> = [
       avatarKey: { ...nullable(IMAGE_KEY), description: "Null or an empty string clears it. A key must not contain .." },
       resumeSourceId: { ...nullable(str), description: "UUID of a source the caller owns. Null or empty clears it. A missing source is 404." },
       contact: nullable(text(0, 200)),
+      expectedUpdatedAt: { ...nullable(str), description: "The updatedAt that GET /me/profile answered. When the profile changed since, nothing is written and the answer is 409 PROFILE_CHANGED. Absent or null writes without the check." },
     }, [])),
-    responses: { 200: ok(ref("ProfileUpdated")) },
+    responses: { 200: ok(ref("ProfileUpdated")), 409: { description: "PROFILE_CHANGED" } },
   }),
   get("core", "/api/v1/me/profile/changes/{id}", {
     tag,

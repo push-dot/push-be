@@ -832,7 +832,7 @@ const REPLACE_PROFILE = `WITH replaced AS (
     search_text = EXCLUDED.search_text,
     search_choseong = EXCLUDED.search_choseong,
     search_jamo = EXCLUDED.search_jamo,
-    updated_at = EXCLUDED.updated_at
+    updated_at = GREATEST(EXCLUDED.updated_at, profiles.updated_at + interval '1 millisecond')
   RETURNING user_id
 ), cleared AS (
   DELETE FROM user_links
