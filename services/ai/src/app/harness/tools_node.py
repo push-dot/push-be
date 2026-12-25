@@ -1,10 +1,9 @@
 """The tools node: the open calls of the last answer."""
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from langchain_core.messages import ToolMessage
 from langgraph.types import Command, interrupt
@@ -24,13 +23,20 @@ from app.harness.approval import (
 )
 from app.harness.card_rows import MissingItem
 from app.harness.graph_deps import GraphDeps
-from app.harness.policy import FLOW_STARTS, WAITING_TOOLS, Tier, outbound_guard, standing_options
+from app.harness.policy import (
+    Exposure,
+    Origin,
+    Tier,
+    outbound_guard,
+    standing_options,
+)
+from app.harness.read_batch import _callable, _read_batch, _run_reads
 from app.harness.sources import note_tool
 from app.harness.status import job_of, tool_status, waiting, waiting_text, working
 from app.harness.tool_events import _open_calls, _parts, _tool_command, _tool_event, _utc_now
 from app.harness.tools import call_retrying, emit, write_done
 from app.harness.turn import _CAP, _dictated
-from app.harness.turn_context import _call_key, _context, tool_bundle
+from app.harness.turn_context import _call_key, _context
 from app.harness.turn_notes import _CAP_NOTE, _REPEAT_NOTE
 from app.harness.write_gate import (
     _after_card,
@@ -52,107 +58,6 @@ if TYPE_CHECKING:
     from app.harness.graph import HarnessState
 
 
-def _callable(deps: GraphDeps, state: dict, name: str):
-    """The tool a call may run: the bundle the server bound for this intent, nothing else."""
-    if name not in tool_bundle(state, deps.tools_by_name):
-        return None
-    return deps.tools_by_name.get(name)
-
-
-def _read_batch(deps: GraphDeps, state: dict, pending: list, room: int, mode: AccessMode) -> list:
-    """The leading run of pending calls that only read inside Push and never ask: they can run
-    together. An outside read, a write, an unknown tool or bad args ends the run."""
-    exposure = _exposure(state, deps.tools_by_name)
-    batch = []
-    seen_keys: set[str] = set()
-    already = state.get("tool_seen") or {}
-    for call in pending[:room]:
-        name, raw_args, call_id = _parts(call)
-        tool = _callable(deps, state, name)
-        if (tool is None or tool.tier is not Tier.READ or name in FLOW_STARTS or name in WAITING_TOOLS
-                or write_needs_approval(mode, tool.tier, state.get("quick_start"), name,
-                                        exposure=exposure, origin=_origin(state))):
-            break
-        try:
-            args = tool.args_model.model_validate(raw_args)
-        except ValidationError:
-            break
-        key = _call_key(name, args)
-        if key in already or key in seen_keys:
-            break
-        seen_keys.add(key)
-        batch.append((tool, args, call_id))
-    return batch
-
-
-async def _run_reads(deps: GraphDeps, state: dict, batch: list, used: int, mode: AccessMode) -> Command:
-    # None of the batch's results existed when the model made these calls, so one exposure holds.
-    exposure = _exposure(state, deps.tools_by_name)
-    lines = []
-    for tool, args, _call_id in batch:
-        meta = deps.structured[tool.name].metadata
-        lines.append((meta["summary"](args), meta["tier"].value))
-    working(tool_status(batch[0][0].name))
-    started: dict[str, str] = {}
-    for (tool, _args, call_id), (summary, tier) in zip(batch, lines, strict=True):
-        started[call_id] = _utc_now()
-        emit(_tool_event(tool.name, "run", summary, tier, started_at=started[call_id]))
-
-    async def one(item, line):
-        tool, args, call_id = item
-        summary, tier = line
-        result, ok, retried = await call_retrying(
-            tool, args, _context(deps, state, call_id, mode, exposure))
-        if isinstance(result, Command):
-            return result
-        emit(_tool_event(tool.name, "ok" if ok else "err", summary, tier, result, retried,
-                         started_at=started[call_id]))
-        if ok:
-            await note_tool(
-                tool.name, args, result, user_id=str(state.get("user_id") or ""), db=deps.db)
-        return ToolMessage(
-            content=as_data(_result_text(result), tool.name),
-            tool_call_id=call_id)
-
-    results = await asyncio.gather(*(one(item, line) for item, line in zip(batch, lines, strict=True)))
-    messages, flow = [], None
-    for (tool, _args, call_id), (summary, tier), result in zip(batch, lines, results, strict=True):
-        if not isinstance(result, Command):
-            messages.append(result)
-            continue
-        # A read that opens a flow: the first one goes, as on the single path; a second waits.
-        answer = {"entered": result.goto} if flow is None else {"error": "ONE_FLOW_AT_A_TIME"}
-        emit(_tool_event(tool.name, "ok" if flow is None else "err", summary, tier, answer,
-                         started_at=started[call_id]))
-        flow = flow or result
-        messages.append(ToolMessage(content=json.dumps(answer), tool_call_id=call_id))
-    answered = {call_id for _tool, _args, call_id in batch}
-    seen = dict(state.get("tool_seen") or {})
-    cache = dict(state.get("tool_cache") or {})
-    for (tool, args, _call_id), result in zip(batch, results, strict=True):
-        if tool.tier is not Tier.READ:
-            continue
-        key = _call_key(tool.name, args)
-        seen[key] = int(seen.get(key, 0)) + 1
-        if isinstance(result, ToolMessage):
-            cache[key] = result.content
-    if flow is None:
-        return _tool_command(
-            state,
-            messages,
-            answered,
-            tool_calls_used=used + len(batch),
-            tool_seen=seen,
-            tool_cache=cache,
-        )
-    update = dict(flow.update or {})
-    update["messages"] = [*(update.get("messages") or []), *messages]
-    update["tool_calls_used"] = used + len(batch)
-    update["tool_seen"] = seen
-    update["tool_cache"] = cache
-    return Command(update=update, goto=flow.goto)
-
-
 def _declined(state: HarnessState, name: str, summary: str, tier: str, call_id: str,
               used: int) -> Command:
     result = rejection.declined()
@@ -167,9 +72,36 @@ def _declined(state: HarnessState, name: str, summary: str, tier: str, call_id: 
     )
 
 
-async def tools(deps: GraphDeps, state: HarnessState) -> Command:
-    pending = _open_calls(state)
-    used = int(state.get("tool_calls_used") or 0)
+class One(NamedTuple):
+    """The first open call of the answer, with what every step needs of it."""
+    tool: Any
+    args: Any
+    call_id: str
+    summary: str
+    tier: str
+    meta: dict
+    used: int
+    mode: AccessMode
+    origin: Origin
+
+
+class Memo(NamedTuple):
+    """The read calls of this turn: this call's key, how often each ran and what the first returned."""
+    key: str | None
+    seen: dict
+    cache: dict
+
+
+class Hold(NamedTuple):
+    """Whether the call waits for the user, and what that was decided on."""
+    asks: bool
+    ungrounded: list[str]
+    page: dict
+    exposure: Exposure
+
+
+def _past_the_limits(state: HarnessState, pending: list, used: int) -> Command | None:
+    """The answer to every open call of a turn that may run nothing more."""
     if used >= _CAP:
         # One step answers every remaining call, so the cap cannot exhaust the recursion limit.
         return _tool_command(state, [
@@ -179,11 +111,11 @@ async def tools(deps: GraphDeps, state: HarnessState) -> Command:
         return _tool_command(state, [
             ToolMessage(content=rejection.STOP_NOTE, tool_call_id=_parts(call)[2]) for call in pending
         ], {_parts(call)[2] for call in pending})
-    mode = AccessMode(state.get("access_mode") or AccessMode.AUTO)
-    batch = _read_batch(deps, state, pending, _CAP - used, mode)
-    if len(batch) > 1:
-        return await _run_reads(deps, state, batch, used, mode)
-    name, raw_args, call_id = _parts(pending[0])
+    return None
+
+
+def _parse(deps: GraphDeps, state: HarnessState, pending, used: int, mode: AccessMode) -> One | Command:
+    name, raw_args, call_id = _parts(pending)
     tool = _callable(deps, state, name)
     bound = deps.structured.get(name)
     if tool is None or bound is None:
@@ -208,6 +140,12 @@ async def tools(deps: GraphDeps, state: HarnessState) -> Command:
     # shortcut: an outside read goes out as READ, because the api-client's ToolTier has three
     # values and may not change shape before push-fe F3. Send EXTERNAL_READ once it knows it.
     tier = (Tier.READ if meta["tier"] is Tier.EXTERNAL_READ else meta["tier"]).value
+    return One(tool, args, call_id, summary, tier, meta, used, mode, _origin(state))
+
+
+async def _refused(deps: GraphDeps, state: HarnessState, one: One) -> Command | None:
+    """A write that may not run at all."""
+    tool, args, call_id, summary, tier, meta, used, mode, _source = one
     tool_tier = (meta or {}).get("tier")
     if tool_tier not in (Tier.READ, Tier.EXTERNAL_READ):
         placeholders = _placeholders(args, _given_text(state))
@@ -223,7 +161,6 @@ async def tools(deps: GraphDeps, state: HarnessState) -> Command:
                 {call_id},
                 tool_calls_used=used + 1,
             )
-    origin = _origin(state)
     if mode is AccessMode.READ_ONLY and tool_tier in (Tier.SAFE_WRITE, Tier.RISKY_WRITE):
         blocked = {"error": "READ_ONLY", "message": "읽기 전용 모드라 실행하지 않았어요."}
         await _audit_refusal(deps.db, state, tool.name, args, "READ_ONLY")
@@ -234,14 +171,13 @@ async def tools(deps: GraphDeps, state: HarnessState) -> Command:
             blocked = {"error": "SENSITIVE_VALUE_BLOCKED", "kinds": sensitive}
             await _audit_refusal(deps.db, state, tool.name, args, "SENSITIVE_VALUE_BLOCKED")
             return _blocked_write(state, tool.name, summary, tier, call_id, used, blocked)
-    exposure = _exposure(state, deps.tools_by_name)
-    read_key = (
-        _call_key(tool.name, args)
-        if tool_tier in (Tier.READ, Tier.EXTERNAL_READ)
-        else None
-    )
-    seen = dict(state.get("tool_seen") or {})
-    cache = dict(state.get("tool_cache") or {})
+    return None
+
+
+async def _repeated(deps: GraphDeps, state: HarnessState, one: One, memo: Memo) -> Command | None:
+    """A read asked for before: the first result again, or at the third time the loop guard."""
+    tool, args, call_id, summary, tier, _meta, used, _mode, _source = one
+    read_key, seen, cache = memo
     if read_key is not None:
         count = int(seen.get(read_key, 0))
         if count >= 2:
@@ -276,6 +212,11 @@ async def tools(deps: GraphDeps, state: HarnessState) -> Command:
                 tool_seen=seen,
                 tool_cache=cache,
             )
+    return None
+
+
+async def _hold(deps: GraphDeps, state: HarnessState, one: One, exposure: Exposure) -> Hold:
+    tool, args, _call_id, _summary, tier, meta, _used, mode, origin = one
     page = {}
     if meta["tier"] is Tier.EXTERNAL_READ:
         thread = state.get("conversation_id")
@@ -290,7 +231,6 @@ async def tools(deps: GraphDeps, state: HarnessState) -> Command:
         mode, meta["tier"], quick, tool.name, **page, exposure=exposure, dictated=dictated,
         origin=origin)
     ungrounded = _ungrounded_write(state, tool, args)
-    approved = False
     if ungrounded:
         asks = True
     if asks:
@@ -314,6 +254,15 @@ async def tools(deps: GraphDeps, state: HarnessState) -> Command:
             tool.name,
             exposure,
         )
+    return Hold(asks, ungrounded, page, exposure)
+
+
+async def _ask_user(deps: GraphDeps, state: HarnessState, one: One, hold: Hold) -> Command | bool:
+    """True after the user approved a card, False when the call asks for none."""
+    tool, args, call_id, summary, tier, meta, used, mode, origin = one
+    tool_tier = (meta or {}).get("tier")
+    asks, exposure = hold.asks, hold.exposure
+    approved = False
     if asks and meta["approval_kind"] != "DOCUMENT_EDIT":
         if tool.name in (state.get("declined_tools") or []):
             return _declined(state, tool.name, summary, tier, call_id, used)
@@ -365,6 +314,14 @@ async def tools(deps: GraphDeps, state: HarnessState) -> Command:
         approved = True
         if answer.get("option_id") == APPROVE_ALWAYS:
             await remember_site(deps.db, state.get("conversation_id"), args.url)
+    return approved
+
+
+async def _run_one(deps: GraphDeps, state: HarnessState, one: One, hold: Hold, memo: Memo,
+                   approved: bool) -> Command:
+    tool, args, call_id, summary, tier, meta, used, mode, _source = one
+    tool_tier = (meta or {}).get("tier")
+    exposure, page = hold.exposure, hold.page
     ctx = _context(deps, state, call_id, mode, exposure, page.get("supplied"))
     ctx.approved = approved
     working(tool_status(tool.name))
@@ -383,6 +340,15 @@ async def tools(deps: GraphDeps, state: HarnessState) -> Command:
             return _blocked_write(
                 state, tool.name, summary, tier, call_id, used, blocked, approved)
     result, ok, retried = await call_retrying(tool, args, ctx)
+    return await _answer(deps, state, one, memo, ctx, result, ok, retried, started)
+
+
+async def _answer(deps: GraphDeps, state: HarnessState, one: One, memo: Memo, ctx, result, ok: bool,
+                  retried: bool, started: str) -> Command:
+    """The events of a call that ran, and what the model reads of it."""
+    tool, args, call_id, summary, tier, meta, used, _mode, _source = one
+    tool_tier = (meta or {}).get("tier")
+    read_key, seen, cache = memo
     if isinstance(result, Command):
         entered = {"entered": result.goto}
         emit(_tool_event(tool.name, "ok", summary, tier, entered, started_at=started))
@@ -419,3 +385,34 @@ async def tools(deps: GraphDeps, state: HarnessState) -> Command:
         tool_seen=seen,
         tool_cache=cache,
     )
+
+
+async def tools(deps: GraphDeps, state: HarnessState) -> Command:
+    pending = _open_calls(state)
+    used = int(state.get("tool_calls_used") or 0)
+    if (answered := _past_the_limits(state, pending, used)) is not None:
+        return answered
+    mode = AccessMode(state.get("access_mode") or AccessMode.AUTO)
+    batch = _read_batch(deps, state, pending, _CAP - used, mode)
+    if len(batch) > 1:
+        return await _run_reads(deps, state, batch, used, mode)
+    one = _parse(deps, state, pending[0], used, mode)
+    if isinstance(one, Command):
+        return one
+    if (answered := await _refused(deps, state, one)) is not None:
+        return answered
+    exposure = _exposure(state, deps.tools_by_name)
+    memo = Memo(
+        _call_key(one.tool.name, one.args)
+        if one.meta["tier"] in (Tier.READ, Tier.EXTERNAL_READ)
+        else None,
+        dict(state.get("tool_seen") or {}),
+        dict(state.get("tool_cache") or {}),
+    )
+    if (answered := await _repeated(deps, state, one, memo)) is not None:
+        return answered
+    hold = await _hold(deps, state, one, exposure)
+    approved = await _ask_user(deps, state, one, hold)
+    if isinstance(approved, Command):
+        return approved
+    return await _run_one(deps, state, one, hold, memo, approved)
