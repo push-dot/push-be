@@ -13,8 +13,10 @@ from langchain_core.outputs import ChatGeneration, LLMResult
 
 from app.db import DB
 from app.domain import entities as ent
+from app.domain.services.ai import usage_row_id
 from app.framework.llm import AiUsageCallback
 from app.harness.model import GateModel, settle_turn
+from app.infrastructure.store_ai import AiUsageStore
 from app.infrastructure.store_chat_jobs import ChatJobStore
 from app.queue.credits import close_each
 from app.queue.dispatcher import PgJobs
@@ -380,3 +382,54 @@ async def test_a_job_that_dies_of_its_own_error_keeps_its_booking(pg):  # noqa: 
     await pool.execute("UPDATE ai_jobs SET status = 'RUNNING', attempts = max_attempts - 1 WHERE id = $1", jid)
     assert (await ChatJobStore(DB(pool)).worker_fail(jid, json.dumps({"message": "x"}), NOW))["status"] == "DEAD"
     assert await _booked(pool, user) == (1_000, 100, _charge((1_000, 100)))
+
+
+async def _own_row(pool, user, jid, purpose, tokens):
+    """A row of its own beside the turn row, as a web search or the fit judge writes it."""
+    await _status(pool, jid, "RUNNING")
+    await AiUsageStore(DB(pool)).create_for_job(ent.AiUsage(
+        id=usage_row_id(jid, purpose), user_id=user, provider="OPENAI", model=DEEPSEEK, managed=True,
+        input_tokens=tokens, output_tokens=tokens, cost_micro_credits=tokens,
+        status=ent.USAGE_SETTLED, created_at=NOW), jid)
+
+
+async def _browser_row(pool, user, jid):
+    await pool.execute(
+        "INSERT INTO ai_usage (id, user_id, provider, model, managed, input_tokens, output_tokens,"
+        " cost_micro_credits, status, created_at, source, job_id)"
+        " VALUES ($1, $2, 'CLOUDFLARE', 'browser', true, 0, 0, 25, 'SETTLED', $3, 'browser', $4)",
+        uuid4(), user, NOW, jid)
+
+
+async def test_the_search_and_fit_rows_of_a_lost_try_are_free_and_the_browser_row_stays(pg):  # noqa: F811
+    pool, user = await _new(pg)
+    jid = await job(pool, user, 10_000, 0)
+    await _own_row(pool, user, jid, "meter:search", 7)
+    await _own_row(pool, user, jid, "fit:1", 9)
+    await _browser_row(pool, user, jid)
+    await _requeue(pool, jid)
+    await _status(pool, jid, "CANCELLED")
+    await _close(pool, jid)
+    assert await _booked(pool, user) == (0, 0, 25)
+    assert await available(pool, user) == GRANT - 25
+
+
+async def test_only_the_search_of_the_next_try_is_charged(pg):  # noqa: F811
+    pool, user = await _new(pg)
+    jid = await job(pool, user, 10_000, 0)
+    await _own_row(pool, user, jid, "meter:search", 7)
+    await _requeue(pool, jid)
+    await _own_row(pool, user, jid, "meter:search", 3)
+    await _status(pool, jid, "DONE")
+    await settle(pool, jid)
+    assert await _booked(pool, user) == (3, 3, 3)
+    assert await available(pool, user) == GRANT - 3
+
+
+async def test_a_job_of_another_type_keeps_its_rows(pg):  # noqa: F811
+    pool, user = await _new(pg)
+    jid = await job(pool, user, 10_000, 0)
+    await pool.execute("UPDATE ai_jobs SET type = 'ingest' WHERE id = $1", jid)
+    await _own_row(pool, user, jid, "meter:search", 7)
+    await _requeue(pool, jid)
+    assert await _booked(pool, user) == (7, 7, 7)

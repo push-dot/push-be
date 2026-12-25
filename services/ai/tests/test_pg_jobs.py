@@ -41,7 +41,7 @@ async def test_pg_jobs_sql_round_trip():
         await conn.execute(
             "CREATE TABLE ai_usage (id uuid PRIMARY KEY, job_id uuid NULL, "
             "cost_micro_credits bigint NOT NULL, status text NOT NULL, input_tokens int NOT NULL DEFAULT 0, "
-            "output_tokens int NOT NULL DEFAULT 0, reservation_gen bigint NOT NULL DEFAULT 1)")
+            "output_tokens int NOT NULL DEFAULT 0, reservation_gen bigint NOT NULL DEFAULT 1, source text NULL)")
         await conn.execute(
             "CREATE TABLE outbox ("
             "id bigserial PRIMARY KEY, job_id uuid NOT NULL, queue text NOT NULL, "

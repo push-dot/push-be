@@ -16,7 +16,6 @@ from pathlib import Path
 import pytest
 from fakeredis.aioredis import FakeRedis
 
-from app.domain.services.ai import usage_row_id
 from app.harness.registry import REGISTRY
 from app.harness.router import HarnessNotLoaded, select_harness
 from app.infrastructure.store_chat_jobs import ChatJobStore, QueueJobs
@@ -230,8 +229,7 @@ async def test_forward_moves_the_row_to_the_new_stream():
     await QueueJobs(ChatJobStore(_DB(rec))).forward(FIRST, "q:agent", NOW)
     (sql, args), = rec.calls
     assert "UPDATE ai_jobs SET status='QUEUED', queue=$2" in sql and "status='RUNNING'" in sql
-    # The turn row of this job is emptied in the same statement.
-    assert args == (FIRST, "q:agent", NOW, [FIRST], [usage_row_id(FIRST, "chat")])
+    assert args == (FIRST, "q:agent", NOW)
 
 
 @pytest.mark.asyncio

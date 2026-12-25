@@ -218,7 +218,7 @@ async def release_by_lost_heartbeat(pool, jid):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("status,release", [
     ("FAILED", release_directly), ("CANCELLED", release_directly), ("FAILED", release_by_reconcile),
-    ("DEAD", release_by_reconcile), ("CANCELLED", release_by_reconcile), ("RUNNING", release_by_lost_heartbeat)])
+    ("DEAD", release_by_reconcile), ("CANCELLED", release_by_reconcile)])
 async def test_release_writes_off_the_overrun_of_a_job_that_did_not_finish(pg, status, release):
     pool, new_user, _ = pg
     user = await new_user()
@@ -229,6 +229,18 @@ async def test_release_writes_off_the_overrun_of_a_job_that_did_not_finish(pg, s
     # The usage it ran stays charged up to the 80 held and 20 free; the 50 past that is written off.
     assert await write_offs(pool, "user_id", user) == [50]
     assert await available(pool, user) == 0
+
+
+@pytest.mark.asyncio
+async def test_a_chat_job_lost_for_the_last_time_costs_nothing(pg):
+    pool, new_user, _ = pg
+    user = await new_user()
+    await grant(pool, 100, user=user)
+    jid = await job(pool, user, 80, 150, status="RUNNING")
+    await release_by_lost_heartbeat(pool, jid)
+    assert await pool.fetchval("SELECT status FROM credit_reservations WHERE job_id = $1", jid) == "RELEASED"
+    assert await write_offs(pool, "user_id", user) == []
+    assert await available(pool, user) == 100
 
 
 @pytest.mark.asyncio

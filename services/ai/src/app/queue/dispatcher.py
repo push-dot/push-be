@@ -15,7 +15,6 @@ from fastapi.responses import JSONResponse
 from app.account_purge import purge_deleted
 from app.clock import utcnow
 from app.db import POOL_IDLE_S
-from app.domain.services.ai import usage_row_id
 from app.framework.tasks import spawn
 from app.queue.admin import AdminJobs
 from app.queue.credits import close_each
@@ -39,7 +38,7 @@ from app.queue.config import (
     heartbeat_limits,
     visibility_limits,
 )
-from app.queue.requeue import emptying_turn_rows
+from app.queue.requeue import emptying_usage_rows
 from app.queue.notices import send_due_notices as send_due_notice_rows
 from app.queue.streams import StreamQueue
 
@@ -89,16 +88,15 @@ class PgJobs(AdminJobs):
         seen = [(beats or {}).get(job_id) for job_id in ids]
         # A job that ends DEAD here is emptied too, before close_each books what the rows still hold.
         rows = await self.conn.fetch(
-            emptying_turn_rows(
+            emptying_usage_rows(
                 "UPDATE ai_jobs SET attempts = attempts + 1, run_after = $1, updated_at = $1, "
                 "status = CASE WHEN attempts + 1 >= max_attempts THEN 'DEAD' ELSE 'RETRY' END "
                 "FROM unnest($2::uuid[], $3::timestamptz[]) AS seen(id, beat) "
                 "WHERE ai_jobs.id = seen.id AND ai_jobs.status = 'RUNNING' "
                 "AND (seen.beat IS NULL OR ai_jobs.heartbeat_at IS NOT DISTINCT FROM seen.beat) "
                 "RETURNING ai_jobs.id, ai_jobs.id AS job_id, ai_jobs.user_id, ai_jobs.company_id, "
-                "ai_jobs.queue, ai_jobs.status",
-                "$2", "$4"),
-            now, ids, seen, [usage_row_id(job_id, "chat") for job_id in ids])
+                "ai_jobs.queue, ai_jobs.status"),
+            now, ids, seen)
         await close_each(self.conn, [row for row in rows if row["status"] == "DEAD"], now)
         return [_row(row, "id", "queue", "status") for row in rows]
 
