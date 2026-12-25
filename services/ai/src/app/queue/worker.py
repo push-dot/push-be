@@ -1,5 +1,4 @@
 import asyncio
-import contextlib
 import json
 import logging
 import os
@@ -569,13 +568,7 @@ class Worker:
                 return "failed"
             except DomainError as err:
                 error = {"code": err.code, "message": err.message, "details": err.details}
-                with contextlib.suppress(Exception):
-                    await self.db.emit(job["id"], "error", {"error": error})
-                await self.db.fail_final(job["id"], error, self.now())
-                await self.release(self.db, job["id"])
-                await notify_turn_done(self._core(), job, None, "failed")
-                await self.queue.ack(msg.queue, self.group, msg.id)
-                return "failed"
+                return await self._fail_now(job, msg, error)
             finally:
                 self._running -= 1
                 beat.cancel()
@@ -727,8 +720,10 @@ class Worker:
             logger.warning("next job wake failed for job %s", job.get("id"), exc_info=True)
 
     async def _fail_now(self, job, msg: Message, error: dict) -> str:
-        with contextlib.suppress(Exception):
+        try:
             await self.db.emit(job["id"], "error", {"error": error})
+        except Exception as exc:  # the job is failed all the same
+            logger.warning("error event of a failed job not sent: %s", type(exc).__name__)
         await self.db.fail_final(job["id"], error, self.now())
         await self.release(self.db, job["id"])
         await notify_turn_done(self._core(), job, None, "failed")

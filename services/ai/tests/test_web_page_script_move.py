@@ -79,6 +79,7 @@ def _browser(monkeypatch, *, moves: str, frame: bool = False, server: bool = Fal
 
     module = ModuleType("playwright.async_api")
     module.async_playwright = lambda: PW()
+    module.TimeoutError = TimeoutError
     monkeypatch.setitem(sys.modules, "playwright.async_api", module)
     return seen
 

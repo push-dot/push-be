@@ -53,6 +53,13 @@ class Clean(unittest.TestCase):
                 out = logs.clean(json.dumps({**line, field: value}, ensure_ascii=False))
                 self.assertEqual(out, {**{key: line[key] for key in line if key != field}, "hidden": [field]})
 
+    def test_a_cut_card(self):
+        line = {"event": "card.cut", "level": "info", "kind": "approval", "components": 412, "longest": 900,
+                "depth": 6, "bytes": 812_345}
+        self.assertEqual(logs.clean(json.dumps({**line, "limit": "components,bytes"})), line)
+        out = logs.clean(json.dumps({**line, "kind": NAME}, ensure_ascii=False))
+        self.assertEqual(out, {**{key: line[key] for key in line if key != "kind"}, "hidden": ["kind"]})
+
     def test_a_load_line_and_a_first_word_line(self):
         load = {"event": "worker.load", "jobs": 24, "cpuSeconds": 3.21, "seconds": 10.0, "memoryMb": 512,
                 "memoryLimitMb": 1024}

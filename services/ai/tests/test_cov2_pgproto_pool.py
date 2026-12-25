@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import sys
 from types import SimpleNamespace
 
 import pytest
+from websockets.exceptions import ConnectionClosedError
 
 from app import pgproto
 from app.pgproto import (
@@ -267,3 +269,21 @@ async def test_pool_close_drops_local_and_request_connections(monkeypatch):
     finally:
         await pool.end_request_scope(scope)
     assert _request_state.get() is None
+
+
+@pytest.mark.parametrize(
+    "error", [ConnectionResetError("10.0.0.1"), ConnectionClosedError(None, None)])
+async def test_close_of_a_dead_connection_still_closes_the_stream(caplog, error):
+    closed = []
+
+    class Dead(pgproto.ByteStream):
+        async def write(self, data: bytes) -> None:
+            raise error
+
+        async def close(self) -> None:
+            closed.append(True)
+
+    with caplog.at_level(logging.DEBUG, logger=pgproto.__name__):
+        await pgproto.PgConnection(Dead(), "u", "p", "d").close()
+    assert closed == [True]
+    assert caplog.messages == [f"database connection not said goodbye: {type(error).__name__}"]

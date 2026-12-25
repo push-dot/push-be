@@ -8,6 +8,7 @@ import asyncio
 import logging
 import os
 from collections import Counter
+from pathlib import Path
 
 from app.infrastructure.images import image_dir
 from app.workers.handlers.notify import ExpoUnavailable, data_for
@@ -295,9 +296,7 @@ def remove_images(storage_dir: str, keys) -> None:
         if os.path.basename(key) != key:
             continue
         try:
-            os.remove(os.path.join(directory, key))
-        except FileNotFoundError:
-            pass
+            Path(directory, key).unlink(missing_ok=True)
         except OSError as exc:
             left.append(key)
             failed[type(exc).__name__] += 1

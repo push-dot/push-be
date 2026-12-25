@@ -35,9 +35,8 @@ def download(url: str) -> bytes:
 
 
 def install(folder: Path) -> None:
-    cache = folder / "_static" / "nltk_cache"
     for package, digest in PACKAGES.items():
-        target = cache / package
+        target = folder / package
         if target.is_dir():
             continue
         data = download(

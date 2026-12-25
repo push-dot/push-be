@@ -23,15 +23,15 @@ def test_an_image_that_could_not_be_removed_is_removed_by_a_later_pass(tmp_path,
     os.makedirs(directory)
     for name in ("a.png", "b.png"):
         open(os.path.join(directory, name), "wb").close()
-    real, refused = os.remove, []
+    real, refused = os.unlink, []
 
-    def remove(path):
-        if path.endswith("a.png") and len(refused) < 2:
+    def remove(path, **kwargs):
+        if str(path).endswith("a.png") and len(refused) < 2:
             refused.append(path)
             raise PermissionError(path)
-        real(path)
+        real(path, **kwargs)
 
-    monkeypatch.setattr(os, "remove", remove)
+    monkeypatch.setattr(os, "unlink", remove)
     remove_images(str(tmp_path), ["a.png"])
     # Later passes have no key of their own for it: the account is gone.
     remove_images(str(tmp_path), [])

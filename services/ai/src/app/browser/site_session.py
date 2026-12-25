@@ -638,7 +638,7 @@ class SiteBrowser:
         """Close every session (saving each) and the process browser."""
         if self._reaper is not None:
             self._reaper.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
+            with contextlib.suppress(asyncio.CancelledError):  # cancelled just above
                 await self._reaper
             self._reaper = None
         async with self._lock:

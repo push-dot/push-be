@@ -1713,3 +1713,16 @@ test("a store message signed under another algorithm than the store's own is ref
   await refusal("App Store notice", storeHook("/api/v1/billing/webhook/app-store", JSON.stringify({ signedPayload: note })),
     envOf({ APPLE_ROOT_PEM: `-----BEGIN CERTIFICATE-----\n${b64std(rootDer)}\n-----END CERTIFICATE-----` }), 400, "VALIDATION_ERROR", "invalid webhook signature");
 });
+
+const offlinePlay: typeof fetch = async (input) => {
+  if (String(input).includes("/subscriptionsv2/")) {throw new Error("secret value");}
+  return Response.json({ access_token: "a", expires_in: 3600 });
+};
+
+test("a linked Google purchase that cannot be read is named in the log", async (t) => {
+  const logged = t.mock.method(console, "error", () => undefined);
+  const env = envOf({ GOOGLE_PLAY_KEY: await serviceAccount("play-offline@push.iam.gserviceaccount.com"), GOOGLE_PLAY_PACKAGE: "com.push.app" });
+  assert.equal(await createStoreReceipts(env, offlinePlay, NOW).googleLinkedToken("tok"), undefined);
+  assert.match(String(logged.mock.calls[0]?.arguments[0]), /^google linked purchase not read: Error/);
+  assert.equal(String(logged.mock.calls[0]?.arguments[0]).includes("secret value"), false);
+});

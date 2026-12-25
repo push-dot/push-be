@@ -847,3 +847,28 @@ test("line breaks that are already there count toward the two", async () => {
   assert.deepEqual(await answersOf([say("하나.\n"), TOOL, say("둘.")]), [["하나.\n", "\n둘."]]);
   assert.deepEqual(await answersOf([say("하나.\n"), TOOL, say("\n둘.")]), [["하나.\n", "\n둘."]]);
 });
+
+test("a diff that cannot be removed after its row was not written is named in the log", async (t) => {
+  const logged = t.mock.method(console, "error", () => undefined);
+  const store = new MemoryStore();
+  store.putPublish = () => Promise.reject(new Error("row not written"));
+  const bucket = new MemoryBucket();
+  bucket.delete = () => Promise.reject(new Error("bucket down"));
+  const runner: AgentRunner = {
+    async run(input, emit) {
+      await assert.rejects(async () => input.savePublish?.({
+        runId: crypto.randomUUID(), repo: "ada/app", branch: "b", baseBranch: "main", commitSha: "0".repeat(40), title: "t",
+        summary: "s", files: [], diff: "", diffTruncated: false, bundle: new Uint8Array([1]),
+      }), /row not written/);
+      await emit({ kind: "done", payload: { summary: "ok" } });
+      return "completed";
+    },
+  };
+  const rt = new SessionRuntime(store, runner, () => new Date(AT), tools, undefined, bucket);
+  const repo = crypto.randomUUID();
+  await store.insertSession({
+    id: repo, ownerUserId: USER, title: "Code", repoFullName: "ada/app", conversationId: null, approvalId: null, botId: null, model: null, idempotencyKey: null, at: AT,
+  });
+  await textOf(await call(rt, "/message", "POST", USER, repo, JSON.stringify({ text: "a" })));
+  assert.ok(logged.mock.calls.some((one) => String(one.arguments[0]).startsWith("diff of a failed publish not removed: Error")));
+});

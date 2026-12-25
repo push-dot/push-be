@@ -2,12 +2,12 @@
   "numbers": {
     "files_over_500": 48,
     "files_over_1000": 10,
-    "lines_over_500": 17644,
+    "lines_over_500": 17643,
     "todo": 1,
     "lint_off": 133,
     "any": 0,
     "test_skipped": 0,
-    "silent_catch": 64
+    "silent_catch": 44
   },
   "generated": [
     "services/code-api/src/bundles/",

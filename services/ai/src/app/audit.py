@@ -72,7 +72,7 @@ async def record_audit_event(
         created_at,
     )
     # The audit row is already committed; a logging failure must not fail the write.
-    with suppress(Exception):
+    with suppress(Exception):  # the row is written; only its log line goes
         log_event(
             AUDIT_RECORDED,
             level=logging.WARNING if refusal_reason else logging.INFO,

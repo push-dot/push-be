@@ -3,44 +3,7 @@ from __future__ import annotations
 import logging
 import os
 
-from app.framework.flag import use_langchain
-
 _DIST = 0.6
-
-
-def chunk_text(text: str, size: int = 1200, overlap: int = 150) -> list[str]:
-    text = (text or "").strip()
-    if not text:
-        return []
-    if len(text) <= size:
-        return [text]
-    out = []
-    start = 0
-    while start < len(text):
-        end = min(start + size, len(text))
-        cut = text.rfind("\n\n", start, end)
-        if cut > start + size // 2:
-            end = cut
-        out.append(text[start:end].strip())
-        start = end if end == len(text) else max(end - overlap, start + 1)
-    return [c for c in out if c]
-
-
-def split_text(text: str, splitter=None) -> list[str]:
-    text = (text or "").strip()
-    if not text:
-        return []
-    if splitter is not None:
-        return [part.strip() for part in splitter(text) if part and part.strip()]
-    if use_langchain():
-        try:
-            from llama_index.core.node_parser import SentenceSplitter
-            pieces = SentenceSplitter(
-                chunk_size=512, chunk_overlap=64).split_text(text)
-            return [part.strip() for part in pieces if part and part.strip()]
-        except ImportError:
-            pass
-    return chunk_text(text)
 
 
 def accepted_hits(hits: list[dict], seen: set) -> list[dict]:
@@ -54,12 +17,6 @@ def format_section(hits: list[dict]) -> str:
         return ""
     return "[관련 근거]\n" + "\n\n".join(
         "- " + hit["title"] + "\n" + hit["text"] for hit in hits)
-
-
-def import_pgvector_store():
-    """Import LlamaIndex's Postgres vector store without opening a connection."""
-    from llama_index.vector_stores.postgres import PGVectorStore
-    return PGVectorStore
 
 
 async def _index_evidence(svc, state) -> None:

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import socket
 import sys
 from types import ModuleType, SimpleNamespace
@@ -271,6 +272,36 @@ async def test_proxy_returns_502_when_no_validated_ip_accepts(monkeypatch):
         await server.wait_closed()
 
 
+async def test_proxy_names_only_the_type_when_a_tunnel_fails(monkeypatch, caplog):
+    def broken(line):
+        raise RuntimeError("secret.example")
+
+    monkeypatch.setattr(web_page, "_parse_connect_target", broken)
+    server, port = await web_page._start_egress_proxy()
+    try:
+        reader, writer = await asyncio.open_connection("127.0.0.1", port)
+        writer.write(b"CONNECT secret.example:443 HTTP/1.1\r\n\r\n")
+        assert await reader.read() == b""
+        writer.close()
+    finally:
+        server.close()
+        await server.wait_closed()
+    assert caplog.messages == ["tunnel failed: RuntimeError"]
+
+
+async def test_pipe_says_the_end_of_a_connection_and_closes(caplog):
+    closed = []
+
+    class Reader:
+        async def read(self, _size):
+            raise ConnectionResetError("10.0.0.1")
+
+    with caplog.at_level(logging.DEBUG, logger=web_page.__name__):
+        await web_page._pipe(Reader(), SimpleNamespace(close=lambda: closed.append(True)))
+    assert caplog.messages == ["tunnel side ended: ConnectionResetError"]
+    assert closed == [True]
+
+
 # --- fetch_page_text (local runtime) ------------------------------------------
 
 async def test_fetch_page_text_pins_resolved_ip_and_extracts_html(monkeypatch):
@@ -473,7 +504,7 @@ def _fake_playwright(monkeypatch, sub_urls):
                 rec.routes.append((u, route.result))
 
         async def wait_for_load_state(self, *args, **kwargs):
-            raise TimeoutError("still busy")
+            raise mod.TimeoutError("still busy")
 
         async def evaluate(self, expr):
             return "  Senior\n\n  Engineer \t role "
@@ -500,6 +531,7 @@ def _fake_playwright(monkeypatch, sub_urls):
 
     mod = ModuleType("playwright.async_api")
     mod.async_playwright = lambda: PW()
+    mod.TimeoutError = type("TimeoutError", (Exception,), {})
     monkeypatch.setitem(sys.modules, "playwright.async_api", mod)
     return rec
 
@@ -533,10 +565,12 @@ async def test_render_text_guards_subrequests_and_cleans_up(monkeypatch):
         await asyncio.open_connection("127.0.0.1", int(proxy.rsplit(":", 1)[1]))
 
 
-async def test_render_text_keeps_sandbox_by_default(monkeypatch):
+async def test_render_text_keeps_sandbox_by_default(monkeypatch, caplog):
     monkeypatch.delenv("PLAYWRIGHT_NO_SANDBOX", raising=False)
     rec = _fake_playwright(monkeypatch, [])
-    await web_page._render_text("https://example.com/")
+    with caplog.at_level(logging.INFO, logger=web_page.__name__):
+        await web_page._render_text("https://example.com/")
+    assert "page still loading, read as it is" in caplog.messages
     assert "--no-sandbox" not in rec.launch["args"]
     # Loopback must go through the validating proxy too.
     assert "--proxy-bypass-list=<-loopback>" in rec.launch["args"]
