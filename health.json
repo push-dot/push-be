@@ -1,8 +1,8 @@
 {
   "numbers": {
-    "files_over_500": 47,
-    "files_over_1000": 9,
-    "lines_over_500": 15030,
+    "files_over_500": 44,
+    "files_over_1000": 6,
+    "lines_over_500": 11825,
     "todo": 1,
     "lint_off": 1,
     "any": 0,
