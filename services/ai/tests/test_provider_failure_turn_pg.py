@@ -15,7 +15,7 @@ from fakeredis.aioredis import FakeRedis
 
 from app.clock import utcnow
 from app.domain.errors import FAILED_REPLY
-from app.harness import graph as graph_module
+from app.harness import model_call
 from app.queue import circuit
 from app.queue.circuit import FAIL_THRESHOLD, ProviderCircuit
 from app.queue.dispatcher import PgJobs
@@ -296,7 +296,7 @@ async def _stopped(person, lang, monkeypatch):
     """A deploy: the running worker is cancelled and hands the job back, with no attempt counted."""
     job = await person.send(SENT[lang])
     with monkeypatch.context() as patch:
-        patch.setattr(graph_module, "CHUNK_IDLE_TIMEOUT_S", 90.0)
+        patch.setattr(model_call, "CHUNK_IDLE_TIMEOUT_S", 90.0)
         running = asyncio.create_task(person.work())
         for _ in range(300):
             if (await person.seen(job)).said or running.done():

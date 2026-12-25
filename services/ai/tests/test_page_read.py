@@ -9,8 +9,8 @@ import pytest
 
 from app.domain.access_mode import AccessMode
 from app.harness.approval import CARDS, DEFAULT_CARD, normalize_url, site_host
-from app.harness.graph import write_needs_approval
 from app.harness.policy import Decision, Tier, decide
+from app.harness.write_gate import write_needs_approval
 from app.ingest import web_page
 from tests.test_cov_ingest_web_page import _dns, _pinned
 

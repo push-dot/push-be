@@ -9,7 +9,7 @@ from uuid import UUID
 
 import pytest
 
-from app.harness.personal import site_tools
+from app.harness.personal import site_page, site_tools
 from app.harness.personal.site_tools import (
     SiteClickArgs,
     SiteFillSecretArgs,
@@ -145,7 +145,7 @@ def google_session(*elements) -> FakeSession:
 
 async def test_google_login_is_refused_without_navigation(monkeypatch):
     browser = FakeBrowser()
-    monkeypatch.setattr(site_tools, "BROWSER", browser)
+    monkeypatch.setattr(site_page, "BROWSER", browser)
 
     opened = await site_tools.site_open(
         ctx_of(), SiteOpenArgs(site=SiteArg(domain=GOOGLE_URL))
@@ -156,7 +156,7 @@ async def test_google_login_is_refused_without_navigation(monkeypatch):
 
     locator = RecordingLocator(tag="button", label="Google 계정으로 로그인")
     session = FakeSession(elements=[locator])
-    monkeypatch.setattr(site_tools, "BROWSER", FakeBrowser(session))
+    monkeypatch.setattr(site_page, "BROWSER", FakeBrowser(session))
 
     clicked = await site_tools.site_click(ctx_of(), SiteClickArgs(i=0))
 
@@ -172,7 +172,7 @@ async def test_google_login_is_refused_without_navigation(monkeypatch):
 async def test_google_password_field_is_refused_without_fill(monkeypatch):
     locator = RecordingLocator(tag="input", props=PASSWORD_PROPS)
     session = google_session(locator)
-    monkeypatch.setattr(site_tools, "BROWSER", FakeBrowser(session))
+    monkeypatch.setattr(site_page, "BROWSER", FakeBrowser(session))
     ctx = ctx_of(FakeCore())
 
     typed = await site_tools.site_type(ctx, SiteTypeArgs(i=0, text="abcd1234!"))
@@ -195,7 +195,7 @@ async def test_google_password_field_is_refused_without_fill(monkeypatch):
 async def test_payment_buttons_are_not_allowed(monkeypatch, label):
     locator = RecordingLocator(tag="button", label=label)
     session = FakeSession(elements=[locator])
-    monkeypatch.setattr(site_tools, "BROWSER", FakeBrowser(session))
+    monkeypatch.setattr(site_page, "BROWSER", FakeBrowser(session))
 
     result = await site_tools.site_click(ctx_of(), SiteClickArgs(i=0))
 
@@ -210,7 +210,7 @@ async def test_payment_buttons_are_not_allowed(monkeypatch, label):
 )
 async def test_site_open_to_a_checkout_path_is_refused_without_navigation(monkeypatch, target):
     browser = FakeBrowser()
-    monkeypatch.setattr(site_tools, "BROWSER", browser)
+    monkeypatch.setattr(site_page, "BROWSER", browser)
 
     result = await site_tools.site_open(ctx_of(), SiteOpenArgs(site=SiteArg(domain=target)))
 
@@ -222,7 +222,7 @@ async def test_site_open_to_a_checkout_path_is_refused_without_navigation(monkey
 async def test_click_to_a_checkout_path_is_refused_without_click(monkeypatch, href):
     locator = RecordingLocator(tag="a", label="계속", href=href)
     session = FakeSession(elements=[locator])
-    monkeypatch.setattr(site_tools, "BROWSER", FakeBrowser(session))
+    monkeypatch.setattr(site_page, "BROWSER", FakeBrowser(session))
 
     result = await site_tools.site_click(ctx_of(), SiteClickArgs(i=0))
 
@@ -239,7 +239,7 @@ async def test_click_to_a_checkout_path_is_refused_without_click(monkeypatch, hr
 async def test_withdrawal_buttons_are_not_allowed(monkeypatch, label):
     locator = RecordingLocator(tag="button", label=label)
     session = FakeSession(elements=[locator])
-    monkeypatch.setattr(site_tools, "BROWSER", FakeBrowser(session))
+    monkeypatch.setattr(site_page, "BROWSER", FakeBrowser(session))
 
     result = await site_tools.site_click(ctx_of(), SiteClickArgs(i=0))
 
@@ -255,7 +255,7 @@ async def test_withdrawal_buttons_are_not_allowed(monkeypatch, label):
 async def test_password_typed_from_chat_text_is_refused_without_keystrokes(monkeypatch):
     locator = RecordingLocator(tag="input", props=PASSWORD_PROPS)
     session = FakeSession(elements=[locator])
-    monkeypatch.setattr(site_tools, "BROWSER", FakeBrowser(session))
+    monkeypatch.setattr(site_page, "BROWSER", FakeBrowser(session))
 
     result = await site_tools.site_type(ctx_of(), SiteTypeArgs(i=0, text="abcd1234!"))
 
@@ -287,7 +287,7 @@ CAPTCHA_TOOL_IDS = ["click", "type", "select", "upload", "fill_secret", "submit"
 async def test_captcha_page_blocks_every_tool_without_action(monkeypatch, tool, args):
     locator = RecordingLocator(tag="button", label="지원")
     session = FakeSession(elements=[locator], blocker="captcha")
-    monkeypatch.setattr(site_tools, "BROWSER", FakeBrowser(session))
+    monkeypatch.setattr(site_page, "BROWSER", FakeBrowser(session))
 
     result = await tool(ctx_of(), args)
 
@@ -317,7 +317,7 @@ async def test_secret_saved_for_another_site_is_never_revealed_or_filled(monkeyp
     page.url = "https://b.example/login"
     session = FakeSession(elements=[locator], page=page)
     session.domain = "b.example"
-    monkeypatch.setattr(site_tools, "BROWSER", FakeBrowser(session))
+    monkeypatch.setattr(site_page, "BROWSER", FakeBrowser(session))
     core = VaultCore(domain="a.example")
 
     result = await site_tools.site_fill_secret(

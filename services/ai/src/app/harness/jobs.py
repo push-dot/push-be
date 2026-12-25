@@ -18,6 +18,8 @@ from app.domain.errors import (
     DomainError,
 )
 from app.domain.ui_text import english_text
+from app.framework import model_http
+from app.framework.permit import AiPermit
 from app.framework.provider_failure import (
     CREDIT,
     PROVIDER_CAUSES,
@@ -25,8 +27,6 @@ from app.framework.provider_failure import (
     provider_error_should_not_retry,
     provider_failure,
 )
-from app.framework import model_http
-from app.framework.permit import AiPermit
 from app.framework.tasks import spawn
 from app.framework.turn_times import log_first_word, mark
 from app.harness.reply_lang import resolve_lang
@@ -46,7 +46,7 @@ class BackgroundRetry(Exception):
 async def run_queue_turn(svc, ctx, cancelled) -> dict:
     from app.domain.employer_chat import turn_from_payload
     from app.domain.services.conversation import _live_event, done_payload, store_failed_reply
-    from app.harness.graph import StreamStalled
+    from app.harness.model_call import StreamStalled
     from app.queue.worker import JobCancelled, JobFailed
 
     job = ctx.job

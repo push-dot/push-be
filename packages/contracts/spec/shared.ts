@@ -103,6 +103,12 @@ export const put = route("put");
 export const patch = route("patch");
 export const del = route("delete");
 
+export const accountType = enumOf("PERSONAL", "EMPLOYER");
+
+export const companyRole = enumOf("ADMIN", "MEMBER");
+
+export const tokenParam = pathParam("token", str);
+
 export const sharedSchemas = {
   Error: obj({
     error: obj({

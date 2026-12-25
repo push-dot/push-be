@@ -58,7 +58,7 @@ from app.domain.services.job import JobService
 from app.domain.services.operation import OperationService
 from app.domain.services.project import ProjectService
 from app.domain.services.resume_workflow import ResumeWorkflowService
-from app.harness.personal.site_tools import BROWSER as SITE_BROWSER
+from app.harness.personal.site_page import BROWSER as SITE_BROWSER
 from app.framework import model_http
 from app.infrastructure.openai_client import OpenAIClient
 from app.infrastructure.store_auth import IdempotencyStore, UserStore

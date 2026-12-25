@@ -8,9 +8,10 @@ from typing import ClassVar
 import pytest
 from langchain_core.messages import AIMessageChunk
 
-from app.harness import graph as graph_module
-from app.harness.graph import STALL_NOTICE, StreamStalled
+from app.harness import model_call
+from app.harness.model_call import StreamStalled
 from app.harness.runtime import HarnessRuntime
+from app.harness.turn_notes import STALL_NOTICE
 from tests.harness_fakes import CONV, managed_ai, run, service
 
 
@@ -72,8 +73,8 @@ def _stall_events(caplog) -> list[dict]:
 
 
 async def test_mid_stream_stall_retries_once_without_duplicate_tokens(monkeypatch, caplog):
-    monkeypatch.setattr(graph_module, "FIRST_CHUNK_TIMEOUT_S", 0.05)
-    monkeypatch.setattr(graph_module, "CHUNK_IDLE_TIMEOUT_S", 0.05)
+    monkeypatch.setattr(model_call, "FIRST_CHUNK_TIMEOUT_S", 0.05)
+    monkeypatch.setattr(model_call, "CHUNK_IDLE_TIMEOUT_S", 0.05)
     StallStream.scripts = [
         [("안녕", None), ("하세요", None), (" ", None), (None, None)],
         [("반가워요", "stop")],
@@ -95,8 +96,8 @@ async def test_mid_stream_stall_retries_once_without_duplicate_tokens(monkeypatc
 
 
 async def test_retry_that_repeats_the_emitted_prefix_does_not_duplicate_it(monkeypatch):
-    monkeypatch.setattr(graph_module, "FIRST_CHUNK_TIMEOUT_S", 0.05)
-    monkeypatch.setattr(graph_module, "CHUNK_IDLE_TIMEOUT_S", 0.05)
+    monkeypatch.setattr(model_call, "FIRST_CHUNK_TIMEOUT_S", 0.05)
+    monkeypatch.setattr(model_call, "CHUNK_IDLE_TIMEOUT_S", 0.05)
     StallStream.scripts = [
         [("안녕", None), ("하세요", None), (None, None)],
         [("안녕", None), ("하세요", None), (" 반가워요", "stop")],
@@ -111,8 +112,8 @@ async def test_retry_that_repeats_the_emitted_prefix_does_not_duplicate_it(monke
 
 
 async def test_second_stall_emits_notice_and_settles_the_failed_turn(monkeypatch, caplog):
-    monkeypatch.setattr(graph_module, "FIRST_CHUNK_TIMEOUT_S", 0.05)
-    monkeypatch.setattr(graph_module, "CHUNK_IDLE_TIMEOUT_S", 0.05)
+    monkeypatch.setattr(model_call, "FIRST_CHUNK_TIMEOUT_S", 0.05)
+    monkeypatch.setattr(model_call, "CHUNK_IDLE_TIMEOUT_S", 0.05)
     StallStream.scripts = [[(None, None)], [(None, None)]]
     StallStream.calls = 0
     svc = service()
@@ -131,8 +132,8 @@ async def test_second_stall_emits_notice_and_settles_the_failed_turn(monkeypatch
 
 
 async def test_first_chunk_timeout_retries_and_recovers(monkeypatch):
-    monkeypatch.setattr(graph_module, "FIRST_CHUNK_TIMEOUT_S", 0.05)
-    monkeypatch.setattr(graph_module, "CHUNK_IDLE_TIMEOUT_S", 0.05)
+    monkeypatch.setattr(model_call, "FIRST_CHUNK_TIMEOUT_S", 0.05)
+    monkeypatch.setattr(model_call, "CHUNK_IDLE_TIMEOUT_S", 0.05)
     StallStream.scripts = [[(None, None)], [("안녕", "stop")]]
     StallStream.calls = 0
     svc = service()

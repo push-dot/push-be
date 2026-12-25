@@ -5,16 +5,16 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-
 from datetime import datetime, timedelta
 
 from langchain_core.messages import HumanMessage
 from langgraph.checkpoint.memory import MemorySaver
 from pydantic import BaseModel
 
-from app.harness.graph import _tool_event, _utc_now, astream_harness, build_harness_graph
+from app.harness.graph import astream_harness, build_harness_graph
 from app.harness.policy import Tier
 from app.harness.status import tool_status
+from app.harness.tool_events import _tool_event, _utc_now
 from app.harness.tools import RETRY_WARNING, HarnessSpec, ToolContext, ToolSpec
 from tests.fakes import ScriptedChat
 

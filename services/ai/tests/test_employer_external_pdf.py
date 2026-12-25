@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from push_agent.harness.flows import Matches, build_flows
+from push_agent.harness.flow_values import Matches
+from push_agent.harness.flows import build_flows
 from push_agent.harness.schemas import Flag, Match, ReviewReport
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "app"
@@ -108,7 +109,7 @@ async def test_ultra_reads_the_masked_text_that_replaced_an_attachment(monkeypat
     async def no_pdf(_data):
         raise AssertionError("a replaced attachment is read as text, not by the PDF reader")
 
-    monkeypatch.setattr("push_agent.harness.flows.stored_bytes", stored)
+    monkeypatch.setattr("push_agent.harness.review_flow.stored_bytes", stored)
     out = await _review("ULTRA", TextStore(), read_pdf=no_pdf).ainvoke(dict(STATE))
     assert out["flow"]["status"] == "done"
     assert "900101-1******" in out["flow"]["documents"]

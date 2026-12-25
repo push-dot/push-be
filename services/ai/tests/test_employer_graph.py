@@ -9,10 +9,12 @@ from langgraph.graph import START, StateGraph
 from langgraph.types import Command
 
 from app.domain.employer_chat import bind_employer_plan, reset_employer_plan
-from app.harness.graph import build_harness_graph, turn_model
+from app.harness.graph import build_harness_graph
 from app.harness.registry import REGISTRY
-from push_agent.harness import flows as flows_module
-from push_agent.harness.flows import Matches, RoleOption, RoleOptions, build_flows
+from app.harness.turn import turn_model
+from push_agent.harness import posting_flow
+from push_agent.harness.flow_values import Matches, RoleOption, RoleOptions
+from push_agent.harness.flows import build_flows
 from push_agent.harness.schemas import (
     CompanyProfile,
     Flag,
@@ -309,7 +311,7 @@ async def test_posting_reviewers_run_only_on_pro_and_above():
 
 
 async def test_late_research_continues_and_the_save_reply_says_so(monkeypatch):
-    monkeypatch.setattr(flows_module, "RESEARCH_SECONDS", 0.05)
+    monkeypatch.setattr(posting_flow, "RESEARCH_SECONDS", 0.05)
 
     async def slow(_state, _name):
         await asyncio.sleep(5)
@@ -539,7 +541,7 @@ async def test_kit_without_check_flags_makes_no_model_call():
 
 
 def test_a_skill_left_only_in_the_title_reads_as_cut_not_moved():
-    from push_agent.harness.flows import _cut_asks
+    from push_agent.harness.flow_values import _cut_asks
 
     before = PostingDraft(title="Kotlin 백엔드", requirements=["Kotlin 3년 이상", "Python"])
     after = PostingDraft(title="Kotlin 백엔드", requirements=["Python"])
@@ -568,7 +570,7 @@ async def test_a_number_only_in_the_reference_posting_is_cut():
 async def test_the_role_choices_start_from_this_turns_request_only():
     from langchain_core.messages import HumanMessage
 
-    from push_agent.harness.flows import RoleOptions
+    from push_agent.harness.flow_values import RoleOptions
     from push_agent.harness.spec import employer_start
 
     seen = []

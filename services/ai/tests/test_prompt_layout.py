@@ -12,12 +12,7 @@ from langgraph.checkpoint.memory import MemorySaver
 from pydantic import BaseModel
 
 from app.framework.untrusted import DATA_RULE
-from app.harness.graph import (
-    _given_text,
-    _placeholders,
-    astream_harness,
-    build_harness_graph,
-)
+from app.harness.graph import astream_harness, build_harness_graph
 from app.harness.personal.prompt import (
     capability_block,
     fixed_system_message,
@@ -26,6 +21,7 @@ from app.harness.personal.prompt import (
 from app.harness.policy import Tier
 from app.harness.registry import REGISTRY
 from app.harness.tools import HarnessSpec, ToolContext, ToolSpec
+from app.harness.write_gate import _given_text, _placeholders
 from tests.fakes import ScriptedChat
 
 

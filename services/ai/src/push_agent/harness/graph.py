@@ -91,7 +91,8 @@ def build_employer_graph(agent, tools, after_agent, checkpointer, *, db, core=No
     from langchain_core.messages import AIMessage
 
     from app.domain.employer_chat import current_employer_plan
-    from push_agent.harness.flows import FLOWS, build_flows, flow_of, flow_summary
+    from push_agent.harness.flow_values import flow_of, flow_summary
+    from push_agent.harness.flows import FLOWS, build_flows
 
     async def research_text(state, name):
         svc = bound_services.get()

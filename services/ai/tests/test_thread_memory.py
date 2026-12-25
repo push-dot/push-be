@@ -351,7 +351,7 @@ async def _series(off: bool, monkeypatch):
             return None
 
         monkeypatch.setattr("app.harness.memory.compact", _off)
-        monkeypatch.setattr("app.harness.graph.memory_update", _off_update)
+        monkeypatch.setattr("app.harness.resume_nodes.memory_update", _off_update)
     svc = service()
     runtime = HarnessRuntime(svc, model_cls=UsageLC)
     agents: list[int] = []

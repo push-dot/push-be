@@ -8,13 +8,13 @@ import pytest
 from langchain_core.messages import AIMessage, ToolMessage
 
 from app.framework.untrusted import as_data
-from app.harness.graph import _guides_read
 from app.harness.personal import reading_tools
 from app.harness.personal.reading_tools import _read_guide
 from app.harness.personal.tool_args import ReadGuideArgs
 from app.harness.personal.tools import PERSONAL_TOOLS
 from app.harness.policy import Tier
 from app.harness.tools import ToolContext
+from app.harness.turn_context import _guides_read
 
 GUIDES = Path(__file__).resolve().parents[1] / "src" / "app" / "harness" / "guides"
 
