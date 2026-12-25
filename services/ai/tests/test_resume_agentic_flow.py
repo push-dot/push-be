@@ -478,13 +478,13 @@ async def test_publish_with_an_unsupported_metric_is_redone_and_then_reported():
 
 
 async def test_a_fact_check_that_cannot_run_is_said_not_hidden(monkeypatch):
-    from app.harness.personal.resume import graph as resume_graph
+    from app.harness.personal.resume import run_helpers
 
     async def broken(*_args, **_kwargs):
         raise ValueError("fact check answer unreadable")
 
-    monkeypatch.setattr(resume_graph, "light_model", lambda chat: chat)
-    monkeypatch.setattr(resume_graph, "fact_check_agent", broken)
+    monkeypatch.setattr(run_helpers, "light_model", lambda chat: chat)
+    monkeypatch.setattr(run_helpers, "fact_check_agent", broken)
     model = _FlowModel({"craft": _draft("주문 API 개발", "E1")})
     *_rest, snap, events = await _to_review(model, _Files({"00_notes.json": _ledger(1)}))
     assert not [item for item in model.feedback if item]
@@ -564,7 +564,7 @@ async def test_explore_stops_on_its_own_input_token_budget(monkeypatch, tier, st
 
 
 async def test_a_github_agent_repo_with_a_query_is_refused_before_any_request(monkeypatch):
-    from app.harness.personal.resume import graph as resume_graph
+    from app.harness.personal.resume import run_helpers
 
     called = []
 
@@ -572,7 +572,7 @@ async def test_a_github_agent_repo_with_a_query_is_refused_before_any_request(mo
         called.append(args)
         return {}
 
-    monkeypatch.setattr(resume_graph, "github_agent", agent)
+    monkeypatch.setattr(run_helpers, "github_agent", agent)
     model = _FlowModel({"analyze": _ANALYSIS})
     _first_analyze_call(model, _tool_call("github_agent", {"repo": "me/x?y=1"}))
     graph = build_resume_graph(MemorySaver(), model=model, db=_Files())
@@ -589,7 +589,7 @@ async def test_a_github_agent_repo_with_a_query_is_refused_before_any_request(mo
      ["example-user"]),
 ])
 async def test_only_an_account_link_names_the_users_github_login(monkeypatch, links, logins):
-    from app.harness.personal.resume import graph as resume_graph
+    from app.harness.personal.resume import run_helpers
 
     seen = []
 
@@ -597,7 +597,7 @@ async def test_only_an_account_link_names_the_users_github_login(monkeypatch, li
         seen.append(kwargs["logins"])
         return {"error": "GITHUB_UNAVAILABLE"}
 
-    monkeypatch.setattr(resume_graph, "github_agent", agent)
+    monkeypatch.setattr(run_helpers, "github_agent", agent)
     model = _FlowModel({"analyze": _ANALYSIS})
     _first_analyze_call(model, _tool_call("github_agent", {"repo": "acme-labs/shop-api"}))
     graph = build_resume_graph(MemorySaver(), model=model, db=_Files())

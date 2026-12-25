@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import time
@@ -11,7 +10,6 @@ from typing import (
     Any,
 )
 from uuid import (
-    UUID,
     uuid4,
 )
 
@@ -32,29 +30,11 @@ from langgraph.types import (
 from app.domain.a2ui import (
     auto_pick_line,
 )
-from app.domain.posting_text import (
-    posting_terms,
-)
-from app.harness.evidence_loop.ask import (
-    ask_once,
-    ask_options,
-    ask_title,
-)
 from app.harness.evidence_loop.budget import (
     budget_for,
 )
 from app.harness.evidence_loop.ledger import (
     assume,
-)
-from app.harness.evidence_loop.review import (
-    run_reviewers,
-)
-from app.harness.evidence_loop.subagent import (
-    mid_model,
-)
-from app.harness.evidence_loop.verify import (
-    finding,
-    fix_once,
 )
 from app.harness.personal.resume.answers import (
     _apply_answer,
@@ -78,10 +58,6 @@ from app.harness.personal.resume.drafts import (
     draft_text,
     drafts_from_chosen,
 )
-from app.harness.personal.resume.explore import (
-    prefetch,
-    run_explore,
-)
 from app.harness.personal.resume.file_names import (
     _target_company,
     edited_pdf_name,
@@ -95,28 +71,18 @@ from app.harness.personal.resume.gates import (
     _emit_auto,
     _gate_options,
     _strategy_ask,
-    _strategy_items,
     _targets,
-    strategy_asks,
-)
-from app.harness.personal.resume.github_agent import (
-    github_agent,
 )
 from app.harness.personal.resume.phase_instructions import (
-    _REVIEWERS,
     _VALIDATE_BP_NOTE,
-    phase_instructions,
 )
 from app.harness.personal.resume.phase_model import (
-    _READ_TOOLS,
     _context,
     _draft_bodies,
     _output,
     _parsed,
-    _phase_context,
     _store_output,
     resume_text_for,
-    target_body,
 )
 from app.harness.personal.resume.posting_input import (
     _PASTED_POSTING,
@@ -152,7 +118,6 @@ from app.harness.personal.resume.progress import (
     fit_failed_line,
     fit_line,
     github_line,
-    paper_event,
     paper_kind,
     posting_line,
     quality_diff,
@@ -169,30 +134,27 @@ from app.harness.personal.resume.progress import (
 from app.harness.personal.resume.prompts import (
     phase_prompt_for_harness,
 )
-from app.harness.personal.resume.saved_posting import (
-    save_posting,
+from app.harness.personal.resume.run import (
+    ResumeRun,
+    current_of,
 )
-from app.harness.personal.resume.source_agents import (
-    fact_check_agent,
-    stage_one,
+from app.harness.personal.resume.run_helpers import (
+    _emit_papers,
+    _fit_user,
+    explore,
+    resume_text,
+    reviewed_strategy,
+    save_named,
+    user_plan,
+    verified_craft,
 )
 from app.harness.personal.resume.state import (
     ResumeGraphState,
-    ResumeState,
-)
-from app.harness.personal.resume.subagent import (
-    light_model,
 )
 from app.harness.personal.resume.tools import (
-    _github_targets,
-    _repo_target,
     save_artifact,
 )
-from app.harness.personal.resume.verify import (
-    verify_draft,
-)
 from app.harness.personal.resume.workspace import (
-    ledger_text,
     load_notes,
     save_notes,
 )
@@ -206,14 +168,10 @@ from app.harness.status import (
     working,
 )
 from app.harness.tools import (
-    ToolContext,
     emit,
 )
 from app.harness.turn import (
     turn_model,
-)
-from app.jsonutil import (
-    to_jsonable,
 )
 
 _ORDER = (
@@ -234,16 +192,6 @@ def _boost_detail(step: dict) -> str:
     gain = step["gain"]
     signed = f"+{gain:.1f}" if gain >= 0 else f"{gain:.1f}"
     return f"적합도 {step['before']:.1f} → {step['after']:.1f} ({signed})"
-
-
-def _fit_user(state: dict):
-    raw = state.get("user_id")
-    if not raw:
-        return None
-    try:
-        return UUID(str(raw))
-    except (TypeError, ValueError):
-        return None
 
 
 def _invalid(output: dict) -> bool:
@@ -379,28 +327,6 @@ _NO_POSTING_ASK = "공고 링크와 이력서를 보내 주시면 이 초안을 
 _POSTING_MIN_CHARS = 20
 
 
-async def _soft(run, fallback):
-    """A subagent that fails leaves its part out; the flow goes on."""
-    try:
-        return await run
-    except Exception:
-        logging.getLogger(__name__).warning("subagent failed", exc_info=True)
-        return fallback
-
-
-# The explore loop reads attachments itself and leaves scoring to classify_scenario.
-_EXPLORE_TOOLS = [tool for name, tool in _READ_TOOLS.items() if name not in {"parse_attachment", "compute_fit"}]
-def _strategy_usable(output: dict) -> bool:
-    return output.get("valid") is not False and bool(_strategy_items(output))
-
-
-def _user_words(state: dict, notes) -> list[str]:
-    """What the user said in this flow: steering messages and gate answers typed in."""
-    inputs = state.get("inputs") if isinstance(state.get("inputs"), dict) else {}
-    said = [*(inputs.get("steer") or []), inputs.get("gate_text") or "", *(notes.get("steer") or [])]
-    return list(dict.fromkeys(str(item) for item in said if str(item).strip()))
-
-
 def _restored(current: dict) -> dict:
     """'다시 넣기' steers strategy to keep what it dropped, and strategy runs again without a second ask."""
     inputs = dict(current.get("inputs") or {})
@@ -479,20 +405,6 @@ def _advance(merged: dict, gate_id: str, update: dict) -> dict:
     return landed
 
 
-async def _emit_papers(db, state: dict, stored: dict) -> None:
-    version = int(state.get("draft_version") or 1)
-    drafts = stored.get("drafts") if isinstance(stored.get("drafts"), dict) else {}
-    markdown = draft_text(drafts)
-    if not isinstance(markdown, str) or not markdown.strip():
-        return
-    name, headline = await profile_card_names(db, state)
-    fallback = " · ".join(part for part in (name, headline) if part)
-    for target in _targets(state):
-        event = paper_event(target, version, target_body(state, drafts, target, markdown), fallback)
-        if event is not None:
-            emit(event)
-
-
 def _quality_pending(state: dict) -> bool:
     review = state.get("review") if isinstance(state.get("review"), dict) else {}
     if "apply" in review:
@@ -504,8 +416,7 @@ def _quality_pending(state: dict) -> bool:
 
 
 def build_resume_graph(checkpointer, *, model=None, db=None):
-    def current_of(state: ResumeGraphState) -> dict:
-        return ResumeState.model_validate(state).model_dump()
+    run = ResumeRun(db=db, model=model)
 
     def work_node(phase: str):
         async def node(state: ResumeGraphState) -> dict:
@@ -520,7 +431,7 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
             chat = turn_model.get() or model
             started = time.monotonic()
             if phase == "analyze" and chat is not None:
-                output = await explore(chat, current)
+                output = await explore(run, chat, current)
             elif phase == "present":
                 # The closing message is built by code (present_message); no model call for it.
                 output = {"message": _PHASE_DONE["present"]}
@@ -528,9 +439,9 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
                 output = await _output(chat, phase, current, _context(db, current))
             findings: list[dict] = []
             if phase in {"craft", "publish"} and chat is not None:
-                output, findings = await verified_craft(chat, current, output, phase)
+                output, findings = await verified_craft(run, chat, current, output, phase)
             if phase == "strategy" and chat is not None:
-                output = await reviewed_strategy(chat, current, output)
+                output = await reviewed_strategy(run, chat, current, output)
             if chat is not None and phase in _THINK_PHASES:
                 emit(think_event(phase, time.monotonic() - started))
             if phase == "analyze":
@@ -606,7 +517,7 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
             if phase == "present":
                 view = {**current, **stored}
                 notes = await load_notes(_context(db, view))
-                extras = budget_for(await user_plan(view)).extras
+                extras = budget_for(await user_plan(run, view)).extras
                 reply = present_message(view, notes, extras=extras, saved=saved_to) or reply
             # An unreadable posting gets one answer, from the read_failed notice that follows.
             if phase == "analyze" and posting_unreadable(current.get("inputs") or {}, output):
@@ -623,168 +534,6 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
             return stored
 
         return node
-
-    async def user_plan(state: dict) -> str:
-        from app.infrastructure.posting_fit_cache import read_plan
-
-        return await read_plan(None if db is None else db.q(), _fit_user(state)) or ""
-
-    async def explore(chat, current: dict) -> dict:
-        ctx = _context(db, current)
-        terms = _job_terms(current.get("analysis") or {}) if isinstance(current.get("analysis"), dict) else []
-        if not terms:
-            terms = posting_terms(" ".join(str(text) for text in ((current.get("inputs") or {}).get("pages") or {}).values()))
-
-        async def agent(repo: str, focus: str) -> dict:
-            target = await _repo_target(ctx, repo)
-            if isinstance(target, dict):
-                return target
-            owner, name = target
-            # Only an account link names the user: a repo link's owner may be an organisation.
-            targets = await _github_targets(ctx)
-            logins = list(dict.fromkeys(item for item, linked in targets if linked is None))
-            found = await github_agent(light_model(chat) or chat, owner, name, logins=logins, emit=emit,
-                                       focus=focus or ", ".join(list(terms)[:15]))
-            if "error" not in found:
-                await save_artifact(ctx, f"01_github_{owner}_{name}.json",
-                                    json.dumps(found, ensure_ascii=False))
-            return found
-
-        pages = {str(url): str(text) for url, text in ((current.get("inputs") or {}).get("pages") or {}).items()}
-
-        async def search(company: str, focus: str) -> str:
-            from app.harness.personal.tools import bound_services
-
-            svc = bound_services.get()
-            gate = getattr(svc, "ai", None) if svc is not None else None
-            if gate is None or not hasattr(gate, "company_research"):
-                return ""
-            try:
-                user_id = UUID(ctx.user_id)
-            except ValueError:
-                user_id = None
-            posting = "\n\n".join(pages.values())
-            return await gate.company_research(company, context=f"{posting}\n\n조사 초점: {focus}",
-                                               user_id=user_id, job_id=ctx.usage_job_id or None)
-
-        async def stage(documents: list[dict], only: list[str]) -> dict:
-            light = light_model(chat)
-            if light is None:
-                return {}
-
-            async def save(name: str, body: dict) -> None:
-                await save_artifact(ctx, name, json.dumps(body, ensure_ascii=False))
-                posting_id = (current.get("inputs") or {}).get("postingId")
-                if name == "01_agent_posting.json" and not posting_id:
-                    await save_posting(ctx.db, ctx.user_id, pages, body)
-
-            return await stage_one(light, pages=pages, documents=documents, search=search, emit=emit, save=save,
-                                   only=only)
-
-        turn = getattr(chat, "turn", None)
-        turn = turn if isinstance(turn, dict) else {}
-
-        def main_tokens() -> int:
-            return int(((turn.get("tiers") or {}).get("main") or {}).get("in") or 0)
-
-        spent = main_tokens()
-        return await run_explore(
-            chat, current, ctx,
-            budget=budget_for(await user_plan(current)),
-            # Only what this explore loop reads counts against its input-token budget: its subagents
-            # run on other tiers.
-            used_tokens=lambda: main_tokens() - spent,
-            system=phase_instructions("analyze", current),
-            context=await _phase_context("analyze", current, ctx),
-            tools=_EXPLORE_TOOLS,
-            agent=agent,
-            read_attachment=attachment_reader(ctx),
-            stage=stage,
-        )
-
-    def attachment_reader(ctx: ToolContext):
-        async def read(attachment_id: str) -> dict:
-            spec = _READ_TOOLS["parse_attachment"]
-            args = spec.args_model.model_validate({"attachment_id": attachment_id})
-            result: dict = to_jsonable(await spec.run(ctx, args))
-            return result
-
-        return read
-
-    async def user_sources(current: dict, ctx: ToolContext, notes) -> str:
-        """Everything the user gave this flow: the resume source, every attachment, what they
-        typed. The job posting page is not resume evidence, so a true fact from it reads as made up."""
-        early = await prefetch(current, read=attachment_reader(ctx))
-        parts = [
-            await resume_text(current),
-            *(item["text"] for item in early["attachments"]),
-            *_user_words(current, notes),
-        ]
-        return "\n\n".join(part for part in parts if part.strip())
-
-    async def verified_craft(chat, current: dict, output: dict,
-                             phase: str = "craft") -> tuple[dict, list[dict]]:
-        """Every document body a phase writes (craft, each boost, publish) passes the same checks;
-        one redo, then what is left goes to `verify_left` for the closing message."""
-        ctx = _context(db, current)
-        notes = await load_notes(ctx)
-
-        async def check(result: dict) -> list[dict]:
-            bodies = _draft_bodies(result)
-            if not bodies:
-                return []
-            used = [str(item) for item in result.get("used_evidence") or []
-                    if isinstance(item, str)]
-            found = verify_draft("\n\n".join(bodies), used, notes, resume_text=source_text)
-            light = light_model(chat)
-            if light is None:
-                return found
-            sources = f"{source_text}\n\n{ledger_text(notes)}"
-            checked = await asyncio.gather(
-                *(fact_check_agent(light, body, sources, emit) for body in bodies),
-                return_exceptions=True)
-            failed = [item for item in checked if isinstance(item, BaseException)]
-            if failed:
-                logging.getLogger(__name__).warning("fact check failed: %s", failed[0])
-                # Not checked is not "nothing found": the user is told; no redo for it.
-                found.append(finding("P1", "fact_unchecked", "사실 대조를 끝내지 못했어요"))
-            return found + [{"level": "P0", "rule": "fact_mismatch", "detail": item["sentence"]}
-                            for items in checked if isinstance(items, list) for item in items]
-
-        async def redo(findings: list[dict]) -> dict:
-            return await _output(chat, phase, {**current, "verify_feedback": findings}, ctx)
-
-        source_text = await user_sources(current, ctx, notes)
-        output, findings = await fix_once(
-            output, check, redo, lambda result: bool(str(result.get("markdown") or "").strip()))
-        return {**output, "verify_left": findings}, findings
-
-    async def reviewed_strategy(chat, current: dict, output: dict) -> dict:
-        """Reviewers object, the main model redoes the strategy once, then the ask policy runs."""
-        ctx = _context(db, current)
-        notes = await load_notes(ctx)
-        said = _user_words(current, notes)
-        count = budget_for(await user_plan(current)).reviewers if _strategy_usable(output) else 0
-        if count:
-            analysis = current.get("analysis") if isinstance(current.get("analysis"), dict) else {}
-            subject = {"items": _strategy_items(output), "posting": analysis.get("jobs") or {},
-                       "ledger": ledger_text(notes), "steer": said}
-            reviewed = await _soft(run_reviewers(mid_model(chat), list(_REVIEWERS[:count]), subject, emit), {})
-            objections = reviewed.get("objections") or []
-            if objections:
-                redo = await _output(chat, "strategy", {**current, "review_objections": objections}, ctx)
-                # An invalid redo leaves the first strategy in place.
-                if _strategy_usable(redo):
-                    output = redo
-        if output.get("valid") is False:
-            return output
-        items = strategy_asks(output, said)
-        if items and ask_once(notes):
-            notes["ask"] = {"question": ask_title(items), "options": [option["label"] for option in ask_options()]}
-            await save_notes(ctx, notes)
-        else:
-            items = []
-        return {**output, "ask_items": items}
 
     async def decided(current: dict, event: dict) -> None:
         """A decision the server made for the user goes to the assumption log the closing message reads."""
@@ -986,16 +735,13 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
     async def score_draft(state: dict) -> dict:
         return await score_text(state, draft_text(state.get("drafts")))
 
-    async def resume_text(state: dict) -> str:
-        return await resume_text_for(db, state, ctx=_context(db, state))
-
     async def analyze_fit(state: dict) -> float | None:
         from app.harness.personal.tools import current_ai_gate
 
         if current_ai_gate() is None or not _has_posting(state):
             return None
         working(SCORE_FIT)
-        text = await resume_text(state)
+        text = await resume_text(run, state)
         if not text.strip():
             return None
         try:
@@ -1026,7 +772,7 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
         fit_from = None
         index = 0
         # A step is ticked only when its work happened; the others leave the list.
-        if not (await resume_text(state)).strip():
+        if not (await resume_text(run, state)).strip():
             steps = [step for step in steps if step[0] != "resume"]
             emit(todo_event("analyze", steps, index, added))
         while index < len(steps):
@@ -1078,7 +824,7 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
         started = time.monotonic()
         output = await _output(chat, "craft", current, ctx)
         if chat is not None:
-            output, _left = await verified_craft(chat, current, output)
+            output, _left = await verified_craft(run, chat, current, output)
             emit(think_event("craft", time.monotonic() - started))
         stored = await _store_output(db, current, "craft", output)
         await _emit_papers(db, current, stored)
@@ -1107,7 +853,7 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
 
     async def _finish_boost(state: ResumeGraphState, outcome: dict, stopped: str) -> dict:
         artifacts = dict(state.get("artifacts") or {})
-        artifacts["05_boost_history.json"] = await save_named(
+        artifacts["05_boost_history.json"] = await save_named(run,
             state,
             "05_boost_history.json",
             {"history": outcome["history"]},
@@ -1164,7 +910,7 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
             return await _finish_boost(state, outcome, stopped)
         auto = not _must_stop(state, "boost")
         capped = auto and (state.get("access_mode") or "AUTO") == "AUTO"
-        budget = budget_for(await user_plan(state))
+        budget = budget_for(await user_plan(run, state))
         if capped and pending["cycle"] >= max(1, budget.boost_cycles):
             emit({"token": f"{detail}. 이번에는 여기까지 올렸어요."})
             return await _finish_boost(state, outcome, "budget")
@@ -1203,23 +949,19 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
             }
         return await _finish_boost(state, outcome, stopped)
 
-    async def save_named(state: dict, name: str, payload: dict | list) -> str:
-        body = json.dumps(payload, ensure_ascii=False)
-        return await save_artifact(_context(db, state), name, body)
-
     async def parse_resume(state: ResumeGraphState) -> dict:
         analysis = state.get("analysis") or {}
-        return {"parsed_file": await save_named(state, "01_parsed_resume.json", analysis)}
+        return {"parsed_file": await save_named(run, state, "01_parsed_resume.json", analysis)}
 
     async def explore_github(state: ResumeGraphState) -> dict:
         analysis = state.get("analysis") or {}
         findings = analysis.get("github") if isinstance(analysis.get("github"), dict) else {}
-        return {"github_file": await save_named(state, "01_github_findings.json", findings)}
+        return {"github_file": await save_named(run, state, "01_github_findings.json", findings)}
 
     async def analyze_job(state: ResumeGraphState) -> dict:
         analysis = state.get("analysis") or {}
         jobs = analysis.get("jobs") if isinstance(analysis.get("jobs"), (dict, list)) else {}
-        return {"job_file": await save_named(state, "01_job_analyses.json", jobs)}
+        return {"job_file": await save_named(run, state, "01_job_analyses.json", jobs)}
 
     async def classify_scenario(state: ResumeGraphState) -> dict:
         analysis = state.get("analysis") or {}
@@ -1403,7 +1145,7 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
             if output is None:
                 output = {"valid": False}
         artifacts = dict(state.get("artifacts") or {})
-        artifacts["04_validation_report.json"] = await save_named(
+        artifacts["04_validation_report.json"] = await save_named(run,
             state, "04_validation_report.json", output
         )
         blueprints = dict(current.get("blueprints") or {})

@@ -275,7 +275,7 @@ class _ReadableFlow(_StaleReader):
 
 async def test_pasted_posting_after_an_unreadable_link_continues(monkeypatch):
     model = _StaleReader()
-    monkeypatch.setattr("app.harness.personal.resume.graph.light_model", lambda _chat: model)
+    monkeypatch.setattr("app.harness.personal.resume.run_helpers.light_model", lambda _chat: model)
     graph = build_resume_graph(MemorySaver(), model=model, db=_WorkspaceDB())
     config = _config()
     state = _base(
@@ -301,7 +301,7 @@ async def test_pasted_posting_after_an_unreadable_link_continues(monkeypatch):
 
 async def test_a_readable_link_keeps_working_after_another_message(monkeypatch):
     model = _ReadableFlow()
-    monkeypatch.setattr("app.harness.personal.resume.graph.light_model", lambda _chat: model)
+    monkeypatch.setattr("app.harness.personal.resume.run_helpers.light_model", lambda _chat: model)
     graph = build_resume_graph(MemorySaver(), model=model, db=_WorkspaceDB())
     config = _config()
     state = _base(
@@ -320,7 +320,7 @@ async def test_a_readable_link_keeps_working_after_another_message(monkeypatch):
 
 async def test_short_pasted_text_re_asks_once_before_the_real_posting(monkeypatch):
     model = _StaleReader()
-    monkeypatch.setattr("app.harness.personal.resume.graph.light_model", lambda _chat: model)
+    monkeypatch.setattr("app.harness.personal.resume.run_helpers.light_model", lambda _chat: model)
     graph = build_resume_graph(MemorySaver(), model=model, db=_WorkspaceDB())
     config = _config()
     state = _base(
