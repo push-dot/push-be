@@ -193,6 +193,16 @@ class _BusyFirst:
         yield AIMessageChunk(content="ok", usage_metadata=_RETRY_USAGE)
 
 
+class _DeepSeekPlan(Gate):
+    """A plan whose own model is a DeepSeek one, so the fallback model stays with its providers."""
+
+    async def check(self, user_id, ai):
+        ai.model = LIGHT_MODEL
+
+    def _levers_config(self):
+        return Config(model_fallback=_RETRY_MODEL)
+
+
 class _RetryGate(Gate):
     def _levers_config(self):
         return Config(model_fallback=_RETRY_MODEL)
@@ -223,3 +233,16 @@ async def test_a_light_model_takes_the_fallback_model_on_its_retry(call, answer)
     assert turn["spent"] == cost
     assert (turn["input_tokens"], turn["output_tokens"]) == (100_000, 50_000)
     assert turn["tiers"] == {"light": {"calls": 1, "in": 100_000, "out": 50_000}}
+    # A helper's fallback is not the turn's model: usage row and statistics keep the main one.
+    assert turn["model"] == main.ai.model
+
+
+@pytest.mark.parametrize(("call", "answer"), [(_invoke, '{"ok": true}'), (_structured, True), (_stream, "ok")])
+async def test_the_main_model_names_the_turn_after_its_fallback(call, answer):
+    _BusyFirst.models = []
+    turn: dict = {}
+    main = GateModel(_DeepSeekPlan(), USER, ent.AiOptions(**managed_ai()), "job", turn, cls=_BusyFirst)
+    assert await call(main) == answer
+    assert _BusyFirst.models == [LIGHT_MODEL, _RETRY_MODEL]
+    assert turn["model"] == _RETRY_MODEL
+    assert turn["spent"] == ent.model_cost_micro(_RETRY_MODEL, _RETRY_USAGE)
