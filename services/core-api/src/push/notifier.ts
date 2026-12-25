@@ -1,4 +1,5 @@
 import { isMissingRelation, query } from "../db.ts";
+import { isJsonObject } from "../json.ts";
 import type { JsonObject } from "../json.ts";
 import type { Ctx } from "../types.ts";
 
@@ -52,15 +53,19 @@ export const deliverPush = async (
   if (!rows.rows.length) {return;}
   const batches = APPS.flatMap((name) => {
     const own = rows.rows.filter((row) => row.app === name);
-    return own.length > 0 ? [own.map((row) => ({ to: String(row.token), title, body, data: dataFor(row.app, data) }))] : [];
+    return own.length > 0 ? [{ app: name, messages: own.map((row) => ({ to: String(row.token), title, body, data: dataFor(row.app, data) })) }] : [];
   });
-  const unknown = rows.rows.length - batches.flat().length;
+  const unknown = rows.rows.length - batches.reduce((sum, batch) => sum + batch.messages.length, 0);
   if (unknown > 0) {console.warn(`expo push: ${unknown} devices skipped, their app is unknown`);}
-  await Promise.all(batches.map((messages) => send(ctx, messages)));
+  await Promise.all(batches.map((batch) => send(ctx, batch.app, batch.messages)));
+};
+
+const logRefused = (app: string, code: string): void => {
+  console.warn(JSON.stringify({ event: "push.refused", level: "warning", code, app }));
 };
 
 /** One app per request: the apps are two Expo projects, and Expo refuses a whole request that mixes them. */
-const send = async (ctx: Ctx, messages: Array<JsonObject>): Promise<void> => {
+const send = async (ctx: Ctx, app: string, messages: Array<JsonObject>): Promise<void> => {
   // Expo needs the access token only when the account turns on enhanced push security.
   const token = ctx.env.EXPO_ACCESS_TOKEN?.trim() ?? "";
   try {
@@ -74,7 +79,20 @@ const send = async (ctx: Ctx, messages: Array<JsonObject>): Promise<void> => {
       },
       body: JSON.stringify(messages),
     });
-    if (!res.ok) {console.warn(`expo push: ${messages.length} refused with status ${res.status}`);}
+    if (!res.ok) {
+      for (const _ of messages) {logRefused(app, `http_${res.status}`);}
+      return;
+    }
+    const answer: unknown = await res.json().catch(() => null);
+    if (!isJsonObject(answer)) {
+      logRefused(app, "unreadable_answer");
+      return;
+    }
+    for (const ticket of Array.isArray(answer.data) ? answer.data : []) {
+      if (!isJsonObject(ticket) || ticket.status !== "error") {continue;}
+      const code = isJsonObject(ticket.details) ? ticket.details.error : null;
+      logRefused(app, typeof code === "string" && /^[A-Za-z]{1,40}$/.test(code) ? code : "unknown");
+    }
   } catch (error) {
     console.warn(`expo push: ${messages.length} not sent: ${error instanceof Error ? error.name : "unknown error"}`);
   }

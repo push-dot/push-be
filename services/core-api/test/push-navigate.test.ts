@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { TestContext } from "node:test";
 
 import { appForTarget, deliverPush, navigateOf } from "../src/push/notifier.ts";
 import { sendNotification } from "../src/push/notify.ts";
@@ -36,7 +37,28 @@ test("each app gets its own request, one refusal does not stop the other, an unk
     },
   }, { APP_ENV: "production" }), "u", "title", "body", { kind: "bot", id: "b1" }, "bot");
   assert.deepEqual(requests, [["push-app"], ["bot-app"]]);
-  assert.deepEqual(logged, ["expo push: 1 devices skipped, their app is unknown", "expo push: 1 refused with status 400"]);
+  assert.deepEqual(logged, ["expo push: 1 devices skipped, their app is unknown", JSON.stringify({ event: "push.refused", level: "warning", code: "http_400", app: "push" })]);
+});
+
+const logsFor = async (t: TestContext, response: Response) => {
+  const logged: Array<string> = [];
+  t.mock.method(console, "warn", (line: string) => { logged.push(line); });
+  await deliverPush(ctxFor({
+    query: async () => ({ rows: [{ token: "secret-token", app: "push-bot" }], rowCount: 1 }),
+    fetch: async () => response,
+  }, { APP_ENV: "production" }), "u", "title", "body", { kind: "bot", id: "b1" }, "bot");
+  return logged;
+};
+
+test("a refused ticket inside a 200 answer logs its code and app only", async (t) => {
+  const ticket = { status: "error", message: "secret-token is not registered", details: { error: "DeviceNotRegistered" } };
+  assert.deepEqual(await logsFor(t, new Response(JSON.stringify({ data: [ticket] }))),
+    [JSON.stringify({ event: "push.refused", level: "warning", code: "DeviceNotRegistered", app: "push-bot" })]);
+});
+
+test("an answer that cannot be read is logged once and does not throw", async (t) => {
+  assert.deepEqual(await logsFor(t, new Response("<html>")),
+    [JSON.stringify({ event: "push.refused", level: "warning", code: "unreadable_answer", app: "push-bot" })]);
 });
 
 test("navigate opens the app screen for code sessions and bots, and keeps other targets", () => {
