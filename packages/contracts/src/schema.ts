@@ -4199,6 +4199,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/me/content-reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Report a post, a comment or a person
+         * @description Stores a report with a copy of the text and picture keys of the moment; the API never gives either back. A thing the caller reported before is 200 with the first id, whatever has happened since. A note of only spaces counts as none. 404 NOT_FOUND when the thing does not exist, its author is being deleted, or a block hides the post or comment; a person is 404 only if they blocked the caller. 400 VALIDATION_ERROR with details.field for a bad field, or targetId for the caller's own post, comment or account. 429 RATE_LIMITED with details.reason TOO_MANY_REPORTS after 20 new reports in a Korean day. A picture only a report still holds is 404.
+         */
+        post: operations["postMeContentReports"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me/conversation-memories": {
         parameters: {
             query?: never;
@@ -18353,6 +18373,82 @@ export interface operations {
             };
             /** @description PHONE_IS_LOGIN */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    postMeContentReports: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description UUID. Required on authenticated POST routes except those ending in /stream. The same key and body replays the first response. A different body, or a key still in flight, is 409 IDEMPOTENCY_CONFLICT. A missing or non-UUID key is 400 VALIDATION_ERROR. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    note?: string;
+                    /** @enum {string} */
+                    reason: "spam" | "abuse" | "sexual" | "privacy" | "impersonation" | "other";
+                    /** Format: uuid */
+                    targetId: string;
+                    /** @enum {string} */
+                    targetType: "post" | "comment" | "user";
+                };
+            };
+        };
+        responses: {
+            /** @description Already reported */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            /** Format: uuid */
+                            id: string;
+                        };
+                    };
+                };
+            };
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            /** Format: uuid */
+                            id: string;
+                        };
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR: a bad field, or the caller's own content */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description NOT_FOUND: no such thing for the caller */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description RATE_LIMITED: more than 20 new reports in the Korean day */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };

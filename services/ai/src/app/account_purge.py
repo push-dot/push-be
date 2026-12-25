@@ -23,7 +23,7 @@ RETENTION = {
     "search_query": "30 days",   # search_queries (term only, no user): after created_at
     "email_signup": "1 day",     # unverified email signups with no live verify mail left
     "payment": "5 years",        # payment records whose owner was purged (전자상거래법)
-    "report": "3 years",         # offer_reports, message_reports (전자상거래법 불만·분쟁 기록)
+    "report": "3 years",         # offer_reports, message_reports, content_reports (전자상거래법 불만·분쟁 기록)
     "document": "30 days",      # deleted materials: archived documents and evidence, links, material_bin rows
     "finished_work": "30 days",  # contents of finished operations, project runs and Bot checks: after they ended
     "orphan_dedupe": "0 days",   # notification_dedupes keys that name a purged user
@@ -148,6 +148,10 @@ REPORTS_SQL = (
 )
 MESSAGE_REPORTS_SQL = (
     "DELETE FROM message_reports WHERE ctid IN (SELECT ctid FROM message_reports "
+    "WHERE created_at < now() - $1::text::interval LIMIT $2)"
+)
+CONTENT_REPORTS_SQL = (
+    "DELETE FROM content_reports WHERE ctid IN (SELECT ctid FROM content_reports "
     "WHERE created_at < now() - $1::text::interval LIMIT $2)"
 )
 # Archive (core-api documents.ts) only sets status = ARCHIVED. After the retention
@@ -280,6 +284,7 @@ async def purge_deleted(pool, storage_dir: str | None) -> None:
     await sweep_payment_records(pool)
     await _sweep(pool, REPORTS_SQL, "report")
     await _sweep(pool, MESSAGE_REPORTS_SQL, "report")
+    await _sweep(pool, CONTENT_REPORTS_SQL, "report")
     await _sweep(pool, DOCUMENTS_SQL, "document")
     await _sweep(pool, EVIDENCE_SQL, "document")
     await _sweep(pool, OPERATIONS_SQL, "finished_work")

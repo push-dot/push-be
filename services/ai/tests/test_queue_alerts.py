@@ -14,6 +14,7 @@ from app.queue.alerts import (
     provider_conditions,
     record_balance,
     record_server_error,
+    report_conditions,
     redis_conditions,
 )
 from app.queue.circuit import ProviderCircuit
@@ -173,3 +174,25 @@ async def test_the_operators_test_message_goes_to_both_channels_and_says_which_o
             "discord": False, "mail": False}
     assert [host for host, _ in sent] == ["discord.test", "api.resend.com"]
     assert all("alert_test" in body for _, body in sent)
+
+
+async def test_each_new_report_is_told_once_without_a_recovery_also_after_a_restart():
+    told = []
+
+    def answer(request):
+        told.append(request.content.decode())
+        return httpx.Response(204)
+
+    redis = FakeRedis(decode_responses=True)
+    async with _client(answer) as client:
+        def alerts():
+            return Alerts(client, discord_url="https://discord.test/hook", resend_key="", email_from="", email_to="")
+
+        first = report_conditions([("post", "a"), ("comment", "b"), ("message", "c")])
+        await alerts().announce(first, NOW, redis=redis)
+        await alerts().announce(first, NOW + timedelta(hours=2), redis=redis)
+        await alerts().announce(report_conditions([("post", "a"), ("offer", "d")]), NOW, redis=redis)
+        await alerts().announce(report_conditions([]), NOW, redis=redis)
+    assert len(told) == 2
+    assert "신고 3건 (글 1, 댓글 1, AI 답변 1)" in told[0]
+    assert "신고 2건 (글 1, 제안 1)" in told[1]

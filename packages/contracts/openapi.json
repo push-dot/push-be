@@ -35340,6 +35340,135 @@
         "x-owner": "core"
       }
     },
+    "/api/v1/me/content-reports": {
+      "post": {
+        "description": "Stores a report with a copy of the text and picture keys of the moment; the API never gives either back. A thing the caller reported before is 200 with the first id, whatever has happened since. A note of only spaces counts as none. 404 NOT_FOUND when the thing does not exist, its author is being deleted, or a block hides the post or comment; a person is 404 only if they blocked the caller. 400 VALIDATION_ERROR with details.field for a bad field, or targetId for the caller's own post, comment or account. 429 RATE_LIMITED with details.reason TOO_MANY_REPORTS after 20 new reports in a Korean day. A picture only a report still holds is 404.",
+        "operationId": "postMeContentReports",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "note": {
+                    "maxLength": 500,
+                    "type": "string"
+                  },
+                  "reason": {
+                    "enum": [
+                      "spam",
+                      "abuse",
+                      "sexual",
+                      "privacy",
+                      "impersonation",
+                      "other"
+                    ],
+                    "type": "string"
+                  },
+                  "targetId": {
+                    "format": "uuid",
+                    "type": "string"
+                  },
+                  "targetType": {
+                    "enum": [
+                      "post",
+                      "comment",
+                      "user"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "targetType",
+                  "targetId",
+                  "reason"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "id": {
+                          "format": "uuid",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Already reported"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "id": {
+                          "format": "uuid",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "400": {
+            "description": "VALIDATION_ERROR: a bad field, or the caller's own content"
+          },
+          "404": {
+            "description": "NOT_FOUND: no such thing for the caller"
+          },
+          "429": {
+            "description": "RATE_LIMITED: more than 20 new reports in the Korean day"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Report a post, a comment or a person",
+        "tags": [
+          "auth"
+        ],
+        "x-owner": "core"
+      }
+    },
     "/api/v1/me/conversation-memories": {
       "delete": {
         "description": "Deletes the user's conversation memory (embedded past turns that bots recall in later threads). The threads themselves stay. Turning the conversationMemory consent off deletes them too.",

@@ -108,6 +108,16 @@ def db_conditions(stats, neon: dict, billing_alerts: int) -> dict:
     }
 
 
+REPORT_KINDS = {"post": "글", "comment": "댓글", "user": "사람", "message": "AI 답변", "offer": "제안"}
+
+
+def report_conditions(reports: list[tuple[str, str]]) -> dict:
+    """The one line about open reports: how many of which kind, and their ids so each is told once."""
+    counts = {kind: sum(1 for found, _ in reports if found == kind) for kind in REPORT_KINDS}
+    kinds = ", ".join(f"{REPORT_KINDS[kind]} {count}" for kind, count in counts.items() if count)
+    return {"new_reports": (f"신고 {len(reports)}건 ({kinds})", [report_id for _, report_id in reports])}
+
+
 class Alerts:
     def __init__(self, client: httpx.AsyncClient, *, discord_url: str, resend_key: str,
                  email_from: str, email_to: str):
@@ -117,6 +127,7 @@ class Alerts:
         self.email_from = email_from
         self.email_to = email_to
         self.active: dict = {}
+        self.told: set = set()
         # Channel -> why its last message was refused, "" when it arrived.
         self.channels: dict[str, str] = {}
 
@@ -129,6 +140,21 @@ class Alerts:
         for channel, error in list(self.channels.items()):
             await self._step(f"alert_{channel}_failed", bool(error), f"alerts by {channel} do not arrive: {error or 'arrive again'}",
                              now, redis)
+
+    async def announce(self, conditions: dict, now, *, redis=None) -> None:
+        """Events, not states: sends when an id is new, never repeats and never says it recovered."""
+        for name, (detail, ids) in conditions.items():
+            if not ids:
+                continue
+            if redis is None:
+                fresh = set(ids) - self.told
+                self.told |= fresh
+            else:
+                key = ALERT_PREFIX + name
+                fresh = await redis.sadd(key, *ids)
+                await redis.expire(key, ALERT_TTL * 2)
+            if fresh:
+                await self.send(name, detail, now, recovered=False)
 
     async def _step(self, name: str, firing: bool, detail: str, now, redis) -> None:
         last = await self._last(redis, name)
