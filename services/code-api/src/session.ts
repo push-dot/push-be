@@ -16,16 +16,16 @@ import { resolveEnabled } from "./plugins.ts";
 import type { ResolvedPlugin } from "./plugins.ts";
 import { callPushAppTool } from "./push-app.ts";
 import type { AgentRunner, RunInput, RunOutcome } from "./runner.ts";
-import { coreRuns, notifyCode } from "./core-runs.ts";
+import { coreRuns } from "./core-runs.ts";
 import { runLost } from "./run-lost.ts";
 import type { LostReason } from "./run-lost.ts";
-import type { CodePush } from "./core-runs.ts";
 import type { EventKind, Session, SessionStore } from "./types.ts";
 import { DEFAULT_CAPS, newParagraph, payField, terminalEnd, textField } from "./session-values.ts";
 import type { Pay, RunCaps, RunEnd, ToolEnv } from "./session-values.ts";
 import { Hub, noop, sse } from "./session-hub.ts";
 import { approve, approveAction, discard, discardAction, propose, savePublish } from "./session-publish.ts";
 import type { PublishDeps } from "./session-publish.ts";
+import { pushFor } from "./session-push.ts";
 
 /** A run slot expires after this long, so a run that died without releasing cannot hold its caps forever. */
 const RUNNING_WINDOW_MS = 45 * 60_000;
@@ -374,38 +374,7 @@ export class SessionRuntime {
     const event = await this.store.addEvent({ sessionId, kind, payload, at: this.now().toISOString() });
     this.hub.publish(sessionId, event);
     // The user who stopped the run needs no news of it.
-    if (!stoppedByUser) {this.pushFor(sessionId, kind, payload);}
-  }
-
-  /** The phone push for an event, or null: only a finished change, a stop, a failure and a waiting action are news. */
-  private pushOf(sessionId: string, kind: EventKind, payload: JsonObject): CodePush | null {
-    const base = { sessionId, runId: this.runs.get(sessionId) ?? crypto.randomUUID() };
-    if (kind === "done") {return typeof payload.publishId === "string" && payload.publishId ? { ...base, outcome: "done" } : null;}
-    if (kind === "error") {return { ...base, outcome: "failed" };}
-    if (kind === "cancelled") {return { ...base, outcome: "stopped" };}
-    if (kind === "action_pending" && typeof payload.actionId === "string" && typeof payload.actionType === "string") {
-      return { ...base, outcome: "action", actionId: payload.actionId, actionType: payload.actionType };
-    }
-    return null;
-  }
-
-  /** Fire and forget: never delays or fails the run. The app hides a push itself while it shows the session. */
-  private pushFor(sessionId: string, kind: EventKind, payload: JsonObject): void {
-    const push = this.pushOf(sessionId, kind, payload);
-    if (!push) {return;}
-    const task = (async (): Promise<void> => {
-      const session = await this.store.getSession(sessionId);
-      if (!session) {
-        console.info(JSON.stringify({ event: "code_push_decision", sessionId, outcome: push.outcome, result: "no_session" }));
-        return;
-      }
-      await notifyCode(this.tools, session.ownerUserId, push);
-      console.info(JSON.stringify({ event: "code_push_decision", sessionId, outcome: push.outcome, result: "sent" }));
-    })().catch((error: unknown) => {
-      console.error(`code push failed: ${error instanceof HttpError ? error.code : "error"}`);
-      console.info(JSON.stringify({ event: "code_push_decision", sessionId, outcome: push.outcome, result: "failed", error: error instanceof HttpError ? error.code : "error" }));
-    });
-    this.waitUntil?.(task);
+    if (!stoppedByUser) {pushFor(this.publishing, this.runs.get(sessionId), sessionId, kind, payload);}
   }
 
   /** Nobody runs the session's run any more. The person either stopped it now, or reads that it was lost. */
