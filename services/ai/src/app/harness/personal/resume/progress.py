@@ -409,9 +409,9 @@ def verify_items(findings: list[dict]) -> list[str]:
     return [text for text in map(_verify_item, ordered) if text]
 
 
-def verify_text(findings: list[dict]) -> str:
+def verify_text(findings: list[dict[str, object]], more: list[str] | None = None) -> str:
     """The "확인이 필요한 점" block for what the retry left; "" when nothing is left."""
-    items = verify_items(findings)
+    items = [*verify_items(findings), *(more or [])]
     return marked_text("확인할 게 있어요.", items) if items else ""
 
 
