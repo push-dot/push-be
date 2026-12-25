@@ -1,3 +1,4 @@
+import { hasBlocked, isBlockedBetween, lockPair, noBlockBetween, hiddenNow } from "../blocks.ts";
 import { isUndefinedColumn, isUnique, one, query } from '../db.ts';
 import type { Query } from '../db.ts';
 import { FREE_MAIL } from "../free-mail.ts";
@@ -141,7 +142,7 @@ function profileSelect(extra: string): string {
     EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = $1 AND f.followee_id = p.user_id) AS following,
     (SELECT count(*)::int FROM follows f WHERE f.followee_id = p.user_id) AS follower_count,
     (SELECT count(*)::int FROM follows f WHERE f.follower_id = p.user_id) AS following_count,
-    (SELECT count(*)::int FROM posts po WHERE po.user_id = p.user_id) AS post_count,
+    (SELECT count(*)::int FROM posts po WHERE po.user_id = p.user_id AND (po.user_id = $1 OR NOT ${hiddenNow("po")})) AS post_count,
     COALESCE(s.contact_visibility, 'accepted') AS contact_visibility,
     to_jsonb(p) ->> 'contact' AS contact,
     EXISTS (SELECT 1 FROM offers o WHERE o.status = 'ACCEPTED' AND ((o.sender_id = $1 AND o.profile_user_id = p.user_id) OR (o.profile_user_id = $1 AND o.sender_id = p.user_id))) AS offer_accepted
@@ -199,7 +200,8 @@ async function listProfiles(ctx: Ctx): Promise<Response> {
   const params: Array<unknown> = [ctx.user.id, viewer.domain, viewer.freeMail];
   let sql = profileSelect(`, (${HIDDEN_FROM_VIEWER_COMPANY}) AS hide_career_from_viewer`) + `
     WHERE COALESCE(s.profile_public, true) = true
-      AND p.user_id <> $1`;
+      AND p.user_id <> $1
+      AND ${noBlockBetween("$1", "p.user_id")}`;
   if (categories.length) {
     const i = pushArray(params, categories);
     sql += ` AND p.job_category = ANY(${anyOf(i)})`;
@@ -291,8 +293,11 @@ async function getProfile(ctx: Ctx, idRaw: string): Promise<Response> {
   if (!row) {throw notFound();}
   const self = id === ctx.user.id;
   if (!self && !asBool(row.profile_public)) {throw notFound();}
+  // The one who blocked still gets the profile, to unblock. The one who was blocked gets what an unknown id gets.
+  if (!self && await hasBlocked(ctx.deps.query, id, ctx.user.id)) {throw notFound();}
+  const blocked = !self && await hasBlocked(ctx.deps.query, ctx.user.id, id);
   const dto = profileDto(row, ctx.user.id, viewer);
-  return data(200, { ...dto, following: asBool(row.following), offered: asBool(row.offered) }, ctx.rid);
+  return data(200, { ...dto, following: asBool(row.following), offered: asBool(row.offered), blocked }, ctx.rid);
 }
 
 async function ensureProfile(ctx: Ctx): Promise<void> {
@@ -307,7 +312,7 @@ async function getMyProfile(ctx: Ctx): Promise<Response> {
   const row = await loadProfile(ctx, ctx.user.id);
   if (!row) {throw notFound();}
   const dto = profileDto(row, ctx.user.id, viewer);
-  return data(200, { ...dto, following: false, offered: false }, ctx.rid);
+  return data(200, { ...dto, following: false, offered: false, blocked: false }, ctx.rid);
 }
 
 const isRow = (value: unknown): value is Row => Boolean(value) && typeof value === "object" && !Array.isArray(value);
@@ -395,7 +400,7 @@ async function myProfileResponse(ctx: Ctx, extra: { changeId?: string } = {}): P
   const viewer = await viewerCompanyOf(ctx);
   const row = await loadProfile(ctx, ctx.user.id);
   if (!row) {throw notFound();}
-  return data(200, { ...profileDto(row, ctx.user.id, viewer), following: false, offered: false, ...extra }, ctx.rid);
+  return data(200, { ...profileDto(row, ctx.user.id, viewer), following: false, offered: false, blocked: false, ...extra }, ctx.rid);
 }
 
 async function patchMyProfile(ctx: Ctx): Promise<Response> {
@@ -517,9 +522,7 @@ async function offerProfile(ctx: Ctx, idRaw: string): Promise<Response> {
     `SELECT p.user_id, p.open_to_offers, COALESCE(s.profile_public, true) AS profile_public
      FROM profiles p LEFT JOIN user_settings s ON s.user_id = p.user_id WHERE p.user_id = $1`,
     [id]);
-  if (!profile || !asBool(profile.profile_public)) {throw notFound();}
-  const blocked = await one(ctx.deps.query, "SELECT 1 AS blocked FROM user_blocks WHERE blocker_id = $1 AND blocked_id = $2", [id, ctx.user.id]);
-  if (blocked) {throw new HttpError(403, "BLOCKED", "this user is not accepting offers from you");}
+  if (!profile || !asBool(profile.profile_public) || await isBlockedBetween(ctx.deps.query, ctx.user.id, id)) {throw notFound();}
   if (!asBool(profile.open_to_offers)) {throw new HttpError(403, "FORBIDDEN", "profile is not accepting offers");}
   const offerId = crypto.randomUUID();
   const now = ctx.now.toISOString();
@@ -540,18 +543,21 @@ async function offerProfile(ctx: Ctx, idRaw: string): Promise<Response> {
 async function followUser(ctx: Ctx, idRaw: string): Promise<Response> {
   const id = requireUuid(idRaw, "userId");
   if (id === ctx.user.id) {throw new HttpError(400, "VALIDATION_ERROR", "cannot follow yourself", { field: "userId" });}
-  const user = await one(ctx.deps.query, "SELECT id FROM users WHERE id = $1", [id]);
-  if (!user) {throw notFound();}
-  await query(ctx.deps.query,
-    "INSERT INTO follows (follower_id, followee_id, created_at) VALUES ($1,$2,$3) ON CONFLICT (follower_id, followee_id) DO NOTHING",
-    [ctx.user.id, id, ctx.now.toISOString()]);
+  await inOneTransaction(ctx, async (q) => {
+    await lockPair(q, ctx.user.id, id);
+    const user = await one(q, `SELECT id FROM users WHERE id = $1 AND ${noBlockBetween("$2", "users.id")}`, [id, ctx.user.id]);
+    if (!user) {throw notFound();}
+    await query(q,
+      "INSERT INTO follows (follower_id, followee_id, created_at) VALUES ($1,$2,$3) ON CONFLICT (follower_id, followee_id) DO NOTHING",
+      [ctx.user.id, id, ctx.now.toISOString()]);
+  });
   return noContent(ctx.rid);
 }
 
 async function unfollowUser(ctx: Ctx, idRaw: string): Promise<Response> {
   const id = requireUuid(idRaw, "userId");
   if (id === ctx.user.id) {throw new HttpError(400, "VALIDATION_ERROR", "cannot follow yourself", { field: "userId" });}
-  const user = await one(ctx.deps.query, "SELECT id FROM users WHERE id = $1", [id]);
+  const user = await one(ctx.deps.query, `SELECT id FROM users WHERE id = $1 AND ${noBlockBetween("$2", "users.id")}`, [id, ctx.user.id]);
   if (!user) {throw notFound();}
   await query(ctx.deps.query, "DELETE FROM follows WHERE follower_id = $1 AND followee_id = $2", [ctx.user.id, id]);
   return noContent(ctx.rid);

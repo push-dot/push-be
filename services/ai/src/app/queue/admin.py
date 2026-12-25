@@ -222,6 +222,20 @@ class AdminJobs:
             return 0
         return int(count or 0)
 
+    async def new_reports(self) -> list[tuple[str, str]]:
+        """(kind, id) of the reports of the last 24 hours nobody has handled."""
+        try:
+            rows = await self.conn.fetch(
+                "SELECT target_type AS kind, id::text FROM content_reports WHERE handled_at IS NULL AND created_at > now() - interval '24 hours' "
+                "UNION ALL SELECT 'message', id::text FROM message_reports WHERE handled_at IS NULL AND created_at > now() - interval '24 hours' "
+                "UNION ALL SELECT 'offer', id::text FROM offer_reports WHERE handled_at IS NULL AND created_at > now() - interval '24 hours'")
+        except Exception as exc:
+            # Before migration 0192.
+            if getattr(exc, "sqlstate", None) not in ("42P01", "42703"):
+                raise
+            return []
+        return [(row["kind"], row["id"]) for row in rows]
+
     async def expire_approvals(self, now) -> None:
         await self.conn.execute(
             "UPDATE approvals SET status = 'EXPIRED', updated_at = $1 "

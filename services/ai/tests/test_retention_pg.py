@@ -10,8 +10,9 @@ import uuid
 import pytest
 
 from app import account_purge
-from app.account_purge import MESSAGE_REPORTS_SQL, RETENTION, purge_deleted
+from app.account_purge import CONTENT_REPORTS_SQL, MESSAGE_REPORTS_SQL, RETENTION, purge_deleted
 from app.infrastructure.images import image_dir
+from app.queue.admin import AdminJobs
 
 asyncpg = pytest.importorskip("asyncpg")
 URL = os.environ.get("RETENTION_PG_URL", "")
@@ -797,3 +798,18 @@ async def test_expired_codes_and_ownerless_store_payments_go_only_when_due(db):
     assert await left("exchange_codes", "code", exchange) == {exchange[1]}
     assert await left("integration_codes", "code", integration) == {integration[1]}
     assert await left("iap_subscriptions", "original_transaction_id", [due, young, owned]) == {young, owned}
+
+
+async def test_content_reports_go_after_three_years_and_new_unhandled_ones_are_counted(db):
+    user = await _user(db)
+    for days, handled in ((3 * 366 + 1, False), (3 * 364, False), (0, False), (0, True)):
+        await db.execute(
+            "INSERT INTO content_reports (reporter_id, target_type, target_id, reason, note, created_at, handled_at) "
+            "VALUES ($1, 'post', $2, 'spam', $3, now() - make_interval(days => $4), CASE WHEN $5 THEN now() END)",
+            user, uuid.uuid4(), str(days), days, handled)
+    await db.execute(CONTENT_REPORTS_SQL, RETENTION["report"], 1000)
+    assert await db.fetchval("SELECT count(*) FROM content_reports WHERE reporter_id = $1", user) == 3
+    before = [kind for kind, _ in await AdminJobs(db).new_reports()]
+    assert before.count("post") >= 1
+    await db.execute("UPDATE content_reports SET handled_at = now() WHERE reporter_id = $1", user)
+    assert [kind for kind, _ in await AdminJobs(db).new_reports()].count("post") == before.count("post") - 1

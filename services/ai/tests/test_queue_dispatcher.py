@@ -431,13 +431,13 @@ async def test_dispatcher_sweeps_rate_limits_every_loop():
 
 @pytest.mark.asyncio
 async def test_dispatcher_purges_accounts_and_companies_every_maintenance_pass():
-    from app.account_purge import COMPANY_PURGE_SQL, PURGE_SQL
+    from app.account_purge import COMPANY_PURGE_SQL, PURGE_SQL, UNHIDE_SQL
     pool = Pool()
     box = box_with_pool(pool)
     await box.run_once(NOW)
     await box.run_once(NOW, maintain=True)
     await box.run_once(NOW, maintain=True)
-    assert pool.fetched == [PURGE_SQL, COMPANY_PURGE_SQL] * 2
+    assert pool.fetched == [UNHIDE_SQL, PURGE_SQL, COMPANY_PURGE_SQL] * 2
 
 
 @pytest.mark.asyncio

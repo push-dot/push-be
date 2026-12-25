@@ -309,7 +309,7 @@ export function offerDto(row: Row): JsonObject {
     status: String(row.status ?? "SENT"),
     readAt: ts(row.read_at),
     respondedAt: ts(row.responded_at),
-    canSend: String(row.status) === "ACCEPTED" && !asBool(row.blocked_me),
+    canSend: String(row.status) === "ACCEPTED",
     createdAt: ts(row.created_at),
     archivedAt: ts(row.archived_at),
   };
@@ -341,5 +341,6 @@ export async function notify(ctx: Ctx, userId: string, type: string, title: stri
   if (!column) {return;}
   const pref = await one(ctx.deps.query, `SELECT ${column} AS enabled FROM user_settings WHERE user_id = $1`, [userId]);
   if (pref && !asBool(pref.enabled)) {return;}
-  await sendNotification(ctx, { userId, type, title, body, target });
+  // Applications go on between a company and a person whatever the two people blocked.
+  await sendNotification(ctx, { userId, type, title, body, target, actorId: type === "APPLICATION_STAGE" ? undefined : ctx.user.id });
 }
