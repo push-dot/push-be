@@ -106,3 +106,9 @@ test("a verified webhook records the change and marks the calendar stale", async
   });
   await assert.rejects(() => receiveCalendarWebhook(bad), /unauthenticated/);
 });
+
+test("watch registration without an https origin and without the variable is 503", async () => {
+  const ctx = ctxFor({ query: recorder(() => null).query }, { APP_ENV: "development", GOOGLE_CALENDAR_ENABLED: "true" }, NOW);
+  ctx.url = new URL("http://localhost:8787");
+  await assert.rejects(registerCalendarWatch(ctx), { status: 503, code: "NOT_CONFIGURED" });
+});
