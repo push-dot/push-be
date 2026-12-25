@@ -117,7 +117,7 @@ _CLOSING_RULE = ("도구를 부르지 말고, 지금까지 확인한 내용으�
 # Always the last words of such a turn. The first sentence of BALANCE is the one the app shows for an empty balance.
 _CLOSING_TEXTS = {
     "RUNNING_TURNS": "크레딧이 부족해서 여기까지 확인했어요. 다른 답변이 끝나면 다시 보내 주세요.",
-    "BALANCE": "이번 달 사용량을 모두 썼어요. 사용량은 다음 달 1일에 다시 채워져요.",
+    "BALANCE": "이번 달 사용량을 모두 썼어요. 사용량은 다음 지급일에 다시 채워져요.",
 }
 # A blank answer is retried once, and the retry is still a blank answer when it has no text.
 def _blank(reply) -> bool:

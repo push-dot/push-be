@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { Client } from "@neondatabase/serverless";
 
-import worker, { neonTransaction } from "../src/index.ts";
+import worker, { DAILY_CRON, HOURLY_CRON, WATCH_CRON, neonTransaction } from "../src/index.ts";
 import { MemoryBucket } from "../test-support/memory-bucket.ts";
 
 const runScheduled = async (env: Parameters<typeof worker.scheduled>[1], cron = "15 * * * *"): Promise<Array<string>> => {
@@ -40,6 +41,30 @@ test("the daily cron runs the orphan sweep and memory tidy", async () => {
     "scheduled orphan sweep threw: Error",
     "scheduled job memory-tidy/run failed with status 503",
   ]);
+});
+
+test("wrangler.jsonc has the same three crons for production and staging", () => {
+  const config = readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8");
+  const lists = [...config.matchAll(/"crons": (\[[^\]]*\])/g)].map((match) => match[1]);
+  const expected = `["${HOURLY_CRON}", "${DAILY_CRON}", "${WATCH_CRON}"]`;
+  assert.deepEqual(lists, [expected, expected]);
+});
+
+test("the watch cron asks the two health checks and runs no other job", async (t) => {
+  const asked: Array<string> = [];
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
+    asked.push(String(input));
+    return new Response("ok");
+  });
+  const errors = await runScheduled(
+    { APP_ENV: "production", DISPATCH_ORIGIN: "https://dispatch.test", AI_ORIGIN: "https://ai.test" }, WATCH_CRON);
+  assert.deepEqual(asked.sort(), ["https://ai.test/healthz", "https://dispatch.test/healthz"]);
+  // No database here: only the watch itself says so. The hourly and daily jobs would log their own lines.
+  assert.deepEqual(errors.map((line) => line.replace(/:.*/, "")), ["server watch could not read its last alert"]);
+});
+
+test("a cron that wrangler.jsonc does not have runs nothing", async () => {
+  assert.deepEqual(await runScheduled({ APP_ENV: "production" }, "0 0 * * *"), ["scheduled: unknown cron 0 0 * * *"]);
 });
 
 test("a failed close after COMMIT still returns the committed result", async (t) => {

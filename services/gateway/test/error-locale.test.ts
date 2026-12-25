@@ -59,7 +59,7 @@ test("a reason with its own sentence is told in both languages, whoever wrote th
   assert.equal(await said("ko", { reason: "RUNNING_TURNS" }), "다른 답변이 끝나면 다시 보내 주세요.");
   assert.equal(await said("en", { reason: "RUNNING_TURNS" }), "Please send it again when your other answers are done.");
   assert.equal(await said("ko", { reason: "BALANCE" }), "old");
-  assert.match(await said("en", { reason: "BALANCE" }), /1st of next month/);
+  assert.match(await said("en", { reason: "BALANCE" }), /next credit date/);
 });
 
 test("localizeError gives the Notion reconnect message in both languages", async () => {

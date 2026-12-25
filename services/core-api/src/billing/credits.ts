@@ -139,6 +139,28 @@ const USER_MONTH_GRANTED = "SELECT 1 FROM billing_ledger WHERE user_id = $1 AND 
 // A company on Stripe periods gets no month grant; otherwise its plan's top tier row (written last) or a legacy whole-month row.
 const COMPANY_MONTH_GRANTED = "SELECT 1 FROM companies WHERE id = $1 AND (credit_period_start IS NOT NULL OR EXISTS (SELECT 1 FROM billing_ledger WHERE company_id = $1 AND user_id IS NULL AND type = 'PURCHASE' AND (reference_id = $2 OR (reference_id = $3 AND amount_micro_credits >= $4::bigint))))";
 
+/**
+ * The day the plan credits come back, or nothing when nobody can name one. A live store subscription (`storeEnd`) pays at the
+ * end of its period; once that has passed, only the renewal can tell. A company on a Stripe period is paid when an invoice
+ * is, and one without a plan is granted nothing. Everyone else gets the next month's grant.
+ */
+export const refillDay = (now: Date, owner: { storeEnd?: string; company?: { plan: unknown; periodStart: unknown } }): string | undefined => {
+  const { storeEnd, company } = owner;
+  if (storeEnd !== undefined) {return Date.parse(storeEnd) > now.getTime() ? storeEnd : undefined;}
+  if (company && (!EMPLOYER.has(String(company.plan)) || (company.periodStart !== null && company.periodStart !== undefined))) {return undefined;}
+  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString();
+};
+
+/** `refillDay` of an owner as stored, for a caller that has not read the rows yet. */
+export const readRefillDay = async (q: Query, now: Date, userId: string, companyId?: string): Promise<string | undefined> => {
+  if (companyId) {
+    const row = await one(q, "SELECT plan, credit_period_start FROM companies WHERE id = $1", [companyId]);
+    return refillDay(now, { company: { plan: row?.plan, periodStart: row?.credit_period_start } });
+  }
+  const store = await currentStore(q, userId, now);
+  return refillDay(now, { storeEnd: (store?.live === true ? storeExpiry(store.expires_at) : null) ?? undefined });
+};
+
 /** True when `ensureMonthlyGrant` has nothing left to write this month. A lock-free read, so a caller can skip the owner lock. */
 export const monthGranted = async (
   q: Query,

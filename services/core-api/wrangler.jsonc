@@ -7,8 +7,8 @@
   // Not a public workers.dev host. The gateway reaches this worker
   // through the CORE service binding.
   "workers_dev": false,
-  // Hourly: notifications, Toss renewals, ended Code and project runs, file purge. Daily 03:45 UTC: the orphan object sweep (src/index.ts DAILY_CRON).
-  "triggers": { "crons": ["15 * * * *", "45 3 * * *"] },
+  // Hourly: notifications, Toss renewals, ended Code and project runs, file purge. Daily 03:45 UTC: the orphan object sweep. Every 15 minutes: does the AI server answer (src/index.ts).
+  "triggers": { "crons": ["15 * * * *", "45 3 * * *", "*/15 * * * *"] },
   // No invocation logs: they store every request URL, and some paths and OAuth callbacks carry a token or a code.
   "observability": { "enabled": true, "redact_query_string": true, "logs": { "enabled": true, "invocation_logs": false } },
   // Neon runs in aws-ap-southeast-1; run next to it so each DB round trip stays short.
@@ -71,7 +71,7 @@
   "env": {
     "staging": {
       "name": "push-be-core-staging",
-      "triggers": { "crons": ["15 * * * *", "45 3 * * *"] },
+      "triggers": { "crons": ["15 * * * *", "45 3 * * *", "*/15 * * * *"] },
       "services": [
         { "binding": "CODE", "service": "code-api-staging" }
       ],
