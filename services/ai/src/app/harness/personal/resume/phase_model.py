@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Mapping
 from dataclasses import (
     replace,
 )
+from typing import Any
 
 from langchain_core.messages import (
     AIMessage,
@@ -90,7 +92,7 @@ def _artifact_body(name: str, output: dict) -> str:
     return json.dumps(output, ensure_ascii=False, indent=2)
 
 
-def _context(db, state: dict) -> ToolContext:
+def _context(db, state: Mapping[str, Any]) -> ToolContext:
     return ToolContext(
         user_id=str(state.get("user_id") or ""),
         company_id=None,
@@ -114,7 +116,7 @@ def target_body(state: dict, output: dict, target: str, body: str) -> str:
 
 def _draft_bodies(output: dict) -> list[str]:
     """Every document body an output carries: markdown and each of documents."""
-    documents = output.get("documents") if isinstance(output.get("documents"), dict) else {}
+    documents: Any = output.get("documents") if isinstance(output.get("documents"), dict) else {}
     bodies = (output.get("markdown"), *documents.values())
     return [body for body in bodies if isinstance(body, str) and body.strip()]
 
@@ -129,7 +131,7 @@ def _bodies(phase: str, state: dict, output: dict) -> list[tuple[str, str]]:
         ]
     if phase == "publish":
         body = _artifact_body("05_final_resume.md", output)
-        drafts = state.get("drafts") if isinstance(state.get("drafts"), dict) else {}
+        drafts: Any = state.get("drafts") if isinstance(state.get("drafts"), dict) else {}
         return [
             (f"05_final_{target}.md",
              target_body(state, output, target, target_body(state, drafts, target, body)))
@@ -222,7 +224,7 @@ _OBJECT_ONLY = "JSON 객체 하나로만 다시 답해 주세요. 배열이나 �
 
 
 async def _attached_source_text(db, state: dict) -> str:
-    inputs = state.get("inputs") if isinstance(state.get("inputs"), dict) else {}
+    inputs: Any = state.get("inputs") if isinstance(state.get("inputs"), dict) else {}
     parts = []
     # The closing message says so; a later read that gets every file takes it back.
     state["attachment_left_out"] = False
@@ -276,7 +278,7 @@ async def resume_source_for(
         evidence = ""
     if evidence.strip():
         return "library", evidence
-    analysis = state.get("analysis") if isinstance(state.get("analysis"), dict) else {}
+    analysis: Any = state.get("analysis") if isinstance(state.get("analysis"), dict) else {}
     resume = analysis.get("resume")
     if resume:
         return "analysis", json.dumps(resume, ensure_ascii=False)
@@ -339,7 +341,7 @@ async def _phase_context(phase: str, state: dict, ctx: ToolContext) -> dict:
             "review_objections",
         )
     }
-    inputs = state.get("inputs") if isinstance(state.get("inputs"), dict) else {}
+    inputs: Any = state.get("inputs") if isinstance(state.get("inputs"), dict) else {}
     if phase == "analyze":
         # The analyze phase reads the posting page only to extract job requirements.
         context["inputs"] = dict(inputs)

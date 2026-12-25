@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+from typing import cast
 from uuid import UUID, uuid4
 
 from app.infrastructure.store_jobs import stored_source_text
@@ -51,8 +52,8 @@ async def save_posting(db, user_id: str, pages: dict, body: dict) -> str | None:
             _INSERT_SQL,
             job_id,
             owner,
-            company[:200],
-            title[:300],
+            cast("str", company)[:200],
+            cast("str", title)[:300],
             source_kind,
             source_url,
             stored_source_text(source_kind, text),

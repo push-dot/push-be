@@ -10,7 +10,7 @@ import json
 import logging
 import os
 import re
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 from app.harness.personal.resume.subject import own_material, turn_links
@@ -115,7 +115,7 @@ async def _pages(urls: list[str], read: dict[str, str], fetch) -> dict[str, str]
             logging.getLogger(__name__).warning("page prefetch failed", exc_info=body)
             # Keep the link so the resume flow knows a posting was given but could not be read.
             body = ""
-        pages[url] = body
+        pages[url] = cast("str", body)
     return pages
 
 

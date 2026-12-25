@@ -5,9 +5,7 @@ import json
 from collections.abc import (
     Mapping,
 )
-from typing import (
-    Any,
-)
+from typing import Any
 
 from langchain_core.messages import (
     HumanMessage,
@@ -90,6 +88,7 @@ async def validate_node(run: ResumeRun, state: ResumeGraphState) -> dict:
     current = current_of(state)
     chat = turn_model.get() or run.model
     if chat is None:
+        output: Any
         output = {"valid": True}
     else:
         messages = [
@@ -129,6 +128,7 @@ async def validate_bp_node(run: ResumeRun, state: ResumeGraphState) -> dict:
     current = current_of(state)
     chat = turn_model.get() or run.model
     if chat is None:
+        output: Any
         output = {"valid": True}
     else:
         messages = [

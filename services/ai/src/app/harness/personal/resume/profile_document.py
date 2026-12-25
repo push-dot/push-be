@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import io
 import logging
+from typing import Any
 from uuid import UUID, uuid4
 
 from app.harness.personal.resume.drafts import draft_text
@@ -21,7 +22,7 @@ _SOURCE_SQL = (
 
 
 async def load_document_markdown(db, state: dict) -> str:
-    inputs = state.get("inputs") if isinstance(state.get("inputs"), dict) else {}
+    inputs: Any = state.get("inputs") if isinstance(state.get("inputs"), dict) else {}
     raw = inputs.get("documentId")
     if not raw or db is None:
         return ""
@@ -166,7 +167,7 @@ async def _source_file(db, source_id: UUID, user_id: UUID):
 
 
 async def resolve_uploaded_source(db, state: dict) -> dict:
-    inputs = state.get("inputs") if isinstance(state.get("inputs"), dict) else {}
+    inputs: Any = state.get("inputs") if isinstance(state.get("inputs"), dict) else {}
     if inputs.get("sourceLookup") == "done":
         return {}
     label = _clean(inputs.get("fileName") or inputs.get("file_name"))
@@ -199,7 +200,7 @@ async def resolve_uploaded_source(db, state: dict) -> dict:
 
 
 async def profile_card_names(db, state: dict) -> tuple[str, str]:
-    inputs = state.get("inputs") if isinstance(state.get("inputs"), dict) else {}
+    inputs: Any = state.get("inputs") if isinstance(state.get("inputs"), dict) else {}
     name = _clean(inputs.get("name") or inputs.get("displayName"))
     headline = _clean(inputs.get("headline") or inputs.get("role"))
     if (name and headline) or db is None:
