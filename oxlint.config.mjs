@@ -29,6 +29,12 @@ export default defineConfig({
       rules: { 'no-console': ['error', { allow: ['error', 'warn', 'info'] }] },
     },
     {
+      // No import circle in the services.
+      files: ['services/*/src/**'],
+      plugins: ['import'],
+      rules: { 'import/no-cycle': 'error' },
+    },
+    {
       // CLI scripts and tests write to the console on purpose.
       files: ['scripts/**', 'packages/contracts/scripts/**', 'services/*/scripts/**', '**/test/**'],
       rules: { 'no-console': 'off' },
