@@ -7,8 +7,9 @@ import { HttpError } from "../src/http.ts";
 import type { AgentRunner, RunInput, RunnerEvent } from "../src/runner.ts";
 import { pluginSnapshot } from "../src/runner.ts";
 import { MockRunner } from "./mock-runner.ts";
-import { SessionRuntime, capsOf } from "../src/session.ts";
-import type { ToolEnv } from "../src/session.ts";
+import { SessionRuntime } from "../src/session.ts";
+import { capsOf } from "../src/session-values.ts";
+import type { ToolEnv } from "../src/session-values.ts";
 import { MemoryStore } from "../src/store.ts";
 import type { CodeEvent, Session } from "../src/types.ts";
 

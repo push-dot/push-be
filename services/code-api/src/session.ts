@@ -12,12 +12,10 @@ import { attachmentIds, readAttachments, usableAttachments } from "./attachments
 import type { BlobBucket } from "./blobs.ts";
 import { bucketCheckpoint } from "./checkpoint.ts";
 import { presentPublish, publishKey } from "./publish.ts";
-import type { Publish, PublishDraft, PublishError, PublishStatus } from "./publish.ts";
+import type { Publish, PublishDraft, PublishStatus } from "./publish.ts";
 import { errorForLog } from "./error-log.ts";
-import { HttpError, SQLSTATE, data, errorOf, errorResponse, isJsonObject, parseUuid, requestIdOf } from "./http.ts";
+import { HttpError, data, errorOf, errorResponse, isJsonObject, parseUuid, requestIdOf } from "./http.ts";
 import type { JsonObject } from "./http.ts";
-import { keySourceOf } from "./models.ts";
-import type { KeySource } from "./models.ts";
 import { resolveEnabled } from "./plugins.ts";
 import type { ResolvedPlugin } from "./plugins.ts";
 import { callPushAppTool } from "./push-app.ts";
@@ -27,37 +25,11 @@ import { runLost } from "./run-lost.ts";
 import type { LostReason } from "./run-lost.ts";
 import type { CodePush } from "./core-runs.ts";
 import type { CodeEvent, EventKind, Session, SessionStore } from "./types.ts";
-
-export interface ToolEnv {
-  secret: string;
-  origin: string;
-  binding?: { fetch(input: Request): Promise<Response> };
-  fetchImpl: typeof fetch;
-  nowMs: () => number;
-}
-
-/** How many Code runs may run at once (CODE_MAX_RUNS_PER_USER, CODE_MAX_RUNS_TOTAL). */
-export interface RunCaps {
-  perUser: number;
-  total: number;
-}
-
-const DEFAULT_CAPS: RunCaps = { perUser: 2, total: 25 };
+import { DEFAULT_CAPS, failureOf, newParagraph, payField, terminalEnd, textField } from "./session-values.ts";
+import type { Pay, RunCaps, RunEnd, ToolEnv } from "./session-values.ts";
 
 /** A run slot expires after this long, so a run that died without releasing cannot hold its caps forever. */
 const RUNNING_WINDOW_MS = 45 * 60_000;
-
-function positiveOr(raw: string | undefined, fallback: number): number {
-  const value = Number(raw);
-  return raw && Number.isSafeInteger(value) && value > 0 ? value : fallback;
-}
-
-export function capsOf(env: { CODE_MAX_RUNS_PER_USER?: string; CODE_MAX_RUNS_TOTAL?: string }): RunCaps {
-  return {
-    perUser: positiveOr(env.CODE_MAX_RUNS_PER_USER, DEFAULT_CAPS.perUser),
-    total: positiveOr(env.CODE_MAX_RUNS_TOTAL, DEFAULT_CAPS.total),
-  };
-}
 
 export interface SessionHost {
   fetch(request: Request): Promise<Response>;
@@ -76,21 +48,6 @@ function noop(): void {}
 function isAbort(error: unknown, signal: AbortSignal): boolean {
   if (signal.aborted) {return true;}
   return error instanceof Error && error.name === "AbortError";
-}
-
-type RunEnd = "done" | "failed" | "waiting_input" | "cancelled";
-
-function terminalEnd(kind: EventKind, payload: JsonObject): RunEnd | null {
-  if (kind === "done") {return "done";}
-  if (kind === "error") {return "failed";}
-  if (kind === "status" && payload.phase === "waiting_input") {return "waiting_input";}
-  return null;
-}
-
-/** A text that follows a tool call starts a new paragraph. Line breaks already at the joint count toward the two. */
-function newParagraph(before: string, text: string): string {
-  const joint = before.slice(before.trimEnd().length) + text.slice(0, text.length - text.trimStart().length);
-  return "\n".repeat(Math.max(0, 3 - joint.split("\n").length)) + text;
 }
 
 function frame(event: CodeEvent): string {
@@ -860,29 +817,4 @@ export class SessionRuntime {
 
 export function localHost(runtime: SessionRuntime): SessionHost {
   return { fetch: (request) => runtime.fetch(request) };
-}
-
-function textField(value: unknown): string {
-  if (!isJsonObject(value)) {return "";}
-  return typeof value.text === "string" ? value.text : "";
-}
-
-/** The model of a message and what pays for it. */
-interface Pay {
-  model: string | null;
-  keySource: KeySource | null;
-}
-
-function payField(value: unknown): Pay {
-  if (!isJsonObject(value)) {return { model: null, keySource: null };}
-  return { model: typeof value.model === "string" && value.model ? value.model : null, keySource: keySourceOf(value.keySource) };
-}
-
-function failureOf(error: unknown): PublishError {
-  if (error instanceof HttpError) {return { code: error.code, message: error.message };}
-  if (error instanceof Error && "code" in error && typeof error.code === "string") {
-    if (SQLSTATE.test(error.code)) {return { code: "DATABASE_ERROR", message: "database error" };}
-    return { code: error.code, message: error.message.slice(0, 500) };
-  }
-  return { code: "PUBLISH_FAILED", message: "the push failed" };
 }

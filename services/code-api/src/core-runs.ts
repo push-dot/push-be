@@ -9,7 +9,7 @@ import { HttpError, base64Of, isJsonObject } from "./http.ts";
 import type { Json, JsonObject } from "./http.ts";
 import { sendCore } from "./push-app.ts";
 import type { Instance } from "./sandbox.ts";
-import type { ToolEnv } from "./session.ts";
+import type { ToolEnv } from "./session-values.ts";
 
 /** A run's credit reservation. Its model key comes after, from CoreRuns.key. */
 export interface RunGrant {

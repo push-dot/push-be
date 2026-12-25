@@ -7,7 +7,7 @@ import type { CodeEvent } from "../src/types.ts";
 import type { AgentRunner, RunInput, RunOutcome, RunnerEvent } from "../src/runner.ts";
 import { resolveEnabled } from "../src/plugins.ts";
 import { SessionRuntime } from "../src/session.ts";
-import type { ToolEnv } from "../src/session.ts";
+import type { ToolEnv } from "../src/session-values.ts";
 import { MemoryStore } from "../src/store.ts";
 
 const USER = "12345678-1234-5678-1234-567812345678";

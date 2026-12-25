@@ -7,7 +7,7 @@ import { SUPERPOWERS } from "../src/bundles/superpowers.ts";
 import { disablePlugin, enablePlugin, installPlugin, listPlugins, resolveEnabled, uninstallPlugin } from "../src/plugins.ts";
 import { MockRunner } from "./mock-runner.ts";
 import { SessionRuntime } from "../src/session.ts";
-import type { ToolEnv } from "../src/session.ts";
+import type { ToolEnv } from "../src/session-values.ts";
 import { MemoryStore } from "../src/store.ts";
 import type { ResolvedPlugin } from "../src/plugins.ts";
 
