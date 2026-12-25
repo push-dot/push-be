@@ -7,7 +7,7 @@ from fakeredis.aioredis import FakeRedis
 from fastapi.testclient import TestClient
 
 from app.queue.backoff import backoff_seconds
-from app.queue.config import IDLE_OUTBOX_S, PROMOTE_S, SWEEP_S, heartbeat_limits, visibility_limits
+from app.queue.config import IDLE_OUTBOX_S, PROMOTE_S, RELEASE_S, SWEEP_S, heartbeat_limits, visibility_limits
 from app.queue.dispatcher import Dispatcher, kick_app
 from app.queue.streams import StreamQueue
 
@@ -594,6 +594,59 @@ async def test_fast_ticks_keep_reading_the_db_while_a_job_runs():
     for _ in range(3):
         await box.tick(NOW)
     assert holder["opened"] == 4
+
+
+async def test_a_parked_job_starts_within_a_second_of_its_time_without_the_database(monkeypatch):
+    assert RELEASE_S <= 1
+    redis = FakeRedis(decode_responses=True)
+    monkeypatch.setattr("app.queue.dispatcher.RELEASE_S", 0.01)
+    queue = StreamQueue(redis)
+    due = NOW + timedelta(seconds=3)
+    await queue.delay("q:chat", CHAT, due)
+    clock, holder = [NOW], {"live": 0, "opened": 0}
+    box = Dispatcher(queue, opener(holder, [], []), SECRET, now=lambda: clock[0])
+    stop = asyncio.Event()
+    tasks = box.start_periodic(stop)
+    try:
+        await asyncio.sleep(0.05)
+        assert not await stream_job_ids(redis, "q:chat")
+        clock[0] = due
+        for _ in range(100):
+            if await stream_job_ids(redis, "q:chat"):
+                break
+            await asyncio.sleep(0.01)
+    finally:
+        stop.set()
+        for task in tasks:
+            task.cancel()
+    assert await stream_job_ids(redis, "q:chat") == [str(CHAT)]
+    assert holder["opened"] == 0
+
+
+async def test_two_dispatchers_release_a_parked_job_once():
+    redis = FakeRedis(decode_responses=True)
+    await StreamQueue(redis).delay("q:chat", CHAT, NOW)
+    boxes = [Dispatcher(StreamQueue(redis), opener({"live": 0, "opened": 0}, [], []), SECRET) for _ in range(2)]
+    await asyncio.gather(*(box.release_due(NOW) for box in boxes))
+    assert await stream_job_ids(redis, "q:chat") == [str(CHAT)]
+
+
+async def test_a_job_released_during_a_pass_keeps_the_dispatcher_watching():
+    redis = FakeRedis(decode_responses=True)
+    box, holder = await idle_dispatcher(redis, [])
+    plain = box.open_db
+
+    async def release_meanwhile():
+        await box.queue.delay("q:chat", CHAT, NOW)
+        await box.release_due(NOW)
+        return await plain()
+
+    box.open_db = release_meanwhile
+    await box.run_once(NOW)
+    box.open_db = plain
+    opened = holder["opened"]
+    await box.tick(NOW)
+    assert holder["opened"] == opened + 1
 
 
 async def test_messages_older_than_30_days_are_listed_first_and_deleted_only_when_asked():

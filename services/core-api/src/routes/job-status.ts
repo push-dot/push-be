@@ -45,7 +45,8 @@ const acceptJob = async (ctx: Ctx, type: JobType, payload: JsonObject): Promise<
   const plan = planTier(ctx.user.plan);
   const queue = queueFor(type, plan, "PERSONAL");
   const pressure = await checkBackpressure(ctx.deps.query, queue, plan, { userId: ctx.user.id });
-  // O-76: a full queue delays the job instead of rejecting it.
+  // O-76: over the depth gate a job is not rejected and not held back either: it stands on the stream in its
+  // order and the answer says how many of the caller's jobs are ahead.
   const delayed = pressure.ok ? null : pressure;
   const key = (ctx.request.headers.get("idempotency-key") || "").trim();
   const { jobId } = await enqueueJob(ctx.deps.query, {
@@ -55,7 +56,6 @@ const acceptJob = async (ctx: Ctx, type: JobType, payload: JsonObject): Promise<
     plan,
     payload,
     idempotencyKey: key ? type + ":" + key : undefined,
-    runAfter: delayed ? new Date(ctx.now.getTime() + delayed.retryAfterSec * 1000) : undefined,
   }, ctx.deps.transaction);
   await withDispatcher(ctx.env, ctx.deps.fetch ?? fetch, () => kickDispatcher(queue), ctx.traceId ?? ctx.rid);
   const body = { jobId };

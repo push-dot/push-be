@@ -16,6 +16,9 @@ BALANCE_S = 10 * 60
 # jobs are in flight.
 # A retry waits in q:delayed and a dead worker's job waits for it, so it must be shorter than the first backoff.
 PROMOTE_S = 15
+# A parked job (slot limit, retry, held turn) starts within this long of its time. This pass uses Redis only, so it
+# runs while idle too and leaves the database asleep.
+RELEASE_S = 1
 # While idle the fast tick still reads the pending outbox this often, catching a kick core lost after its timed-out
 # retry; 30 minutes keeps Neon awake ~17% of idle time (each read holds it ~5 minutes) instead of ~50% at 10.
 IDLE_OUTBOX_S = 1800

@@ -24,7 +24,7 @@ from app.queue.alerts import (
     record_server_error,
     redis_conditions,
 )
-from app.queue.config import ALERT_S, BALANCE_S, IDLE_OUTBOX_S, PROMOTE_S, QUEUE_GROUPS, SWEEP_S, heartbeat_limits, visibility_limits
+from app.queue.config import ALERT_S, BALANCE_S, IDLE_OUTBOX_S, PROMOTE_S, QUEUE_GROUPS, RELEASE_S, SWEEP_S, heartbeat_limits, visibility_limits
 from app.queue.notices import send_due_notices as send_due_notice_rows
 from app.queue.streams import StreamQueue
 
@@ -140,6 +140,8 @@ class Dispatcher:
         # The fast tick runs the full Postgres pass only while jobs are in flight; idle, it reads just the outbox.
         # True at start: kicks sent while the dispatcher was down are found on the first tick.
         self._busy = True
+        # Counts the jobs release_due started, so a pass that ran meanwhile does not call itself idle.
+        self._released = 0
         self._outbox_read_at = None
 
     async def run_once(self, now, *, maintain: bool = False) -> DispatchStats:
@@ -176,6 +178,12 @@ class Dispatcher:
             elif self._outbox_read_at is None or (now - self._outbox_read_at).total_seconds() >= IDLE_OUTBOX_S:
                 await self._poll_outbox(now)
 
+    async def release_due(self, now) -> None:
+        """Start the parked jobs whose time has come. No lock: a pass waiting on Postgres must not hold them back."""
+        if moved := await self.queue.promote_due(now):
+            self._released += moved
+            self._busy = True
+
     async def _poll_outbox(self, now) -> None:
         self._outbox_read_at = now
         db = await self.open_db()
@@ -187,6 +195,7 @@ class Dispatcher:
             await db.close()
 
     async def _run_once(self, now, maintain: bool) -> DispatchStats:
+        released = self._released
         db = await self.open_db()
         try:
             running = await db.running_jobs()
@@ -199,7 +208,7 @@ class Dispatcher:
             rehydrated = await self._rehydrate(pending, now)
             await self._send_due(db, now)
             stats = DispatchStats(dispatched, promoted, requeued, rehydrated)
-            self._busy = bool(running or pending or promoted or dispatched)
+            self._busy = bool(running or pending or promoted or dispatched or self._released != released)
             if maintain:
                 await db.reconcile_credits(now)
                 await db.compact_finished(now)
@@ -270,6 +279,7 @@ class Dispatcher:
             spawn(every(ALERT_S, self.check_alerts), name="dispatcher.alerts"),
             spawn(every(BALANCE_S, self.check_provider), name="dispatcher.provider"),
             spawn(every(PROMOTE_S, self.tick), name="dispatcher.promote"),
+            spawn(every(RELEASE_S, self.release_due), name="dispatcher.release"),
         ]
 
     async def _requeue_stale(self, db, running, now) -> int:
