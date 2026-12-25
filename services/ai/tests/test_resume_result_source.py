@@ -5,8 +5,8 @@ import logging
 from types import SimpleNamespace
 from uuid import uuid4
 
+from app.harness.binding import bound_services
 from app.harness.personal.resume.profile_document import resolve_uploaded_source
-from app.harness.personal.tools import bound_services
 from tests.test_harness_resume import _Approvals, _base, _config, _graph, _PhaseModel
 
 _FILE = "김서준_모아페이_백엔드.pdf"

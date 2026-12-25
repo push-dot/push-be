@@ -9,12 +9,10 @@ from langchain_core.messages import AIMessage, ToolMessage
 
 from app.framework.untrusted import as_data
 from app.harness.graph import _guides_read
-from app.harness.personal import tools as personal_tools
-from app.harness.personal.tools import (
-    PERSONAL_TOOLS,
-    ReadGuideArgs,
-    _read_guide,
-)
+from app.harness.personal import reading_tools
+from app.harness.personal.reading_tools import _read_guide
+from app.harness.personal.tool_args import ReadGuideArgs
+from app.harness.personal.tools import PERSONAL_TOOLS
 from app.harness.policy import Tier
 from app.harness.tools import ToolContext
 
@@ -56,7 +54,7 @@ async def test_read_guide_returns_the_document_once_then_a_reference():
 async def test_read_guide_sends_the_new_text_when_the_guide_changed(monkeypatch, tmp_path):
     guide = tmp_path / "site_apply.md"
     guide.write_text("old", encoding="utf-8")
-    monkeypatch.setattr(personal_tools, "_GUIDES", tmp_path)
+    monkeypatch.setattr(reading_tools, "_GUIDES", tmp_path)
 
     first = await _read_guide(_ctx(), ReadGuideArgs(name="site_apply"))
     assert first["text"] == "old"
@@ -112,8 +110,8 @@ def test_every_guide_declares_only_registered_write_tools():
     }
     for name in ("site_apply", "documents", "job_search"):
         text = (GUIDES / f"{name}.md").read_text(encoding="utf-8")
-        assert personal_tools.GUIDE_TOOLS_LINE.match(text), name
-        declared = personal_tools.guide_tools(text)
+        assert reading_tools.GUIDE_TOOLS_LINE.match(text), name
+        declared = reading_tools.guide_tools(text)
         assert declared, name
         assert declared <= write_tools, (name, sorted(declared - write_tools))
 

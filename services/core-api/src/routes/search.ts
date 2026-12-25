@@ -2,7 +2,7 @@ import { isMissingRelation, isUndefinedColumn, query } from "../db.ts";
 import { HttpError, codePoints, data, fieldError } from "../http.ts";
 import type { Ctx } from "../types.ts";
 import { GUEST_ID, unprocessable, searchSortMode } from "./recruiting-shared.ts";
-import { skillRows, searchPostings } from "./postings.ts";
+import { skillRows, searchPostings } from "./posting-lists.ts";
 import { searchPeople } from "./profiles.ts";
 import { searchPosts } from "./posts.ts";
 

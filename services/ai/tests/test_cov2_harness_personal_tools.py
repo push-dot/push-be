@@ -11,9 +11,11 @@ from langgraph.types import Command
 import app.harness.personal.tools as tools
 from app.domain import entities as ent
 from app.domain.pagination import PageRequest
+from app.harness import binding
 from app.harness.core_client import CoreClient
+from app.harness.personal import career_tools, document_tools, tool_args
 from app.harness.tools import ToolContext
-from tests.cov_fakes import NOW, entity
+from tests.cov_fakes import entity
 
 USER = "99999999-9999-4999-8999-999999999999"
 CONV = "77777777-7777-4777-8777-777777777777"
@@ -32,11 +34,11 @@ def _ctx(db=None, mode="AUTO", core=None):
 
 async def _run(name, args, ctx=None, svc=None):
     tool = _tool(name)
-    token = tools.bound_services.set(svc)
+    token = binding.bound_services.set(svc)
     try:
         return await tool.run(ctx or _ctx(), tool.args_model.model_validate(args))
     finally:
-        tools.bound_services.reset(token)
+        binding.bound_services.reset(token)
 
 
 @pytest.mark.parametrize(("name", "args", "empty"), [
@@ -133,7 +135,7 @@ async def test_fit_score_without_a_user_row_is_free(monkeypatch):
             "parts": {}, "topGap": "", "plan": plan,
         }
 
-    monkeypatch.setattr(tools, "judge_fit", fake, raising=False)
+    monkeypatch.setattr(career_tools, "judge_fit", fake, raising=False)
     out = await _run("get_fit_score", {
         "requirements": ["Python"], "keywords": ["Kafka"],
         "description": "", "content": "Python Kafka 경험"})
@@ -162,14 +164,14 @@ class _Approvals:
 
 async def test_edit_document_always_ask_skip_leaves_the_document(monkeypatch):
     asked = []
-    monkeypatch.setattr(tools, "interrupt", lambda payload: asked.append(payload) or {"option_id": "skip"})
+    monkeypatch.setattr(document_tools, "interrupt", lambda payload: asked.append(payload) or {"option_id": "skip"})
     core_calls = []
 
     async def apply_edit(*args):
         core_calls.append(args)
         return {}
 
-    monkeypatch.setattr(tools, "apply_edit", apply_edit)
+    monkeypatch.setattr(document_tools, "apply_edit", apply_edit)
     db = _Approvals(existing=True)
     out = await _run("edit_document", {"document_id": str(uuid4()), "after": "새 문장"},
                      ctx=_ctx(db=db, mode="ALWAYS_ASK"))
@@ -180,7 +182,7 @@ async def test_edit_document_always_ask_skip_leaves_the_document(monkeypatch):
 
 
 async def test_edit_document_always_ask_without_an_answer_is_skipped(monkeypatch):
-    monkeypatch.setattr(tools, "interrupt", lambda payload: None)
+    monkeypatch.setattr(document_tools, "interrupt", lambda payload: None)
     out = await _run("edit_document", {"document_id": "00000000-0000-0000-0000-0000000000d1", "after": "새 문장"},
                      ctx=_ctx(db=_Approvals(existing=True), mode="ALWAYS_ASK"))
     assert out == {"skipped": True}
@@ -324,7 +326,7 @@ async def test_prepare_interview_works_with_the_production_chat_service():
 async def test_each_edit_in_a_job_gets_its_own_approval(monkeypatch):
     # Without the tool call id, a second edit in the job reused the first, already resolved approval.
     asked = []
-    monkeypatch.setattr(tools, "interrupt", lambda payload: asked.append(payload) or {"option_id": "skip"})
+    monkeypatch.setattr(document_tools, "interrupt", lambda payload: asked.append(payload) or {"option_id": "skip"})
     monkeypatch.setattr("app.harness.tools.get_stream_writer", lambda: lambda _event: None)
     for call_id in ("call-1", "call-2"):
         ctx = _ctx(db=_Approvals(existing=True), mode="ALWAYS_ASK")
@@ -333,10 +335,10 @@ async def test_each_edit_in_a_job_gets_its_own_approval(monkeypatch):
     assert asked[0]["approval_id"] != asked[1]["approval_id"]
 
 
-@pytest.mark.parametrize("model", [tools.FitArgs, tools.PrepareArgs])
+@pytest.mark.parametrize("model", [tool_args.FitArgs, tool_args.PrepareArgs])
 def test_model_supplied_ids_must_be_uuids(model):
     from pydantic import ValidationError
-    field = "interview_id" if model is tools.PrepareArgs else "document_id"
+    field = "interview_id" if model is tool_args.PrepareArgs else "document_id"
     with pytest.raises(ValidationError):
         model.model_validate({field: "../../x"})
 
@@ -345,8 +347,9 @@ async def test_fit_score_treats_empty_ids_as_none(monkeypatch):
     async def fake(requirements, keywords, description, content, plan, **kwargs):
         return {"fitScore": 1.0, "parts": {}, "topGap": "", "plan": plan}
 
-    monkeypatch.setattr(tools, "judge_fit", fake, raising=False)
-    assert tools.FitArgs.model_validate({"posting_id": "", "document_id": ""}).document_id is None
+    monkeypatch.setattr(career_tools, "judge_fit", fake, raising=False)
+    args = tool_args.FitArgs.model_validate({"posting_id": "", "document_id": ""})
+    assert args.document_id is None
     out = await _run(
         "get_fit_score",
         {"document_id": "", "requirements": ["python"], "content": "python"})
@@ -371,39 +374,41 @@ def _signs(hunks):
 
 
 async def test_edit_approval_carries_the_whole_document_with_the_changed_lines_marked():
-    args = tools.EditDocumentArgs.model_validate(
+    args = tool_args.EditDocumentArgs.model_validate(
         {"document_id": str(uuid4()), "before": "결제 API 개발", "after": "결제 승인 API 재설계\nKafka 파이프라인"})
-    token = tools.bound_services.set(_page_ctx("# 김서준", "모아페이", "결제 API 개발", "장애 대응"))
+    token = binding.bound_services.set(
+        _page_ctx("# 김서준", "모아페이", "결제 API 개발", "장애 대응"))
     try:
-        hunks = await tools._page_hunks(_ctx(), args, tools._diff(args)["hunks"])
+        hunks = await document_tools._page_hunks(_ctx(), args, document_tools._diff(args)["hunks"])
     finally:
-        tools.bound_services.reset(token)
+        binding.bound_services.reset(token)
     assert _signs(hunks) == [
         ("", "# 김서준"), ("", "모아페이"), ("-", "결제 API 개발"),
         ("+", "결제 승인 API 재설계"), ("+", "Kafka 파이프라인"), ("", "장애 대응")]
-    assert tools._document_event("j", "c", "d", hunks)["summary"].startswith("2줄을 고쳤어요")
+    card = document_tools._document_event("j", "c", "d", hunks)
+    assert card["summary"].startswith("2줄을 고쳤어요")
 
 
 async def test_edit_approval_marks_the_whole_line_when_only_a_part_of_it_changes():
-    args = tools.EditDocumentArgs.model_validate(
+    args = tool_args.EditDocumentArgs.model_validate(
         {"document_id": str(uuid4()), "before": "개발", "after": "재설계"})
-    token = tools.bound_services.set(_page_ctx("모아페이", "결제 API 개발 담당"))
+    token = binding.bound_services.set(_page_ctx("모아페이", "결제 API 개발 담당"))
     try:
-        hunks = await tools._page_hunks(_ctx(), args, tools._diff(args)["hunks"])
+        hunks = await document_tools._page_hunks(_ctx(), args, document_tools._diff(args)["hunks"])
     finally:
-        tools.bound_services.reset(token)
+        binding.bound_services.reset(token)
     assert _signs(hunks) == [("", "모아페이"), ("-", "결제 API 개발 담당"), ("+", "결제 API 재설계 담당")]
 
 
 @pytest.mark.parametrize("before", ["", "문서에 없는 문장"])
 async def test_edit_approval_keeps_the_changed_block_when_the_document_has_no_such_text(before):
-    args = tools.EditDocumentArgs.model_validate({"document_id": str(uuid4()), "before": before, "after": "새 문장"})
-    changed = tools._diff(args)["hunks"]
-    token = tools.bound_services.set(_page_ctx("모아페이"))
+    args = tool_args.EditDocumentArgs.model_validate({"document_id": str(uuid4()), "before": before, "after": "새 문장"})
+    changed = document_tools._diff(args)["hunks"]
+    token = binding.bound_services.set(_page_ctx("모아페이"))
     try:
-        assert await tools._page_hunks(_ctx(), args, changed) == changed
+        assert await document_tools._page_hunks(_ctx(), args, changed) == changed
     finally:
-        tools.bound_services.reset(token)
+        binding.bound_services.reset(token)
 
 
 async def test_edit_approval_keeps_the_changed_block_when_the_document_cannot_be_read():
@@ -413,13 +418,13 @@ async def test_edit_approval_keeps_the_changed_block_when_the_document_cannot_be
         async def get(self, user_id, doc_id):
             raise not_found()
 
-    args = tools.EditDocumentArgs.model_validate({"document_id": str(uuid4()), "before": "a", "after": "b"})
-    changed = tools._diff(args)["hunks"]
-    token = tools.bound_services.set(SimpleNamespace(document_svc=Docs()))
+    args = tool_args.EditDocumentArgs.model_validate({"document_id": str(uuid4()), "before": "a", "after": "b"})
+    changed = document_tools._diff(args)["hunks"]
+    token = binding.bound_services.set(SimpleNamespace(document_svc=Docs()))
     try:
-        assert await tools._page_hunks(_ctx(), args, changed) == changed
+        assert await document_tools._page_hunks(_ctx(), args, changed) == changed
     finally:
-        tools.bound_services.reset(token)
+        binding.bound_services.reset(token)
 
 
 async def test_resume_offer_links_the_whole_draft(emitted):
@@ -441,7 +446,8 @@ async def test_edit_document_without_a_change_tells_the_model_and_opens_no_card(
 
 
 async def test_an_edit_with_a_number_from_nowhere_is_sent_back_before_any_card(monkeypatch):
-    monkeypatch.setattr(tools, "interrupt", lambda payload: pytest.fail("no card for an invented number"))
+    monkeypatch.setattr(
+        document_tools, "interrupt", lambda payload: pytest.fail("no card for an invented number"))
     db = SimpleNamespace(q=lambda: pytest.fail("no approval row for an invented number"))
     svc = _page_ctx("# 이력서", "배송 API 개발, 응답 시간 30% 단축")
     out = await _run("edit_document", {"document_id": str(uuid4()), "before": "배송 API 개발",
@@ -456,7 +462,8 @@ async def test_an_edit_with_a_number_from_nowhere_is_sent_back_before_any_card(m
 ])
 async def test_an_edit_reusing_a_known_number_goes_to_the_card(monkeypatch, after, user_text):
     asked = []
-    monkeypatch.setattr(tools, "interrupt", lambda payload: asked.append(payload) or {"option_id": "skip"})
+    monkeypatch.setattr(
+        document_tools, "interrupt", lambda payload: asked.append(payload) or {"option_id": "skip"})
     monkeypatch.setattr("app.harness.tools.get_stream_writer", lambda: lambda _event: None)
     ctx = _ctx(_Approvals(existing=True), "ALWAYS_ASK")
     ctx.user_text = user_text

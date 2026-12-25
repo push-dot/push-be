@@ -284,7 +284,7 @@ def _company_named(ctx: ToolContext, company: str) -> bool:
 
 
 async def _research_company(ctx: ToolContext, args: CompanyArgs) -> dict:
-    from app.harness.personal.tools import bound_services
+    from app.harness.binding import bound_services
 
     company = args.company.strip()
     if not company:
@@ -386,7 +386,7 @@ async def _fit(ctx: ToolContext, args: FitArgs) -> dict:
         except ValueError:
             user_id = None
     plan = await read_plan(query, user_id)
-    from app.harness.personal.tools import current_ai_gate
+    from app.harness.binding import current_ai_gate
     return await judge_fit(
         args.requirements, args.keywords, args.description, content, plan,
         permit=AiPermit(None if ctx.db is None else ctx.db.q, user_id), gate=current_ai_gate(), job_id=ctx.usage_job_id or None, user_id=user_id)
@@ -414,7 +414,7 @@ async def _put_pdf(ctx: ToolContext, name: str, content: bytes) -> None:
 
 
 async def _document_id(ctx: ToolContext, name: str, template: str | None = None) -> str:
-    from app.harness.personal.tools import bound_services
+    from app.harness.binding import bound_services
     from app.infrastructure.resume_workspace import _sync_documents_db
 
     svc = bound_services.get()

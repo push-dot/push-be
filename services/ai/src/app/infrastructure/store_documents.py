@@ -101,8 +101,3 @@ class DocumentStore(Store):
             e.id, e.user_id, e.document_id, e.version_id, e.format, e.template, e.language,
             dump(e.content), dump(e.blocks), e.content_hash, e.status, e.renderer_version,
             dump(e.result) if e.result else None, e.created_at, e.updated_at)
-
-    async def count_finalized_by_application(self, user_id: UUID, application_id: UUID) -> int:
-        return await self.q().fetchval(
-            "SELECT count(*) FROM documents WHERE user_id = $1 AND application_id = $2 "
-            "AND status = 'FINALIZED'", user_id, application_id)

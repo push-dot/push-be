@@ -179,7 +179,7 @@ async def explore(run: ResumeRun, chat, current: dict) -> dict:
     pages = {str(url): str(text) for url, text in ((current.get("inputs") or {}).get("pages") or {}).items()}
 
     async def search(company: str, focus: str) -> str:
-        from app.harness.personal.tools import bound_services
+        from app.harness.binding import bound_services
 
         svc = bound_services.get()
         gate = getattr(svc, "ai", None) if svc is not None else None

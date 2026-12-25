@@ -8,7 +8,7 @@ import type { JsonObject } from "../src/http.ts";
 import { MemoryNonceStore } from "../src/nonce.ts";
 import type { AgentRunner, Proposal, RunInput, RunOutcome, RunnerEvent } from "../src/runner.ts";
 import { SessionRuntime, localHost } from "../src/session.ts";
-import type { ToolEnv } from "../src/session.ts";
+import type { ToolEnv } from "../src/session-values.ts";
 import { MemoryStore } from "../src/store.ts";
 import type { CodeEnv } from "../src/types.ts";
 import { NOW, SECRET, USER, signedRequest } from "./sign.ts";

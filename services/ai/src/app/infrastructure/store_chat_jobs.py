@@ -163,25 +163,6 @@ class ChatJobStore:
         return await self.db.q().fetchval(
             "SELECT status FROM chat_jobs WHERE id=$1", job_id)
 
-    async def delete_events_after(self, job_id: UUID, event_id: int) -> None:
-        token = bound_claim(job_id)
-        if token:
-            row = await self.db.q().fetchrow(
-                "WITH owner AS ("
-                "SELECT 1 AS ok FROM chat_jobs WHERE id=$1 AND status='RUNNING' "
-                "AND checkpoint->>'claim'=$3"
-                "), deleted AS ("
-                "DELETE FROM chat_events WHERE job_id=$1 AND id>$2 "
-                "AND EXISTS (SELECT 1 FROM owner) RETURNING 1"
-                ") SELECT ok FROM owner",
-                job_id, event_id, token)
-            if row is None:
-                raise LostClaim()
-            return
-        await self.db.q().execute(
-            "DELETE FROM chat_events WHERE job_id=$1 AND id>$2",
-            job_id, event_id)
-
     async def events_since(self, job_id: UUID, after_id: int) -> list[dict]:
         rows = await self.db.q().fetch(
             "SELECT id, type, payload FROM chat_events "

@@ -6,7 +6,7 @@ import pytest
 from langgraph.types import Command
 
 from app.domain import a2ui
-from app.harness.personal import tools
+from app.harness.personal import start_document, tools
 from app.harness.personal.resume import analysis_nodes, gates, phase_model
 from app.harness.personal.resume.progress import analyze_steps
 from app.harness.runtime import HarnessRuntime
@@ -117,7 +117,7 @@ async def test_start_document_starts_when_there_is_something_or_any_doubt(db, ar
 def test_the_material_query_counts_only_live_rows():
     for part in ("FROM sources", "status <> 'ARCHIVED'", "NOT archived", "ai_read",
                  "deleted_at IS NULL"):
-        assert part in tools._HAS_MATERIAL
+        assert part in start_document._HAS_MATERIAL
 
 
 async def test_experience_in_the_message_becomes_the_resume_source():

@@ -17,12 +17,9 @@ from app.framework.provider_failure import (
 from app.framework.untrusted import as_data, page_text, ungrounded_mentions
 from app.harness import memory
 from app.harness.graph import astream_harness, build_harness_graph, tool_bundle
-from app.harness.personal.tools import (
-    DocumentId,
-    RecallResultArgs,
-    _get_document,
-    _recall_result,
-)
+from app.harness.personal.document_tools import _get_document
+from app.harness.personal.reading_tools import _recall_result
+from app.harness.personal.tool_args import DocumentId, RecallResultArgs
 from app.harness.policy import Tier
 from app.harness.tools import HarnessSpec, ToolContext, ToolSpec
 from tests.fakes import ScriptedChat
@@ -300,14 +297,14 @@ def test_page_text_prefers_paragraph_then_sentence_boundaries():
 
 
 async def test_get_document_pages_long_source_text(monkeypatch):
-    from app.harness.personal import tools as personal
+    from app.harness.personal import document_tools
 
     long_text = "가" * 20_000
 
     async def fake_read(_db, _user_id, _source_id):
         return {"title": "긴 서류", "text": long_text}
 
-    monkeypatch.setattr(personal, "read_source_text", fake_read)
+    monkeypatch.setattr(document_tools, "read_source_text", fake_read)
     ctx = ToolContext(
         user_id="u",
         company_id=None,

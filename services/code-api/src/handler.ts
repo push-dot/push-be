@@ -24,7 +24,8 @@ import { CODE_OFF_MESSAGE, CODE_PLAN_MESSAGE, codeOff, codePlan } from "./plan.t
 import { terms14Apply } from "./terms.ts";
 import { callPushAppTool } from "./push-app.ts";
 import { disablePlugin, enablePlugin, installPlugin, listPlugins, parseConfig, uninstallPlugin } from "./plugins.ts";
-import type { SessionHost, ToolEnv } from "./session.ts";
+import type { SessionHost } from "./session.ts";
+import type { ToolEnv } from "./session-values.ts";
 import type { TransferState } from "./transfer.ts";
 import type { CodeEnv, Session, SessionStore } from "./types.ts";
 

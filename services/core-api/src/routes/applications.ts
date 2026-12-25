@@ -6,7 +6,7 @@ import { listPage, pageOf, ts } from "../page.ts";
 import type { JsonObject } from "../json.ts";
 import type { Ctx } from "../types.ts";
 import { getSent, getSentFile } from "./application-copy.ts";
-import { rejectArchived } from "./documents.ts";
+import { rejectArchived } from "./document-rows.ts";
 import { openableUrl, sentToCompany } from "./recruiting-shared.ts";
 
 const STAGE_ORDER = ["DISCOVERED", "PREPARING", "READY", "APPLIED", "SCREENING", "INTERVIEW", "OFFER", "ACCEPTED"];

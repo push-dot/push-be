@@ -9,6 +9,7 @@ import pytest
 from langchain_core.utils.function_calling import convert_to_openai_tool
 
 from app.harness.card_rows import KST, due_text
+from app.harness.personal import memory_tools
 from app.harness.personal import tools as personal_tools
 from app.harness.reply_lang import turn_lang
 from app.harness.tools import to_structured_tool
@@ -67,7 +68,7 @@ async def _read(monkeypatch, name, result, **args):
     async def stored(*_args, **_kwargs):
         return result
 
-    monkeypatch.setattr(personal_tools, "terms_apply", yes)
+    monkeypatch.setattr(memory_tools, "terms_apply", yes)
     monkeypatch.setattr(f"app.harness.personal.tasks.{name}", stored)
     [spec] = [
         t

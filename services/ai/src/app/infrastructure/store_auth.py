@@ -1,12 +1,9 @@
 from __future__ import annotations
-from datetime import datetime
 from typing import Optional
 from uuid import UUID
 
-from app.db import NotFoundError, unique_violation
-from app.domain.entities import (
-    AccessToken, ExchangeCode, IdempotencyRecord, OAuthState, RefreshToken, User,
-)
+from app.db import unique_violation
+from app.domain.entities import IdempotencyRecord, User
 from app.infrastructure.store_common import Store, to_model
 from app.jsonutil import dump
 
@@ -15,27 +12,8 @@ _USER_COLS = ("id, provider, provider_subject, display_name, locale, plan, "
 
 
 class UserStore(Store):
-    async def create(self, u: User) -> None:
-        await self.q().execute(
-            "INSERT INTO users (id, provider, provider_subject, display_name, locale, created_at) "
-            "VALUES ($1,$2,$3,$4,$5,$6)",
-            u.id, u.provider, u.provider_subject, u.display_name, u.locale, u.created_at)
-
-    async def create_or_get(self, u: User) -> User:
-        await self.q().execute(
-            "INSERT INTO users (id, provider, provider_subject, display_name, locale, created_at) "
-            "VALUES ($1,$2,$3,$4,$5,$6) "
-            "ON CONFLICT (provider, provider_subject) DO NOTHING",
-            u.id, u.provider, u.provider_subject, u.display_name, u.locale, u.created_at)
-        return await self.get_by_provider(u.provider, u.provider_subject)
-
     async def get(self, id_: UUID) -> User:
         return to_model(User, await self.one(f"SELECT {_USER_COLS} FROM users WHERE id = $1", id_))
-
-    async def get_by_provider(self, provider: str, subject: str) -> User:
-        return to_model(User, await self.one(
-            f"SELECT {_USER_COLS} FROM users WHERE provider = $1 AND provider_subject = $2",
-            provider, subject))
 
     async def upsert_dev_user(self, id_: UUID) -> None:
         await self.q().execute(
@@ -44,46 +22,6 @@ class UserStore(Store):
 
 
 class SessionStore(Store):
-    async def save_oauth_state(self, s: OAuthState) -> None:
-        await self.q().execute(
-            "INSERT INTO oauth_states (state, provider, code_challenge, redirect_uri, "
-            "final_uri, expires_at, created_at, user_id, purpose) "
-            "VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
-            s.state, s.provider, s.code_challenge, s.redirect_uri, s.final_uri,
-            s.expires_at, s.created_at, s.user_id, s.purpose or "LOGIN")
-
-    async def get_oauth_state(self, state: str) -> OAuthState:
-        return to_model(OAuthState, await self.one(
-            "SELECT state, provider, code_challenge, redirect_uri, final_uri, "
-            "expires_at, created_at, user_id, purpose FROM oauth_states WHERE state = $1",
-            state))
-
-    async def delete_oauth_state(self, state: str) -> None:
-        await self.q().execute("DELETE FROM oauth_states WHERE state = $1", state)
-
-    async def save_exchange_code(self, c: ExchangeCode) -> None:
-        await self.q().execute(
-            "INSERT INTO exchange_codes (code, user_id, code_challenge, expires_at, used_at, "
-            "created_at) VALUES ($1,$2,$3,$4,$5,$6)",
-            c.code, c.user_id, c.code_challenge, c.expires_at, c.used_at, c.created_at)
-
-    async def get_exchange_code(self, code: str) -> ExchangeCode:
-        return to_model(ExchangeCode, await self.one(
-            "SELECT code, user_id, code_challenge, expires_at, used_at, created_at "
-            "FROM exchange_codes WHERE code = $1", code))
-
-    async def mark_exchange_code_used(self, code: str, at: datetime) -> None:
-        tag = await self.q().execute(
-            "UPDATE exchange_codes SET used_at = $2 WHERE code = $1 AND used_at IS NULL", code, at)
-        if tag.split()[-1] == "0":
-            raise NotFoundError()
-
-    async def save_access_token(self, t: AccessToken) -> None:
-        await self.q().execute(
-            "INSERT INTO access_tokens (id, user_id, token_hash, refresh_token_id, expires_at, "
-            "created_at) VALUES ($1,$2,$3,$4,$5,$6)",
-            t.id, t.user_id, t.token_hash, t.refresh_token_id, t.expires_at, t.created_at)
-
     async def get_user_by_access_token(self, token_hash: str):
         """User plus access-token expiry, in one query."""
         row = await self.one(
@@ -96,37 +34,6 @@ class SessionStore(Store):
         data = dict(row)
         expires = data.pop("token_expires_at")
         return to_model(User, data), expires
-
-    async def save_refresh_token(self, t: RefreshToken) -> None:
-        await self.q().execute(
-            "INSERT INTO refresh_tokens (id, user_id, token_hash, expires_at, revoked_at, "
-            "created_at) VALUES ($1,$2,$3,$4,$5,$6)",
-            t.id, t.user_id, t.token_hash, t.expires_at, t.revoked_at, t.created_at)
-
-    async def get_refresh_token(self, token_hash: str) -> RefreshToken:
-        return to_model(RefreshToken, await self.one(
-            "SELECT id, user_id, token_hash, expires_at, revoked_at, created_at "
-            "FROM refresh_tokens WHERE token_hash = $1", token_hash))
-
-    async def revoke_refresh_token(self, id_: UUID, at: datetime) -> bool:
-        tag = await self.q().execute(
-            "UPDATE refresh_tokens SET revoked_at = $2 WHERE id = $1 AND revoked_at IS NULL",
-            id_, at)
-        return tag.split()[-1] != "0"
-
-    async def revoke_access_tokens_for_refresh(self, refresh_id: UUID, at: datetime) -> None:
-        await self.q().execute(
-            "UPDATE access_tokens SET expires_at = $2 WHERE refresh_token_id = $1",
-            refresh_id, at)
-
-    async def revoke_all_sessions(self, user_id: UUID, at: datetime) -> None:
-        await self.q().execute(
-            "UPDATE refresh_tokens SET revoked_at = $2 "
-            "WHERE user_id = $1 AND revoked_at IS NULL",
-            user_id, at)
-        await self.q().execute(
-            "UPDATE access_tokens SET expires_at = $2 WHERE user_id = $1",
-            user_id, at)
 
 
 class IdempotencyStore(Store):

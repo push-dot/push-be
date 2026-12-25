@@ -4,7 +4,8 @@ import pytest
 
 from app.domain.a2ui import surfaces
 from app.harness.approval import approval_conversation_id, tool_action_event
-from app.harness.personal.tools import ProfilePatch, _profile_rows
+from app.harness.personal.card_rows import _profile_rows
+from app.harness.personal.tool_args import ProfilePatch
 
 
 class Now:

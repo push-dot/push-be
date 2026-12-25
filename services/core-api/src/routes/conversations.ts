@@ -22,7 +22,7 @@ import { codeEnabled } from "../switches.ts";
 import type { Ctx } from "../types.ts";
 import { DOCUMENT_MAX_BYTES, assertCompanyStorageRoom, declaredTooLarge, isPdf } from "../upload-rules.ts";
 import { langOf } from "./agenda.ts";
-import { rejectArchived } from "./documents.ts";
+import { rejectArchived } from "./document-rows.ts";
 import { readForm, readObject, sentByApply } from "./recruiting-shared.ts";
 import { errorForLog } from "../error-log.ts";
 
