@@ -8,10 +8,10 @@ import { ts } from "../page.ts";
 import { cipher, open, seal } from "../token-seal.ts";
 import { errorForLog } from "../error-log.ts";
 import { appleBundles } from "../billing/stores-apple.ts";
-import { completePersonalSocial } from "./auth.ts";
 import { backToClient } from "./auth-oauth.ts";
 import { PLACEHOLDER_NAME, personName } from "./provider-profile.ts";
 import { readObject } from "./recruiting-shared.ts";
+import { completePersonalSocial } from "./social-sign-in.ts";
 
 const CALLBACK_PATH = "/api/v1/auth/apple/callback";
 const NATIVE_PATH = "/api/v1/auth/apple/native";

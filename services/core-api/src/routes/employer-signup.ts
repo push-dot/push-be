@@ -4,11 +4,11 @@ import { HttpError, clientIp, data, sha256Hex } from "../http.ts";
 import { allow, ipLimitKey } from "../ratelimit.ts";
 import type { Ctx } from "../types.ts";
 import { finishSignInStep } from "../sign-in-repeat.ts";
-import { emailTaken } from "./auth.ts";
 import { checkBusiness, readBusiness } from "./company-business.ts";
 import { TERMS_VERSION } from "../terms-versions.ts";
 import { checkPhoneCode, codeOf, consumePhoneCode, phoneOf, sendPhoneCode } from "./phone-auth.ts";
 import { readObject } from "./recruiting-shared.ts";
+import { emailTaken } from "./social-sign-in.ts";
 
 // The employer wizard after the mail code: business check, then the representative's phone, then the password.
 // Each step is kept on the pending email_signups row (0084), so the client cannot skip or replay one in another order.
