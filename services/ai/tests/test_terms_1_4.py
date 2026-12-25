@@ -88,7 +88,7 @@ async def test_tools_note_and_fixed_prompt_of_the_three_accounts(monkeypatch):
         version, published, on = account.values
         monkeypatch.setenv("TERMS_1_4_PUBLISHED_ON", published)
         offered, seen = await _turn(monkeypatch, version)
-        assert (GATED <= offered) is on, account.id
+        assert (offered >= GATED) is on, account.id
         assert bool(GATED & offered) is on, account.id
         notes = [content for content in seen if content.startswith(NOTE)]
         assert bool(notes) is not on, account.id

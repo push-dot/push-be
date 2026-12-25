@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from typing import Any
 from uuid import UUID
 
 
@@ -10,7 +11,7 @@ def card_options(event: dict) -> list[dict]:
     stored: list[dict] = []
     seen: set[str] = set()
 
-    def add(item: dict) -> None:
+    def add(item: Any) -> None:
         if not isinstance(item, dict):
             return
         raw_id = item.get("id")

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from typing import Any
 
 from app.domain.posting_match import CANDIDATE_CAP, SCORE_CAP
 from app.korean_style import REPLY_STYLE
@@ -161,7 +162,7 @@ def _post_inputs(text: str, _context: dict) -> dict:
     return {"topic": matched.group(1).strip() if matched else ""}
 
 
-_SPECS = {
+_SPECS: dict[str, dict[str, Any]] = {
     # The first 부족한 점 찾기 of a thread; once an analysis exists the resume flow's strategy step takes over.
     "gaps": {
         "read_tools": ("get_posting", "search_postings", "get_my_profile", "list_documents", "get_document", "get_fit_score"),

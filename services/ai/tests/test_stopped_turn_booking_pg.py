@@ -14,7 +14,7 @@ from langchain_core.outputs import ChatGeneration, LLMResult
 from app.db import DB
 from app.domain import entities as ent
 from app.domain.errors import DomainError
-from app.domain.services.ai import usage_row_id
+from app.domain.services.usage_rows import usage_row_id
 from app.framework.llm import AiUsageCallback
 from app.harness.model import GateModel, settle_turn
 from app.infrastructure.store_ai import AiUsageStore

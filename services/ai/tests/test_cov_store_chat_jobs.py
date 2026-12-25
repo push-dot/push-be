@@ -4,7 +4,11 @@ import pytest
 
 from app.claimctx import LostClaim, claim_job, claim_token
 from app.infrastructure.store_chat_jobs import (
-    STALE_RUNNING_S, ChatJobStore, QueueJobs, _affected, user_message_id,
+    STALE_RUNNING_S,
+    ChatJobStore,
+    QueueJobs,
+    _affected,
+    user_message_id,
 )
 from tests.cov_fakes import NOW, fake_db
 

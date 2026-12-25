@@ -6,8 +6,8 @@ import { readObject } from "./recruiting-shared.ts";
 import { SIGN_IN_REPEAT_MS, conflict, purgeSignInRepeats } from "../sign-in-repeat.ts";
 import type { Claim } from "../sign-in-repeat.ts";
 import type { Ctx } from "../types.ts";
-import { issue } from "./auth.ts";
 import { issueEmailToken } from "./email-auth.ts";
+import { issue } from "./auth-session.ts";
 
 // A first try still "running" after this is taken to be gone.
 const RUNNING_MS = 60 * 1000;

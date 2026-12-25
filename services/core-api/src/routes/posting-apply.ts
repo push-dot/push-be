@@ -2,7 +2,6 @@ import { isLockTimeout, isUndefinedColumn, isUnique, namesUndefinedColumn, one, 
 import type { Query } from "../db.ts";
 import { boundTransaction, lockOwner } from "../billing/credits.ts";
 import { applyConsentOf } from "../apply-consent.ts";
-import { langOf } from "./agenda.ts";
 import { missingContact } from "./contact.ts";
 import { enqueueIngest } from "../jobs/ingest.ts";
 import { searchFields } from "../hangul.ts";
@@ -16,6 +15,7 @@ import {
   sentByApply, sentToCompany, notFound, readObject, rejectFields, openableUrl, openClause, deadlineOpen,
   withPublicStatus,
 } from "./recruiting-shared.ts";
+import { langOf } from "../reply-lang.ts";
 
 async function requireOpenPosting(ctx: Ctx, idRaw: string): Promise<string> {
   const id = requireUuid(idRaw, "id");

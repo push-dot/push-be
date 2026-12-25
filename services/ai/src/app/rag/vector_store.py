@@ -69,7 +69,7 @@ def require_tenant(filters: MetadataFilters | None):
             kinds = [str(value) for value in item.value]
         elif item.key == "source_type" and item.operator == FilterOperator.EQ and item.value:
             kinds = [str(item.value)]
-    if not users and not companies or len(users) > 1 or len(companies) > 1:
+    if (not users and not companies) or len(users) > 1 or len(companies) > 1:
         raise ValueError("query requires a user or company filter")
     return (users[0] if users else None, companies[0] if companies else None, model, kinds)
 

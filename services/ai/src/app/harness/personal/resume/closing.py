@@ -1,6 +1,8 @@
 """What the person is told at the end."""
 from __future__ import annotations
 
+from typing import Any
+
 from app.harness.evidence_loop.final import (
     Final,
     late_lines,
@@ -117,10 +119,10 @@ def _profile_result(document_id: str, name: str, headline: str, state: dict) -> 
 
 
 def _done(state: dict, source: str) -> dict:
-    drafts = state.get("drafts") if isinstance(state.get("drafts"), dict) else {}
-    analysis = state.get("analysis") if isinstance(state.get("analysis"), dict) else {}
+    drafts: Any = state.get("drafts") if isinstance(state.get("drafts"), dict) else {}
+    analysis: Any = state.get("analysis") if isinstance(state.get("analysis"), dict) else {}
     changes = drafts.get("changes")
-    bullets = changes if isinstance(changes, list) and changes else analysis.get("improvements")
+    bullets: Any = changes if isinstance(changes, list) and changes else analysis.get("improvements")
     if not isinstance(bullets, list):
         bullets = []
     return done_summary(source, state.get("fit_from"), state.get("fit_to"), bullets)
@@ -168,8 +170,8 @@ def present_message(view: dict, notes, *, extras: bool, saved: str = "") -> str:
     if drafted:
         labels = [_TARGET_LABELS[target] for target in _targets(view)]
         made = [f"{labels[0]} · {saved}" if saved else labels[0], *labels[1:]]
-    drafts = view.get("drafts") if isinstance(view.get("drafts"), dict) else {}
-    analysis = view.get("analysis") if isinstance(view.get("analysis"), dict) else {}
+    drafts: Any = view.get("drafts") if isinstance(view.get("drafts"), dict) else {}
+    analysis: Any = view.get("analysis") if isinstance(view.get("analysis"), dict) else {}
     left = verify_items([item for item in drafts.get("verify_left") or [] if isinstance(item, dict)])
     if drafted and not saved:
         left.append("저장하지 못했어요. 다시 시도해 주세요.")

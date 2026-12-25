@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
+from typing import Any
 from uuid import UUID
 
 from langchain_core.messages import SystemMessage
@@ -30,6 +32,8 @@ def quick_start_resume(intent: object, current: dict | None = None) -> dict | No
     if not isinstance(intent, str):
         return None
     current = current if isinstance(current, dict) else {}
+    seed: dict[str, Any]
+    drafts: Any
     if intent == "match_posting":
         seed = {
             "status": "active", "phase": "intake",
@@ -85,7 +89,7 @@ def leave_flow(summary: str, **update) -> Command:
     )
 
 
-def _resume_dict(state: dict) -> dict:
+def _resume_dict(state: Mapping[str, Any]) -> dict:
     raw = state.get("resume") or {}
     if isinstance(raw, str):
         try:
@@ -100,21 +104,21 @@ def _wants_resume_fix(text: str) -> bool:
     return any(mark in folded for mark in _RESUME_FIX)
 
 
-def _attachment_inputs(state: dict) -> dict:
-    context = state.get("context") if isinstance(state.get("context"), dict) else {}
+def _attachment_inputs(state: Mapping[str, Any]) -> dict:
+    context: Any = state.get("context") if isinstance(state.get("context"), dict) else {}
     attachments = []
     for item in context.get("evidenceIds") or []:
         text = str(item).strip()
         if text and text not in attachments:
             attachments.append(text)
-    inputs = {"attachments": attachments}
+    inputs: dict[str, Any] = {"attachments": attachments}
     document_id = context.get("documentId")
     if document_id:
         inputs["documentId"] = str(document_id)
     return inputs
 
 
-async def _resume_from_attachment(db, state: dict) -> dict | None:
+async def _resume_from_attachment(db, state: Mapping[str, Any]) -> dict | None:
     if state.get("intent"):
         return None
     if not _wants_resume_fix(_human_text(state)):
@@ -153,7 +157,7 @@ def _public_resume(result: dict) -> dict:
     return {key: result[key] for key in ResumeState.model_fields if key in result}
 
 
-def _child_resume(state: dict) -> dict:
+def _child_resume(state: Mapping[str, Any]) -> dict:
     child = dict(_resume_dict(state))
     for key in ("conversation_id", "user_id", "access_mode"):
         if not child.get(key):

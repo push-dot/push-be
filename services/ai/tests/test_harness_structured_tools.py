@@ -2,11 +2,11 @@ from __future__ import annotations
 
 from pydantic import BaseModel
 
-from push_agent.harness.tools import EMPLOYER_TOOLS
+from app.harness.personal.resume.tools import RESUME_TOOLS
 from app.harness.personal.tools import PERSONAL_TOOLS
 from app.harness.policy import Tier
-from app.harness.personal.resume.tools import RESUME_TOOLS
 from app.harness.tools import ToolContext, ToolSpec
+from push_agent.harness.tools import EMPLOYER_TOOLS
 from tests.test_harness_employer import _TIERS as EMPLOYER_TIERS
 from tests.test_harness_personal import _TIERS as PERSONAL_TIERS
 

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from app.harness.personal.resume.progress import _josa, _line, _to, marked_text
 
 
@@ -73,7 +75,7 @@ _ACTION_TAG = {
 }
 
 
-def strategy_plan(output: dict) -> dict | None:
+def strategy_plan(output: Any) -> dict | None:
     if not isinstance(output, dict):
         return None
     sections = output.get("sections")
@@ -312,7 +314,7 @@ def feedback_plan(analysis: dict) -> dict | None:
     raw = analysis.get("feedback") if isinstance(analysis, dict) else None
     if not isinstance(raw, list):
         return None
-    rows = []
+    rows: list[Any] = []
     for item in raw:
         if len(rows) >= 5:
             break

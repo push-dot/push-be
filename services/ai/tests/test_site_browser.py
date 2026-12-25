@@ -8,7 +8,8 @@ import base64
 
 import pytest
 
-from app.browser.site_session import BrowserBusy, SiteBrowser, SiteSession
+from app.browser.site_browser import BrowserBusy, SiteBrowser
+from app.browser.site_session import SiteSession
 from app.harness.core_client import CoreError
 
 DOMAIN = "shop.example.test"

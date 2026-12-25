@@ -2,9 +2,8 @@ from __future__ import annotations
 
 from uuid import uuid4
 
-from langgraph.checkpoint.memory import MemorySaver
-
 import pytest
+from langgraph.checkpoint.memory import MemorySaver
 
 from app.harness.graph import astream_harness, build_harness_graph
 from app.harness.personal.reference import reference_lines

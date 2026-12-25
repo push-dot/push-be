@@ -19,8 +19,8 @@ def make_document(documents):
                 req.expected_revision, req.evidence_ids, req.analysis_id,
                 ai_options(req.ai), req.language)
         except ValidationError as err:
-            raise JobFailed({"code": "VALIDATION_ERROR", "message": str(err.errors()[0]["msg"])})
+            raise JobFailed({"code": "VALIDATION_ERROR", "message": str(err.errors()[0]["msg"])}) from err
         except DomainError as err:
-            raise JobFailed({"code": err.code, "message": err.message, "details": err.details})
+            raise JobFailed({"code": err.code, "message": err.message, "details": err.details}) from err
         return to_jsonable({"operationId": op.id, **op.result.value})
     return document

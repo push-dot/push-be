@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from uuid import UUID, uuid4
 
@@ -8,13 +8,13 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from httpx import ASGITransport, AsyncClient
 
+from app.api.middleware import ApiMiddleware
 from app.db import NotFoundError
 from app.domain.entities import User
-from app.api.middleware import ApiMiddleware
 
 USER = User(id=UUID("00000000-0000-4000-8000-000000000001"),
             display_name="Dev User", locale="ko",
-            created_at=datetime.now(timezone.utc))
+            created_at=datetime.now(UTC))
 
 
 class StubAuth:

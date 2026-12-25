@@ -249,10 +249,15 @@ class GateModel:
                 return await retry()
             raise provider_failure(err, self.ai.provider, self.ai.model) from None
 
+    def _name_turn(self, model: str) -> None:
+        """The turn's model, for its usage row and statistics, is the main tier's: a helper's is not."""
+        if self.tier == "main":
+            self.turn["model"] = model
+
     async def _on_fallback(self, messages, *, tools: bool = True):
         """One retry after a silent first chunk (see _fallback_model); billed on the answering model."""
         model = self._fallback_model()
-        self.turn["model"] = model
+        self._name_turn(model)
         return await self._open(messages, tools=tools, model=model)
 
     async def ainvoke(self, messages, **kwargs):
@@ -317,7 +322,7 @@ class GateModel:
                 if attempt == 0 and not sent and _worth_fallback(err):
                     model_name = self._fallback_model()
                     # The retry is billed on the model that actually answers it.
-                    self.turn["model"] = model_name
+                    self._name_turn(model_name)
                     continue
                 raise provider_failure(err, self.ai.provider, self.ai.model) from None
             if last is not None:

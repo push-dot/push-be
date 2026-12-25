@@ -1,7 +1,7 @@
 import json
 from pathlib import Path
 
-from app.harness.memory import estimate_tokens
+from app.framework.tokens import estimate_tokens
 
 FIXTURE = Path(__file__).parent / "fixtures" / "korean_token_samples.json"
 SAMPLES = json.loads(FIXTURE.read_text("utf-8"))

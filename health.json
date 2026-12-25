@@ -1,10 +1,10 @@
 {
   "numbers": {
-    "files_over_500": 10,
+    "files_over_500": 3,
     "files_over_1000": 0,
-    "lines_over_500": 910,
+    "lines_over_500": 124,
     "todo": 1,
-    "lint_off": 1,
+    "lint_off": 0,
     "any": 0,
     "test_skipped": 0,
     "silent_catch": 44

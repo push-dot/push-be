@@ -10,11 +10,11 @@ from langchain_core.messages import ToolMessage
 from langgraph.types import Command
 
 from app.harness.card_rows import kst_times
-from app.harness.memory import split_card_line
 from app.harness.personal import google_tools, memory_tools, tool_args
 from app.harness.personal import tools as personal_tools
 from app.harness.personal.tasks import list_tasks, upsert_task
 from app.harness.policy import Tier
+from app.harness.tool_results import split_card_line
 from app.harness.tools import ToolContext, ToolSpec
 from tests import test_bot_own_job_pg as own_job
 from tests import test_bot_tasks_pg as tasks_pg

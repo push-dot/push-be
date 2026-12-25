@@ -4,7 +4,6 @@ import logging
 import math
 from datetime import datetime
 from fractions import Fraction
-from typing import Optional
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -162,7 +161,7 @@ USAGE_FAILED = "FAILED"
 class AiUsage(Model):
     id: UUID
     user_id: UUID = Field(exclude=True)
-    operation_id: Optional[UUID] = None
+    operation_id: UUID | None = None
     provider: str
     model: str
     managed: bool
@@ -171,8 +170,8 @@ class AiUsage(Model):
     cost_micro_credits: int
     status: str
     created_at: datetime
-    error_cause: Optional[str] = None
-    provider_request_id: Optional[str] = None
+    error_cause: str | None = None
+    provider_request_id: str | None = None
 
 
 class AICompletion(BaseModel):
@@ -181,4 +180,4 @@ class AICompletion(BaseModel):
     usage: dict = Field(default_factory=dict, exclude=True)
     input_tokens: int
     output_tokens: int
-    usage_id: Optional[UUID] = None
+    usage_id: UUID | None = None

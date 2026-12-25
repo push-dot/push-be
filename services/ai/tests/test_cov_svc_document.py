@@ -20,7 +20,8 @@ from app.domain.errors import DomainError
 from app.domain.pagination import PageRequest
 from app.domain.services.document import DocumentService, compute_quality
 from tests import test_cov_svc_fakes as f
-from tests.test_cov_svc_approval import _AsUser, _svc as _approval_svc
+from tests.test_cov_svc_approval import _AsUser
+from tests.test_cov_svc_approval import _svc as _approval_svc
 
 A, B = uuid4(), uuid4()
 
@@ -317,7 +318,7 @@ async def test_finalize_refuses_unsupported_claims():
 
 async def test_finalize_requires_matching_approval_and_evidence_use():
     s = _svc()
-    d, e, v = await _generated(s)
+    d, _e, v = await _generated(s)
     other_ver = v.model_copy(deep=True, update={"id": uuid4(), "number": 2})
     fa_other = await _approve(s, ent.APPROVAL_DOCUMENT_FINALIZE, None, v.id)
     await s.documents.create_version(other_ver)
@@ -404,7 +405,7 @@ async def test_create_revision_guards():
     await _raises("VALIDATION_ERROR", s.create_revision(A, d.id, 2, v.id, missing, "REWRITE", "", None))
     await _raises("REVISION_CONFLICT", s.create_revision(A, d.id, 1, v.id, sel, "REWRITE", "", None))
     await _raises("NOT_FOUND", s.create_revision(B, d.id, 2, v.id, sel, "REWRITE", "", None))
-    other, ov = await _with_version(s)
+    _other, ov = await _with_version(s)
     await _raises("NOT_FOUND", s.create_revision(A, d.id, 2, ov.id, sel, "REWRITE", "", None))
     arch = _doc(s, status=ent.DOC_ARCHIVED)
     await _raises("INVALID_TRANSITION", s.create_revision(A, arch.id, 1, v.id, sel, "REWRITE", "", None))

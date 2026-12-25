@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
@@ -9,14 +9,17 @@ from app.db import NotFoundError
 from app.domain import entities as ent
 from app.domain.errors import DomainError
 from app.domain.services.project import (
-    ProjectService, PEV_SELF_REPORTED, RUN_VERIFIED, RUN_VERIFYING,
+    PEV_SELF_REPORTED,
+    RUN_VERIFIED,
+    RUN_VERIFYING,
+    ProjectService,
 )
 from app.infrastructure.store_projects import ProjectStore
 from tests.stubs import FakeDB, StubAiUsageStore, StubOperationStore, StubUserStore
 
 
 def _now():
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 class StubProjectStore:

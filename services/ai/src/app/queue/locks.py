@@ -1,5 +1,6 @@
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from typing import Any
 from uuid import uuid4
 
 from redis.exceptions import WatchError
@@ -15,7 +16,7 @@ async def acquire_lock(redis, key: str, ttl_s: int) -> str | None:
     return token if ok else None
 
 
-async def _if_owner(redis, key: str, token: str, apply: Callable[[object], None]) -> bool:
+async def _if_owner(redis, key: str, token: str, apply: Callable[[Any], object]) -> bool:
     """Run ``apply`` in a MULTI only while ``key`` still holds ``token`` (WATCH, no Lua)."""
     async with redis.pipeline(transaction=True) as pipe:
         try:

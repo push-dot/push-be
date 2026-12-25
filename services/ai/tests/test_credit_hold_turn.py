@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+from typing import ClassVar
 
 import pytest
 from langchain_core.messages import HumanMessage, ToolMessage
@@ -33,8 +34,8 @@ class _HoldGate(Gate):
 
 
 class _LC(ScriptedLC):
-    limits: list = []
-    efforts: list = []
+    limits: ClassVar[list] = []
+    efforts: ClassVar[list] = []
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)

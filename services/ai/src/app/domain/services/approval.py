@@ -1,28 +1,31 @@
 from __future__ import annotations
-from app.clock import utcnow
-from datetime import datetime
-from typing import Optional
+
+import json
 from uuid import UUID, uuid4
 
-from app.framework.log_event import APPROVAL_CONSUMED, log_event
-
+from app.clock import utcnow
 from app.db import DB, NotFoundError
 from app.domain import entities as ent
 from app.domain.errors import (
-    DomainError, approval_required, approval_stale, internal,
-    invalid_transition, map_revision_err, not_found, revision_conflict,
+    DomainError,
+    approval_required,
+    approval_stale,
+    internal,
+    invalid_transition,
+    map_revision_err,
+    not_found,
+    revision_conflict,
     validation_field,
 )
 from app.domain.pagination import PageRequest
 from app.domain.validators import hash_bytes
+from app.framework.log_event import APPROVAL_CONSUMED, log_event
 from app.infrastructure.store_applications import ApplicationStore, SubmissionStore
 from app.infrastructure.store_documents import DocumentStore
 from app.infrastructure.store_evidence import EvidenceStore
 from app.infrastructure.store_operations import ApprovalStore
 from app.infrastructure.store_projects import ProjectStore
 from app.jsonutil import to_jsonable
-import json
-
 
 
 def hash_json(v) -> str:
@@ -40,20 +43,20 @@ class ApprovalService:
         self.submissions = SubmissionStore(db)
         self.projects = ProjectStore(db)
 
-    async def list(self, user_id: UUID, application_id: Optional[UUID],
-                   status: Optional[str], page):
+    async def list(self, user_id: UUID, application_id: UUID | None,
+                   status: str | None, page):
         try:
             return await self.approvals.list(user_id, application_id, status, page)
-        except Exception:
-            raise internal()
+        except Exception as err:
+            raise internal() from err
 
     async def get(self, user_id: UUID, id_: UUID) -> tuple[ent.Approval, dict]:
         try:
             a = await self.approvals.get(user_id, id_)
         except NotFoundError:
-            raise not_found()
-        except Exception:
-            raise internal()
+            raise not_found() from None
+        except Exception as err:
+            raise internal() from err
         return a, await self._target_summary(user_id, a)
 
     async def _target_summary(self, user_id: UUID, a: ent.Approval) -> dict:
@@ -76,22 +79,22 @@ class ApprovalService:
                         "arguments": r.arguments, "prompt": r.prompt}
         except NotFoundError:
             return {}
-        except Exception:
-            raise internal()
+        except Exception as err:
+            raise internal() from err
         return {}
 
     async def create(self, user_id: UUID, kind: str,
-                     application_id: Optional[UUID],
-                     target_id: UUID, target_revision: Optional[int]) -> ent.Approval:
+                     application_id: UUID | None,
+                     target_id: UUID, target_revision: int | None) -> ent.Approval:
         if not ent.valid_approval_kind(kind):
             raise validation_field("kind", "unsupported kind")
         if application_id is not None:
             try:
                 await self.applications.get(user_id, application_id)
             except NotFoundError:
-                raise not_found()
-            except Exception:
-                raise internal()
+                raise not_found() from None
+            except Exception as err:
+                raise internal() from err
         h = await self._hash_target(user_id, kind, application_id, target_id)
         now = utcnow()
         a = ent.Approval(
@@ -102,12 +105,12 @@ class ApprovalService:
             created_at=now, updated_at=now)
         try:
             await self.approvals.create(a)
-        except Exception:
-            raise internal()
+        except Exception as err:
+            raise internal() from err
         return a
 
     async def _hash_target(self, user_id: UUID, kind: str,
-                           application_id: Optional[UUID],
+                           application_id: UUID | None,
                            target_id: UUID) -> str:
         nil = UUID(int=0)
         try:
@@ -140,11 +143,11 @@ class ApprovalService:
                     raise not_found()
                 return r.payload_hash
         except NotFoundError:
-            raise not_found()
+            raise not_found() from None
         except DomainError:
             raise
-        except Exception:
-            raise internal()
+        except Exception as err:
+            raise internal() from err
         raise validation_field("kind", "unsupported kind")
 
     async def decide(self, user_id: UUID, id_: UUID, expected: int,
@@ -158,7 +161,7 @@ class ApprovalService:
             try:
                 a = await self.approvals.get(user_id, id_)
             except NotFoundError:
-                raise not_found()
+                raise not_found() from None
             # Chat cards (TOOL_ACTION, DOCUMENT_EDIT, ...) are decided through core's
             # conversation approval route, which also enqueues the resume job.
             if not ent.valid_approval_kind(a.kind):
@@ -172,7 +175,7 @@ class ApprovalService:
                 try:
                     await self.approvals.update(a, expected)
                 except Exception as err:
-                    raise map_revision_err(err)
+                    raise map_revision_err(err) from err
                 a.revision = expected + 1
                 return
             if a.status != ent.APPROVAL_PENDING:
@@ -183,7 +186,7 @@ class ApprovalService:
             try:
                 await self.approvals.update(a, expected)
             except Exception as err:
-                raise map_revision_err(err)
+                raise map_revision_err(err) from err
             a.revision = expected + 1
             out = a
 
@@ -193,14 +196,14 @@ class ApprovalService:
         return out
 
     async def consume(self, user_id: UUID, approval_id: UUID, kind: str,
-                      application_id: Optional[UUID], target_id: UUID,
+                      application_id: UUID | None, target_id: UUID,
                       expected_hash: str) -> ent.Approval:
         try:
             a = await self.approvals.get(user_id, approval_id)
         except NotFoundError:
-            raise approval_required("approval not found")
-        except Exception:
-            raise internal()
+            raise approval_required("approval not found") from None
+        except Exception as err:
+            raise internal() from err
         if (a.kind != kind or a.application_id != application_id
                 or a.target_id != target_id):
             raise approval_required("approval does not cover this target")
@@ -218,7 +221,7 @@ class ApprovalService:
             try:
                 await self.approvals.update(a, a.revision)
             except Exception as err:
-                raise map_revision_err(err)
+                raise map_revision_err(err) from err
             a.revision += 1
             log_event(
                 APPROVAL_CONSUMED,
@@ -235,21 +238,21 @@ class ApprovalService:
         try:
             page = await self.approvals.list(
                 user_id, application_id, ent.APPROVAL_DENIED, PageRequest(limit=100))
-        except Exception:
-            raise internal()
+        except Exception as err:
+            raise internal() from err
         return {a.target_id for a in page.items if a.kind == ent.APPROVAL_EVIDENCE_USE}
 
     async def require_evidence_use(self, user_id: UUID,
-                                   application_id: Optional[UUID],
+                                   application_id: UUID | None,
                                    evidence_id: UUID) -> None:
         try:
             a = await self.approvals.find_active(
                 user_id, ent.APPROVAL_EVIDENCE_USE, application_id, evidence_id, utcnow())
         except NotFoundError:
             raise approval_required(
-                "EVIDENCE_USE approval required for evidence " + str(evidence_id))
-        except Exception:
-            raise internal()
+                "EVIDENCE_USE approval required for evidence " + str(evidence_id)) from None
+        except Exception as err:
+            raise internal() from err
         if a.status != ent.APPROVAL_APPROVED:
             raise approval_required(
                 "EVIDENCE_USE approval required for evidence " + str(evidence_id))

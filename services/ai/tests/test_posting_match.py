@@ -6,7 +6,11 @@ import pytest
 
 from app.domain.posting_fit import fit_view
 from app.domain.posting_match import (
-    CANDIDATE_CAP, FIT_FLOOR, SCORE_CAP, cosine_similarity, rank_postings,
+    CANDIDATE_CAP,
+    FIT_FLOOR,
+    SCORE_CAP,
+    cosine_similarity,
+    rank_postings,
 )
 from app.domain.services.posting_match import find_matching_postings
 from app.infrastructure.posting_fit_cache import load_fit

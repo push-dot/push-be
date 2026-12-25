@@ -75,7 +75,7 @@ async def _read_guide(ctx: ToolContext, args: ReadGuideArgs) -> dict[str, Any]:
 
 async def _recall_result(ctx: ToolContext, args: RecallResultArgs) -> dict[str, Any]:
     """B-36: page the full result that shorten_tool_results replaced."""
-    from app.harness.memory import recall_tool_result
+    from app.harness.tool_results import recall_tool_result
 
     text = ctx.original_results.get(args.call_id)
     if text is not None:

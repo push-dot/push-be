@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from langgraph.checkpoint.memory import MemorySaver
-from langgraph.types import Command
 
 from app.harness.personal.resume.graph import build_resume_graph
 from tests.test_harness_resume import _Approvals, _base, _config, _PhaseModel

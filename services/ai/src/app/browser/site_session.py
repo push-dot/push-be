@@ -12,205 +12,37 @@ limits:
 
 from __future__ import annotations
 
-import asyncio
-import contextlib
-import json
-import logging
 import re
 import time
 from datetime import UTC, datetime
-from typing import Any
-from urllib.parse import quote, urlsplit
+from typing import TYPE_CHECKING, Any
 
+from app.browser.page_scripts import (
+    _CAPTCHA_FRAMES,
+    _CAPTCHA_TEXT,
+    _CHECKED_LABEL,
+    _ELEMENT_LABEL,
+    _ELEMENT_SELECTOR,
+    _ELEMENT_TAG,
+    _EXTRA_AUTH_TEXT,
+    _FIELD_INFO,
+    _FORM_STATE,
+    _IFRAME_SRCS,
+    _MASK_LABELS,
+    _MASK_SELECTORS,
+    _MAX_ELEMENTS,
+    _MAX_LABEL,
+    _MAX_TEXT,
+    _PAGE_TEXT,
+    _TYPE_REFUSED,
+    _UNCHECKED_LABEL,
+)
+from app.browser.site_state import _GOOGLE_HOST, _filter_state, _is_site_host, _session_path
 from app.config import site_writes_off
-from app.framework.tasks import spawn
-from app.harness.core_client import CoreError
 from app.harness.personal.fill_secret import _PROPS, _field_ok, _url_host, canonical_host
 
-_GOOGLE_HOST = re.compile(r"(^|\.)google\.[a-z.]+$")
-_IDLE_TTL = 300.0
-_MAX_SESSIONS = 3
-_GOTO_TIMEOUT_MS = 30000
-_MASK_SELECTORS = (
-    'input[type="password" i]',
-    'input[autocomplete~="one-time-code"]',
-    'input[autocomplete^="cc-"]',
-)
-_CAPTCHA_FRAMES = ("recaptcha", "hcaptcha", "challenges.cloudflare.com")
-_CAPTCHA_TEXT = ("보안문자", "자동입력 방지", "i'm not a robot")
-_EXTRA_AUTH_TEXT = ("2단계 인증", "추가 인증", "본인 확인")
-_TYPE_REFUSED = frozenset({"file", "checkbox", "radio", "hidden", "submit", "image"})
-_CHECKED_LABEL = "선택함"
-_UNCHECKED_LABEL = "선택 " + "안 함"
-_ELEMENT_SELECTOR = "a, button, input, textarea, select, [role=button]"
-_MAX_ELEMENTS = 60
-_MAX_LABEL = 80
-_MAX_TEXT = 4000
-_SENSITIVE_LABELS = (
-    "주민등록",
-    "주민번호",
-    "계좌",
-    "카드번호",
-    "비밀번호",
-    "인증번호",
-    "password",
-    "one-time-code",
-    "account number",
-    "routing number",
-    "cvv",
-    "cvc",
-)
-_ELEMENT_TAG = "el => el.tagName.toLowerCase()"
-_FIELD_INFO = """el => ({
-  tag: el.tagName.toLowerCase(),
-  type: (el.getAttribute('type') || '').toLowerCase(),
-  label: el.getAttribute('aria-label') || el.getAttribute('placeholder')
-    || el.getAttribute('name') || '',
-  inForm: !!el.form,
-})"""
-_MASK_LABELS = r"""() => {
-  const words = __WORDS__;
-  let count = 0;
-  for (const el of document.querySelectorAll('input, textarea')) {
-    const label = ((el.getAttribute('aria-label') || '') + ' '
-      + (el.getAttribute('placeholder') || '') + ' ' + (el.getAttribute('name') || '')
-      + ' ' + (el.id || '')).toLowerCase();
-    if (words.some(word => label.includes(word))) {
-      el.setAttribute('data-push-mask', '1');
-      count += 1;
-    }
-  }
-  return count;
-}""".replace("__WORDS__", json.dumps(_SENSITIVE_LABELS))
-# Form values for the approval hash. Secret values stay in the page: only presence and length
-# come back, so a changed password is caught without reading it.
-_FORM_STATE = r"""() => {
-  const pick = value => typeof value === 'string' && value.trim() ? value : '';
-  const labelOf = el => {
-    const tag = el.tagName.toLowerCase();
-    const named = pick(el.getAttribute('aria-label')) || pick(el.getAttribute('placeholder'))
-      || pick(el.getAttribute('name'));
-    if (tag === 'input' || tag === 'textarea' || tag === 'select') return named;
-    return pick(el.getAttribute('aria-label')) || pick(el.innerText)
-      || pick(el.getAttribute('placeholder')) || pick(el.getAttribute('name'));
-  };
-  const words = __WORDS__;
-  const isSecret = (el, label) => {
-    const type = (el.getAttribute('type') || '').toLowerCase();
-    const ac = (el.getAttribute('autocomplete') || '').toLowerCase();
-    if (type === 'password' || ac.includes('one-time-code') || ac.startsWith('cc-')) return true;
-    const low = (label + ' ' + (el.getAttribute('name') || '') + ' ' + (el.id || '')).toLowerCase();
-    return words.some(word => low.includes(word));
-  };
-  const fields = [];
-  for (const el of document.querySelectorAll('input, textarea, select')) {
-    if (fields.length >= 40) break;
-    if (el.disabled) continue;
-    const tag = el.tagName.toLowerCase();
-    const type = (el.getAttribute('type') || '').toLowerCase();
-    if (['hidden', 'submit', 'button', 'image', 'file', 'reset'].includes(type)) continue;
-    const label = labelOf(el).replace(/\s+/g, ' ').trim().slice(0, 80);
-    if (!label) continue;
-    const secret = isSecret(el, label);
-    let value = '';
-    if (tag === 'select') value = el.options[el.selectedIndex]
-      ? el.options[el.selectedIndex].label : '';
-    else if (type === 'checkbox' || type === 'radio') value = el.checked ? 'checked' : 'unchecked';
-    else value = el.value || '';
-    const kind = secret ? 'secret' : tag === 'select' ? 'select'
-      : (type === 'checkbox' || type === 'radio') ? 'check' : 'text';
-    const entry = { label, kind,
-      value: secret ? (value ? '••••' : '') : String(value).slice(0, 500) };
-    if (secret) { entry.present = !!value; entry.length = String(value).length; }
-    fields.push(entry);
-  }
-  return { url: location.href, fields };
-}""".replace("__WORDS__", json.dumps(_SENSITIVE_LABELS))
-_ELEMENT_LABEL = """el => {
-  const pick = value => typeof value === 'string' && value.trim() ? value : '';
-  const tag = el.tagName.toLowerCase();
-  const named = pick(el.getAttribute('aria-label')) || pick(el.getAttribute('placeholder'))
-    || pick(el.getAttribute('name'));
-  if (tag === 'input' || tag === 'textarea' || tag === 'select') return named;
-  return pick(el.getAttribute('aria-label')) || pick(el.innerText)
-    || pick(el.getAttribute('placeholder')) || pick(el.getAttribute('name'));
-}"""
-_IFRAME_SRCS = """() => Array.from(document.querySelectorAll('iframe'))
-  .map(frame => frame.getAttribute('src') || '')"""
-_PAGE_TEXT = """() => {
-  const host = document.createElement('div');
-  host.style.cssText = 'position:fixed;left:-100000px;top:0;width:1000px;';
-  const clone = document.body.cloneNode(true);
-  clone.querySelectorAll('input, textarea, select, script, style, noscript, template')
-    .forEach(el => el.remove());
-  host.appendChild(clone);
-  document.documentElement.appendChild(host);
-  const text = host.innerText || '';
-  host.remove();
-  return text;
-}"""
-
-_log = logging.getLogger(__name__)
-
-
-class BrowserBusy(Exception):
-    """The per-user or per-process session cap is reached."""
-
-
-def _session_path(domain: str) -> str:
-    return f"/api/v1/internal/vault/site-sessions/{quote(domain, safe='')}"
-
-
-def _is_site_host(host: str, domain: str) -> bool:
-    return host == domain or host.endswith("." + domain)
-
-
-def _cookie_ok(cookie: object, domain: str) -> bool:
-    if not isinstance(cookie, dict):
-        return False
-    raw = cookie.get("domain")
-    if not isinstance(raw, str):
-        return False
-    host = canonical_host(raw.strip().lstrip(".").rstrip("."))
-    if host is None or _GOOGLE_HOST.search(host):
-        return False
-    return _is_site_host(host, domain)
-
-
-def _origin_ok(entry: object, domain: str) -> bool:
-    if not isinstance(entry, dict):
-        return False
-    origin = entry.get("origin")
-    if not isinstance(origin, str):
-        return False
-    try:
-        if urlsplit(origin).scheme.lower() != "https":
-            return False
-    except ValueError:
-        return False
-    host = canonical_host(origin)
-    if host is None or _GOOGLE_HOST.search(host):
-        return False
-    return _is_site_host(host, domain)
-
-
-def _filter_state(state: object, domain: str) -> dict[str, Any]:
-    """Only this site's cookies and https origins leave the browser for core."""
-    state = state if isinstance(state, dict) else {}
-    cookies = state.get("cookies")
-    origins = state.get("origins")
-    return {
-        "cookies": [c for c in cookies if _cookie_ok(c, domain)]
-        if isinstance(cookies, list)
-        else [],
-        "origins": [o for o in origins if _origin_ok(o, domain)]
-        if isinstance(origins, list)
-        else [],
-    }
-
-
-def _empty_state() -> dict[str, Any]:
-    return {"cookies": [], "origins": []}
+if TYPE_CHECKING:
+    from app.browser.site_browser import SiteBrowser
 
 
 class SiteSession:
@@ -513,146 +345,3 @@ class SiteSession:
         self._touch()
         host = _url_host(self._page.url)
         return host is not None and _is_site_host(host, self.domain)
-
-
-class SiteBrowser:
-    """One lazily launched Chromium for the process, and the open sessions on it.
-
-    Instantiate once per process and share it."""
-
-    def __init__(self, *, idle_ttl: float = _IDLE_TTL, max_sessions: int = _MAX_SESSIONS):
-        self._idle_ttl = idle_ttl
-        self._max_sessions = max_sessions
-        self._sessions: dict[str, SiteSession] = {}
-        self._reserved: set[str] = set()
-        self._browser: Any = None
-        self._playwright: Any = None
-        self._lock = asyncio.Lock()
-        self._launch_lock = asyncio.Lock()
-        self._reaper: asyncio.Task[None] | None = None
-
-    async def _ensure_browser(self) -> Any:
-        async with self._launch_lock:
-            if self._browser is not None:
-                return self._browser
-            from playwright.async_api import async_playwright
-
-            self._playwright = await async_playwright().start()
-            try:
-                self._browser = await self._playwright.chromium.launch(headless=True)
-            except BaseException:
-                await self._playwright.stop()
-                self._playwright = None
-                raise
-            return self._browser
-
-    async def _new_context(self, storage: dict[str, Any]) -> Any:
-        browser = await self._ensure_browser()
-        return await browser.new_context(storage_state=storage)
-
-    async def _load(self, user_id: str, domain: str, core: Any) -> dict[str, Any]:
-        if site_writes_off():
-            return _empty_state()
-        try:
-            stored = await core.call("GET", _session_path(domain), user_id=user_id)
-        except CoreError as err:
-            if err.status == 404:
-                return _empty_state()
-            raise
-        return _filter_state(stored, domain)
-
-    async def open(self, user_id: str, domain: str, core: Any) -> SiteSession:
-        """Open the site in a fresh context with the user's stored cookies."""
-        host = canonical_host(domain)
-        if host is None:
-            raise ValueError("invalid site domain")
-        if _GOOGLE_HOST.search(host):
-            raise ValueError("a Google site is never opened")
-        async with self._lock:
-            if user_id in self._sessions or user_id in self._reserved:
-                raise BrowserBusy("this user already has an open site session")
-            if len(self._sessions) + len(self._reserved) >= self._max_sessions:
-                raise BrowserBusy("too many open site sessions")
-            self._reserved.add(user_id)
-        try:
-            storage = await self._load(user_id, host, core)
-            context = await self._new_context(storage)
-            try:
-                page = await context.new_page()
-                await page.goto(
-                    f"https://{host}/", wait_until="domcontentloaded", timeout=_GOTO_TIMEOUT_MS
-                )
-            except BaseException:
-                await context.close()
-                raise
-            session = SiteSession(
-                self, user_id=user_id, domain=host, core=core, context=context, page=page
-            )
-        except BaseException:
-            async with self._lock:
-                self._reserved.discard(user_id)
-            raise
-        async with self._lock:
-            self._sessions[user_id] = session
-            self._reserved.discard(user_id)
-        self._ensure_reaper()
-        return session
-
-    async def _drop(self, session: SiteSession) -> None:
-        async with self._lock:
-            if self._sessions.get(session.user_id) is session:
-                del self._sessions[session.user_id]
-
-    def session_of(self, user_id: str) -> SiteSession | None:
-        """The user's open session, if any."""
-        session = self._sessions.get(user_id)
-        return session if session is not None and not session.closed else None
-
-    def _ensure_reaper(self) -> None:
-        if self._reaper is None or self._reaper.done():
-            self._reaper = spawn(self._reap(), name="site_session.reap")
-
-    def _reap_interval(self) -> float:
-        return max(0.05, min(self._idle_ttl / 2, 60.0))
-
-    async def _reap(self) -> None:
-        while True:
-            await asyncio.sleep(self._reap_interval())
-            try:
-                now = time.monotonic()
-                async with self._lock:
-                    idle = [
-                        s for s in self._sessions.values() if now - s.last_used >= self._idle_ttl
-                    ]
-                for session in idle:
-                    try:
-                        await session.close()
-                    except Exception:
-                        _log.warning("idle site session close failed")
-            except asyncio.CancelledError:
-                raise
-            except Exception:
-                _log.warning("site session reaper iteration failed")
-
-    async def close(self) -> None:
-        """Close every session (saving each) and the process browser."""
-        if self._reaper is not None:
-            self._reaper.cancel()
-            with contextlib.suppress(asyncio.CancelledError):  # cancelled just above
-                await self._reaper
-            self._reaper = None
-        async with self._lock:
-            sessions = list(self._sessions.values())
-        for session in sessions:
-            try:
-                await session.close()
-            except Exception:
-                _log.warning("site session close failed")
-        async with self._lock:
-            self._sessions.clear()
-        if self._browser is not None:
-            await self._browser.close()
-            self._browser = None
-        if self._playwright is not None:
-            await self._playwright.stop()
-            self._playwright = None

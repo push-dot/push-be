@@ -10,12 +10,14 @@ import { noteSignup } from "../signup-risk.ts";
 import type { JsonObject } from "../json.ts";
 import type { Ctx } from "../types.ts";
 import { finishSignInStep } from "../sign-in-repeat.ts";
-import { clearDeletion, emailTaken, issue, revokeAll } from "./auth.ts";
+import { revokeAll } from "./auth.ts";
 import { TERMS_VERSION, agreedTermsVersion } from "../terms-versions.ts";
 import { SIGNUP_COLUMNS, createEmployer, dispatchEmployerSignup, missingStep } from "./employer-signup.ts";
 import { consumeMailCode, matchMailCode, sendMailCode } from "./mail-code.ts";
 import { codeOf } from "./phone-auth.ts";
 import { readObject } from "./recruiting-shared.ts";
+import { clearDeletion, issue } from "./auth-session.ts";
+import { emailTaken } from "./social-sign-in.ts";
 
 const HOUR_MS = 60 * 60 * 1000;
 const PASSWORD_MIN = 8;
@@ -70,7 +72,7 @@ const requireAccountType = (value: unknown): "EMPLOYER" => {
   return "EMPLOYER";
 };
 
-const mailerOf = (ctx: Ctx): Mailer => ctx.deps.mailer ?? createMailer(ctx.env, ctx.deps.fetch);
+const mailerOf = (ctx: Ctx): Mailer => ctx.deps.mailer ?? createMailer(ctx.env, ctx.deps);
 
 const originOf = (ctx: Ctx): string => (ctx.env.APP_WEB_ORIGIN || "http://localhost:5174").replace(/\/$/, "");
 

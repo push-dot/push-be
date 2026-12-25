@@ -2,15 +2,15 @@ from types import SimpleNamespace
 from uuid import UUID
 
 import pytest
-from fakeredis.aioredis import FakeRedis
 
 from app.domain.errors import DomainError
 from app.queue.streams import StreamQueue
 from app.queue.worker import JobContext, JobFailed
-from push_bot.worker import handlers as ai_handlers
 from app.workers.handlers.chat import chat
 from app.workers.handlers.document import make_document
 from app.workers.handlers.fit import make_fit
+from push_bot.worker import handlers as ai_handlers
+from tests.queue_redis import GroupCheckedRedis as FakeRedis
 from tests.test_queue_worker import FIRST, USER, MemoryJobs, queued, worker
 
 POSTING = UUID("00000000-0000-4000-8000-0000000000b1")

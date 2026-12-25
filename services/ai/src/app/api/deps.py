@@ -37,14 +37,14 @@ async def bind_json[M: BaseModel](request: Request, model: type[M]) -> M:
     try:
         return model.model_validate_json(body)
     except ValidationError as e:
-        raise validation("invalid request body: " + str(e))
+        raise validation("invalid request body: " + str(e)) from None
 
 
 def param_id(value: str, name: str) -> UUID:
     try:
         return UUID(value)
     except (ValueError, AttributeError, TypeError):
-        raise validation_field(name, "must be a UUID")
+        raise validation_field(name, "must be a UUID") from None
 
 
 def page_request(request: Request) -> PageRequest:
@@ -53,7 +53,7 @@ def page_request(request: Request) -> PageRequest:
         try:
             n = int(limit)
         except ValueError:
-            raise validation_field("limit", "must be a positive integer")
+            raise validation_field("limit", "must be a positive integer") from None
         if n < 1:
             raise validation_field("limit", "must be a positive integer")
         p.limit = min(n, MAX_LIMIT)
@@ -61,7 +61,7 @@ def page_request(request: Request) -> PageRequest:
         try:
             p.cursor = decode_cursor(cur)
         except ValueError:
-            raise validation_field("cursor", "invalid cursor")
+            raise validation_field("cursor", "invalid cursor") from None
     return p
 
 
@@ -72,7 +72,7 @@ def optional_query_uuid(request: Request, name: str) -> UUID | None:
     try:
         return UUID(v)
     except ValueError:
-        raise validation_field(name, "must be a UUID")
+        raise validation_field(name, "must be a UUID") from None
 
 
 def data(status: int, v: Any) -> JSONResponse:

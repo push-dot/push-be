@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from typing import ClassVar
 from unittest.mock import AsyncMock
 
 import pytest
@@ -142,7 +143,7 @@ async def test_fit_quick_start_skips_the_analyze_card(monkeypatch):
 
 
 class _SeeingLC(ScriptedLC):
-    seen: list = []
+    seen: ClassVar[list] = []
 
     async def ainvoke(self, messages, **kwargs):
         _SeeingLC.seen.append(list(messages))

@@ -13,7 +13,7 @@ def cosine_similarity(left, right) -> float:
     dot = 0.0
     left_norm = 0.0
     right_norm = 0.0
-    for one, other in zip(left, right):
+    for one, other in zip(left, right, strict=True):
         dot += float(one) * float(other)
         left_norm += float(one) * float(one)
         right_norm += float(other) * float(other)
@@ -85,9 +85,7 @@ def posting_matches(posting: dict, conditions: dict) -> bool:
         if place and not location.startswith(str(place)):
             return False
     needed = _skill_set(conditions.get("skills"))
-    if needed and not needed <= _skill_set(posting.get("skills")):
-        return False
-    return True
+    return not needed or needed <= _skill_set(posting.get("skills"))
 
 
 def rank_postings(postings, user_vectors, conditions) -> list[dict]:

@@ -6,7 +6,11 @@ from app.db import ConflictError, NotFoundError
 from app.domain.entities import Application, ApplicationEvent, Submission, SubmissionDraft
 from app.domain.pagination import Cursor
 from app.infrastructure.store_applications import (
-    _APP_COLS, _DRAFT_COLS, _SUB_COLS, ApplicationStore, SubmissionStore,
+    _APP_COLS,
+    _DRAFT_COLS,
+    _SUB_COLS,
+    ApplicationStore,
+    SubmissionStore,
 )
 from tests.cov_fakes import NOW, USER, assert_scoped, entity, fake_db, page, row
 

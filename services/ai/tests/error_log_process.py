@@ -19,7 +19,7 @@ from app.observability import init_observability, shutdown_observability
 
 VALUES = json.loads(os.environ["VALUES"])
 TEXT = " / ".join(VALUES)
-events = open(os.environ["EVENTS"], "w", encoding="utf-8")
+events = open(os.environ["EVENTS"], "w", encoding="utf-8")  # noqa: SIM115 - open for the life of the process
 
 
 class Recorder(Transport):
@@ -87,7 +87,7 @@ async def forgotten():
 
 
 asyncio.run(forgotten())
-warnings.warn(f"Expected int [input_value={TEXT!r}]", UserWarning)
+warnings.warn(f"Expected int [input_value={TEXT!r}]", UserWarning, stacklevel=1)
 thread = threading.Thread(target=database)
 thread.start()
 thread.join()

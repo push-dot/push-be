@@ -12,7 +12,7 @@ app_lang: contextvars.ContextVar[str] = contextvars.ContextVar("app_lang", defau
 
 _SKIP = re.compile(r"https?://\S+|\S+@\S+|`[^`]*`")
 _HANGUL = re.compile(r"[가-힣]")
-_WORD = re.compile(r"[A-Za-z][A-Za-z'’]*")  # noqa: RUF001 - the curly apostrophe is matched
+_WORD = re.compile(r"[A-Za-z][A-Za-z'’]*")
 # Words an English sentence has and a Korean sentence full of English job terms does not.
 _ENGLISH = frozenset(
     {
@@ -90,7 +90,7 @@ _ASKED = re.compile(
     r"(?:답(?!장)|대답|말해|말씀|설명(?!서)|알려|얘기|이야기|응답)",
     re.I,
 )
-_NEGATED_BEFORE = re.compile(r"(?:\bnot|n['’]t|\bdont|\bnever|\bstop)(?: +[A-Za-z]+){0,3} *$", re.I)  # noqa: RUF001 - the curly apostrophe is matched
+_NEGATED_BEFORE = re.compile(r"(?:\bnot|n['’]t|\bdont|\bnever|\bstop)(?: +[A-Za-z]+){0,3} *$", re.I)
 _NEGATED_AFTER = re.compile(r"[가-힣]{0,3}?지(?:는)? *(?:마|말|않)")
 # "Write my resume in English, please" names the document's language, not the reply's.
 _DOCUMENT_SENTENCE = re.compile(

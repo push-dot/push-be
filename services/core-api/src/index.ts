@@ -17,6 +17,7 @@ import { sweepPaymentRecords } from "./billing/payment-retention.ts";
 import { purgeFiles, sweepOrphans } from "./files.ts";
 import { purgeEphemeral } from "./routes/vault.ts";
 import { purgeSignInRepeats } from "./sign-in-repeat.ts";
+import { assertTestMail, keepsTestMail, purgeTestMails } from "./mail/test-mail.ts";
 import { purgeOldGoogleEvents } from "./routes/google-calendar.ts";
 import { retryRevocations } from "./oauth-revocations.ts";
 import { settleDueRuns } from "./run-settle.ts";
@@ -55,6 +56,7 @@ const worker = {
     await handleInboundEmail(message, env, { query: queryOf(env) });
   },
   async fetch(request: Request, env: CoreEnv, ctx?: WorkerContext): Promise<Response> {
+    assertTestMail(env);
     const rid = requestIdOf(request);
     const traceId = traceIdOf(request) || rid;
     const config = observabilityConfig(env, SERVICE);
@@ -82,6 +84,7 @@ const worker = {
     return response;
   },
   async scheduled(event: { cron: string; scheduledTime: number }, env: CoreEnv, ctx: { waitUntil: (promise: Promise<unknown>) => void }): Promise<void> {
+    assertTestMail(env);
     const deps = { query: queryOf(env), ...(env.DATABASE_URL ? { transaction: neonTransaction(env.DATABASE_URL) } : undefined) };
     if (event.cron === WATCH_CRON) {
       ctx.waitUntil(watchServers({ env, deps, now: new Date(event.scheduledTime) }).catch((error: unknown) => {
@@ -146,6 +149,11 @@ const worker = {
     ctx.waitUntil(purgeEphemeral(deps.query, new Date()).catch((error: unknown) => {
       console.error(`scheduled vault purge threw: ${errorForLog(error)}`);
     }));
+    if (keepsTestMail(env)) {
+      ctx.waitUntil(purgeTestMails(deps.query).catch((error: unknown) => {
+        console.error(`scheduled test mail purge threw: ${errorForLog(error)}`);
+      }));
+    }
     ctx.waitUntil(purgeFiles(deps.query, { files: env.FILES, images: env.IMAGES }, new Date()).catch((error: unknown) => {
       console.error(`scheduled file purge threw: ${errorForLog(error)}`);
     }));

@@ -2,7 +2,7 @@
 
 The one place the backend takes a screen name from. Rename a screen there, then here.
 """
-# ruff: noqa: RUF001 - menu paths as the app writes them
+
 from typing import Final, NamedTuple
 
 

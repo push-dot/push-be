@@ -14,7 +14,7 @@ import sys
 import threading
 import traceback
 import warnings
-from typing import Any, Final
+from typing import Any, Final, cast
 from urllib.parse import urlsplit
 
 from app.framework.trace import current_trace_id
@@ -136,7 +136,7 @@ def install() -> None:
     sys.excepthook = _uncaught
     threading.excepthook = lambda args: _uncaught(args.exc_type, args.exc_value, args.exc_traceback)
     sys.unraisablehook = lambda args: _uncaught(args.exc_type, args.exc_value, args.exc_traceback)
-    warnings.showwarning = _warned
+    warnings.showwarning = cast("Any", _warned)
 
 
 def host_of(url: str) -> str:

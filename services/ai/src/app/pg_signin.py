@@ -9,7 +9,7 @@ import socket
 import ssl
 import struct
 import unicodedata
-from typing import Any, Optional
+from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
 
@@ -38,7 +38,7 @@ def scram_client_proof(password: str, client_first_bare: str,
     stored_key = hashlib.sha256(client_key).digest()
     auth = f"{client_first_bare},{server_first},{client_final_wo_proof}"
     client_sig = hmac.new(stored_key, auth.encode(), hashlib.sha256).digest()
-    proof = bytes(a ^ b for a, b in zip(client_key, client_sig))
+    proof = bytes(a ^ b for a, b in zip(client_key, client_sig, strict=True))
     server_key = hmac.new(salted, b"Server Key", hashlib.sha256).digest()
     server_sig = hmac.new(server_key, auth.encode(), hashlib.sha256).digest()
     return base64.b64encode(proof).decode(), server_sig
@@ -71,7 +71,7 @@ def _ssl_context(sslmode: str) -> ssl.SSLContext:
 
 
 def _negotiate_tls(host: str, port: int, sslmode: str
-                   ) -> tuple[socket.socket, Optional[ssl.SSLContext]]:
+                   ) -> tuple[socket.socket, ssl.SSLContext | None]:
     """Open TCP and finish the Postgres SSLRequest.
 
     The returned socket is still a plain ``socket.socket``. Python 3.12

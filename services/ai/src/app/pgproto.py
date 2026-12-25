@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
-from typing import Optional
 
 from app.pg_connection import PgConnection
 from app.pg_signin import parse_dsn
@@ -106,12 +105,12 @@ class _LocalConnectionPool:
 # bounded pool so concurrent handlers do not serialize on one connection.
 class _ScopeState:
     def __init__(self) -> None:
-        self.conn: Optional[PgConnection] = None
+        self.conn: PgConnection | None = None
         self.lock = asyncio.Lock()
-        self.token: Optional[contextvars.Token] = None
+        self.token: contextvars.Token | None = None
 
 
-_request_state: contextvars.ContextVar[Optional[_ScopeState]] = contextvars.ContextVar(
+_request_state: contextvars.ContextVar[_ScopeState | None] = contextvars.ContextVar(
     "pg_request_state", default=None)
 
 
@@ -129,12 +128,12 @@ class PgPool:
         self.transport = transport
         self.dsn = parse_dsn(database_url)
         self._max_size = max(1, max_size)
-        self._local_pool: Optional[_LocalConnectionPool] = None
+        self._local_pool: _LocalConnectionPool | None = None
 
     def acquire(self):
         return _Acquire(self)
 
-    def _request_scope(self) -> Optional[_ScopeState]:
+    def _request_scope(self) -> _ScopeState | None:
         return _request_state.get()
 
     def _local_pool_lazy(self) -> _LocalConnectionPool:
@@ -226,9 +225,9 @@ class PgPool:
 class _Acquire:
     def __init__(self, pool: PgPool):
         self.pool = pool
-        self.conn: Optional[PgConnection] = None
-        self.state: Optional[_ScopeState] = None
-        self._local_pool: Optional[_LocalConnectionPool] = None
+        self.conn: PgConnection | None = None
+        self.state: _ScopeState | None = None
+        self._local_pool: _LocalConnectionPool | None = None
         self._local_hold = False
 
     async def __aenter__(self) -> PgConnection:

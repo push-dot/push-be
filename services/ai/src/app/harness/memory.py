@@ -1,52 +1,28 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
-import re
-from collections import OrderedDict
 from collections.abc import AsyncIterator
 from time import monotonic
 from typing import Any
 
 from langchain_core.messages import (
-    AIMessage,
     BaseMessage,
     HumanMessage,
     RemoveMessage,
     SystemMessage,
-    ToolMessage,
 )
 from langgraph.types import Command
 
 from app.framework.tasks import spawn
-from app.framework.tokens import estimate_tokens
-from app.framework.untrusted import as_data, page_text, truncate_text
+from app.framework.untrusted import as_data
+from app.harness.compaction_plan import Compaction, _cap, _drop, _ids, plan_chunk
 from app.harness.message_order import provider_order
+from app.harness.tool_results import message_text, shorten_tool_results
 
 _SUMMARY_MODEL = "deepseek/deepseek-v4.1-flash-1214"
 _FACTS = "사용자의 결정, 문서 버전과 id, 공고, 적용한 것, 거절한 것"
 
-COMPACT_ABOVE = 24_000
-KEEP_RECENT = 12_000
-SUMMARY_MAX = 1_500
-# The summary runs off the turn (a detached task, applied on the next turn), so it gets a generous
-# deadline. It folds only the oldest CHUNK_TOKENS each time, so one call stays small and fast.
-CHUNK_TOKENS = 6_000
-HARD_LIMIT = COMPACT_ABOVE * 2
-# One model call's input; older tool results are shortened past this.
-TURN_BUDGET = 24_000
-TOOL_PREVIEW_TOKENS = 1_500
-_TRUNCATED_MARK = "길이 제한으로 잘림"
-_OLD_SHORTENED_MARK = "생략됨: 원래"
-_DATA_BLOCK = re.compile(r"^(<data\b[^>]*>\n?)([\s\S]*?)(\n?</data>)$")
-# The line graph.py puts behind the block of a result whose card the user approved. as_data defuses
-# tags in a result, so only that line can follow the closing tag.
-_CARD_LINE = re.compile(r"\n</data>(\n\[시스템\] [^\n]*)\Z")
-_TRUNCATION_RE = re.compile(r"\n?…\(길이 제한으로 잘림, 원문 \d+자\)\s*$")
-_OLD_SHORTENED_RE = re.compile(
-    r"\n?…\(생략됨: 원래 \d+자\. 필요하면 읽기 도구를 같은 인자로 다시 호출하세요\)\s*$"
-)
 SUMMARY_DEADLINE_SECONDS = 60
 RETRY_AFTER_SECONDS = 1_800
 # shortcut: process-local; another worker process summarizes on its own.
@@ -55,252 +31,6 @@ _failed_at: dict[str, float] = {}
 _inflight: dict[str, asyncio.Task[None]] = {}
 # thread -> (folded ids, base summary, new summary)
 _ready: dict[str, tuple[list[str], str, str]] = {}
-# tool_call_id -> the full result shorten_tool_results replaced. The same worker serves the turn,
-# so recall_result can page it without another read.
-# shortcut: process-local; move to a DB row if a turn can resume on another worker.
-_ORIGINALS: OrderedDict[str, str] = OrderedDict()
-_MAX_ORIGINALS = 128
-
-
-def _remember_original(call_id: object, text: str) -> None:
-    key = str(call_id or "")
-    if not key or not text:
-        return
-    _ORIGINALS[key] = text
-    _ORIGINALS.move_to_end(key)
-    while len(_ORIGINALS) > _MAX_ORIGINALS:
-        _ORIGINALS.popitem(last=False)
-
-
-def original_tool_result(call_id: object) -> str | None:
-    return _ORIGINALS.get(str(call_id or ""))
-
-
-def recall_tool_result(
-    call_id: object, offset: int = 0, limit: int = 6_000
-) -> dict[str, object] | None:
-    """B-36: a page of the full tool result that shorten_tool_results replaced."""
-    text = original_tool_result(call_id)
-    if text is None:
-        return None
-    return {"call_id": str(call_id), **page_text(text, offset, limit)}
-
-
-class Compaction:
-    def __init__(self, remove_ids: list[str], summary: str):
-        self.remove_ids = remove_ids
-        self.summary = summary
-
-
-def message_text(message) -> str:
-    content = getattr(message, "content", "")
-    if isinstance(content, list):
-        parts = []
-        for part in content:
-            if isinstance(part, dict):
-                parts.append(str(part.get("text") or ""))
-            else:
-                parts.append(str(part))
-        text = "".join(parts)
-    else:
-        text = "" if content is None else str(content)
-    calls = getattr(message, "tool_calls", None) or []
-    if calls:
-        text += json.dumps(calls, ensure_ascii=False, default=str)
-    return text
-
-
-def split_card_line(text: str) -> tuple[str, str]:
-    """A tool message's text as (the result, the line behind it)."""
-    found = _CARD_LINE.search(text)
-    return (text, "") if found is None else (text[:found.start(1)], found.group(1))
-
-
-def _is_shortened(text: str) -> bool:
-    return _TRUNCATED_MARK in text or _OLD_SHORTENED_MARK in text
-
-
-def _strip_truncation(text: str) -> str:
-    return _OLD_SHORTENED_RE.sub("", _TRUNCATION_RE.sub("", text))
-
-
-def _shorten_tool_message(message, max_tokens: int):
-    original = (getattr(message, "additional_kwargs", None) or {}).get(
-        "original_tool_result"
-    )
-    content, line = split_card_line(message_text(message))
-    if not isinstance(original, str):
-        original = content
-    text = _strip_truncation(content)
-    max_tokens = max(1, max_tokens - estimate_tokens(line))
-    block = _DATA_BLOCK.match(text.rstrip())
-    if block:
-        head, body, tail = block.groups()
-        body = _strip_truncation(body)
-        budget = max(1, max_tokens - estimate_tokens(head + tail))
-        short = head + truncate_text(body, budget) + tail
-    else:
-        short = truncate_text(text, max_tokens)
-    kwargs = {
-        **(getattr(message, "additional_kwargs", None) or {}),
-        "original_tool_result": original,
-    }
-    return message.model_copy(update={"content": short + line, "additional_kwargs": kwargs})
-
-
-def shorten_tool_results(messages: list) -> list:
-    """Replacements (same ids) for tool results until the call fits TURN_BUDGET."""
-    total = sum(_tokens(m) for m in messages)
-    if total <= TURN_BUDGET:
-        return []
-    tools = [m for m in messages if isinstance(m, ToolMessage)]
-    if not tools:
-        return []
-    replacements: dict[str, ToolMessage] = {}
-
-    def current(message):
-        return replacements.get(message.id, message)
-
-    def replace(message, max_tokens: int) -> None:
-        nonlocal total
-        before = current(message)
-        short = _shorten_tool_message(before, max_tokens)
-        replacements[message.id] = short
-        original = (getattr(short, "additional_kwargs", None) or {}).get(
-            "original_tool_result"
-        )
-        _remember_original(
-            getattr(before, "tool_call_id", ""), original or message_text(before)
-        )
-        total += _tokens(short) - _tokens(before)
-
-    for message in tools[:-1]:
-        if total <= TURN_BUDGET:
-            break
-        if not message.id or _is_shortened(message_text(message)):
-            continue
-        replace(message, TOOL_PREVIEW_TOKENS)
-    if total > TURN_BUDGET:
-        non_tool = total - sum(_tokens(current(message)) for message in tools)
-        share = max(64, (TURN_BUDGET - non_tool) // len(tools))
-        for message in tools:
-            if total <= TURN_BUDGET:
-                break
-            if not message.id or _tokens(current(message)) <= share:
-                continue
-            replace(message, share)
-    return list(replacements.values())
-
-
-def _tokens(message) -> int:
-    return estimate_tokens(message_text(message))
-
-
-def _held(messages: list, summary: str) -> int:
-    return sum(map(_tokens, messages)) + estimate_tokens(summary or "")
-
-
-def _call_ids(message) -> list[str]:
-    found = []
-    for call in getattr(message, "tool_calls", None) or []:
-        cid = call.get("id") if isinstance(call, dict) else getattr(call, "id", None)
-        if cid:
-            found.append(str(cid))
-    return found
-
-
-def _unmatched(messages: list) -> set[str]:
-    pending: set[str] = set()
-    for message in messages:
-        if isinstance(message, AIMessage):
-            pending.update(_call_ids(message))
-        elif isinstance(message, ToolMessage) and str(message.tool_call_id) in pending:
-            pending.discard(str(message.tool_call_id))
-    return pending
-
-
-def drop_unanswered_calls(messages: list) -> list:
-    """Request-only copy: AI tool calls with no ToolMessage are removed; an AI message left
-    with no text and no calls is dropped."""
-    ids = _unmatched(messages)
-    if not ids:
-        return messages
-    kept = []
-    for message in messages:
-        if isinstance(message, AIMessage) and ids.intersection(_call_ids(message)):
-            calls = [c for c in message.tool_calls if c["id"] not in ids]
-            update = {"tool_calls": calls}
-            extra = getattr(message, "additional_kwargs", None) or {}
-            raw = extra.get("tool_calls")
-            if raw:
-                update["additional_kwargs"] = {
-                    **extra,
-                    "tool_calls": [
-                        c for c in raw
-                        if (c.get("id") if isinstance(c, dict)
-                            else getattr(c, "id", None)) not in ids
-                    ],
-                }
-            message = message.model_copy(update=update)
-            if not calls and not message.content:
-                continue
-        kept.append(message)
-    return kept
-
-
-def plan_compaction(messages: list, summary: str) -> list | None:
-    if _held(messages, summary) <= COMPACT_ABOVE:
-        return None
-    for index, message in enumerate(messages):
-        if index == 0 or not isinstance(message, HumanMessage):
-            continue
-        prefix, tail = messages[:index], messages[index:]
-        if sum(map(_tokens, tail)) > KEEP_RECENT:
-            continue
-        if _unmatched(prefix):
-            continue
-        return prefix
-    return None
-
-
-def plan_chunk(messages: list[BaseMessage], summary: str) -> list[BaseMessage] | None:
-    """The oldest part of an over-budget thread, at most CHUNK_TOKENS, cut before a user message."""
-    if _held(messages, summary) <= COMPACT_ABOVE:
-        return None
-    best = None
-    size = 0
-    for index, message in enumerate(messages):
-        if index > 0 and isinstance(message, HumanMessage) and not _unmatched(messages[:index]):
-            if best is not None and size > CHUNK_TOKENS:
-                break
-            best = messages[:index]
-            if size >= CHUNK_TOKENS:
-                break
-        size += _tokens(message)
-    if not best or len(best) == len(messages):
-        return None
-    return best
-
-
-def _cap(text: str) -> str:
-    """Cut to SUMMARY_MAX tokens at the last line or sentence end that fits, never mid-word."""
-    if estimate_tokens(text) <= SUMMARY_MAX:
-        return text
-    lo, hi = 0, len(text)
-    while lo < hi:  # longest prefix that fits
-        mid = (lo + hi + 1) // 2
-        if estimate_tokens(text[:mid]) <= SUMMARY_MAX:
-            lo = mid
-        else:
-            hi = mid - 1
-    head = text[:lo]
-    for marks in ("\n", ". ", "다. ", "요. ", "? ", "! ", " "):
-        cut = head.rfind(marks)
-        if cut > 0:
-            return head[: cut + len(marks)].rstrip()
-    return head
-
-
 def _prompt(summary: str, prefix: list) -> str:
     folded = "\n".join(message_text(message) for message in prefix)
     return (
@@ -344,16 +74,6 @@ async def _invoke(llm: Any, messages: list) -> Any:
     reply = await lc.ainvoke(messages)
     llm._add_usage(reply, model)
     return reply
-
-
-def _ids(prefix: list[BaseMessage]) -> list[str] | None:
-    ids = []
-    for message in prefix:
-        mid = getattr(message, "id", None)
-        if not mid:
-            return None
-        ids.append(mid)
-    return ids
 
 
 def _backed_off(thread: str | None) -> bool:
@@ -511,14 +231,6 @@ def _start(thread: str, messages: list[BaseMessage], summary: str, llm: Any) -> 
             _inflight.pop(thread, None)
 
     _inflight[thread] = spawn(run(), name="memory.extract")
-
-
-def _drop(messages: list[BaseMessage], summary: str) -> list[str] | None:
-    """Last resort for a huge thread with no summary ready: drop the oldest raw turns."""
-    if _held(messages, summary) <= HARD_LIMIT:
-        return None
-    prefix = plan_compaction(messages, summary)
-    return _ids(prefix) if prefix else None
 
 
 async def settle() -> None:

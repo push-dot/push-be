@@ -9,14 +9,15 @@ from langgraph.checkpoint.memory import MemorySaver
 from langgraph.types import Command
 from pydantic import BaseModel
 
+from app.framework.tokens import estimate_tokens
 from app.framework.untrusted import as_data
-from app.harness import memory, rejection
+from app.harness import rejection, tool_results
 from app.harness.core_client import CoreError
 from app.harness.graph import astream_harness, build_harness_graph
-from app.harness.memory import estimate_tokens, message_text
 from app.harness.policy import Tier
 from app.harness.quick_start_resume import _child_resume
 from app.harness.reply_lang import english_note, turn_lang
+from app.harness.tool_results import message_text
 from app.harness.tools import HarnessSpec, ToolContext, ToolSpec
 from app.harness.turn_context import _turn_guide_tools, tool_bundle
 from app.harness.turn_notes import _EMPTY_NOTE, _OVER_NOTE
@@ -1095,7 +1096,7 @@ async def test_always_ask_turns_a_text_confirm_question_into_the_card():
         {"content": "이 공고를 저장할까요?"},
         {"tool_calls": [_call("bookmark_posting", "c1")]},
     ])
-    graph, db = _graph(model, runs)
+    graph, _db = _graph(model, runs)
     events = await _events(graph, _input("ALWAYS_ASK", "이 공고 저장해 줘"))
     approval = next(event for event in events if event.get("type") == "approval")
     assert approval["toolName"] == "bookmark_posting"
@@ -1187,7 +1188,7 @@ async def test_eight_long_tool_results_stay_inside_the_turn_budget():
     await _events(graph, _input("AUTO", "hi"))
     assert len(model.seen) == 9
     for call in model.seen:
-        assert sum(estimate_tokens(message_text(m)) for m in call) <= memory.TURN_BUDGET
+        assert sum(estimate_tokens(message_text(m)) for m in call) <= tool_results.TURN_BUDGET
     last = model.seen[-1]
     humans = [m for m in last if isinstance(m, HumanMessage)]
     assert humans[-1].content == "hi"

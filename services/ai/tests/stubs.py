@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from typing import Optional
 from uuid import UUID, uuid4
 
 from app.clock import utcnow
@@ -20,8 +19,8 @@ class FakeDB:
 
 
 class StubApplicationStore:
-    def __init__(self, app: Optional[ent.Application] = None,
-                 update_err: Optional[Exception] = None):
+    def __init__(self, app: ent.Application | None = None,
+                 update_err: Exception | None = None):
         self.app = app
         self.update_err = update_err
         self.events = []
@@ -55,8 +54,8 @@ class StubJobStore:
 
 
 class StubConversationStore:
-    def __init__(self, conv: Optional[ent.Conversation] = None,
-                 update_err: Optional[Exception] = None):
+    def __init__(self, conv: ent.Conversation | None = None,
+                 update_err: Exception | None = None):
         self.conv = conv
         self.messages = []
         self.created = []
@@ -113,7 +112,7 @@ class StubDocumentStore:
 
 
 class StubEvidenceStore:
-    def __init__(self, items: Optional[dict] = None):
+    def __init__(self, items: dict | None = None):
         self.items = items or {}
 
     async def get(self, user_id: UUID, id_: UUID):
@@ -135,7 +134,7 @@ class StubOperationStore:
 
 
 class StubUserStore:
-    def __init__(self, user: Optional[ent.User] = None):
+    def __init__(self, user: ent.User | None = None):
         self.user = user
 
     async def get(self, id_: UUID) -> ent.User:
@@ -146,8 +145,8 @@ class StubUserStore:
 
 class StubChatCompleter:
     def __init__(self, text: str = "", in_tokens: int = 0,
-                 out_tokens: int = 0, err: Optional[Exception] = None,
-                 tokens: Optional[list] = None):
+                 out_tokens: int = 0, err: Exception | None = None,
+                 tokens: list | None = None):
         self.text = text
         self.in_tokens = in_tokens
         self.out_tokens = out_tokens
@@ -178,7 +177,7 @@ class StubChatCompleter:
 
 
 class StubCipher:
-    def __init__(self, plaintext: str = "", err: Optional[Exception] = None):
+    def __init__(self, plaintext: str = "", err: Exception | None = None):
         self.plaintext = plaintext
         self.err = err
 
@@ -193,7 +192,7 @@ class StubCipher:
 
 
 class StubChatJobStore:
-    def __init__(self, events: Optional[list] = None,
+    def __init__(self, events: list | None = None,
                  status: str = "RUNNING"):
         self.job_id = uuid4()
         self.events = events or []
@@ -230,7 +229,7 @@ class StubChatJobStore:
 
 
 class StubAiUsageStore:
-    def __init__(self, items: Optional[list] = None):
+    def __init__(self, items: list | None = None):
         self.items = items or []
 
     async def create(self, u):

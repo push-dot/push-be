@@ -14,13 +14,13 @@ import sys
 from pathlib import Path
 
 import pytest
-from fakeredis.aioredis import FakeRedis
 
 from app.harness.registry import REGISTRY
 from app.harness.router import HarnessNotLoaded, select_harness
 from app.infrastructure.store_chat_jobs import ChatJobStore, QueueJobs
 from app.queue.config import QUEUE_GROUPS, TURN_QUEUES, visibility_limits
 from app.queue.streams import StreamQueue
+from tests.queue_redis import GroupCheckedRedis as FakeRedis
 from tests.test_chat_claim import _DB, _Rec
 from tests.test_queue_worker import FIRST, NOW, MemoryJobs, handler, queued, worker
 

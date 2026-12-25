@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import ClassVar, Optional
+from typing import ClassVar
 from uuid import UUID
 
 from pydantic import Field
@@ -44,14 +44,14 @@ class Document(Model):
     id: UUID
     user_id: UUID = Field(exclude=True)
     revision: int = 1
-    application_id: Optional[UUID] = None
+    application_id: UUID | None = None
     title: str
     kind: str
     template: str
     language: str = ""
     status: str = "DRAFT"
-    latest_version_id: Optional[UUID] = None
-    finalized_version_id: Optional[UUID] = None
+    latest_version_id: UUID | None = None
+    finalized_version_id: UUID | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -73,15 +73,15 @@ class QualityIssue(OmitModel):
     _omit_none: ClassVar[frozenset] = frozenset({"block_id"})
     code: str
     severity: str
-    block_id: Optional[str] = None
+    block_id: str | None = None
     message: str
 
 
 class Quality(Model):
-    job_fit: Optional[int] = None
-    evidence_fidelity: Optional[int] = None
-    readability: Optional[int] = None
-    ats: Optional[int] = None
+    job_fit: int | None = None
+    evidence_fidelity: int | None = None
+    readability: int | None = None
+    ats: int | None = None
     method: str = "RULE_BASED"
     issues: list[QualityIssue] = []
 
@@ -90,7 +90,7 @@ class DocumentVersion(Model):
     id: UUID
     user_id: UUID = Field(exclude=True)
     document_id: UUID
-    application_id: Optional[UUID] = None
+    application_id: UUID | None = None
     number: int
     content: dict
     blocks: list[Block] = []
@@ -115,7 +115,7 @@ class RevisionProposal(Model):
     replacement: str
     evidence_refs: list[EvidenceRef] = []
     claim_status: str = ""
-    applied_at: Optional[datetime] = None
+    applied_at: datetime | None = None
     created_at: datetime
 
 
@@ -129,9 +129,9 @@ class ExportResult(OmitModel):
     _omit_none: ClassVar[frozenset] = frozenset({"page_count", "error_code"})
     sha256: str
     byte_length: int
-    page_count: Optional[int] = None
+    page_count: int | None = None
     validation: ExportValidation
-    error_code: Optional[str] = None
+    error_code: str | None = None
 
 
 class DocumentExport(Model):
@@ -147,6 +147,6 @@ class DocumentExport(Model):
     content_hash: str
     status: str = "READY_TO_RENDER"
     renderer_version: str
-    result: Optional[ExportResult] = None
+    result: ExportResult | None = None
     created_at: datetime
     updated_at: datetime

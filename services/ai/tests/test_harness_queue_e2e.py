@@ -5,14 +5,14 @@ from uuid import UUID
 
 import httpx
 import pytest
-from fakeredis.aioredis import FakeRedis
 
 from app.harness.core_client import CoreClient
 from app.harness.jobs import run_queue_turn
 from app.harness.runtime import HarnessRuntime
-from push_bot.worker import QUEUES as AI_WORKER_QUEUES
 from app.workers.handlers.chat import chat, configure_harness
+from push_bot.worker import QUEUES as AI_WORKER_QUEUES
 from tests.harness_fakes import CONV, USER, Rows, ScriptedLC, managed_ai, service
+from tests.queue_redis import GroupCheckedRedis as FakeRedis
 from tests.test_queue_worker import MemoryJobs, queued, worker
 
 POSTING = "11111111-1111-4111-8111-111111111111"

@@ -7,9 +7,9 @@ import sys
 from pathlib import Path
 
 import pytest
-from tests.test_observability import otlp_server
 
 from app.framework.error_log import chain, error_code, error_line
+from tests.test_observability import otlp_server
 
 pytest.importorskip("asyncpg")
 AI = Path(__file__).parents[1]

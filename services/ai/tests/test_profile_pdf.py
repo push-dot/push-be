@@ -3,7 +3,7 @@ from __future__ import annotations
 import io
 import struct
 import zlib
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
@@ -19,7 +19,7 @@ from app.infrastructure import images
 from app.infrastructure.doc_render import profile_lines
 
 USER_ID = uuid4()
-NOW = datetime(2026, 11, 16, tzinfo=timezone.utc)
+NOW = datetime(2026, 11, 16, tzinfo=UTC)
 ROW = {
     "display_name": "Ada Kim",
     "headline": "Payments backend engineer",

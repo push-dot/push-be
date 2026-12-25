@@ -43,8 +43,8 @@ def _library_item(row) -> dict:
 def _markdown_library_item(item) -> bool:
     if not isinstance(item, dict):
         return False
-    name = item.get("fileName") if isinstance(item.get("fileName"), str) else item.get("title")
-    mime = item.get("mimeType") if isinstance(item.get("mimeType"), str) else ""
+    name: Any = item.get("fileName") if isinstance(item.get("fileName"), str) else item.get("title")
+    mime: Any = item.get("mimeType") if isinstance(item.get("mimeType"), str) else ""
     if not isinstance(name, str):
         name = ""
     return name.lower().endswith(".md") or mime.lower() == "text/markdown"
@@ -146,7 +146,7 @@ def _changed_lines(hunks: list) -> int:
 
 
 def _common(a: list, b: list) -> int:
-    return next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+    return next((i for i, (x, y) in enumerate(zip(a, b, strict=False)) if x != y), min(len(a), len(b)))
 
 
 async def _document_lines(ctx: ToolContext, document_id: UUID, version_id: UUID | None = None) -> list[str] | None:

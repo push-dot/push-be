@@ -2,10 +2,10 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Request
 
+from app.api import schemas as s
+from app.api.deps import ai_options, bind_json, current_user, data, deps
 from app.domain import entities as ent
 from app.domain.errors import validation_field
-from app.api import schemas as s
-from app.api.deps import deps, ai_options, bind_json, current_user, data
 
 router = APIRouter()
 

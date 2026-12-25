@@ -179,16 +179,20 @@ def test_core_paths_cover_employer_http_tools():
     assert set(_CORE) == names - _PYTHON
 
 
-async def test_basic_interview_plan_gate_is_core_only():
+def _gate_is_core_only() -> None:
     from pathlib import Path
-
-    from app.harness.runtime import HarnessRuntime
-    from tests.harness_fakes import CONV, USER, Rows, ScriptedLC, run, service
 
     core = Path(__file__).resolve().parents[2] / "core-api" / "src"
     assert 'employer_interview: { plan: "PRO"' in (core / "jobs" / "config.ts").read_text()
     assert 'assertPlanAllows(owned.plan, "employer_interview")' in (core / "routes" / "conversation-messages.ts").read_text()
     assert not (Path(__file__).resolve().parents[1] / "src" / "app" / "harness" / "employer" / "guard.py").exists()
+
+
+async def test_basic_interview_plan_gate_is_core_only():
+    from app.harness.runtime import HarnessRuntime
+    from tests.harness_fakes import CONV, USER, Rows, ScriptedLC, run, service
+
+    _gate_is_core_only()
     svc = service(Rows({"company_id": "co-1", "resume_state": None}))
 
     async def basic(_company_id):

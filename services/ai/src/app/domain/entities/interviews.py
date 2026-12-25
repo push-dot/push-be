@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Optional
 from uuid import UUID
 
 from pydantic import Field
@@ -24,8 +23,8 @@ class InterviewSession(Model):
     application_id: UUID
     title: str
     scheduled_at: datetime
-    duration_minutes: Optional[int] = None
-    event_id: Optional[UUID] = None
+    duration_minutes: int | None = None
+    event_id: UUID | None = None
     evidence_ids: list[UUID] = []
     company_sources: list[CompanySource] = []
     notes: str = ""
@@ -47,14 +46,14 @@ class CalendarEvent(Model):
     id: UUID
     user_id: UUID = Field(exclude=True)
     revision: int = 1
-    application_id: Optional[UUID] = None
+    application_id: UUID | None = None
     type: str
     title: str
     starts_at: datetime
     ends_at: datetime
     time_zone: str = "UTC"
     source: str = "LOCAL"
-    external_id: Optional[str] = None
+    external_id: str | None = None
     notes: str = ""
     created_at: datetime
     updated_at: datetime

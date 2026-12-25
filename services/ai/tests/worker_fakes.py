@@ -1,8 +1,11 @@
 """Stand-ins for Redis, the HTTP client, the database pool and the worker of a process start."""
 
 
+from typing import ClassVar
+
+
 class Env:
-    made: dict = {}
+    made: ClassVar[dict] = {}
 
 
 class FakeRedis:

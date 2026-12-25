@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from typing import Any
 
 from langgraph.types import (
     interrupt,
@@ -52,7 +53,7 @@ from app.harness.tools import (
 
 
 def _feedback_text(state: dict) -> str:
-    analysis = state.get("analysis") if isinstance(state.get("analysis"), dict) else {}
+    analysis: Any = state.get("analysis") if isinstance(state.get("analysis"), dict) else {}
     for key in ("message", "summary", "feedback"):
         value = analysis.get(key)
         if isinstance(value, str) and value.strip():
@@ -75,13 +76,13 @@ async def parse_resume(run: ResumeRun, state: ResumeGraphState) -> dict:
 
 async def explore_github(run: ResumeRun, state: ResumeGraphState) -> dict:
     analysis = state.get("analysis") or {}
-    findings = analysis.get("github") if isinstance(analysis.get("github"), dict) else {}
+    findings: Any = analysis.get("github") if isinstance(analysis.get("github"), dict) else {}
     return {"github_file": await save_named(run, state, "01_github_findings.json", findings)}
 
 
 async def analyze_job(run: ResumeRun, state: ResumeGraphState) -> dict:
     analysis = state.get("analysis") or {}
-    jobs = analysis.get("jobs") if isinstance(analysis.get("jobs"), (dict, list)) else {}
+    jobs: Any = analysis.get("jobs") if isinstance(analysis.get("jobs"), (dict, list)) else {}
     return {"job_file": await save_named(run, state, "01_job_analyses.json", jobs)}
 
 
@@ -96,7 +97,7 @@ async def classify_scenario(run: ResumeRun, state: ResumeGraphState) -> dict:
     artifacts["02_fit_score.json"] = await save_artifact(
         _context(run.db, state), "02_fit_score.json", fit_body
     )
-    update = {"scenario": str(scenario), "artifacts": artifacts}
+    update: dict[str, Any] = {"scenario": str(scenario), "artifacts": artifacts}
     inputs = dict(state.get("inputs") or {})
     frozen = _fit_posting({**state, "inputs": inputs})
     if not isinstance(inputs.get("fit_posting"), dict) and any(frozen.values()):
@@ -123,7 +124,7 @@ async def feedback_node(run: ResumeRun, state: ResumeGraphState) -> dict:
 
 async def quality_gate(run: ResumeRun, state: ResumeGraphState) -> dict:
     current = current_of(state)
-    review = current.get("review") if isinstance(current.get("review"), dict) else {}
+    review: Any = current.get("review") if isinstance(current.get("review"), dict) else {}
     fixes = [item for item in (review.get("auto_fixes") or []) if isinstance(item, dict)]
     recs = [item for item in (review.get("recommendations") or []) if isinstance(item, dict)][
         :6

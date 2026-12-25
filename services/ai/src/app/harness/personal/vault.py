@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
-from typing import Any, Literal
+from typing import Any, Literal, cast
 from uuid import UUID
 
 from langgraph.types import interrupt
@@ -77,7 +77,7 @@ def is_google(domain: str) -> bool:
 def _site(arg: SiteArg | None) -> dict | None:
     """The site as a frame carries it, or None when it is no host name."""
     host = canonical_host(arg.domain) if arg else None
-    return {"domain": host, "name": (arg.name.strip() or host)} if host else None
+    return {"domain": host, "name": (cast("SiteArg", arg).name.strip() or host)} if host else None
 
 
 def _answer(request_id: str) -> dict:
@@ -147,7 +147,7 @@ async def request_secure_input(ctx: ToolContext, args: SecureInputArgs) -> dict:
     if args.kind == "login" and site is None:
         return {"status": "refused", "error": "SITE_REQUIRED", "note": _CARD_NOT_OPENED}
     # A saved login is named after its site, not the card title the model wrote.
-    label = f"{site['name']} 로그인" if args.kind == "login" else args.label
+    label = f"{cast('dict', site)['name']} 로그인" if args.kind == "login" else args.label
     mode = "ephemeral" if args.kind == "otp" else args.mode
     payload = {
         "kind": args.kind, "label": label, "site": site, "mode": mode}

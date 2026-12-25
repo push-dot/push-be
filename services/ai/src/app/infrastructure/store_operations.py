@@ -1,13 +1,13 @@
 from __future__ import annotations
+
 from datetime import datetime
-from typing import Optional
 from uuid import UUID
 
 from app.domain.entities import Approval, Operation
 from app.domain.errors import invalid_transition
 from app.domain.pagination import Cursor, Page
-from app.jsonutil import dump
 from app.infrastructure.store_common import Conds, Store, list_page, to_model
+from app.jsonutil import dump
 
 _OP_COLS = ("id, user_id, type, application_id, status, progress, result, error, "
             "input_request, pending_payload, created_at, updated_at")
@@ -80,8 +80,8 @@ class ApprovalStore(Store):
             f"SELECT {_APPR_COLS} FROM approvals WHERE id = $1 AND user_id = $2 AND {_APPR_OPEN}",
             id_, user_id))
 
-    async def list(self, user_id: UUID, application_id: Optional[UUID],
-                   status: Optional[str], page) -> Page:
+    async def list(self, user_id: UUID, application_id: UUID | None,
+                   status: str | None, page) -> Page:
         c = Conds()
         c.add("user_id = {}", user_id)
         c.add(_APPR_OPEN)
@@ -103,7 +103,7 @@ class ApprovalStore(Store):
             a.id, a.user_id, a.status, a.expires_at, a.decided_at, a.consumed_at,
             a.updated_at, expected)
 
-    async def find_active(self, user_id: UUID, kind: str, application_id: UUID,
+    async def find_active(self, user_id: UUID, kind: str, application_id: UUID | None,
                           target_id: UUID, now: datetime) -> Approval:
         return to_model(Approval, await self.one(
             f"SELECT {_APPR_COLS} FROM approvals WHERE user_id = $1 AND kind = $2 AND "

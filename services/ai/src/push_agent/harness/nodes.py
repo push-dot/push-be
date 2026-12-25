@@ -12,7 +12,7 @@ import difflib
 import re
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta
-from typing import TypeVar
+from typing import TypeVar, cast
 
 from pydantic import BaseModel
 
@@ -160,7 +160,7 @@ async def review_posting(
         changed = True
     if _numbers(current, number_sources):
         def unsupported(line: str) -> bool:
-            return bool(unsupported_numbers(line, *number_sources))
+            return bool(unsupported_numbers(line, *cast("tuple[str, ...]", number_sources)))
 
         current, cut = _strip_lines(current, unsupported)
         # The check reads the whole draft, so the cut reaches work_style too; a title is reported.
@@ -171,7 +171,7 @@ async def review_posting(
             removed += cut
             notes.append("근거를 찾지 못한 숫자가 있는 줄을 뺐어요.")
             changed = True
-        left = unsupported_numbers(current.title, *number_sources)
+        left = unsupported_numbers(current.title, *cast("tuple[str, ...]", number_sources))
         if left:
             notes.append(f"제목에 근거 없는 숫자가 남아 있어요: {', '.join(left)}")
     return PostingReview(

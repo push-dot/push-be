@@ -7,6 +7,7 @@ The resume flow captures a conversation after a draft, so a request like "포트
 from __future__ import annotations
 
 import json
+from typing import ClassVar
 from uuid import uuid4
 
 import pytest
@@ -53,7 +54,7 @@ class _CodeRows(Rows):
 
 
 class _FakeCode:
-    opened: list = []
+    opened: ClassVar[list] = []
 
     async def create_bot_session(self, **kwargs):
         _FakeCode.opened.append(kwargs)

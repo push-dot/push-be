@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Any
+
 _RESUME = ("resume", "이력서 읽기")
 _GITHUB = ("github", "GitHub 살펴보기")
 _COMPANY = ("company", "회사 조사")
@@ -19,7 +21,7 @@ def todo_event(list_id: str, steps: list[tuple[str, str]], cursor: int, added=fr
             state = "now"
         else:
             state = "todo"
-        item = {"id": key, "text": text, "state": state}
+        item: dict[str, Any] = {"id": key, "text": text, "state": state}
         if key in added:
             item["added"] = True
         items.append(item)
@@ -34,7 +36,7 @@ def analyze_steps(
     inputs: dict, analysis: dict | None = None, *, company: bool = False
 ) -> tuple[list, set]:
     """`company` adds the 회사 조사 step before the posting; off until the graph reports it."""
-    pages = inputs.get("pages") if isinstance(inputs.get("pages"), dict) else {}
+    pages: Any = inputs.get("pages") if isinstance(inputs.get("pages"), dict) else {}
     github_in = bool(inputs.get("github")) or any(_github_page(str(url)) for url in pages)
     posting_in = any(inputs.get(key) for key in ("posting", "postingId", "requirements")) or any(
         not _github_page(str(url)) for url in pages

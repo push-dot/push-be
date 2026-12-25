@@ -1,16 +1,19 @@
 from __future__ import annotations
 
 import base64
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
 
 from app.domain.pagination import (
-    Cursor, PageRequest, decode_cursor, new_page,
+    Cursor,
+    PageRequest,
+    decode_cursor,
+    new_page,
 )
 
-TS = datetime(2025, 1, 2, 3, 4, 5, 6, tzinfo=timezone.utc)
+TS = datetime(2025, 1, 2, 3, 4, 5, 6, tzinfo=UTC)
 
 
 def test_cursor_roundtrip():
@@ -18,12 +21,12 @@ def test_cursor_roundtrip():
     dec = decode_cursor(c.encode())
     assert dec.created_at == c.created_at
     assert dec.id == c.id
-    with pytest.raises(Exception):
+    with pytest.raises(ValueError):
         decode_cursor("!!!notbase64!!!")
 
 
 def test_cursor_keeps_microseconds_and_the_id():
-    precise = datetime(2026, 10, 19, 5, 47, 5, 644999, tzinfo=timezone.utc)
+    precise = datetime(2026, 10, 19, 5, 47, 5, 644999, tzinfo=UTC)
     ident = uuid4()
     encoded = Cursor(created_at=precise, id=ident).encode()
     raw = base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)).decode()
@@ -31,7 +34,7 @@ def test_cursor_keeps_microseconds_and_the_id():
     dec = decode_cursor(encoded)
     assert dec.created_at == precise
     assert dec.id == ident
-    earlier = datetime(2026, 10, 19, 5, 47, 5, 644000, tzinfo=timezone.utc)
+    earlier = datetime(2026, 10, 19, 5, 47, 5, 644000, tzinfo=UTC)
     assert Cursor(created_at=earlier, id=ident).encode() != encoded
 
 

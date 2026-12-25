@@ -1,7 +1,7 @@
 from __future__ import annotations
+
 import re
 from uuid import UUID
-
 
 _DOC_KINDS = (("career_statement", "CAREER_STATEMENT", "경력기술서"),
               ("cover_letter", "COVER_LETTER", "자기소개서"),
@@ -76,7 +76,7 @@ def _md_to_pdf_reportlab(md: str, out) -> None:
     pdfmetrics.registerFont(UnicodeCIDFont("HYGothic-Medium"))
     c = canvas.Canvas(out if hasattr(out, "write") else str(out),
                       pagesize=A4)
-    width, height = A4
+    _width, height = A4
     margin, y = 20 * mm, height - 20 * mm
     max_chars = 42
 
@@ -117,7 +117,7 @@ def _md_to_pdf_plain(md: str, out) -> None:
     width, height = 595, 842
     margin, size, leading = 56, 11, 16
     max_chars = 42
-    pages: list[list[str]] = [[]]
+    pages: list[list[tuple[str, int, int]]] = [[]]
     y = height - margin
 
     def add(line: str, sz: int) -> None:
@@ -171,9 +171,9 @@ def _md_to_pdf_plain(md: str, out) -> None:
             hexs = text.encode("utf-16-be").hex().upper()
             stream.append(f"/F1 {sz} Tf 1 0 0 1 {margin} {int(yy)} Tm <{hexs}> Tj")
         stream.append("ET")
-        raw = "\n".join(stream).encode("latin1", errors="replace")
+        data = "\n".join(stream).encode("latin1", errors="replace")
         contents.append(add_obj(
-            f"<< /Length {len(raw)} >>\nstream\n".encode() + raw + b"\nendstream"))
+            f"<< /Length {len(data)} >>\nstream\n".encode() + data + b"\nendstream"))
     kids = []
     for content_id in contents:
         kids.append(add_obj(

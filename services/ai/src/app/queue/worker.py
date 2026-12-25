@@ -6,7 +6,7 @@ import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import timedelta
-from typing import Any
+from typing import Any, cast
 
 from redis.exceptions import ConnectionError as RedisConnectionError
 from redis.exceptions import TimeoutError as RedisTimeoutError
@@ -182,7 +182,7 @@ class Worker:
         ai = (job.get("payload") or {}).get("ai") or {}
         provider = str(details.get("provider") or ai.get("provider") or "OPENAI")
         opened = await self.circuit.record_failure(
-            provider, self.now(), cause=details.get("cause")
+            provider, self.now(), cause=cast("str", details.get("cause"))
         )
         # A user who already got the failure text gets no second answer: that job ends and gives its hold back.
         if told or (not opened and not await self.circuit.is_open(provider)):

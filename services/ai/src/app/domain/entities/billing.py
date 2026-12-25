@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Optional
 from uuid import UUID
 
 from pydantic import Field
@@ -26,14 +25,14 @@ class LedgerEntry(Model):
     type: str
     amount_micro_credits: int
     balance_after: int
-    reference_id: Optional[str] = None
+    reference_id: str | None = None
     created_at: datetime
 
 
 class BillingStatus(Model):
     subscription_status: str
-    plan: Optional[str] = None
-    period_ends_at: Optional[datetime] = None
+    plan: str | None = None
+    period_ends_at: datetime | None = None
     balance_micro_credits: int
     reserved_micro_credits: int = 0
 

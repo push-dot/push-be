@@ -1,3 +1,5 @@
+from typing import ClassVar
+
 import pytest
 
 pytest.importorskip("langgraph.checkpoint.postgres")  # local extra; CI installs the Workers set
@@ -320,7 +322,7 @@ def test_migrations_dir_falls_back_when_absent(monkeypatch, tmp_path):
 
 
 class _Pool:
-    instances = []
+    instances: ClassVar[list] = []
 
     def __init__(self, url, **kw):
         self.url, self.kw, self.closed, self.opened = url, kw, False, False

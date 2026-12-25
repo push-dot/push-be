@@ -7,6 +7,7 @@ import os
 import time
 from dataclasses import dataclass, replace
 from datetime import datetime
+from typing import Any
 from uuid import UUID
 
 from fastapi import FastAPI, Request
@@ -92,15 +93,15 @@ class Dispatcher:
         # A kick does not wait for a whole pass, only for its outbox step: two readers would add a job twice.
         self._outbox = asyncio.Lock()
         # The kick pass that has not started reading yet: kicks that arrive until then share it.
-        self._next_kick = None
-        self._kick_db = None
-        self._kick_idle = None
+        self._next_kick: asyncio.Task | None = None
+        self._kick_db: Any = None
+        self._kick_idle: asyncio.TimerHandle | None = None
         # The fast tick runs the full Postgres pass only while jobs are in flight; idle, it reads just the outbox.
         # True at start: kicks sent while the dispatcher was down are found on the first tick.
         self._busy = True
         # Counts the jobs release_due started and the kicks, so a pass that ran meanwhile does not call itself idle.
         self._woken = 0
-        self._outbox_read_at = None
+        self._outbox_read_at: datetime | None = None
 
     async def run_once(self, now, *, maintain: bool = False) -> DispatchStats:
         async with self._pass:

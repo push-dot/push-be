@@ -1,5 +1,6 @@
 from __future__ import annotations
-from datetime import date, datetime, timezone
+
+from datetime import UTC, date, datetime
 from typing import Any
 from uuid import UUID
 
@@ -8,8 +9,8 @@ from pydantic import BaseModel
 
 def _ts(v: datetime) -> str:
     if v.tzinfo is None:
-        v = v.replace(tzinfo=timezone.utc)
-    v = v.astimezone(timezone.utc)
+        v = v.replace(tzinfo=UTC)
+    v = v.astimezone(UTC)
     frac = f".{v.microsecond:06d}" if v.microsecond else ""
     return v.strftime("%Y-%m-%dT%H:%M:%S") + frac + "Z"
 

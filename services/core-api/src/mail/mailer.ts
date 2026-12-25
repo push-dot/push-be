@@ -1,5 +1,7 @@
+import type { Query } from "../db.ts";
 import { HttpError } from "../http.ts";
 import { outside } from "../outside.ts";
+import { isMadeUp, keepTestMail, keepsTestMail } from "./test-mail.ts";
 
 export type Mail = {
   to: string;
@@ -20,13 +22,18 @@ type MailEnv = {
   APP_ENV?: string;
   MAIL_FROM?: string;
   RESEND_API_KEY?: string;
+  TEST_MAIL_KEEP?: string;
 };
 
-export const createMailer = (env: MailEnv, fetchImpl?: typeof fetch): Mailer => ({
+export const createMailer = (env: MailEnv, deps: { query: Query; fetch?: typeof fetch }): Mailer => ({
   send: async (mail) => {
+    if (keepsTestMail(env) && isMadeUp(mail.to)) {
+      await keepTestMail(deps.query, mail);
+      return;
+    }
     const key = (env.RESEND_API_KEY ?? "").trim();
     if (key) {
-      const res = await outside(fetchImpl ?? fetch, "mail")("https://api.resend.com/emails", {
+      const res = await outside(deps.fetch ?? fetch, "mail")("https://api.resend.com/emails", {
         method: "POST",
         headers: {
           Authorization: `Bearer ${key}`,

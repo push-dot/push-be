@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import logging
 import re
+from typing import Any, cast
 
 from app.framework.tokens import estimate_tokens
 
@@ -137,7 +138,7 @@ def ungrounded_mentions(text: str, context: str) -> list[str]:
 def as_data(
     text: str,
     source: str,
-    limit: object = _UNSET,
+    limit: Any = _UNSET,
     *,
     max_tokens: int | None = DATA_MAX_TOKENS,
 ) -> str:
@@ -208,7 +209,7 @@ def _markdown(text: str, start: int, end: int, closes: dict[int, int], context: 
         out.append(text[at:open_at - 1 if image else open_at])
         label = _markdown(text, open_at + 1, close, closes, context, depth + 1) if depth < _NESTING else ""
         keeps = dest is not None and not image and dest.group(1) in context and dest.end() <= end
-        out.append(f"[{label}{text[close:dest.end()]}" if keeps else label)
+        out.append(f"[{label}{text[close:cast("re.Match[str]", dest).end()]}" if keeps else label)
         at = after
 
 

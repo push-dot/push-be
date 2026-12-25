@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import ClassVar, Optional
+from typing import ClassVar
 from uuid import UUID
 
 from pydantic import Field
@@ -68,10 +68,10 @@ class Application(OmitModel):
     title: str
     stage: str = "DISCOVERED"
     notes: str = ""
-    applied_at: Optional[datetime] = None
-    next_action_at: Optional[datetime] = None
+    applied_at: datetime | None = None
+    next_action_at: datetime | None = None
     imported: bool = False
-    fit_score: Optional[int] = None
+    fit_score: int | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -91,7 +91,7 @@ class SubmissionDraft(Model):
     application_id: UUID
     application_revision: int
     mode: str
-    adapter: Optional[str] = None
+    adapter: str | None = None
     document_version_ids: list[UUID] = []
     confirmed_submitted: bool = False
     payload_hash: str
@@ -103,11 +103,11 @@ class Submission(Model):
     user_id: UUID = Field(exclude=True)
     application_id: UUID
     mode: str
-    adapter: Optional[str] = None
+    adapter: str | None = None
     status: str
     document_version_ids: list[UUID] = []
-    approval_id: Optional[UUID] = None
-    receipt_url: Optional[str] = None
-    error_code: Optional[str] = None
+    approval_id: UUID | None = None
+    receipt_url: str | None = None
+    error_code: str | None = None
     created_at: datetime
     updated_at: datetime

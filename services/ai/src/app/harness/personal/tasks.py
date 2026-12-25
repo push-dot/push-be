@@ -158,6 +158,73 @@ async def _audit(db: Any, task: dict[str, Any], actor: str, status: str) -> None
     )
 
 
+def _refusal(
+    current: Any, status: str | None, title: str | None, due_at: datetime | None,
+    expected_revision: int | None,
+) -> dict[str, Any] | None:
+    """Why the change is not made: old revision, closed task or a step no status allows."""
+    current_task = _row(current)
+    if expected_revision is None or int(current["revision"]) != int(expected_revision):
+        return {
+            "error": "REVISION_CONFLICT",
+            "status": 409,
+            "current": current_task,
+        }
+    old_status = str(current["status"])
+    new_status = status or old_status
+    if old_status in TERMINAL and (
+        (new_status != old_status and new_status not in TRANSITIONS[old_status])
+        or (title is not None and title != str(current["title"]))
+        or (due_at is not None and due_at != current["due_at"])
+    ):
+        return {
+            "error": "TASK_CLOSED",
+            "status": 409,
+            "current": current_task,
+        }
+    if new_status != old_status and new_status not in TRANSITIONS[old_status]:
+        return {
+            "error": "INVALID_TRANSITION",
+            "status": 409,
+            "from": old_status,
+            "to": new_status,
+        }
+    return None
+
+
+async def _close_refusal(
+    db: Any, uid: UUID, current: Any, task_id: UUID, new_status: str, now: datetime,
+    asking_job_id: UUID | None,
+) -> dict[str, Any] | None:
+    """A task with open approvals, jobs or events is not closed; the refusal is audited."""
+    blockers = await _blockers(db, uid, _row(current), now, asking_job_id)
+    if _blocked(blockers):
+        await record_audit_event(
+            db,
+            event_code="task.close_refused",
+            trigger="bot_turn",
+            step="upsert_task",
+            actor=AuditActor("bot_turn", user_id=uid),
+            target_id=str(task_id),
+            args={"task_id": str(task_id), "status": new_status, **blockers},
+            refusal_reason="OPEN_DEPENDENCIES",
+        )
+        return {
+            "error": "TASK_BLOCKED",
+            "status": 409,
+            "blockers": blockers,
+        }
+    return None
+
+
+def _waiting_since(current: Any, old_status: str, new_status: str, now: datetime) -> Any:
+    if new_status == "waiting" and old_status != "waiting":
+        return now
+    elif new_status != "waiting":
+        return None
+    return current["waiting_since"]
+
+
 async def upsert_task(
     db: Any,
     user_id: Any,
@@ -215,57 +282,17 @@ async def upsert_task(
         )
         if current is None:
             return {"error": "NOT_FOUND", "status": 404}
-        current_task = _row(current)
-        if expected_revision is None or int(current["revision"]) != int(expected_revision):
-            return {
-                "error": "REVISION_CONFLICT",
-                "status": 409,
-                "current": current_task,
-            }
+        refused = _refusal(current, status, clean_title, due_at, expected_revision)
+        if refused is not None:
+            return refused
         old_status = str(current["status"])
         new_status = status or old_status
-        if old_status in TERMINAL and (
-            (new_status != old_status and new_status not in TRANSITIONS[old_status])
-            or (clean_title is not None and clean_title != str(current["title"]))
-            or (due_at is not None and due_at != current["due_at"])
-        ):
-            return {
-                "error": "TASK_CLOSED",
-                "status": 409,
-                "current": current_task,
-            }
-        if new_status != old_status and new_status not in TRANSITIONS[old_status]:
-            return {
-                "error": "INVALID_TRANSITION",
-                "status": 409,
-                "from": old_status,
-                "to": new_status,
-            }
-        closing = new_status in TERMINAL and new_status != old_status
-        if closing:
-            blockers = await _blockers(db, uid, current_task, moment, _uid(source_job_id))
-            if _blocked(blockers):
-                await record_audit_event(
-                    db,
-                    event_code="task.close_refused",
-                    trigger="bot_turn",
-                    step="upsert_task",
-                    actor=AuditActor("bot_turn", user_id=uid),
-                    target_id=str(task_id),
-                    args={"task_id": str(task_id), "status": new_status, **blockers},
-                    refusal_reason="OPEN_DEPENDENCIES",
-                )
-                return {
-                    "error": "TASK_BLOCKED",
-                    "status": 409,
-                    "blockers": blockers,
-                }
-        if new_status == "waiting" and old_status != "waiting":
-            waiting_since = moment
-        elif new_status != "waiting":
-            waiting_since = None
-        else:
-            waiting_since = current["waiting_since"]
+        if new_status in TERMINAL and new_status != old_status:
+            refused = await _close_refusal(
+                db, uid, current, task_id, new_status, moment, _uid(source_job_id))
+            if refused is not None:
+                return refused
+        waiting_since = _waiting_since(current, old_status, new_status, moment)
         row = await db.q().fetchrow(
             f"UPDATE bot_tasks SET title = $3, status = $4, due_at = $5, waiting_since = $6, "
             f"revision = revision + 1, updated_at = $7 "

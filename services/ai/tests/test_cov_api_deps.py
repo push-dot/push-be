@@ -1,5 +1,5 @@
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -11,7 +11,7 @@ from app.api import deps as d
 from app.domain.errors import DomainError
 from app.domain.pagination import Cursor, Page
 
-NOW = datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc)
+NOW = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
 
 
 def req(query: str = "", body: bytes = b"", user=None, app_deps=None):

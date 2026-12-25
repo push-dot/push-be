@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from typing import Any
 
-_CALLBACK = None
+_CALLBACK: Any = None
 
 
 def chat_model_for(

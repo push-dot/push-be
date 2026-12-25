@@ -53,7 +53,7 @@ def grounded(texts: list[str], terms: list[str]) -> bool:
 
 def _cosine(a: list[float], b: list[float]) -> float:
     norm = math.sqrt(sum(x * x for x in a)) * math.sqrt(sum(y * y for y in b))
-    return sum(x * y for x, y in zip(a, b)) / norm if norm else 0.0
+    return sum(x * y for x, y in zip(a, b, strict=False)) / norm if norm else 0.0
 
 
 def _trigrams(text: str) -> set[str]:
@@ -119,7 +119,7 @@ class Engine:
             vectors = await self.embedder.embed(texts) if texts else []
             self.chunks.extend(
                 {"doc": doc["id"], "tenant": doc["tenant"], "text": t, "vector": v}
-                for t, v in zip(texts, vectors))
+                for t, v in zip(texts, vectors, strict=False))
 
     async def search(self, query: str, tenant: str, k: int) -> list[dict]:
         pool = [c for c in self.chunks if c["tenant"] == tenant]
@@ -138,7 +138,7 @@ class Engine:
         if not self.rerank:
             return merged[:k]
         scores = await self.reranker.rerank(query, [c["text"] for c in merged])
-        return [c for _, c in sorted(zip(scores, merged), key=lambda p: p[0], reverse=True)][:k]
+        return [c for _, c in sorted(zip(scores, merged, strict=False), key=lambda p: p[0], reverse=True)][:k]
 
 
 async def evaluate(engine: Engine, docs: list[dict], queries: list[dict], k: int = 5) -> dict:

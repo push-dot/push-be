@@ -2,14 +2,16 @@ from __future__ import annotations
 
 import os
 import re
-from uuid import UUID, uuid5, NAMESPACE_URL
+from collections.abc import Mapping
+from typing import Any
+from uuid import NAMESPACE_URL, UUID, uuid5
 
 from pydantic import BaseModel, Field
 
 from app.clock import utcnow
-from app.harness.code_client import CodeClient, CodeError, code_from_env
 from app.harness.approvals import insert_chat_approval
 from app.harness.card_rows import LABELS
+from app.harness.code_client import CodeClient, CodeError, code_from_env
 from app.harness.personal.terms import terms_apply
 from app.harness.status import waiting
 from app.harness.tools import ToolContext, emit
@@ -211,7 +213,7 @@ def tap_failure(error: str) -> str:
     return _TAP_FAILED.get(error, _TAP_FAILED[""])
 
 
-async def ask_open_code(db, state: dict, plan: str) -> None:
+async def ask_open_code(db, state: Mapping[str, Any], plan: str) -> None:
     """Shows the Code-or-close card under the plan. It is asked in every access mode: no graph
     gate answers it, so the user's tap is the only way a Code session opens. No card while Code
     is off for the user."""
@@ -346,7 +348,7 @@ async def open_code_session(
         return {"error": err.code, "message": err.message}
     status = _event_status(str(session.get("status") or "idle"))
     created_at = str(session.get("createdAt") or session.get("updatedAt") or "") or utcnow().isoformat()
-    event = {
+    event: dict[str, Any] = {
         "type": "codeSession",
         "sessionId": str(session["id"]),
         "title": str(session.get("title") or title),

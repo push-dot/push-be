@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Optional
 from uuid import UUID, uuid4
 
 from app.claimctx import LostClaim, claim_job, claim_token
@@ -230,8 +229,8 @@ class AiUsageStore(Store):
             "WHERE status = 'RESERVED' "
             "AND created_at < now() - interval '10 minutes'")
 
-    async def list(self, user_id: UUID, from_: Optional[datetime],
-                   to: Optional[datetime], page) -> Page:
+    async def list(self, user_id: UUID, from_: datetime | None,
+                   to: datetime | None, page) -> Page:
         c = Conds()
         c.add("user_id = {}", user_id)
         if from_:

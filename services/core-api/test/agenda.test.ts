@@ -5,8 +5,9 @@ import { test } from "node:test";
 import type { Row } from "../src/db.ts";
 import { dispatch } from "../src/dispatch.ts";
 import { HttpError } from "../src/http.ts";
-import { kstDayBounds, langOf, OPERATION_TITLES, operationTitle } from "../src/routes/agenda.ts";
+import { kstDayBounds, OPERATION_TITLES, operationTitle } from "../src/routes/agenda.ts";
 import type { Ctx, UserRow } from "../src/types.ts";
+import { langOf } from "../src/reply-lang.ts";
 
 const USER: UserRow = {
   id: "12345678-1234-5678-1234-567812345678", displayName: "u", locale: "ko", email: "u@example.com",

@@ -1,6 +1,8 @@
 """What the model is told for a phase."""
 from __future__ import annotations
 
+from typing import Any
+
 from app.harness.evidence_loop.review import (
     Reviewer,
 )
@@ -103,7 +105,7 @@ _POSTING_PROVIDED_NOTE = "공고는 이미 제공됐다. 공고 자료나 공고
 
 def phase_instructions(phase: str, state: dict) -> str:
     text = phase_prompt_for_harness(phase)
-    inputs = state.get("inputs") if isinstance(state.get("inputs"), dict) else {}
+    inputs: Any = state.get("inputs") if isinstance(state.get("inputs"), dict) else {}
     steps, _added = analyze_steps(inputs)
     if any(key == "posting" for key, _label in steps) and _readable_posting_page(inputs):
         text = f"{text}\n{_POSTING_PROVIDED_NOTE}"
@@ -114,7 +116,7 @@ def phase_instructions(phase: str, state: dict) -> str:
     if phase in {"publish", "present"} and resume_source(state) == "external":
         text = f"{text}\n{_EXTERNAL_NOTE}"
     if phase == "publish":
-        review = state.get("review") if isinstance(state.get("review"), dict) else {}
+        review: Any = state.get("review") if isinstance(state.get("review"), dict) else {}
         apply = review.get("apply")
         if isinstance(apply, list) and apply:
             names = ", ".join(str(item) for item in apply if str(item).strip())

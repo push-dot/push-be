@@ -240,6 +240,7 @@ async def _deliver(db, notice: Notice, recipients, devices, emails, now, push: P
                   mail: Mail | None) -> dict:
     messages = [{"app": device["app"], "to": device["token"], "title": notice.title, "body": notice.body,
                  "data": data_for(device["app"], notice.target)} for device in devices] if notice.push else []
+    refused: Counter[str]
     pushed, refused = 0, Counter()
     if push is not None:
         for start in range(0, len(messages), PUSH_BATCH):

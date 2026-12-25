@@ -4,7 +4,7 @@ import io
 import re
 import struct
 import zlib
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
@@ -23,7 +23,7 @@ from app.infrastructure.doc_render import render_pdf
 from tests.stubs import FakeDB
 
 USER_ID = uuid4()
-NOW = datetime(2026, 10, 22, tzinfo=timezone.utc)
+NOW = datetime(2026, 10, 22, tzinfo=UTC)
 LINES = ["Hello extract"]
 STORED = ("SIMPLE", "MODERN", "CREATIVE", "ATS")
 

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Optional
 from uuid import UUID
 
 from pydantic import Field
@@ -59,7 +58,7 @@ class BlueprintMetric(Model):
     name: str
     unit: str
     measurement: str
-    target: Optional[float] = None
+    target: float | None = None
 
 
 class EffortEstimate(Model):
@@ -96,25 +95,25 @@ class CliRun(Model):
     user_id: UUID = Field(exclude=True)
     revision: int = 1
     project_id: UUID
-    application_id: Optional[UUID] = None
+    application_id: UUID | None = None
     provider: str
-    working_directory: Optional[str] = None
-    executable: Optional[str] = None
+    working_directory: str | None = None
+    executable: str | None = None
     arguments: list[str] = []
     prompt: str
     payload_hash: str
     state: str
     launch_status: str = "NOT_CLAIMED"
-    approval_id: Optional[UUID] = None
-    device_id: Optional[str] = None
-    detected_version: Optional[str] = None
-    started_at: Optional[datetime] = None
-    finished_at: Optional[datetime] = None
-    failure_reason: Optional[str] = None
-    exit_code: Optional[int] = None
-    commit_sha: Optional[str] = None
-    stdout_hash: Optional[str] = None
-    stderr_hash: Optional[str] = None
+    approval_id: UUID | None = None
+    device_id: str | None = None
+    detected_version: str | None = None
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+    failure_reason: str | None = None
+    exit_code: int | None = None
+    commit_sha: str | None = None
+    stdout_hash: str | None = None
+    stderr_hash: str | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -138,13 +137,13 @@ class ProjectEvidence(Model):
     project_id: UUID
     run_id: UUID
     commit_url: str
-    commit_sha: Optional[str] = None
+    commit_sha: str | None = None
     test_results: TestResults = Field(default_factory=TestResults)
     metrics: list[MetricEntry] = []
     summary: str = ""
     status: str = "PENDING"
-    verification_method: Optional[str] = None
-    verified_at: Optional[datetime] = None
-    career_evidence_id: Optional[UUID] = None
+    verification_method: str | None = None
+    verified_at: datetime | None = None
+    career_evidence_id: UUID | None = None
     created_at: datetime
     updated_at: datetime

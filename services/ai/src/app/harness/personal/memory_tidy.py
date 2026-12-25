@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 from datetime import datetime
+from typing import Any
 from uuid import uuid4
 
 from app.clock import utcnow
@@ -131,7 +132,7 @@ def parse_operations(raw, memories: list[dict]) -> list[dict]:
         elif op == "archive":
             normalized.append({"op": op, "ids": ids})
         else:
-            topic = item.get("topic") if isinstance(item.get("topic"), dict) else item
+            topic: Any = item.get("topic") if isinstance(item.get("topic"), dict) else item
             slug = str(topic.get("slug") or "")
             title = str(topic.get("title") or "")
             body = str(topic.get("body") or "")

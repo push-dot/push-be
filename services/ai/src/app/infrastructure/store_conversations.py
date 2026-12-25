@@ -1,12 +1,13 @@
 from __future__ import annotations
+
+from builtins import list as List
 from datetime import datetime
-from typing import Optional
 from uuid import UUID
 
 from app.domain.entities import Conversation, Message
 from app.domain.pagination import Cursor, Page, new_page
-from app.jsonutil import dump
 from app.infrastructure.store_common import Conds, Store, list_page, to_model
+from app.jsonutil import dump
 
 _CONV_COLS = ("id, user_id, revision, application_id, title, pinned, archived, "
               "created_at, updated_at, company_id")
@@ -63,7 +64,7 @@ class ConversationStore(Store):
             "AND m.company_id = conversations.company_id)))",
             id_, user_id))
 
-    async def list(self, user_id: UUID, application_id: Optional[UUID], page) -> Page:
+    async def list(self, user_id: UUID, application_id: UUID | None, page) -> Page:
         c = Conds()
         c.add("user_id = {}", user_id)
         c.add("archived = {}", False)
@@ -174,7 +175,7 @@ class ConversationStore(Store):
             ") recent ORDER BY created_at ASC, id ASC",
             conversation_id, shared_at)
 
-    async def list_artifacts(self, conversation_id: UUID) -> list[dict]:
+    async def list_artifacts(self, conversation_id: UUID) -> List[dict]:
         rows = await self.q().fetch(
             "SELECT id, attachments FROM messages "
             "WHERE conversation_id = $1 "

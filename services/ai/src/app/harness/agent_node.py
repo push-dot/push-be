@@ -14,13 +14,15 @@ from app.framework.models import _content
 from app.framework.provider_failure import is_context_overflow
 from app.framework.turn_times import mark, ran_tools
 from app.harness import rejection
+from app.harness.compaction_plan import drop_unanswered_calls
 from app.harness.graph_deps import GraphDeps
-from app.harness.memory import drop_unanswered_calls, recovery_messages, shorten_tool_results
+from app.harness.memory import recovery_messages
 from app.harness.model_call import _asks_in_text, _complete
 from app.harness.policy import Origin
 from app.harness.prompt_messages import Reads, _prompt_reads, build_messages
 from app.harness.reply_lang import english_note, turn_lang
 from app.harness.status import thinking
+from app.harness.tool_results import shorten_tool_results
 from app.harness.tools import emit
 from app.harness.turn import _CAP, turn_model
 from app.harness.turn_context import _turn_guide_tools, tool_bundle

@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from datetime import UTC, datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from app.domain import entities as ent
@@ -70,10 +70,10 @@ async def _persist_user_text(svc, payload: dict[str, Any]) -> None:
 
 async def _persist(svc, payload: dict, reply: str, ai, turn: dict,
     error: ent.OperationError | None = None) -> ent.Operation:
-    from app.domain.services.ai import record_usage
+    from app.domain.services.ai_service import record_usage
     user_id = payload["user_id"]
     conversation = await svc.conversations.get(user_id, payload["conversation_id"])
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     user_msg_id, assistant_msg_id, op_id = _stable_ids(payload.get("job_id"))
     text = _user_text(payload)
     user_msg = _user_message(payload, conversation, now)

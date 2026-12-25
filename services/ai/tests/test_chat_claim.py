@@ -5,15 +5,15 @@ from __future__ import annotations
 import asyncio
 import os
 import socket
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
 
 from app.claimctx import LostClaim, claim_job, claim_token
 from app.domain import entities as ent
-from app.domain.services.ai import usage_row_id
 from app.domain.services.conversation import ConversationService
+from app.domain.services.usage_rows import usage_row_id
 from app.infrastructure.store_ai import AiUsageStore
 from app.infrastructure.store_chat_jobs import (
     NUDGE_PENDING_AGE_S,
@@ -66,7 +66,7 @@ class _DB:
 
 def test_stale_threshold_outlasts_the_workflow():
     budget = 6 * (3 + 3 + 1) * 60 + 3 * (2 + 4 + 8 + 16 + 32)
-    assert STALE_RUNNING_S > budget
+    assert budget < STALE_RUNNING_S
     assert NUDGE_PENDING_AGE_S == 60
 
 
@@ -162,7 +162,7 @@ async def test_usage_insert_is_idempotent_and_claim_gated():
         id=usage_row_id("job", "chat"), user_id=uuid4(), provider="OPENAI",
         model="m", managed=True, input_tokens=1, output_tokens=2,
         cost_micro_credits=3, status=ent.USAGE_SETTLED,
-        created_at=datetime.now(timezone.utc))
+        created_at=datetime.now(UTC))
     await store.create(row)
     assert "ON CONFLICT" in rec.calls[0][0]
     token = claim_token.set("claim-a")
@@ -258,7 +258,7 @@ async def test_cron_and_second_workflow_cannot_steal_a_live_job():
                 await store.finish(fresh, "FAILED", "PROVIDER_ERROR")
             claim_token.set("claim-a")
             row_id = usage_row_id(fresh, "chat")
-            now = datetime.now(timezone.utc)
+            now = datetime.now(UTC)
             usage_row = ent.AiUsage(
                 id=row_id, user_id=uid, provider="OPENAI", model="m",
                 managed=True, input_tokens=3, output_tokens=4,
