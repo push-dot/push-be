@@ -101,6 +101,13 @@ function profileDto(row: Row, viewerId: string, viewer: ViewerCompany): ProfileD
   };
 }
 
+// Who was blocked is named, so that the block can be taken back. Nothing else of them is sent.
+const nameOnly = (dto: ProfileDto): ProfileDto => ({
+  userId: dto.userId, displayName: dto.displayName, avatarUrl: dto.avatarUrl, headline: "", jobCategory: null,
+  tenureYears: null, careerStatus: null, openToOffers: false, intro: "", careers: [], skills: [], followerCount: 0,
+  followingCount: 0, postCount: 0, resumeSourceId: null, contact: null, verifiedCompany: null, updatedAt: ts(new Date(0)),
+});
+
 function visibleContact(row: Row, self: boolean, following: boolean): string | null {
   const value = row.contact === null || row.contact === undefined ? "" : String(row.contact);
   const visibility = String(row.contact_visibility ?? "accepted");
@@ -297,6 +304,7 @@ async function getProfile(ctx: Ctx, idRaw: string): Promise<Response> {
   if (!self && await hasBlocked(ctx.deps.query, id, ctx.user.id)) {throw notFound();}
   const blocked = !self && await hasBlocked(ctx.deps.query, ctx.user.id, id);
   const dto = profileDto(row, ctx.user.id, viewer);
+  if (blocked) {return data(200, { ...nameOnly(dto), following: false, offered: false, blocked }, ctx.rid);}
   return data(200, { ...dto, following: asBool(row.following), offered: asBool(row.offered), blocked }, ctx.rid);
 }
 

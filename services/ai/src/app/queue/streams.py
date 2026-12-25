@@ -52,6 +52,14 @@ class StreamQueue:
     async def ack(self, queue: str, group: str, msg_id: str) -> None:
         await self.redis.xack(queue, group, msg_id)
 
+    async def leave(self, group: str, consumer: str, queues: list[str]) -> None:
+        """Remove a stopped consumer's entry. One with a pending message stays: deleting it would
+        lose the message, and claim_stale takes it over."""
+        for queue in queues:
+            for info in await self.redis.xinfo_consumers(queue, group):
+                if info["name"] == consumer and not int(info["pending"]):
+                    await self.redis.xgroup_delconsumer(queue, group, consumer)
+
     async def claim_stale(self, queue: str, group: str, consumer: str, min_idle_ms: int) -> list[Message]:
         claimed = await self._with_groups(
             [queue], group,
