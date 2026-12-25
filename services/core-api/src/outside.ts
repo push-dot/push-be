@@ -10,6 +10,7 @@ export const LIMIT_MS = {
   // One batched light-model call.
   classify: 30_000,
   github: 10_000,
+  mail: 10_000,
   // A run's usage file.
   download: 30_000,
 };
