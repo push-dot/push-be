@@ -262,6 +262,13 @@ const webCallback = async (db: ReturnType<typeof createDb>, fields: Record<strin
   return { res, state: start.data.state };
 };
 
+const refusing = (at: string, word: string): typeof fetch => async (input) => (String(input).endsWith(at)
+  ? Response.json({ error: word, error_description: "private words" }, { status: 400 })
+  : Response.json({ refresh_token: "rt" }));
+
+const revokeThrough = (fetchImpl: typeof fetch) => revokeAppleGrant(
+  ctxFor({ query: async () => ({ rows: [], rowCount: 0 }), fetch: fetchImpl }, env({ APPLE_BOT_BUNDLE_ID: "app.push.bot" }), NOW), "c");
+
 test("apple start returns a form_post url and rejects employers", async () => {
   prepare();
   const db = createDb();
@@ -470,7 +477,7 @@ test("an identity token logs in once", async () => {
   assert.equal((await errOf(replay)).error.code, "UNAUTHENTICATED");
 });
 
-test("account deletion revokes the apple grant with the bundle id", async () => {
+test("account deletion revokes the apple grant with the Push Bot id", async () => {
   const calls: Array<{ url: string; form: URLSearchParams }> = [];
   const fetchImpl: typeof fetch = async (input, init) => {
     const form = new URLSearchParams(String(init?.body ?? ""));
@@ -478,34 +485,20 @@ test("account deletion revokes the apple grant with the bundle id", async () => 
     if (String(input).endsWith("/auth/token")) {return Response.json({ refresh_token: "rt-1", access_token: "at-1" });}
     return new Response(null, { status: 200 });
   };
-  const ctx = ctxFor({ query: async () => ({ rows: [], rowCount: 0 }), fetch: fetchImpl }, env(), NOW);
+  const ctx = ctxFor({ query: async () => ({ rows: [], rowCount: 0 }), fetch: fetchImpl }, env({ APPLE_BOT_BUNDLE_ID: "app.push.bot" }), NOW);
   await revokeAppleGrant(ctx, "auth-code");
   assert.deepEqual(calls.map((call) => call.url), ["https://appleid.apple.com/auth/token", "https://appleid.apple.com/auth/revoke"]);
-  assert.equal(calls[0]?.form.get("client_id"), BUNDLE_ID);
+  assert.deepEqual(calls.map((call) => call.form.get("client_id")), ["app.push.bot", "app.push.bot"]);
   assert.equal(calls[0]?.form.get("code"), "auth-code");
   assert.equal(calls[1]?.form.get("token"), "rt-1");
   assert.equal(calls[1]?.form.get("token_type_hint"), "refresh_token");
   assert.equal(calls[1]?.form.get("client_secret")?.split(".").length, 3);
 
-  const botCalls: Array<string> = [];
-  const botFetch: typeof fetch = async (input, init) => {
-    const form = new URLSearchParams(String(init?.body ?? ""));
-    botCalls.push(`${String(input).split("/").pop()}:${form.get("client_id")}`);
-    if (String(input).endsWith("/auth/token")) {
-      return form.get("client_id") === "app.push.bot" ? Response.json({ refresh_token: "rt-2" }) : Response.json({ error: "invalid_grant" }, { status: 400 });
-    }
-    return new Response(null, { status: 200 });
-  };
-  const botEnv = env({ APPLE_BOT_BUNDLE_ID: "app.push.bot" });
-  const botCtx = { ...ctxFor({ query: async () => ({ rows: [], rowCount: 0 }), fetch: botFetch }, botEnv, NOW), request: new Request("https://core.example", { headers: { "x-client-app": "push-bot" } }) };
-  await revokeAppleGrant(botCtx, "bot-code");
-  assert.deepEqual(botCalls, ["token:app.push.bot", "revoke:app.push.bot"]);
-  botCalls.length = 0;
-  // An older Push Bot build without the header still revokes: the Push app id fails, the bot id is tried next.
-  await revokeAppleGrant({ ...botCtx, request: new Request("https://core.example") }, "bot-code");
-  assert.deepEqual(botCalls, [`token:${BUNDLE_ID}`, "token:app.push.bot", "revoke:app.push.bot"]);
-
   await assert.rejects(revokeAppleGrant({ ...ctx, env: env({ APPLE_PRIVATE_KEY:"" }) }, "auth-code"), /not configured/);
+  // The Push app has no key: with only its id set, nothing goes to Apple.
+  calls.length = 0;
+  await assert.rejects(revokeAppleGrant({ ...ctx, env: env() }, "auth-code"), /not configured/);
+  assert.equal(calls.length, 0);
 });
 
 test("an identity token is accepted only when signed RS256 with Apple's key", async () => {
@@ -585,4 +578,12 @@ test("a web sign-in without a name keeps the placeholder name, and a success car
   assert.equal(location.searchParams.get("state"), state);
   assert.ok(location.searchParams.get("code"));
   assert.equal(db.codes[0]?.display_name, "user");
+});
+
+test("a refused revoke logs the step, the status and Apple's word, never the body", async (t) => {
+  const logged: Array<string> = [];
+  t.mock.method(console, "error", (line: string) => { logged.push(line); });
+  await assert.rejects(revokeThrough(refusing("/auth/token", "invalid_grant")), /code exchange failed/);
+  await assert.rejects(revokeThrough(refusing("/auth/revoke", "private words")), /revoke failed/);
+  assert.deepEqual(logged, ["oauth apple token exchange failed: 400 invalid_grant", "oauth apple revoke failed: 400"]);
 });

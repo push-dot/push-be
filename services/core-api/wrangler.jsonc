@@ -57,6 +57,8 @@
     "IAP_PRODUCT_ULTRA": "push.ultra.monthly",
     "IAP_PRODUCT_TOPUP": "push.credits.topup",
     "APPLE_BUNDLE_ID": "app.push.mobile",
+    // The Services ID of the web sign-in; not a secret.
+    "APPLE_CLIENT_ID": "app.push.web",
     // push-bot, a second iOS app on the same accounts and plans, sells its own App Store products.
     "APPLE_BOT_BUNDLE_ID": "app.push.bot",
     "IAP_BOT_PRODUCT_PRO": "push.bot.pro.monthly",
@@ -122,6 +124,8 @@
         "IAP_PRODUCT_ULTRA": "push.ultra.monthly",
         "IAP_PRODUCT_TOPUP": "push.credits.topup",
         "APPLE_BUNDLE_ID": "app.push.mobile",
+        // The Services ID of the web sign-in; not a secret.
+        "APPLE_CLIENT_ID": "app.push.web.staging",
         // push-bot, a second iOS app on the same accounts and plans, sells its own App Store products.
         "APPLE_BOT_BUNDLE_ID": "app.push.bot",
         "IAP_BOT_PRODUCT_PRO": "push.bot.pro.monthly",

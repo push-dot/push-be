@@ -43,30 +43,39 @@ const identityToken = (sub: string, aud: string, extra: Fields): string => {
 };
 
 let webToken = "";
-const fetchImpl: typeof fetch = async (input) => (String(input).endsWith("/auth/keys")
-  ? Response.json({ keys: [{ kty: "RSA", kid: "apple-1", alg: "RS256", use: "sig", n: jwk.n, e: jwk.e }] })
-  : Response.json({ id_token: webToken }));
+let revokeStatus = 200;
+const asked: Array<{ url: string; form: URLSearchParams }> = [];
+const fetchImpl: typeof fetch = async (input, init) => {
+  const url = String(input);
+  if (url.endsWith("/auth/keys")) {return Response.json({ keys: [{ kty: "RSA", kid: "apple-1", alg: "RS256", use: "sig", n: jwk.n, e: jwk.e }] });}
+  asked.push({ url, form: new URLSearchParams(String(init?.body ?? "")) });
+  return url.endsWith("/auth/revoke")
+    ? new Response(null, { status: revokeStatus })
+    : Response.json({ id_token: webToken, refresh_token: "rt-1" });
+};
 
-const call = async (path: string, init?: RequestInit): Promise<Response> => {
+const call = async (path: string, init?: RequestInit, root = "/api/v1/auth"): Promise<Response> => {
   resetLimits();
   resetAppleJwks();
   pg ??= await livePg(URL_ ?? "");
-  return handle(new Request("https://core.example/api/v1/auth" + path, init), ENV, { query: pg.query, transaction: pg.transaction, fetch: fetchImpl });
+  return handle(new Request("https://core.example" + root + path, init), ENV, { query: pg.query, transaction: pg.transaction, fetch: fetchImpl });
 };
 const json = (body: Fields): RequestInit => ({ method: "POST", headers: { "content-type": "application/json", "idempotency-key": randomUUID() }, body: JSON.stringify(body) });
 
-type Session = { data: { user: { id: string } } };
-const userOf = async (res: Response): Promise<string> => {
+type Session = { data: { accessToken: string; user: { id: string } } };
+const sessionOf = async (res: Response): Promise<Session["data"]> => {
   assert.equal(res.status, 200);
   const body: Session = await res.json();
-  return body.data.user.id;
+  return body.data;
 };
+const userOf = async (res: Response): Promise<string> => (await sessionOf(res)).user.id;
 
-const inApp = async (sub: string, mail: Fields): Promise<string> => {
+const signInInApp = async (sub: string, mail: Fields): Promise<Session["data"]> => {
   const nonce = randomUUID();
   const token = identityToken(sub, BOT, { nonce: createHash("sha256").update(nonce).digest("hex"), ...mail });
-  return userOf(await call("/apple/native", json({ identityToken: token, nonce })));
+  return sessionOf(await call("/apple/native", json({ identityToken: token, nonce })));
 };
+const inApp = async (sub: string, mail: Fields): Promise<string> => (await signInInApp(sub, mail)).user.id;
 
 const onWeb = async (sub: string, mail: Fields): Promise<string> => {
   const challenge = await pkceChallenge(VERIFIER);
@@ -109,4 +118,24 @@ test("an account made on the web is the one the app signs in to, and another sub
   const other = subject();
   assert.notEqual(await onWeb(other, mail()), made);
   assert.equal(await accounts(other), 1);
+});
+
+test("deleting the account revokes the grant of Push Bot, and a refusal does not stop the deletion", { skip: URL_ ? false : SKIP }, async () => {
+  for (const status of [200, 400]) {
+    revokeStatus = status;
+    const { accessToken } = await signInInApp(subject(), mail());
+    asked.length = 0;
+    const res = await call("/me", {
+      method: "DELETE",
+      headers: { authorization: `Bearer ${accessToken}`, "content-type": "application/json" },
+      body: JSON.stringify({ appleAuthorizationCode: "from-the-app" }),
+    }, "/api/v1");
+    assert.equal(res.status, 204);
+    assert.deepEqual(asked.map((one) => [one.url, one.form.get("client_id")]), [
+      ["https://appleid.apple.com/auth/token", BOT],
+      ["https://appleid.apple.com/auth/revoke", BOT],
+    ]);
+    assert.equal(asked[0]?.form.get("code"), "from-the-app");
+    assert.equal(asked[1]?.form.get("token"), "rt-1");
+  }
 });
