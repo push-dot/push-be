@@ -119,3 +119,16 @@ test("payments stay closed unless PAYMENTS_ENABLED is 1, and nothing reaches a p
     assert.notEqual(open.body.error?.code, "PAYMENTS_DISABLED", path);
   }
 });
+
+test("the balance still shows while a webhook holds the owner row, and another database error does not pass", async () => {
+  for (const [error, status] of [[Object.assign(new Error("canceling statement due to lock timeout"), { code: "55P03" }), 200], [new Error("boom"), 500]] as const) {
+    resetLimits();
+    const w = world({}, (sql) => sql.startsWith("SELECT balance_after FROM billing_ledger") ? [{ balance_after: 5000 }] : undefined);
+    let tried = 0;
+    const res = await read(await handle(request("GET", "/api/v1/billing"), envOf(),
+      { query: w.query, now: () => NOW, transaction: async () => { tried += 1; throw error; } }));
+    assert.equal(tried, 1);
+    assert.equal(res.status, status);
+    if (status === 200) {assert.equal(res.body.data.balanceMicroCredits, 5000);}
+  }
+});

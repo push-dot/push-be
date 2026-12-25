@@ -18,7 +18,7 @@ type Call = { sql: string; params: Array<unknown> };
 type LedgerRow = { reference: string; amount: number; userId: string | null; companyId: string | null };
 type Err = { error: { code: string; message: string; details: { field?: string } | null } };
 
-type JwsHeader = { x5c?: Array<string> };
+type JwsHeader = { x5c?: Array<string>; alg?: string };
 type Claims = { iss?: string; aud?: string; exp?: number; email?: string | undefined; email_verified?: boolean };
 type Jwk = { kty: string; alg: string; use: string; kid: string; n?: string; e?: string };
 type JwtPart = { kid?: string; iss?: string; aud?: string; bid?: string };
@@ -466,13 +466,14 @@ const rsaOidc = async (kid: string) => {
   );
   const exported = await crypto.subtle.exportKey("jwk", pair.publicKey);
   const jwk = { kty: "RSA", alg: "RS256", use: "sig", kid, n: exported.n, e: exported.e };
-  const sign = async (payload: Claims) => {
+  const signText = async (claims: string) => {
     const head = text64(JSON.stringify({ alg: "RS256", kid, typ: "JWT" }));
-    const body = text64(JSON.stringify({ email: PUBSUB_SENDER, email_verified: true, ...payload }));
+    const body = text64(claims);
     const sig = new Uint8Array(await crypto.subtle.sign("RSASSA-PKCS1-v1_5", pair.privateKey, new TextEncoder().encode(`${head}.${body}`)));
     return `${head}.${body}.${b64url(sig)}`;
   };
-  return { jwk, sign };
+  const sign = (payload: Claims) => signText(JSON.stringify({ email: PUBSUB_SENDER, email_verified: true, ...payload }));
+  return { jwk, sign, signText };
 };
 
 const certsFetch = (keys: Array<Jwk>, hits?: { n: number }, maxAge = 3600): typeof fetch => (async (input: RequestInfo | URL) => {
@@ -538,7 +539,7 @@ const derInt = (bytes: Uint8Array): Uint8Array => {
 };
 
 const certDer = async (
-  subjectKey: CryptoKey,
+  subjectKey: CryptoKey | Uint8Array,
   issuerKey: CryptoKey,
   subject: string,
   issuer: string,
@@ -548,7 +549,7 @@ const certDer = async (
 ): Promise<Uint8Array> => {
   const alg = tag(0x30, oid("1.2.840.10045.4.3.2"));
   const dn = (cn: string): Uint8Array => tag(0x30, tag(0x31, tag(0x30, concat(oid("2.5.4.3"), tag(0x0c, new TextEncoder().encode(cn))))));
-  const spki = new Uint8Array(await crypto.subtle.exportKey("spki", subjectKey));
+  const spki = subjectKey instanceof Uint8Array ? subjectKey : new Uint8Array(await crypto.subtle.exportKey("spki", subjectKey));
   const tbs = tag(0x30, concat(
     tag(0xa0, tag(0x02, Uint8Array.from([2]))),
     derInt(Uint8Array.from([serial])),
@@ -572,7 +573,7 @@ const CA = extension("2.5.29.19", tag(0x30, tag(0x01, Uint8Array.from([0xff]))),
 const APPLE_LEAF = extension("1.2.840.113635.100.6.11.1", tag(0x05, new Uint8Array()));
 const APPLE_MID = extension("1.2.840.113635.100.6.2.1", tag(0x05, new Uint8Array()));
 
-type ChainShape = { mid?: Array<Uint8Array>; leaf?: Array<Uint8Array>; leafValidity?: Array<string> };
+type ChainShape = { mid?: Array<Uint8Array>; leaf?: Array<Uint8Array>; leafValidity?: Array<string>; midSpki?: Uint8Array };
 
 // Real App Store chains: a CA intermediate with the WWDR marker, a leaf with the receipt-signing marker.
 const appleChain = async (shape: ChainShape = {}) => {
@@ -580,7 +581,7 @@ const appleChain = async (shape: ChainShape = {}) => {
   const mid = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
   const leaf = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
   const rootDer = await certDer(root.publicKey, root.privateKey, "root", "root", 1, [CA]);
-  const midDer = await certDer(mid.publicKey, root.privateKey, "mid", "root", 2, shape.mid ?? [CA, APPLE_MID]);
+  const midDer = await certDer(shape.midSpki ?? mid.publicKey, root.privateKey, "mid", "root", 2, shape.mid ?? [CA, APPLE_MID]);
   const leafDer = await certDer(leaf.publicKey, mid.privateKey, "leaf", "mid", 3, shape.leaf ?? [APPLE_LEAF], shape.leafValidity);
   const spki = new Uint8Array(await crypto.subtle.exportKey("spki", leaf.publicKey));
   return {
@@ -1631,4 +1632,126 @@ test("a thrown fetch while walking Play links ends the walk instead of failing",
     throw new TypeError("network down");
   }) as typeof fetch;
   assert.equal(await createStoreReceipts(env, fetchImpl, NOW).googleLinkedToken("tok-mid"), undefined);
+});
+
+test("a linked token chain that comes back to the new purchase does not retire that purchase", async () => {
+  resetLimits();
+  const links = new Map([["tok-loop", "tok-back"], ["tok-back", "tok-loop"]]);
+  const fetchImpl = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url === OAUTH_TOKEN) {return Response.json({ access_token: "ya29.play", expires_in: 3600 });}
+    return Response.json({
+      subscriptionState: "SUBSCRIPTION_STATE_ACTIVE",
+      linkedPurchaseToken: links.get(decodeURIComponent(url.slice(url.lastIndexOf("/") + 1))),
+      lineItems: [{ productId: "ultra", expiryTime: "2026-11-21T00:00:00Z" }],
+    });
+  }) as typeof fetch;
+  const seen: Array<Call> = [];
+  const res = await handle(
+    post("/api/v1/billing/iap/verify", { platform: "GOOGLE_PLAY", productId: "ultra", purchaseToken: "tok-loop" }, "99999999-9999-4999-8999-9999999999b1"),
+    envOf({ GOOGLE_PLAY_KEY: await serviceAccount("play-loop@push.iam.gserviceaccount.com"), GOOGLE_PLAY_PACKAGE: "com.push.app", IAP_PRODUCT_ULTRA: "ultra" }),
+    { query: claimQuery(seen), now: () => NOW, fetch: fetchImpl },
+  );
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { data: { plan: "ULTRA", periodEndsAt: "2026-11-21T00:00:00Z" } });
+  assert.equal(seen.some((call) => call.sql.includes("SET status = 'REPLACED'")), false);
+});
+
+// A webhook or verify call that must be refused without touching the balance or the plan.
+const refusal = async (name: string, request: Request, env: CoreEnv, status: number, code: string, message: string, fetchImpl?: typeof fetch): Promise<void> => {
+  resetLimits();
+  const seen: Array<Call> = [];
+  const res = await handle(request, env, { query: claimQuery(seen), now: () => NOW, fetch: fetchImpl });
+  assert.equal(res.status, status, name);
+  const error = await codeOf(res);
+  assert.equal(error.code, code, name);
+  assert.equal(error.message, message, name);
+  assert.deepEqual(seen.filter((call) => /^(INSERT INTO billing_ledger|INSERT INTO iap_subscriptions|UPDATE iap_subscriptions|UPDATE users)/.test(call.sql)), [], name);
+};
+
+const signedRaw = async (head: string, body: string, privateKey: CryptoKey): Promise<string> => {
+  const data = `${text64(head)}.${text64(body)}`;
+  const sig = new Uint8Array(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, privateKey, new TextEncoder().encode(data)));
+  return `${data}.${b64url(sig)}`;
+};
+
+test("a malformed App Store signature or certificate chain is refused", async () => {
+  const chain = await appleChain();
+  // A SubjectPublicKeyInfo with an algorithm OpenSSL does not know.
+  const midSpki = tag(0x30, concat(tag(0x30, oid("1.2.3.4")), tag(0x03, Uint8Array.from([0, 0]))));
+  const badKeyChain = await appleChain({ midSpki });
+  const note = (from: Awaited<ReturnType<typeof appleChain>>, inner?: string, x5c = from.x5c) =>
+    jws({ notificationType: "REFUND", data: { bundleId: BUNDLE_ID, signedTransactionInfo: inner } }, from.privateKey, { x5c });
+  const good = await jws({ originalTransactionId: "tx-1", productId: "ios.pro" }, chain.privateKey);
+  const [head, payload] = good.split(".");
+  const cases: Array<[string, Awaited<ReturnType<typeof appleChain>>, string]> = [
+    ["transaction header is not JSON", chain, await note(chain, await signedRaw("nope", "{}", chain.privateKey))],
+    ["transaction signature is not base64", chain, await note(chain, `${head}.${payload}.!!!`)],
+    ["signed transaction is not JSON", chain, await note(chain, await signedRaw('{"alg":"ES256"}', "nope", chain.privateKey))],
+    ["notification header is not JSON", chain, `${text64("nope")}.e30.AA`],
+    ["x5c entry is not a certificate", chain, await note(chain, good, [b64std(new TextEncoder().encode("not a certificate")), chain.x5c[1]])],
+    ["intermediate key cannot be read", badKeyChain, await note(badKeyChain)],
+  ];
+  for (const [name, from, body] of cases) {
+    await refusal(name, storeHook("/api/v1/billing/webhook/app-store", body), envOf({ APPLE_ROOT_PEM: from.rootPem }), 400, "VALIDATION_ERROR", "invalid webhook signature");
+  }
+});
+
+const AUDIENCE = "push-google-webhook";
+const playHook = (data: string, token: string): Request =>
+  storeHook("/api/v1/billing/webhook/google-play", JSON.stringify({ message: { data } }), "Bearer " + token);
+const refundData = btoa(JSON.stringify({ subscriptionNotification: { notificationType: 12, purchaseToken: "tx-1" } }));
+const pubsubClaims = { iss: "https://accounts.google.com", aud: AUDIENCE, exp: NOW.getTime() / 1000 + 600 };
+
+test("a malformed Google push token or signing key is refused", async () => {
+  const oidc = await rsaOidc("oidc-malformed");
+  const [head, claims] = (await oidc.sign(pubsubClaims)).split(".");
+  const unusable = text64(JSON.stringify({ alg: "RS256", kid: "oidc-unusable" }));
+  const cases: Array<[string, string, Array<Jwk>]> = [
+    ["header is not JSON", `${text64("nope")}.e30.AA`, [oidc.jwk]],
+    ["signature is not base64", `${head}.${claims}.!!!`, [oidc.jwk]],
+    ["claims are not JSON", await oidc.signText("nope"), [oidc.jwk]],
+    ["published key cannot be imported", `${unusable}.e30.AA`, [{ kty: "RSA", alg: "RS256", use: "sig", kid: "oidc-unusable" }]],
+  ];
+  for (const [name, token, keys] of cases) {
+    await refusal(name, playHook(refundData, token), envOf({ GOOGLE_OIDC_AUDIENCE: AUDIENCE }), 400, "VALIDATION_ERROR", "invalid webhook signature", certsFetch(keys));
+  }
+});
+
+test("an unreadable store notification body is refused", async () => {
+  const oidc = await rsaOidc("oidc-unreadable");
+  const token = await oidc.sign(pubsubClaims);
+  const env = envOf({ GOOGLE_OIDC_AUDIENCE: AUDIENCE });
+  const cases: Array<[string, Request]> = [
+    ["App Store body is broken JSON", storeHook("/api/v1/billing/webhook/app-store", "{broken")],
+    ["Play data is not base64", playHook("!!!", token)],
+    ["Play data is not JSON", playHook(btoa("not json"), token)],
+  ];
+  for (const [name, request] of cases) {
+    await refusal(name, request, env, 400, "VALIDATION_ERROR", "invalid webhook signature", certsFetch([oidc.jwk]));
+  }
+});
+
+test("a wrong store key or an unreachable Google key server is an error that grants nothing", async () => {
+  const chain = await appleChain();
+  await refusal("RS256 named for an EC certificate", storeHook("/api/v1/billing/webhook/app-store", await jws({}, chain.privateKey, { alg: "RS256", x5c: chain.x5c })),
+    envOf({ APPLE_ROOT_PEM: chain.rootPem }), 400, "VALIDATION_ERROR", "invalid webhook signature");
+  const certs: Array<[string, typeof fetch]> = [
+    ["certs request fails", async () => { throw new Error("offline"); }],
+    ["certs answer is not JSON", async () => new Response("<html>")],
+  ];
+  for (const [index, [name, fetchImpl]] of certs.entries()) {
+    const token = `${text64(JSON.stringify({ alg: "RS256", kid: `oidc-down-${index}` }))}.e30.AA`;
+    await refusal(name, playHook(refundData, token), envOf({ GOOGLE_OIDC_AUDIENCE: AUDIENCE }), 502, "PROVIDER_ERROR", "store request failed", fetchImpl);
+  }
+  const keys: Array<[string, string]> = [
+    ["Play key is broken JSON", "{broken"],
+    ["Play key has no account", "{}"],
+    ["Play private key is unreadable", JSON.stringify({ client_email: "bad@push.iam.gserviceaccount.com", private_key: "!!!" })],
+  ];
+  for (const [index, [name, key]] of keys.entries()) {
+    const request = post("/api/v1/billing/iap/verify", { platform: "GOOGLE_PLAY", productId: "push.credits.topup", purchaseToken: "tok-1" }, `99999999-9999-4999-8999-9999999999c${index}`);
+    await refusal(name, request, envOf({ GOOGLE_PLAY_KEY: key, GOOGLE_PLAY_PACKAGE: "com.push.app" }), 503, "BILLING_MISCONFIGURED", "google play is not configured",
+      async () => { throw new Error("must not call Google"); });
+  }
 });

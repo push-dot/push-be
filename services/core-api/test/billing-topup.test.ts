@@ -23,7 +23,7 @@ const rows = (list: QueryResult["rows"]): QueryResult => ({ rows: list, rowCount
 
 const env: CoreEnv = {
   APP_ENV: "production", PAYMENTS_ENABLED: "1",
-  APPLE_BUNDLE_ID: "app.push.mobile", IAP_PRODUCT_TOPUP: "push.credits.topup",
+  APPLE_BUNDLE_ID: "app.push.mobile", IAP_PRODUCT_TOPUP: "push.credits.topup", IAP_PRODUCT_PRO: "ios.pro",
   APPLE_BOT_BUNDLE_ID: "app.push.bot", IAP_BOT_PRODUCT_TOPUP: PRODUCT,
 };
 
@@ -69,6 +69,10 @@ const ledgerQuery = (world: World, sql: string, params: Array<unknown>): QueryRe
 
 const storeQuery = (world: World, sql: string, params: Array<unknown>): QueryResult => {
   if (sql.startsWith("INSERT INTO iap_subscriptions")) {return claim(world, params);}
+  if (sql.startsWith("SELECT user_id FROM iap_subscriptions")) {
+    const sub = world.subs.get(String(params[0]));
+    return sub ? rows([{ user_id: sub.userId }]) : empty;
+  }
   if (sql.startsWith("SELECT 1 FROM iap_subscriptions")) {return world.subs.has(String(params[0])) ? rows([{ one: 1 }]) : empty;}
   if (sql.startsWith("SELECT status = 'REPLACED' AS replaced")) {
     const sub = world.subs.get(String(params[0]));
@@ -212,4 +216,61 @@ test("a refund after the plan credits are gone takes back only what is left", as
   world.settled = 32_000_000;
   await refund(world, hoursAfter(BOUGHT, 2));
   assert.deepEqual(rowsOf(world, "REFUND").map((row) => row.amount), [-4_000_000]);
+});
+
+// The Push app's credit pack: any top-up that is not the Bot's.
+const PUSH_PACK = "push.credits.topup";
+const balance = async (world: World, at: Date): Promise<number> => (await status(world, at)).balanceMicroCredits;
+const notice = (world: World, type: string, productId: string, bundleId: string): Promise<Response> =>
+  handle(new Request("https://core.example/api/v1/billing/webhook/app-store", { method: "POST", body: "signed" }),
+    env, { query: world.query, now: () => BOUGHT, stores: storesOf(productId, bundleId, type) });
+
+for (const [name, settled, taken, left] of [
+  ["partly spent", 30_000_000, -6_000_000, 0],
+  ["covered by the balance", 20_000_000, -9_000_000, 7_000_000],
+] as const) {
+  test(`a refunded Push pack that is ${name} takes back only unspent credits, once`, async () => {
+    resetLimits();
+    const world = worldOf();
+    await verify(world, BOUGHT, PUSH_PACK, "app.push.mobile");
+    world.settled = settled;
+    for (let i = 0; i < 2; i++) {
+      assert.equal((await notice(world, "REFUND", PUSH_PACK, "app.push.mobile")).status, 200);
+      assert.deepEqual(rowsOf(world, "REFUND").map((row) => row.amount), [taken]);
+      assert.equal(await balance(world, BOUGHT), left);
+    }
+  });
+}
+
+test("a store purchase notice for a top-up adds its credits once", async () => {
+  resetLimits();
+  const world = worldOf();
+  world.subs.set("tx-top-1", { userId: USER, productId: PRODUCT, status: "CONSUMED" });
+  for (let i = 0; i < 2; i++) {
+    assert.equal((await notice(world, "PURCHASE", PRODUCT, "app.push.bot")).status, 200);
+    assert.deepEqual(rowsOf(world, "PURCHASE").filter((row) => row.reference === "tx-top-1").map((row) => row.amount), [9_000_000]);
+    assert.equal(await balance(world, BOUGHT), 36_000_000);
+  }
+});
+
+test("a receipt for a cheaper product than the one claimed buys nothing", async () => {
+  resetLimits();
+  const world = worldOf();
+  const writes: Array<string> = [];
+  const request = new Request("https://core.example/api/v1/billing/iap/verify", {
+    method: "POST",
+    headers: { authorization: "Bearer t", "content-type": "application/json", "idempotency-key": "66666666-6666-4666-8666-666666666666" },
+    body: JSON.stringify({ platform: "APP_STORE", productId: "ios.pro", signedTransaction: "jws" }),
+  });
+  const res = await handle(request, env, {
+    query: (sql, params) => { if (sql.startsWith("UPDATE users")) {writes.push(sql);} return world.query(sql, params); },
+    now: () => BOUGHT, stores: storesOf(PUSH_PACK, "app.push.mobile"),
+  });
+  assert.equal(res.status, 400);
+  const body: Failure = await res.json();
+  assert.equal(body.error.code, "VALIDATION_ERROR");
+  assert.equal(body.error.details?.field, "productId");
+  assert.deepEqual(writes, []);
+  assert.equal(world.subs.size, 0);
+  assert.equal(await balance(world, BOUGHT), 27_000_000);
 });

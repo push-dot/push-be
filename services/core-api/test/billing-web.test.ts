@@ -50,3 +50,33 @@ test("the ledger keeps returning past Stripe payments: description, amountUsd, a
     referenceId: "in_renewal", createdAt: "2026-10-01T00:00:00Z", description: "Pro 월 구독", amountUsd: 100.5, receiptUrl: RECEIPT,
   });
 });
+
+test("an incomplete purchase or an unreadable Google notice is a 400 that writes nothing", async () => {
+  const sold: Partial<CoreEnv> = { APPLE_BUNDLE_ID: "app.push.mobile", IAP_PRODUCT_TOPUP: "push.credits.topup" };
+  const iap = "/api/v1/billing/iap/verify";
+  const cases: Array<[string, string, string, Partial<CoreEnv>, string | null]> = [
+    ["no product id, before the product list is read", iap, JSON.stringify({ platform: "APP_STORE", signedTransaction: "jws" }), {}, "productId"],
+    ["no App Store receipt", iap, JSON.stringify({ platform: "APP_STORE", productId: "push.credits.topup" }), sold, "signedTransaction"],
+    ["no Play token", iap, JSON.stringify({ platform: "GOOGLE_PLAY", productId: "push.credits.topup" }), sold, "purchaseToken"],
+    ["a Google notice that is not JSON", "/api/v1/billing/webhook/google-play", "not json", sold, null],
+  ];
+  for (const [name, path, body, extra, field] of cases) {
+    resetLimits();
+    const writes: Array<string> = [];
+    const w = world((sql) => {
+      if (/^(INSERT INTO billing_ledger|INSERT INTO iap_subscriptions|UPDATE users)/.test(sql)) {writes.push(sql);}
+      return sql.startsWith("INSERT INTO idempotency_keys") ? [{ id: "idem" }] : undefined;
+    });
+    const request = new Request("https://core.example" + path, {
+      method: "POST",
+      headers: { authorization: "Bearer t", "content-type": "application/json", "idempotency-key": crypto.randomUUID() },
+      body,
+    });
+    const res = await handle(request, envOf(extra), { query: w.query, now: () => NOW });
+    assert.equal(res.status, 400, name);
+    const answer = await readJson<{ error: { code: string; details: { field?: string } | null } }>(res);
+    assert.equal(answer.error.code, "VALIDATION_ERROR", name);
+    assert.equal(answer.error.details?.field ?? null, field, name);
+    assert.deepEqual(writes, [], name);
+  }
+});
