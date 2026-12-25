@@ -409,6 +409,10 @@ const tokenFrom = (mail: Mail): string => {
 const calls = (db: ReturnType<typeof createDb>, needle: string): Array<Call> =>
   db.sqls.filter((call) => call.sql.includes(needle));
 
+const noQuery = async (): Promise<never> => {
+  throw new Error("the mailer must not query here");
+};
+
 test("signup accepts an employer account and rejects a personal account", async () => {
   resetLimits();
   const sent: Array<Mail> = [];
@@ -1070,7 +1074,7 @@ test("a Resend error status throws and the log has the status without the key", 
   const log = mock.method(console, "info", (...args: Array<unknown>) => { logs.push(args.map(String).join(" ")); });
   const fetchImpl = (async () => new Response(KEY, { status: 422 })) as typeof fetch;
   try {
-    const mailer = createMailer({ RESEND_API_KEY: KEY, MAIL_FROM: FROM }, fetchImpl);
+    const mailer = createMailer({ RESEND_API_KEY: KEY, MAIL_FROM: FROM }, { query: noQuery, fetch: fetchImpl });
     await assert.rejects(() => mailer.send({
       to: EMAIL,
       subject: "이메일 인증",
@@ -1094,7 +1098,7 @@ test("an unconfigured mailer logs the recipient and the link only in development
     const logs: Array<string> = [];
     const log = mock.method(console, "info", (...args: Array<unknown>) => { logs.push(args.map(String).join(" ")); });
     try {
-      await createMailer({ APP_ENV: appEnv }).send(sent);
+      await createMailer({ APP_ENV: appEnv }, { query: noQuery }).send(sent);
     } finally {
       log.mock.restore();
     }
@@ -1171,7 +1175,7 @@ test("mail without an idempotency key sends a uuid key", async () => {
     header = asRequest(input, init).headers.get("idempotency-key") ?? "";
     return new Response("{}", { status: 200 });
   }) as typeof fetch;
-  const mailer = createMailer({ RESEND_API_KEY: KEY, MAIL_FROM: FROM }, fetchImpl);
+  const mailer = createMailer({ RESEND_API_KEY: KEY, MAIL_FROM: FROM }, { query: noQuery, fetch: fetchImpl });
   await mailer.send({ to: EMAIL, subject: "s", text: "t", html: "h" });
   assert.match(header, /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
 });
@@ -1180,7 +1184,7 @@ test("a refused mail logs only Resend's error name", async () => {
   const log = mock.method(console, "info", () => {});
   const fetchImpl = (async () => new Response(JSON.stringify({ name: "validation_error", message: `bad to ${EMAIL}` }), { status: 400 })) as typeof fetch;
   try {
-    await assert.rejects(createMailer({ RESEND_API_KEY: KEY, MAIL_FROM: FROM }, fetchImpl).send({ to: EMAIL, subject: "s", text: "t", html: "h" }));
+    await assert.rejects(createMailer({ RESEND_API_KEY: KEY, MAIL_FROM: FROM }, { query: noQuery, fetch: fetchImpl }).send({ to: EMAIL, subject: "s", text: "t", html: "h" }));
     const lines = log.mock.calls.map((call) => String(call.arguments[0]));
     assert.ok(lines.includes("[mail] resend status 400 validation_error"));
     assert.ok(lines.every((line) => !line.includes(EMAIL)));
@@ -1419,8 +1423,8 @@ test("without a mail provider only development prints the link", async () => {
   const log = mock.method(console, "info", (...args: Array<unknown>) => { logs.push(args.join(" ")); });
   try {
     const mail = { to: EMAIL, subject: "s", text: "https://web/auth/reset?token=secret-token", html: "" };
-    await createMailer({ APP_ENV: "production" }).send(mail);
-    await createMailer({ APP_ENV: "development" }).send(mail);
+    await createMailer({ APP_ENV: "production" }, { query: noQuery }).send(mail);
+    await createMailer({ APP_ENV: "development" }, { query: noQuery }).send(mail);
     assert.equal(logs.length, 2);
     assert.equal(logs[0]?.includes("secret-token"), false);
     assert.equal(logs[1]?.includes("secret-token"), true);
