@@ -264,7 +264,7 @@ after(async () => {
   await db?.close();
 });
 
-type Identity = { sub: string; email?: string; verified?: boolean; hd?: string };
+type Identity = { sub: string; email?: string; verified?: boolean; hd?: string; name?: string };
 
 const provider = (who: Identity, broken: "" | "token" | "identity" | "mails" = ""): typeof fetch => async (input) => {
   const url = String(input);
@@ -273,7 +273,7 @@ const provider = (who: Identity, broken: "" | "token" | "identity" | "mails" = "
     if (broken === "mails") {throw new Error("down");}
     return Response.json([{ email: who.email, primary: true, verified: true }]);
   }
-  return Response.json({ sub: who.sub, id: who.sub, name: "Ada", email: who.email, email_verified: who.verified ?? true, hd: who.hd }, { status: broken === "identity" ? 401 : 200 });
+  return Response.json({ sub: who.sub, id: who.sub, name: who.name ?? "Ada", email: who.email, email_verified: who.verified ?? true, hd: who.hd }, { status: broken === "identity" ? 401 : 200 });
 };
 
 const send = (path: string, init: RequestInit = {}, extra: Partial<Deps> = {}, env: CoreEnv = OAUTH): Promise<Response> => {
@@ -300,13 +300,13 @@ const codeFrom = (res: Response): string => new URL(res.headers.get("location") 
 const codeFor = async (name: string, who: Identity, accountType = "PERSONAL"): Promise<string> =>
   codeFrom(await callback(name, await startState(name, accountType), provider(who)));
 
-type Session = { status: number; userId: string; accountType: string; code: string; detail: string; accessToken: string };
+type Session = { status: number; userId: string; displayName: string; accountType: string; code: string; detail: string; accessToken: string };
 
 const exchange = async (code: string, codeVerifier = VERIFIER, query?: Deps["query"]): Promise<Session> => {
   const res = await send("/auth/exchange", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code, codeVerifier }) }, query ? { query } : {});
-  const body = await readJson<{ data?: { accessToken: string; user: { id: string; accountType: string } }; error?: { code: string; details: { accountType?: string } } }>(res);
+  const body = await readJson<{ data?: { accessToken: string; user: { id: string; displayName: string; accountType: string } }; error?: { code: string; details: { accountType?: string } } }>(res);
   return {
-    status: res.status, userId: body.data?.user.id ?? "", accountType: body.data?.user.accountType ?? "",
+    status: res.status, userId: body.data?.user.id ?? "", displayName: body.data?.user.displayName ?? "", accountType: body.data?.user.accountType ?? "",
     code: body.error?.code ?? "", detail: body.error?.details?.accountType ?? "", accessToken: body.data?.accessToken ?? "",
   };
 };
@@ -534,4 +534,23 @@ test("an unreadable delete body still deletes the account and sends nothing to A
   assert.equal(calls.some((url) => url.includes("apple")), false);
   const row = (await db!.pg.query("SELECT deletion_requested_at IS NOT NULL AS gone FROM users WHERE id = $1", [session.userId])).rows[0];
   assert.equal(row?.gone, true);
+});
+
+const rowName = async (userId: string): Promise<string> =>
+  String((await db!.pg.query("SELECT display_name FROM users WHERE id = $1", [userId])).rows[0]?.display_name);
+
+test("a first sign-in with Google or GitHub answers with the person's name, cut to 20 characters", { skip: PG_SKIP }, async () => {
+  const long = "Ada Augusta King Countess of Lovelace";
+  for (const [provider_, name, shown] of [["google", "Ada", "Ada"], ["github", "Ada", "Ada"], ["google", long, long.slice(0, 20)]] as const) {
+    const sub = `n-${provider_}-${name.length}-${RUN}`;
+    const session = await signIn(provider_, { sub, email: `${sub}@mail.example`, name });
+    assert.deepEqual([session.status, session.displayName, await rowName(session.userId)], [200, shown, shown]);
+  }
+});
+
+test("a first sign-in whose mail belongs to another account still answers with the name", { skip: PG_SKIP }, async () => {
+  const email = `taken-${RUN}@mail.example`;
+  await db!.pg.query("INSERT INTO users (id, provider, provider_subject, display_name, is_employer, email) VALUES ($1, 'email', $2, 'HR', true, $3)", [crypto.randomUUID(), `taken-${RUN}`, email]);
+  const session = await signIn("google", { sub: `second-${RUN}`, email, name: "Ada" });
+  assert.deepEqual([session.status, session.displayName, await rowName(session.userId)], [200, "Ada", "Ada"]);
 });
