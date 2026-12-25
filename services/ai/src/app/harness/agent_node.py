@@ -41,14 +41,14 @@ from app.harness.write_gate import _origin
 
 class Call(NamedTuple):
     """The call the node is about to make."""
-    messages: list
-    shortened: list
+    messages: list[Any]
+    shortened: list[Any]
     target: Any
     over: bool
     plan_only: bool
 
 
-def _mark_start(messages: list) -> None:
+def _mark_start(messages: list[Any]) -> None:
     answered = 0
     while answered < len(messages) and isinstance(messages[-1 - answered], ToolMessage):
         answered += 1
@@ -59,7 +59,7 @@ def _mark_start(messages: list) -> None:
         mark("graph_started")
 
 
-async def _read(deps: GraphDeps, state: dict, background: bool) -> Reads:
+async def _read(deps: GraphDeps, state: dict[str, Any], background: bool) -> Reads:
     lines: list[str] = []
     quick_block: SystemMessage | None = None
     kept: list[str] = []
@@ -77,7 +77,7 @@ async def _read(deps: GraphDeps, state: dict, background: bool) -> Reads:
     return Reads(lines, kept, titles, recalled, work, digest, asked, quick_block)
 
 
-def _prepare(deps: GraphDeps, state: dict, messages: list, chat) -> Call:
+def _prepare(deps: GraphDeps, state: dict[str, Any], messages: list[Any], chat) -> Call:
     """The closing note of a turn over a limit, the offered tools and the messages as sent."""
     stopped = int(state.get("declines") or 0) >= rejection.MAX_DECLINES
     repeated = bool(state.get("force_text"))
@@ -114,7 +114,7 @@ def _prepare(deps: GraphDeps, state: dict, messages: list, chat) -> Call:
     return Call(messages, shortened, target, over, plan_only)
 
 
-async def _ask(state: dict, turn: Call, run_messages: list[Any]) -> Any:
+async def _ask(state: dict[str, Any], turn: Call, run_messages: list[Any]) -> Any:
     return await _complete(
         turn.target,
         run_messages,
@@ -125,7 +125,7 @@ async def _ask(state: dict, turn: Call, run_messages: list[Any]) -> Any:
     )
 
 
-async def _call_model(state: dict, turn: Call, chat, remembered: str) -> tuple[Any, str]:
+async def _call_model(state: dict[str, Any], turn: Call, chat, remembered: str) -> tuple[Any, str]:
     """(the reply, why the credits ran short or ""); a too long context or short credits are answered."""
     short = ""
     try:
@@ -145,7 +145,11 @@ async def _call_model(state: dict, turn: Call, chat, remembered: str) -> tuple[A
                 conversation_id=str(state.get("conversation_id") or ""))
             text = _CLOSING_TEXTS[short]
             text = english_text(text) if turn_lang.get() == "en" else text
-            said = "" if _blank(reply) or _content(reply) == LENGTH_NOTICE else _content(reply).rstrip()
+            said = (
+                ""
+                if _blank(reply) or _content(reply) == LENGTH_NOTICE
+                else _content(reply).rstrip()
+            )
             emit({"token": f"\n\n{text}" if said and not turn.plan_only else text})
             reply = AIMessage(content=f"{said}\n\n{text}" if said else text)
         else:
@@ -161,7 +165,7 @@ async def _call_model(state: dict, turn: Call, chat, remembered: str) -> tuple[A
     return reply, short
 
 
-def _log_empty(state: dict, over: bool, reply, attempt: int) -> None:
+def _log_empty(state: dict[str, Any], over: bool, reply, attempt: int) -> None:
     meta = getattr(reply, "response_metadata", None) or {}
     log_event(
         TURN_EMPTY_REPLY,
@@ -175,7 +179,7 @@ def _log_empty(state: dict, over: bool, reply, attempt: int) -> None:
     )
 
 
-async def _settle(state: dict, turn: Call, reply, short: str) -> Any:
+async def _settle(state: dict[str, Any], turn: Call, reply, short: str) -> Any:
     """The reply the turn keeps: a blank one retried, a question in text turned into its call."""
     if not turn.plan_only and _blank(reply):
         _log_empty(state, turn.over, reply, 1)
@@ -189,7 +193,9 @@ async def _settle(state: dict, turn: Call, reply, short: str) -> Any:
             reply = retry
     if not turn.over and not short and _asks_in_text(state, reply):
         # Not streamed: the question is already on screen, and only a card may follow it.
-        retry = await turn.target.ainvoke([*turn.messages, reply, SystemMessage(content=_CARD_NOTE)])
+        retry = await turn.target.ainvoke(
+            [*turn.messages, reply, SystemMessage(content=_CARD_NOTE)]
+        )
         if getattr(retry, "tool_calls", None):
             reply = AIMessage(content=_content(reply), tool_calls=retry.tool_calls)
     if turn.plan_only and reply is not None and not getattr(reply, "tool_calls", None):
@@ -198,7 +204,9 @@ async def _settle(state: dict, turn: Call, reply, short: str) -> Any:
     return reply
 
 
-def _update(deps: GraphDeps, state: dict, reply, shortened: list, lines: list[str]) -> dict:
+def _update(
+    deps: GraphDeps, state: dict[str, Any], reply, shortened: list[Any], lines: list[str]
+) -> dict[str, Any]:
     update = (
         {"others_in_prompt": bool(lines), "code_request": False}
         if deps.spec.id == "personal" else {}
@@ -210,7 +218,7 @@ def _update(deps: GraphDeps, state: dict, reply, shortened: list, lines: list[st
     return {"messages": stored, **update} if stored else update
 
 
-async def agent(deps: GraphDeps, state: dict) -> dict:
+async def agent(deps: GraphDeps, state: dict[str, Any]) -> dict[str, Any]:
     messages = list(state.get("messages") or [])
     _mark_start(messages)
     # O-143: a routine/check/briefing run sees only its own SQL candidates and

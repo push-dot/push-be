@@ -1,7 +1,7 @@
 """The nodes of the personal graph around the resume flow: route, the plan card, the flow itself."""
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from langchain_core.messages import AIMessage
@@ -39,7 +39,7 @@ if TYPE_CHECKING:
     from app.harness.graph import PersonalState
 
 
-async def open_code_for_tap(deps: GraphDeps, state: PersonalState) -> dict:
+async def open_code_for_tap(deps: GraphDeps, state: PersonalState) -> dict[str, Any]:
     """The Code tap runs open_code_session itself, with the plan on the tapped card as the
     brief: no model call, so no other tool can run."""
     from app.harness.personal.code_session import (
@@ -68,7 +68,7 @@ async def open_code_for_tap(deps: GraphDeps, state: PersonalState) -> dict:
     return {"messages": [AIMessage(content=said)], "code_request": False}
 
 
-async def plan_card(deps: GraphDeps, state: PersonalState) -> dict:
+async def plan_card(deps: GraphDeps, state: PersonalState) -> dict[str, Any]:
     """Under the written plan: the Code-or-close card. The model may skip the `# ` title,
     so the plan is rebuilt with one; a reply with no body gets no card."""
     from app.harness.personal.code_session import (
@@ -94,7 +94,7 @@ async def plan_card(deps: GraphDeps, state: PersonalState) -> dict:
     return {"messages": [AIMessage(content=plan, id=reply.id)]}
 
 
-async def route(deps: GraphDeps, state: PersonalState) -> dict | Command:
+async def route(deps: GraphDeps, state: PersonalState) -> dict[str, Any] | Command[Any]:
     memory = await memory_update(
         list(state.get("messages") or []),
         state.get("summary") or "",
@@ -159,7 +159,9 @@ async def route(deps: GraphDeps, state: PersonalState) -> dict | Command:
     return finish({"quick_start": started})
 
 
-async def resume_flow(deps: GraphDeps, subgraph, state: PersonalState, config) -> dict | Command:
+async def resume_flow(
+    deps: GraphDeps, subgraph, state: PersonalState, config
+) -> dict[str, Any] | Command[Any]:
     parent_config = get_config()
     writer = _stream_writer()
     result = None

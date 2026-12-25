@@ -56,7 +56,7 @@ class Reads(NamedTuple):
     """What the reads of a personal Bot's turn gave; empty for every other turn."""
     lines: list[str]
     kept: list[str]
-    titles: list
+    titles: list[Any]
     recalled: list[str]
     work: str | None
     digest: str | None
@@ -64,7 +64,9 @@ class Reads(NamedTuple):
     quick_block: SystemMessage | None
 
 
-def _data_blocks(deps: GraphDeps, state: dict, reads: Reads, background: bool) -> tuple:
+def _data_blocks(
+    deps: GraphDeps, state: dict[str, Any], reads: Reads, background: bool
+) -> tuple[Any, ...]:
     """(facts, topics, past conversations, attached file), each a message or None."""
     facts_block = topics_block = past_block = attached_block = None
     if deps.spec.id == "personal" and not background:
@@ -80,7 +82,8 @@ def _data_blocks(deps: GraphDeps, state: dict, reads: Reads, background: bool) -
         if reads.recalled:
             # Only on a hit, so a user without the consent pays no prompt tokens for it.
             past_block = SystemMessage(
-                content=PAST_NOTE + as_data("\n\n".join(reads.recalled), "past_conversations", None))
+                content=PAST_NOTE + as_data("\n\n".join(reads.recalled), "past_conversations", None)
+            )
         attached = (state.get("context") or {}).get("evidenceText")
         if attached:
             attached_block = SystemMessage(
@@ -88,9 +91,13 @@ def _data_blocks(deps: GraphDeps, state: dict, reads: Reads, background: bool) -
     return facts_block, topics_block, past_block, attached_block
 
 
-def _about_the_turn(deps: GraphDeps, state: dict, background: bool) -> tuple[list[SystemMessage], str]:
+def _about_the_turn(deps: GraphDeps, state: dict[str, Any], background: bool) -> tuple[list[SystemMessage], str]:
     """(the first variable messages: summary, time, context, made-for note; the summary)."""
-    about = None if background else (deps.spec.context(state) if deps.spec.context is not None else None)
+    about = (
+        None
+        if background
+        else (deps.spec.context(state) if deps.spec.context is not None else None)
+    )
     remembered = "" if background else (state.get("summary") or "").strip()
     extras: list[SystemMessage] = []
     if remembered:
@@ -107,7 +114,7 @@ def _about_the_turn(deps: GraphDeps, state: dict, background: bool) -> tuple[lis
     return extras, remembered
 
 
-def _switch_notes(deps: GraphDeps, state: dict, rest: list) -> list[SystemMessage]:
+def _switch_notes(deps: GraphDeps, state: dict[str, Any], rest: list[Any]) -> list[SystemMessage]:
     """What is not connected, withheld or switched off, where the model has to know."""
     extras: list[SystemMessage] = []
     from app.harness.personal.code_session import code_off
@@ -137,8 +144,13 @@ def _switch_notes(deps: GraphDeps, state: dict, rest: list) -> list[SystemMessag
 
 
 def build_messages(
-    deps: GraphDeps, state: dict, reads: Reads, messages: list, chat, background: bool
-) -> tuple[list, str]:
+    deps: GraphDeps,
+    state: dict[str, Any],
+    reads: Reads,
+    messages: list[Any],
+    chat,
+    background: bool,
+) -> tuple[list[Any], str]:
     """(the fixed prompt, the variable blocks and the thread; the summary)."""
     model_name = str(getattr(getattr(chat, "ai", None), "model", "") or "")
     fixed = fixed_system_message(
@@ -150,7 +162,9 @@ def build_messages(
         else messages
     )
     rest = provider_order(rest)
-    facts_block, topics_block, past_block, attached_block = _data_blocks(deps, state, reads, background)
+    facts_block, topics_block, past_block, attached_block = _data_blocks(
+        deps, state, reads, background
+    )
     extras, remembered = _about_the_turn(deps, state, background)
     extras += _switch_notes(deps, state, rest)
     if attached_block is not None:

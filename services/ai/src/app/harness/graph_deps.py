@@ -11,7 +11,7 @@ class GraphDeps:
     model: Any
     db: Any
     core: Any
-    tools_by_name: dict
-    structured: dict
+    tools_by_name: dict[str, Any]
+    structured: dict[str, Any]
     write_names: frozenset[str]
     labels: dict[str, str]

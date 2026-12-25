@@ -1,4 +1,4 @@
-"""What a turn has read so far: guides, original results, results of the job, the offered tools, pages."""
+"""What a turn has read so far: guides, original results, job results, offered tools, pages."""
 from __future__ import annotations
 
 import json
@@ -223,7 +223,7 @@ def _pages_read(messages: list[Any]) -> dict[str, str]:
     return pages
 
 
-def _context(deps: GraphDeps, state: dict, call_id: str, mode: AccessMode, exposure: Exposure,
+def _context(deps: GraphDeps, state: dict[str, Any], call_id: str, mode: AccessMode, exposure: Exposure,
              supplied: bool | None = None) -> ToolContext:
     bot_raw: Any = state.get("bot")
     bot: dict[str, Any] = bot_raw if isinstance(bot_raw, dict) else {}

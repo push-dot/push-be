@@ -59,7 +59,7 @@ if TYPE_CHECKING:
 
 
 def _declined(state: HarnessState, name: str, summary: str, tier: str, call_id: str,
-              used: int) -> Command:
+              used: int) -> Command[Any]:
     result = rejection.declined()
     emit(_tool_event(name, "err", summary, tier, result, declined=True))
     return _tool_command(
@@ -79,7 +79,7 @@ class One(NamedTuple):
     call_id: str
     summary: str
     tier: str
-    meta: dict
+    meta: dict[str, Any]
     used: int
     mode: AccessMode
     origin: Origin
@@ -88,19 +88,19 @@ class One(NamedTuple):
 class Memo(NamedTuple):
     """The read calls of this turn: this call's key, how often each ran and what the first returned."""
     key: str | None
-    seen: dict
-    cache: dict
+    seen: dict[str, Any]
+    cache: dict[str, Any]
 
 
 class Hold(NamedTuple):
     """Whether the call waits for the user, and what that was decided on."""
     asks: bool
     ungrounded: list[str]
-    page: dict
+    page: dict[str, Any]
     exposure: Exposure
 
 
-def _past_the_limits(state: HarnessState, pending: list, used: int) -> Command | None:
+def _past_the_limits(state: HarnessState, pending: list[Any], used: int) -> Command[Any] | None:
     """The answer to every open call of a turn that may run nothing more."""
     if used >= _CAP:
         # One step answers every remaining call, so the cap cannot exhaust the recursion limit.
@@ -114,7 +114,9 @@ def _past_the_limits(state: HarnessState, pending: list, used: int) -> Command |
     return None
 
 
-def _parse(deps: GraphDeps, state: HarnessState, pending, used: int, mode: AccessMode) -> One | Command:
+def _parse(
+    deps: GraphDeps, state: HarnessState, pending, used: int, mode: AccessMode
+) -> One | Command[Any]:
     name, raw_args, call_id = _parts(pending)
     tool = _callable(deps, state, name)
     bound = deps.structured.get(name)
@@ -143,7 +145,7 @@ def _parse(deps: GraphDeps, state: HarnessState, pending, used: int, mode: Acces
     return One(tool, args, call_id, summary, tier, meta, used, mode, _origin(state))
 
 
-async def _refused(deps: GraphDeps, state: HarnessState, one: One) -> Command | None:
+async def _refused(deps: GraphDeps, state: HarnessState, one: One) -> Command[Any] | None:
     """A write that may not run at all."""
     tool, args, call_id, summary, tier, meta, used, mode, _source = one
     tool_tier = (meta or {}).get("tier")
@@ -174,7 +176,9 @@ async def _refused(deps: GraphDeps, state: HarnessState, one: One) -> Command | 
     return None
 
 
-async def _repeated(deps: GraphDeps, state: HarnessState, one: One, memo: Memo) -> Command | None:
+async def _repeated(
+    deps: GraphDeps, state: HarnessState, one: One, memo: Memo
+) -> Command[Any] | None:
     """A read asked for before: the first result again, or at the third time the loop guard."""
     tool, args, call_id, summary, tier, _meta, used, _mode, _source = one
     read_key, seen, cache = memo
@@ -257,7 +261,7 @@ async def _hold(deps: GraphDeps, state: HarnessState, one: One, exposure: Exposu
     return Hold(asks, ungrounded, page, exposure)
 
 
-async def _ask_user(deps: GraphDeps, state: HarnessState, one: One, hold: Hold) -> Command | bool:
+async def _ask_user(deps: GraphDeps, state: HarnessState, one: One, hold: Hold) -> Command[Any] | bool:
     """True after the user approved a card, False when the call asks for none."""
     tool, args, call_id, summary, tier, meta, used, mode, origin = one
     tool_tier = (meta or {}).get("tier")
@@ -271,14 +275,20 @@ async def _ask_user(deps: GraphDeps, state: HarnessState, one: One, hold: Hold) 
 
             # No card for a session that cannot open. After a tap the tool checks again itself.
             refused = await code_refusal(
-                deps.db, str(state.get("user_id")), str(state.get("conversation_id")), str(job_of(state)))
+                deps.db,
+                str(state.get("user_id")),
+                str(state.get("conversation_id")),
+                str(job_of(state)),
+            )
             if refused is not None:
                 return _blocked_write(state, tool.name, summary, tier, call_id, used, refused)
         if tool.name == "apply_to_posting":
             from app.harness.personal.apply_deadline import apply_refusal
 
             # No card for an application core would refuse. After a tap core checks again.
-            refused = await apply_refusal(deps.db, str(state.get("user_id")), getattr(args, "posting_id", None))
+            refused = await apply_refusal(
+                deps.db, str(state.get("user_id")), getattr(args, "posting_id", None)
+            )
             if refused is not None:
                 return _blocked_write(state, tool.name, summary, tier, call_id, used, refused)
         try:
@@ -318,7 +328,7 @@ async def _ask_user(deps: GraphDeps, state: HarnessState, one: One, hold: Hold) 
 
 
 async def _run_one(deps: GraphDeps, state: HarnessState, one: One, hold: Hold, memo: Memo,
-                   approved: bool) -> Command:
+                   approved: bool) -> Command[Any]:
     tool, args, call_id, summary, tier, meta, used, mode, _source = one
     tool_tier = (meta or {}).get("tier")
     exposure, page = hold.exposure, hold.page
@@ -344,7 +354,7 @@ async def _run_one(deps: GraphDeps, state: HarnessState, one: One, hold: Hold, m
 
 
 async def _answer(deps: GraphDeps, state: HarnessState, one: One, memo: Memo, ctx, result, ok: bool,
-                  retried: bool, started: str) -> Command:
+                  retried: bool, started: str) -> Command[Any]:
     """The events of a call that ran, and what the model reads of it."""
     tool, args, call_id, summary, tier, meta, used, _mode, _source = one
     tool_tier = (meta or {}).get("tier")
@@ -387,7 +397,7 @@ async def _answer(deps: GraphDeps, state: HarnessState, one: One, memo: Memo, ct
     )
 
 
-async def tools(deps: GraphDeps, state: HarnessState) -> Command:
+async def tools(deps: GraphDeps, state: HarnessState) -> Command[Any]:
     pending = _open_calls(state)
     used = int(state.get("tool_calls_used") or 0)
     if (answered := _past_the_limits(state, pending, used)) is not None:

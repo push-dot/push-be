@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from typing import Any
 
 from langchain_core.messages import ToolMessage
 from langgraph.types import Command
@@ -29,14 +30,16 @@ from app.harness.write_gate import (
 )
 
 
-def _callable(deps: GraphDeps, state: dict, name: str):
+def _callable(deps: GraphDeps, state: dict[str, Any], name: str):
     """The tool a call may run: the bundle the server bound for this intent, nothing else."""
     if name not in tool_bundle(state, deps.tools_by_name):
         return None
     return deps.tools_by_name.get(name)
 
 
-def _read_batch(deps: GraphDeps, state: dict, pending: list, room: int, mode: AccessMode) -> list:
+def _read_batch(
+    deps: GraphDeps, state: dict[str, Any], pending: list[Any], room: int, mode: AccessMode
+) -> list[Any]:
     """The leading run of pending calls that only read inside Push and never ask: they can run
     together. An outside read, a write, an unknown tool or bad args ends the run."""
     exposure = _exposure(state, deps.tools_by_name)
@@ -62,7 +65,9 @@ def _read_batch(deps: GraphDeps, state: dict, pending: list, room: int, mode: Ac
     return batch
 
 
-async def _run_reads(deps: GraphDeps, state: dict, batch: list, used: int, mode: AccessMode) -> Command:
+async def _run_reads(
+    deps: GraphDeps, state: dict[str, Any], batch: list[Any], used: int, mode: AccessMode
+) -> Command[Any]:
     # None of the batch's results existed when the model made these calls, so one exposure holds.
     exposure = _exposure(state, deps.tools_by_name)
     lines = []
