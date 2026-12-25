@@ -252,7 +252,7 @@ export async function oauthStart(ctx: Ctx): Promise<Response> {
     throw new HttpError(400, "VALIDATION_ERROR", "not allowed", { field: "redirectUri" });
   }
   const state = randomToken();
-  const origin = provider === "google" ? callbackOrigin(ctx) : new URL(ctx.request.url).origin;
+  const origin = provider === "apple" ? ctx.url.origin : callbackOrigin(ctx, provider === "github" ? "github_login" : "google");
   const callback = origin + "/api/v1/auth/" + provider + "/callback";
   const expires = new Date(ctx.now.getTime() + STATE_MS);
   await query(ctx.deps.query,

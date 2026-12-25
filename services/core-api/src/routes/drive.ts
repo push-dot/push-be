@@ -76,7 +76,7 @@ export const driveConnect = async (ctx: Ctx): Promise<Response> => {
   if (!codeChallenge) {throw fieldError("codeChallenge", "required");}
   await requireConnectionConsent(ctx, "drive");
   const state = randomToken();
-  const callbackUrl = callbackOrigin(ctx) + CALLBACK_PATH;
+  const callbackUrl = callbackOrigin(ctx, "google") + CALLBACK_PATH;
   const expiresAt = addMs(ctx, STATE_TTL_MS);
   await query(ctx.deps.query,
     "INSERT INTO oauth_states (state, provider, code_challenge, redirect_uri, final_uri, expires_at, created_at, user_id, purpose) VALUES ($1,'google',$2,$3,$4,$5,$6,$7,'GOOGLE_DRIVE')",
