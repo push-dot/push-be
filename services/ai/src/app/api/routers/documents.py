@@ -82,7 +82,7 @@ async def export_version(id: str, versionId: str, request: Request):
 async def create_revision(id: str, request: Request):
     d = deps(request)
     req = await bind_json(request, s.ReviseReq)
-    sel = ent.Selection(from_=req.selection.from_, to=req.selection.to,
+    sel = ent.Selection(from_=req.selection.from_, to=req.selection.to,  # type: ignore[call-arg]  # pydantic alias "from"
                         text=req.selection.text)
     op = await d.documents.create_revision(
         current_user(request).id, param_id(id, "id"), req.expected_revision,
