@@ -69,16 +69,21 @@ def count(found, config):
     """The numbers after the exceptions, and what is wrong with the exceptions."""
     numbers, wrong = {rule: len(found[rule]) for rule in RULES}, []
     for e in config.get("exceptions", []):
-        label = f"exception {e.get('rule')} {e.get('file')}"
-        have = sum(path == e.get("file") for path, _ in found.get(e.get("rule"), []))
-        if not str(e.get("reason", "")).strip() or not e.get("until"):
+        rule, label = e.get("rule"), f"exception {e.get('rule')} {e.get('file')}"
+        if rule not in (*RULES, "alert"):
+            wrong.append(f"{label}: unknown rule")
+        elif not str(e.get("reason", "")).strip() or not e.get("until"):
             wrong.append(f"{label}: needs a reason and an until date")
         elif date.fromisoformat(e["until"]) < date.today():
             wrong.append(f"{label}: ended on {e['until']}")
-        elif have < e["count"]:
+        elif rule == "alert":
+            continue
+        elif "count" not in e:
+            wrong.append(f"{label}: needs a count")
+        elif (have := sum(path == e.get("file") for path, _ in found[rule])) < e["count"]:
             wrong.append(f"{label}: says {e['count']} hits, the file has {have}")
         else:
-            numbers[e["rule"]] -= e["count"]
+            numbers[rule] -= e["count"]
     return numbers, wrong
 def against(ref, config):
     """What health.json allows today that health.json of the ref did not."""
@@ -91,16 +96,18 @@ def against(ref, config):
     wrong = [f"{rule}: {CONFIG} says {new}, {ref} says {base['numbers'][rule]}" for rule, new in config["numbers"].items()
              if new > base["numbers"].get(rule, new)]
     for e in config.get("exceptions", []):
-        if not any(o["rule"] == e["rule"] and o["file"] == e["file"] and o["count"] >= e["count"] and o["until"] >= e["until"]
-                   for o in base.get("exceptions", [])):
-            wrong.append(f"new exception: {e['rule']} {e['file']}")
+        if not any(o.get("rule") == e.get("rule") and o.get("file") == e.get("file") and o.get("count", 0) >= e.get("count", 0)
+                   and o.get("until", "") >= e.get("until", "") for o in base.get("exceptions", [])):
+            wrong.append(f"new exception: {e.get('rule')} {e.get('file')}")
     wrong += [f"new generated line: {line}" for line in config.get("generated", []) if line not in base.get("generated", [])]
     return wrong + [ASK] if wrong else []
 def main(args):
     os.chdir(git("rev-parse", "--show-toplevel").stdout.strip() or ".")
     config = json.load(open(CONFIG, encoding="utf-8")) if os.path.exists(CONFIG) else None
     found = scan(config or {})
-    if args[:1] == ["--list"] and args[1:] and args[1] in RULES:
+    if args[:1] == ["--list"] and args[1:]:
+        if args[1] not in RULES:
+            return print(f"Unknown rule: {args[1]}. Rules: {', '.join(RULES)}") or 1
         for path, line in found[args[1]]:
             text = open(path, encoding="utf-8", errors="replace").read().split("\n")[line - 1]
             print(f"{path}:{line} {text.strip()}"[:150])
@@ -159,10 +166,8 @@ def test():
         def run(*args, **env):
             done = subprocess.run([sys.executable, os.path.abspath(__file__), *args], cwd=folder, capture_output=True, text=True, env={**os.environ, **env})
             return done.returncode, done.stdout + done.stderr
-        def saved():
-            return json.load(open(os.path.join(folder, CONFIG)))
         def config(**change):
-            put(CONFIG, json.dumps({**saved(), **change}))
+            put(CONFIG, json.dumps({**json.load(open(os.path.join(folder, CONFIG))), **change}))
         def commit():
             shell("add", "-A")
             shell("commit", "-qm", "x")
@@ -176,14 +181,18 @@ def test():
         put("a.py", "x = 1  # TODO\n")
         code, out = run()
         assert code == 1 and "WORSE todo 0 -> 1" in out and "a.py" in out
-        assert run("--write")[0] == 1 and saved()["numbers"]["todo"] == 0
+        assert run("--write")[0] == 1 and json.load(open(os.path.join(folder, CONFIG)))["numbers"]["todo"] == 0
         assert run("--list", "todo") == (0, "a.py:1 x = 1  # TODO\n")
         entry = {"rule": "todo", "file": "a.py", "count": 1, "reason": "r", "until": "9999-01-01"}
-        config(exceptions=[entry])
+        alert = {"rule": "alert", "file": "some-package", "reason": "r", "until": "9999-01-01"}
+        config(exceptions=[entry, alert])
         assert run()[0] == 0
-        for bad in ({"count": 2}, {"until": "2000-01-01"}, {"reason": " "}):
-            config(exceptions=[{**entry, **bad}])
-            assert run()[0] == 1, bad
+        for bad, says in (({**entry, "count": 2}, "says 2 hits"), ({**entry, "until": "2000-01-01"}, "ended on"), ({**alert, "rule": "todo"}, "needs a count"),
+                          ({**entry, "reason": " "}, "needs a reason"), ({**alert, "until": "2000-01-01"}, "ended on"),
+                          ({**alert, "reason": ""}, "needs a reason"), ({**alert, "rule": "nonsense"}, "unknown rule")):
+            config(exceptions=[bad])
+            code, out = run()
+            assert code == 1 and says in out and "Traceback" not in out, bad
         config(exceptions=[entry], generated=["b/"])
         for env in ({}, {"HEALTH_ALLOW": "1"}):
             code, out = run("--base", "HEAD", **env)
@@ -195,6 +204,12 @@ def test():
         code, out = run("--base", "HEAD")
         assert code == 1 and "todo: health.json says 1, HEAD says 0" in out
         assert run("--write")[0] == 0 and run("--base", "HEAD")[0] == 0
+        assert run("--list", "nonsense")[0] == 1
+        config(exceptions=[alert])
+        assert "new exception: alert some-package" in run("--base", "HEAD")[1]
+        commit()
+        config(exceptions=[{**alert, "until": "9999-02-01"}])
+        assert "new exception: alert some-package" in run("--base", "HEAD")[1]
     return print("ok") or 0
 if __name__ == "__main__":
     sys.exit(test() if sys.argv[1:] == ["--test"] else main(sys.argv[1:]))
