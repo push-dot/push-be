@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
-import { ACTION_RULES, TOKEN_ENV, ownKeyConfig, CHECKPOINT, CHECKPOINT_FILE, ContainerRunner, INSTALL_PLUGINS, RESTORE, OPENROUTER_MODEL, PROXIED_KEY, PUSH_ACTION, REPLY_RULES, actionDraftOf, branchOf, opencodeConfig, pluginFiles } from "../src/agent.ts";
+import { ACTION_RULES, CHECKPOINT, CHECKPOINT_FILE, ContainerRunner, RESTORE, PUSH_ACTION, REPLY_RULES, actionDraftOf, branchOf } from "../src/agent.ts";
+import { TOKEN_ENV, ownKeyConfig, INSTALL_PLUGINS, OPENROUTER_MODEL, PROXIED_KEY, opencodeConfig, pluginFiles } from "../src/agent-config.ts";
 import { diffEvents, parseAgentLine, redactor } from "../src/agent-output.ts";
 import type { Action, ActionDraft } from "../src/actions.ts";
 import { coreRuns } from "../src/core-runs.ts";

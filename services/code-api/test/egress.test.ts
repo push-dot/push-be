@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { OPENROUTER_MODEL } from "../src/agent.ts";
+import { OPENROUTER_MODEL } from "../src/agent-config.ts";
 import { CodeSession, egressOf } from "../src/durable.ts";
 import { ANSWER_PATH, forwardToOpenRouter } from "../src/egress.ts";
 import { isJsonObject } from "../src/http.ts";
