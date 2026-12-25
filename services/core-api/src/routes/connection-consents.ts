@@ -2,7 +2,7 @@ import { strictBody } from "../body.ts";
 import { one, query } from "../db.ts";
 import type { Query } from "../db.ts";
 import { HttpError, data, fieldError } from "../http.ts";
-import { requireOwnKeys } from "../code-keys.ts";
+import { requireOwnKeys } from "../own-keys-access.ts";
 import { ts } from "../page.ts";
 import type { Ctx } from "../types.ts";
 
