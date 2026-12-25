@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { handle, resetLimits } from '../src/handler.ts';
-import { MESSAGES_SQL, STREAM_SQL } from '../src/middleware/ratelimit.ts';
+import { MESSAGES_SQL, STREAM_SQL } from '../src/middleware/ratelimit-sql.ts';
 import { CANCEL_SQL } from '../src/routes/conversation-stream.ts';
 import type { Deps, FrontEnv, Query } from '../src/handler.ts';
 

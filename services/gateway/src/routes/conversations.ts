@@ -2,7 +2,8 @@ import { formatJsonTimestamp, pyJson } from "../time.ts";
 import type { Deps, FrontEnv } from "../types.ts";
 import { asBool, conditional, errorResponse, fieldError, freshRead, jsonResponse, jsonRows, pageLimit, parseUuid, USER_CACHE_CONTROL } from "../http.ts";
 import { interpretAuth, rememberBag, revalidateAuth, requireUser, tokenContext } from "../middleware/auth.ts";
-import { conversationRowSelect, employerOwnerPc, LIST_SQL, personalOwnerPc, queryToleratingCompany, rateParams } from "../middleware/ratelimit.ts";
+import { rateParams } from "../middleware/ratelimit.ts";
+import { conversationRowSelect, employerOwnerPc, LIST_SQL, personalOwnerPc, queryToleratingCompany } from "../middleware/ratelimit-sql.ts";
 import { pageBody, cursorPair } from "./conversation-shared.ts";
 import type { Row } from "./conversation-shared.ts";
 

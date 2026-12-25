@@ -1,6 +1,7 @@
 import type { Deps, FrontEnv } from "../types.ts";
 import { errorResponse, finishError, secretEquals, sha256Hex, unavailable } from "../http.ts";
-import { clearLease, isolate } from "../middleware/ratelimit.ts";
+import { isolate } from "../middleware/ratelimit.ts";
+import { clearLease } from "../middleware/ratelimit-leases.ts";
 
 // Largest body a worker accepts: a 20 MiB file (core sources and attachments, python evidence uploads)
 // plus the 512 KiB of other form fields core allows (core-api upload-rules.ts FORM_OVERHEAD_BYTES).

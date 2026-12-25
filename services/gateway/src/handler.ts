@@ -23,7 +23,8 @@ import { isCodeRoute, proxyCode, proxyInternalCodeSession } from "./routes/code.
 import { invalidateAfterWrite, isInternalCall, proxy, proxyPython } from "./routes/proxy.ts";
 
 export type { Deps, FrontEnv, Query } from "./types.ts";
-export { releaseExpired, resetLimits } from "./middleware/ratelimit.ts";
+export { releaseExpired } from "./middleware/ratelimit-leases.ts";
+export { resetLimits } from "./middleware/ratelimit.ts";
 
 const SERVICE = "gateway";
 

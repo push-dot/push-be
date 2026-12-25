@@ -3,7 +3,8 @@ import type { DbValue, Deps, FrontEnv, JsonObject } from "../types.ts";
 import { observabilityConfig, reportError } from "../observability.ts";
 import { errorForLog } from "../error-log.ts";
 import { rateLimited, sha256Hex, unavailable } from "../http.ts";
-import { openSharedStream, tsText } from "../middleware/ratelimit.ts";
+import { openSharedStream } from "../middleware/ratelimit-leases.ts";
+import { tsText } from "../middleware/ratelimit-sql.ts";
 import { rowOf } from "./conversation-shared.ts";
 import type { Row } from "./conversation-shared.ts";
 
