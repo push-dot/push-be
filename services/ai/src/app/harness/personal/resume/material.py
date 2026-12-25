@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import re
 from typing import Any
 from uuid import UUID
@@ -19,10 +20,14 @@ from app.rag.readers import DOCX
 
 _POSTING_TEXT_CAP = 6000
 _PAGES_PER_TURN = 2
-# A posting of Push's own web app: the link apply_link gives.
-POSTING_LINK = "https://push.devcyjoon.tech/postings/"
+def posting_link(posting_id: object) -> str:
+    """The posting's page in Push's web app for people: the link apply_link gives."""
+    origin = os.environ.get("PERSONAL_WEB_ORIGIN") or "https://push.devcyjoon.tech"
+    return f"{origin.rstrip('/')}/postings/{posting_id}"
+
+
 _PUSH_POSTING = re.compile(
-    r"https?://push\.devcyjoon\.tech/postings/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})"
+    r"https?://(?:(?:personal|company)\.)?push\.devcyjoon\.tech/postings/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})"
     r"/?(?:[?#].*)?",
     re.IGNORECASE,
 )

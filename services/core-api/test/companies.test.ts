@@ -520,6 +520,12 @@ test("PRO invite stores a hash and mails the raw token", async () => {
     env({ APP_WEB_ORIGIN: undefined, }),
     deps(query, undefined, mailer),
   );
+  await handle(
+    post("/api/v1/companies/me/invites", { email: "M@Push.app" }, "11111111-1111-4111-8111-111111111129"),
+    env({ APP_WEB_ORIGIN: "https://company.push.devcyjoon.tech/" }),
+    deps(query, undefined, mailer),
+  );
+  assert.match(sent.pop()?.text ?? "", /\nhttps:\/\/company\.push\.devcyjoon\.tech\/invites\/[^/\s]+$/);
   assert.equal(res.status, 201);
   assert.deepEqual(await res.json(), { data: { email: "m@push.app" } });
   assert.equal(sent.length, 1);
