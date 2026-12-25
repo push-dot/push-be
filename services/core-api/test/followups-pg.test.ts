@@ -258,3 +258,18 @@ test("the wakeup list shows a proposed note and its canceled status", async (t) 
   assert.equal(item?.note, "서류 마감 확인");
   assert.equal(item?.status, "CANCELED");
 });
+test("a follow-up that was claimed and never got a job is closed by a later run", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const user = await db.person("PRO");
+  const botId = await pushBot(user.id);
+  const at = new Date(Date.now() - 2 * 60 * 60 * 1000);
+  const left = await insertProposed(user.id, botId, { at, status: "RUNNING" });
+  const claimed = await insertProposed(user.id, botId, { at, status: "RUNNING" });
+  await db.pg.query("UPDATE bot_wakeups SET updated_at = now() - interval '46 minutes' WHERE id = $1", [left]);
+  await db.pg.query("UPDATE bot_wakeups SET updated_at = now() - interval '5 minutes' WHERE id = $1", [claimed]);
+  await runProposedFollowups(ctxFor(user));
+  const { rows } = await db.pg.query("SELECT id, status, reason FROM bot_wakeups WHERE id = ANY($1::uuid[])", [[left, claimed]]);
+  const state = new Map(rows.map((row) => [String(row.id), [row.status, row.reason]]));
+  assert.deepEqual(state.get(left), ["FAILED", "error"]);
+  assert.equal(state.get(claimed)?.[0], "RUNNING");
+});

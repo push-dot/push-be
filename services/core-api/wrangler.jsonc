@@ -35,12 +35,12 @@
     // Comma list of user ids allowed to buy with App Store Sandbox / Google test purchases in production. Must include the Apple App Review demo account.
     "STORE_SANDBOX_USER_IDS": "",
     "GITHUB_READ_ENABLED": "true",
-    // fo-web origin that verify, reset and invite mail links open.
-    "APP_WEB_ORIGIN": "https://push-fo-web.youngjoon568.workers.dev",
+    // The company web origin that verify, reset and invite mail links open.
+    "APP_WEB_ORIGIN": "https://company.push.devcyjoon.tech",
     // The web page of a Push Bot invite, <origin>/invite/<code>.
     "BOT_INVITE_WEB_ORIGIN": "https://push.devcyjoon.tech",
     // Posting links open <origin>/postings/<id>. The AI service has the same setting (compose files).
-    "PERSONAL_WEB_ORIGIN": "https://push.devcyjoon.tech",
+    "PERSONAL_WEB_ORIGIN": "https://personal.push.devcyjoon.tech",
     "APPLY_CONSENT_REQUIRED": "true",
     "BOT_CHECKS_ENABLED": "true",
     "COMPANY_MAIL_ENABLED": "true",
@@ -49,7 +49,7 @@
     // Providers return here after sign-in and connect. The host is a custom domain of the gateway, set in Cloudflare. Every address must be entered at the provider first.
     "OAUTH_CALLBACK_ORIGIN": "https://api.push.devcyjoon.tech",
     // Which services return to that host: google, notion, github_app, github_login, apple. The others stay on the host of the request.
-    "OAUTH_CALLBACK_SERVICES": "google,notion,apple",
+    "OAUTH_CALLBACK_SERVICES": "google,notion,apple,github_app",
     "NOTION_ENABLED": "true",
     // Optional SMS send caps, unset means default: PHONE_SEND_IPV4_DAILY (200 per IPv4 address per UTC day), PHONE_SEND_IP_DAILY (20 per IPv6 /64 per UTC day), PHONE_SEND_GLOBAL_HOURLY (500 per hour).
     "QUEUE_BACKEND": "redis",
@@ -98,7 +98,7 @@
         // Providers return here after sign-in and connect. The host is a custom domain of the gateway, set in Cloudflare. Every address must be entered at the provider first.
         "OAUTH_CALLBACK_ORIGIN": "https://api-staging.push.devcyjoon.tech",
         // Which services return to that host: google, notion, github_app, github_login, apple. The others stay on the host of the request.
-        "OAUTH_CALLBACK_SERVICES": "google,notion,apple",
+        "OAUTH_CALLBACK_SERVICES": "google,notion,apple,github_app",
         "PAYMENTS_ENABLED": "1",
         // The AI service seeds this user at startup when DEV_AUTH_TOKEN is set.
         "DEV_USER_ID": "00000000-0000-4000-8000-000000000001",
@@ -107,7 +107,7 @@
         "ACCESS_LOG_DAYS": "730",
         "MANAGED_AI": "1",
         "BOT_INVITE_WEB_ORIGIN": "https://push.devcyjoon.tech",
-        "PERSONAL_WEB_ORIGIN": "https://push.devcyjoon.tech",
+        "PERSONAL_WEB_ORIGIN": "https://personal.push.devcyjoon.tech",
         // Bots and Code link to the job page instead of applying.
         "APPLY_ON_WEB_ONLY": "true",
         "APPLY_CONSENT_REQUIRED": "true",

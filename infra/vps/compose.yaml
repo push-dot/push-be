@@ -101,7 +101,7 @@ x-ai-env: &ai-env
   # The Bot and Code link to the job page instead of applying.
   APPLY_ON_WEB_ONLY: "true"
   # Posting links open <origin>/postings/<id>. Core has the same setting (wrangler.jsonc).
-  PERSONAL_WEB_ORIGIN: https://push.devcyjoon.tech
+  PERSONAL_WEB_ORIGIN: https://personal.push.devcyjoon.tech
   BOT_TASKS_ENABLED: "true"
   OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
   AI_BASE_URL: ${AI_BASE_URL:-https://openrouter.ai/api/v1}

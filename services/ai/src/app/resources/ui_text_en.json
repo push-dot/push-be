@@ -252,6 +252,8 @@
  "GitHub 읽기 ({})": "Read GitHub ({0})",
  "첨부 파일 읽기": "Read the attachment",
  "저장하지 못했어요. 다시 시도해 주세요.": "Couldn't save. Please try again.",
+ "첨부 파일을 읽지 못해 빼고 썼는데, 다시 첨부하면 넣을 수 있어요.": "I couldn't read the attached file and wrote without it; attach it again to include it.",
+ "근거 자료를 불러오지 못해 빼고 썼는데, 자료를 다시 첨부하면 넣을 수 있어요.": "I couldn't load your evidence and wrote without it; attach the material again to include it.",
  "{}: 끝내지 못해 빼고 진행했어요": "{0}: couldn't finish, so I went on without it",
  "{}: 시간 안에 끝나지 않아 빼고 진행했어요": "{0}: took too long, so I went on without it",
  "같은 근거로 {}도 만들 수 있어요. 원하면 말해 주세요.": "I can also make a {0} from the same material. Just ask.",

@@ -156,3 +156,19 @@ test("a code from another app never reaches Apple, and the account is still dele
   }
   assert.deepEqual(logged, others.map(() => "auth: apple revoke skipped, not a push-bot request"));
 });
+
+test("a first sign-in on the web answers with the name Apple sent, and stores it", { skip: URL_ ? false : SKIP }, async () => {
+  const challenge = await pkceChallenge(VERIFIER);
+  const started = await call(`/apple/start?codeChallengeMethod=S256&codeChallenge=${challenge}&redirectUri=${encodeURIComponent("push://auth/callback")}`);
+  const start: { data: { state: string } } = await started.json();
+  webToken = identityToken(subject(), WEB, mail());
+  const back = await call("/apple/callback", {
+    method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ code: "c", state: start.data.state, user: JSON.stringify({ name: { firstName: "Ada", lastName: "Lovelace" } }) }),
+  });
+  const code = new URL(back.headers.get("location") ?? "").searchParams.get("code");
+  const answer = await call("/exchange", json({ code, codeVerifier: VERIFIER }));
+  const body: { data: { user: { id: string; displayName: string } } } = await answer.json();
+  const row = (await pg!.query("SELECT display_name FROM users WHERE id = $1", [body.data.user.id])).rows[0];
+  assert.deepEqual([body.data.user.displayName, row?.display_name], ["Ada Lovelace", "Ada Lovelace"]);
+});
