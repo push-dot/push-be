@@ -12,8 +12,8 @@ import pytest
 
 from app.claimctx import LostClaim, claim_job, claim_token
 from app.domain import entities as ent
-from app.domain.services.ai import usage_row_id
 from app.domain.services.conversation import ConversationService
+from app.domain.services.usage_rows import usage_row_id
 from app.infrastructure.store_ai import AiUsageStore
 from app.infrastructure.store_chat_jobs import (
     NUDGE_PENDING_AGE_S,

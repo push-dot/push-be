@@ -7,12 +7,18 @@ from uuid import uuid4
 from langgraph.checkpoint.memory import MemorySaver
 
 from app.domain import entities as ent
-from app.domain.services.ai import record_usage
+from app.domain.services.ai_service import record_usage
 from app.domain.services.conversation import ConversationService
 from app.domain.services.document import DocumentService
-from tests.stubs import (FakeDB, StubAiUsageStore, StubApplicationStore,
-                         StubChatJobStore, StubConversationStore,
-                         StubDocumentStore, StubOperationStore)
+from tests.stubs import (
+    FakeDB,
+    StubAiUsageStore,
+    StubApplicationStore,
+    StubChatJobStore,
+    StubConversationStore,
+    StubDocumentStore,
+    StubOperationStore,
+)
 
 
 def _now():

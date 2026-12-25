@@ -7,10 +7,15 @@ import pytest
 
 from app.domain import entities as ent
 from app.domain.errors import DomainError
-from app.domain.services.ai import AIGate, AIService
+from app.domain.services.ai import AIGate
+from app.domain.services.ai_service import AIService
 from tests.stubs import (
-    FakeDB, StubAiUsageStore, StubApplicationStore, StubChatCompleter,
-    StubOperationStore, StubUserStore,
+    FakeDB,
+    StubAiUsageStore,
+    StubApplicationStore,
+    StubChatCompleter,
+    StubOperationStore,
+    StubUserStore,
 )
 
 

@@ -45,7 +45,8 @@ from app.api.routers.evidence import MAX_SOURCE_BYTES
 from app.config import Config, check_config, load_config, require_core_notify
 from app.db import DB, NotFoundError, create_pool, migrations_dir, run_migrations
 from app.domain.errors import DomainError
-from app.domain.services.ai import AIGate, AIService
+from app.domain.services.ai import AIGate
+from app.domain.services.ai_service import AIService
 from app.domain.services.application import ApplicationService
 from app.domain.services.approval import ApprovalService
 from app.domain.services.auth import AuthService
@@ -58,8 +59,8 @@ from app.domain.services.job import JobService
 from app.domain.services.operation import OperationService
 from app.domain.services.project import ProjectService
 from app.domain.services.resume_workflow import ResumeWorkflowService
-from app.harness.personal.site_page import BROWSER as SITE_BROWSER
 from app.framework import model_http
+from app.harness.personal.site_page import BROWSER as SITE_BROWSER
 from app.infrastructure.openai_client import OpenAIClient
 from app.infrastructure.store_auth import IdempotencyStore, UserStore
 from app.infrastructure.store_evidence import SourceStore

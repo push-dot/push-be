@@ -70,7 +70,7 @@ async def _persist_user_text(svc, payload: dict[str, Any]) -> None:
 
 async def _persist(svc, payload: dict, reply: str, ai, turn: dict,
     error: ent.OperationError | None = None) -> ent.Operation:
-    from app.domain.services.ai import record_usage
+    from app.domain.services.ai_service import record_usage
     user_id = payload["user_id"]
     conversation = await svc.conversations.get(user_id, payload["conversation_id"])
     now = datetime.now(timezone.utc)
