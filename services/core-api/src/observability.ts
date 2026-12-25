@@ -157,7 +157,7 @@ export function logRequest(
   shipLogs(config, fields, waitUntil);
 }
 
-export function captureToSentry(error: unknown, tags: Record<string, string>): void {
+function captureToSentry(error: unknown, tags: Record<string, string>): void {
   withScope((scope) => {
     for (const [key, value] of Object.entries(tags)) {scope.setTag(key, value);}
     captureException(error);

@@ -10,9 +10,9 @@ const RENDER_MS = 40_000;
 const QUIET_MS = 8000;
 const MAX_TEXT = 200_000;
 
-export type Rendered = { url: string; text: string };
+type Rendered = { url: string; text: string };
 /** opened(): the browser is open from now on. lost(): it died under us, so its time is not the user's. */
-export type Meter = { opened: () => void; lost: () => void };
+type Meter = { opened: () => void; lost: () => void };
 export type Renderer = (binding: BrowserBinding, url: string, meter: Meter) => Promise<Rendered>;
 export type RenderCaller = { userId: string; charge?: (input: BrowserUsageInput) => Promise<void> };
 

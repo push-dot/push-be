@@ -74,7 +74,7 @@ const loadEvidence = async (ctx: Ctx, id: string): Promise<Row> => {
   return row;
 };
 
-export const listEvidence = async (ctx: Ctx): Promise<Response> => {
+const listEvidence = async (ctx: Ctx): Promise<Response> => {
   const page = pageOf(ctx.url);
   const kind = ctx.url.searchParams.get("kind") || null;
   if (kind !== null && !KINDS.has(kind)) {throw fieldError("kind", "unsupported kind");}
@@ -100,10 +100,10 @@ export const listEvidence = async (ctx: Ctx): Promise<Response> => {
   return pageBody(paged.items.map(evidenceDto), paged.nextCursor, paged.hasMore, ctx.rid);
 };
 
-export const getEvidence = async (ctx: Ctx, idRaw: string): Promise<Response> =>
+const getEvidence = async (ctx: Ctx, idRaw: string): Promise<Response> =>
   data(200, evidenceDto(await loadEvidence(ctx, requireUuid(idRaw, "id"))), ctx.rid);
 
-export const createEvidence = async (ctx: Ctx): Promise<Response> => {
+const createEvidence = async (ctx: Ctx): Promise<Response> => {
   const { values } = await strictBody(ctx.request, {
     kind: { kind: "str", required: true },
     title: { kind: "str", required: true },
@@ -143,7 +143,7 @@ export const createEvidence = async (ctx: Ctx): Promise<Response> => {
   return data(201, evidenceDto(row), ctx.rid);
 };
 
-export const archiveEvidence = async (ctx: Ctx, idRaw: string): Promise<Response> => {
+const archiveEvidence = async (ctx: Ctx, idRaw: string): Promise<Response> => {
   const id = requireUuid(idRaw, "id");
   const { values } = await strictBody(ctx.request, { expectedRevision: { kind: "int", required: true } });
   const expected = Number(values.expectedRevision);

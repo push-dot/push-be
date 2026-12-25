@@ -7,8 +7,7 @@ from langgraph.types import Command
 
 from app.domain import a2ui
 from app.harness.personal import tools
-from app.harness.personal.resume import gates, phase_model
-from app.harness.personal.resume import graph as resume_graph
+from app.harness.personal.resume import analysis_nodes, gates, phase_model
 from app.harness.personal.resume.progress import analyze_steps
 from app.harness.runtime import HarnessRuntime
 from app.harness.tools import ToolContext
@@ -57,7 +56,7 @@ async def test_nothing_given_ticks_no_step_and_says_no_read_failure():
     events = await _analyze(_SHELLS, {})
     assert _todos(events)[-1] == []
     assert not [e for e in events if e.get("type") == "tool"]
-    assert resume_graph._READ_FAILED_ASK not in [e.get("token") for e in events]
+    assert analysis_nodes._READ_FAILED_ASK not in [e.get("token") for e in events]
 
 
 async def test_an_unreadable_posting_gets_one_answer():
@@ -65,7 +64,7 @@ async def test_an_unreadable_posting_gets_one_answer():
         {"jobs": {"read_error": "로그인이 필요한 영역"}},
         {"pages": {"https://moapay.kr/jobs/1": "공고"}, "markdown": "Kotlin 개발"},
     )
-    assert [e["token"] for e in events if "token" in e] == [resume_graph._READ_FAILED_ASK]
+    assert [e["token"] for e in events if "token" in e] == [analysis_nodes._READ_FAILED_ASK]
     assert [(e["name"], e["state"]) for e in events if e.get("type") == "tool"] == [
         ("read_resume", "ok"), ("analyze_posting", "err")]
     assert _todos(events)[-1] == [("resume", "done")]

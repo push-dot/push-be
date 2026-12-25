@@ -596,22 +596,9 @@ async def fetch_page_text(url: str) -> str:
     return page.text or page.reason
 
 
-_GH_USER_RE = re.compile(
-    r"github\s*\.?\s*com/([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?)",
-    re.I)
 _GH_SKIP = {"settings", "features", "pricing", "login", "signup", "explore",
             "topics", "collections", "marketplace", "sponsors", "orgs",
             "about", "contact", "security"}
-
-
-def github_usernames(text: str) -> list[str]:
-    seen, out = set(), []
-    for u in _GH_USER_RE.findall(text or ""):
-        u = u.lower()
-        if u not in seen and u not in _GH_SKIP:
-            seen.add(u)
-            out.append(u)
-    return out
 
 
 _GH_TARGET_RE = re.compile(

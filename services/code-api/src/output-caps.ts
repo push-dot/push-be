@@ -8,7 +8,7 @@ import type { EventKind } from "./types.ts";
 
 export const MAX_EVENT_BYTES = 64 * 1024;
 export const MAX_RUN_BYTES = 4 * 1024 * 1024;
-export const TRUNCATED_NOTE = "출력이 너무 많아 이후 내용은 저장하지 않았어요. 작업은 계속돼요.";
+const TRUNCATED_NOTE = "출력이 너무 많아 이후 내용은 저장하지 않았어요. 작업은 계속돼요.";
 
 /** Always delivered, whatever the run total: they are small and end or steer a run. */
 const CONTROL: ReadonlySet<EventKind> = new Set<EventKind>(["status", "done", "error", "cancelled", "publish_pending", "action_pending"]);

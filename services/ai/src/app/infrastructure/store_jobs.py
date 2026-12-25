@@ -44,12 +44,6 @@ class JobStore(Store):
         return _job(await self.one(
             f"SELECT {_JOB_COLS} FROM jobs WHERE id = $1 AND user_id = $2", id_, user_id))
 
-    async def find_by_source_url(self, user_id: UUID, source_url: str) -> Optional[JobPosting]:
-        row = await self.q().fetchrow(
-            f"SELECT {_JOB_COLS} FROM jobs WHERE user_id = $1 AND source_url = $2 "
-            "ORDER BY created_at DESC LIMIT 1", user_id, source_url)
-        return _job(row) if row else None
-
     async def list(self, user_id: UUID, archived: Optional[bool], query: str, page) -> Page:
         c = Conds()
         c.add("user_id = {}", user_id)
@@ -98,17 +92,6 @@ class GapAnalysisStore(Store):
         return _analysis(await self.one(
             f"SELECT {_ANALYSIS_COLS} FROM gap_analyses WHERE id = $1 AND user_id = $2",
             id_, user_id))
-
-    async def list_by_job(self, user_id: UUID, job_id: UUID, page) -> Page:
-        c = Conds()
-        c.add("user_id = {}", user_id)
-        c.add("job_id = {}", job_id)
-        c.cursor(page)
-        sql, args = c.query(_ANALYSIS_COLS, "gap_analyses", page.effective_limit())
-        rows = await self.q().fetch(sql, *args)
-        items = [_analysis(r) for r in rows]
-        from app.domain.pagination import new_page
-        return new_page(items, page.effective_limit(), lambda g: Cursor(g.created_at, g.id))
 
     async def mark_stale_for_job(self, user_id: UUID, job_id: UUID, except_id: UUID) -> None:
         await self.q().execute(

@@ -8,7 +8,7 @@ import type { Ctx } from "../types.ts";
 import { forbidExtra } from "./conversations.ts";
 import { readObject, textOf } from "./recruiting-shared.ts";
 
-export const MEMORY_MAX = 300;
+const MEMORY_MAX = 300;
 // Deadlock and serialization failures: two crossed edits, retryable by the user.
 const CONTENDED = new Set(["40P01", "40001"]);
 const LIST_LIMIT = 200;

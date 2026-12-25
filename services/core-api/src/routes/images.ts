@@ -45,7 +45,7 @@ export const storeImage = async (q: Query, bucket: FilesBucket | undefined, user
   return insertImage(q, bucket, userId, mime, clean, at);
 };
 
-export const uploadImage = async (ctx: Ctx): Promise<Response> => {
+const uploadImage = async (ctx: Ctx): Promise<Response> => {
   if (declaredTooLarge(ctx.request, IMAGE_MAX_BYTES)) {throw tooLarge();}
   const form = await readForm(ctx.request);
   const file = form.get("file");
@@ -61,7 +61,7 @@ export const uploadImage = async (ctx: Ctx): Promise<Response> => {
   return data(201, { key, url: "/api/v1/uploads/images/" + key }, ctx.rid);
 };
 
-export const getImage = async (ctx: Ctx, key: string): Promise<Response> => {
+const getImage = async (ctx: Ctx, key: string): Promise<Response> => {
   if (!KEY.test(key)) {throw fieldError("key", "invalid image key");}
   // A picture only a report or a hidden post still holds is kept, not served. One that nothing names yet was just uploaded.
   const row = await one(ctx.deps.query,

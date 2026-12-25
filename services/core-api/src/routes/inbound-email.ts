@@ -21,7 +21,7 @@ const validDomain = (domain: string): boolean =>
   domain.length >= 3 && domain.length <= 253 && !domain.includes("@") && !/\s/.test(domain)
     && /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(domain);
 
-export const createEmailAlias = async (ctx: Ctx): Promise<Response> => {
+const createEmailAlias = async (ctx: Ctx): Promise<Response> => {
   if (ctx.env.EMAIL_INBOUND_ENABLED !== "true") {throw disabled();}
   const domain = domainOf(ctx);
   if (!validDomain(domain)) {throw notConfigured("inbound email domain is not configured");}
@@ -47,7 +47,7 @@ export const createEmailAlias = async (ctx: Ctx): Promise<Response> => {
   return data(200, { address, domain }, ctx.rid);
 };
 
-export const getEmailAlias = async (ctx: Ctx): Promise<Response> => {
+const getEmailAlias = async (ctx: Ctx): Promise<Response> => {
   const domain = domainOf(ctx);
   const row = await one(ctx.deps.query,
     "SELECT alias_hash, created_at, rotated_at FROM user_email_aliases WHERE user_id = $1",
@@ -62,7 +62,7 @@ export const getEmailAlias = async (ctx: Ctx): Promise<Response> => {
   }, ctx.rid);
 };
 
-export const deleteEmailAlias = async (ctx: Ctx): Promise<Response> => {
+const deleteEmailAlias = async (ctx: Ctx): Promise<Response> => {
   await query(ctx.deps.query, "DELETE FROM user_email_aliases WHERE user_id = $1", [ctx.user.id]);
   return noContent(ctx.rid);
 };

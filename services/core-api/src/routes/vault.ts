@@ -160,7 +160,7 @@ const fieldsOf = (raw: unknown, kind: SecretKind): SecretFields => {
   return out;
 };
 
-export const saveSecret = async (ctx: Ctx): Promise<Response> => {
+const saveSecret = async (ctx: Ctx): Promise<Response> => {
   const body = await readObject(ctx.request);
   forbidExtra(body, ["requestId", "kind", "site", "mode", "fields", "identityConsent"]);
   const kind = oneOf(KINDS, body.kind, "kind");
@@ -215,7 +215,7 @@ const answer = (ctx: Ctx, status: "APPROVED" | "REJECTED", optionId: string, req
     await resumeRun(tx, req, { optionId });
   });
 
-export const cancelRequest = async (ctx: Ctx): Promise<Response> => {
+const cancelRequest = async (ctx: Ctx): Promise<Response> => {
   const body = await readObject(ctx.request);
   forbidExtra(body, ["requestId"]);
   const req = await pendingRequest(ctx, body.requestId, ["SECURE_INPUT"]);
@@ -238,12 +238,12 @@ const secretItem = (row: Row): JsonObject => ({
   lastUsedAt: ts(row.last_used_at),
 });
 
-export const listSecrets = async (ctx: Ctx): Promise<Response> => {
+const listSecrets = async (ctx: Ctx): Promise<Response> => {
   const rows = await query(ctx.deps.query, SECRET_ITEMS, [ctx.user.id, ctx.now.toISOString()]);
   return data(200, { items: rows.rows.map(secretItem) }, ctx.rid);
 };
 
-export const deleteSecret = async (ctx: Ctx, refRaw: string): Promise<Response> => {
+const deleteSecret = async (ctx: Ctx, refRaw: string): Promise<Response> => {
   const ref = requireUuid(refRaw, "secretRef");
   await query(ctx.deps.query, "DELETE FROM vault_secrets WHERE id = $1 AND user_id = $2", [ref, ctx.user.id]);
   return noContent(ctx.rid);
@@ -270,7 +270,7 @@ const siteItem = (row: Row): JsonObject => ({
 
 const SITE_COLS = "domain, name, method, connected_at, last_login_at";
 
-export const listSites = async (ctx: Ctx): Promise<Response> => {
+const listSites = async (ctx: Ctx): Promise<Response> => {
   const [rows, google] = await Promise.all([
     query(ctx.deps.query, `SELECT ${SITE_COLS} FROM site_logins WHERE user_id = $1 ORDER BY connected_at DESC, domain LIMIT ${LIST_LIMIT}`, [ctx.user.id]),
     googleOf(ctx),
@@ -287,7 +287,7 @@ const siteDomain = (raw: string): string => {
 };
 
 /** Disconnect: the site's secrets, its stored cookies and its login go in one transaction. */
-export const deleteSite = async (ctx: Ctx, domainRaw: string): Promise<Response> => {
+const deleteSite = async (ctx: Ctx, domainRaw: string): Promise<Response> => {
   const domain = siteDomain(domainRaw);
   await inTransaction(ctx)(async (q) => {
     await query(q, "DELETE FROM vault_secrets WHERE user_id = $1 AND site_domain = $2", [ctx.user.id, domain]);
@@ -391,7 +391,7 @@ const deleteSiteSession = async (ctx: Ctx, domainRaw: string): Promise<Response>
   return noContent(ctx.rid);
 };
 
-export const answerSecretUse = async (ctx: Ctx): Promise<Response> => {
+const answerSecretUse = async (ctx: Ctx): Promise<Response> => {
   const body = await readObject(ctx.request);
   forbidExtra(body, ["requestId", "approved"]);
   if (typeof body.approved !== "boolean") {throw fieldError("approved", "must be true or false");}
@@ -418,7 +418,7 @@ export const vaultFrame = (row: Row): JsonObject => {
   return frame;
 };
 
-export const listRequests = async (ctx: Ctx): Promise<Response> => {
+const listRequests = async (ctx: Ctx): Promise<Response> => {
   if (ctx.url.searchParams.get("status") !== "pending") {throw fieldError("status", "must be pending");}
   const rows = await query(ctx.deps.query,
     `SELECT id, kind, expires_at, tool_args FROM approvals WHERE user_id = $1 AND kind = ANY($2::text[]) AND status = 'PENDING' AND (expires_at IS NULL OR expires_at > $3::timestamptz)

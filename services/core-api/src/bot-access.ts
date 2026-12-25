@@ -38,7 +38,7 @@ export const isStaffPhone = (env: CoreEnv, phone: string): boolean =>
 export const isPaidPlan = (plan: unknown): boolean => ["PRO", "ULTRA"].includes(String(plan ?? "").trim().toUpperCase());
 
 /** BOT_ACCESS_OPEN=true lets every verified personal account in. Off unless set. */
-export const isAccessOpen = (env: CoreEnv): boolean => env.BOT_ACCESS_OPEN?.trim().toLowerCase() === "true";
+const isAccessOpen = (env: CoreEnv): boolean => env.BOT_ACCESS_OPEN?.trim().toLowerCase() === "true";
 
 export type DirectSource = "STAFF" | "PAID" | "PUBLIC";
 

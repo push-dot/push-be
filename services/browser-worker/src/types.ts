@@ -1,19 +1,19 @@
 import type { BrowserWorker } from "@cloudflare/playwright";
 
-export type JsonValue = string | number | boolean | null | Array<JsonValue> | JsonObject;
+type JsonValue = string | number | boolean | null | Array<JsonValue> | JsonObject;
 export type JsonObject = { [key: string]: JsonValue };
 
 /** Bindings and values the Worker and the Durable Object share. */
 
-export interface DurableObjectStub {
+interface DurableObjectStub {
   fetch(request: Request): Promise<Response>;
 }
 
-export interface DurableObjectNamespace {
+interface DurableObjectNamespace {
   getByName(name: string): DurableObjectStub;
 }
 
-export interface ServiceBinding {
+interface ServiceBinding {
   fetch(input: Request): Promise<Response>;
 }
 

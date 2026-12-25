@@ -1,10 +1,8 @@
 from __future__ import annotations
-from datetime import datetime
 from typing import Optional
 from uuid import UUID
 
 from app.domain.entities import Document, DocumentExport, DocumentVersion, RevisionProposal
-from app.domain.errors import invalid_transition
 from app.domain.pagination import Cursor, Page
 from app.jsonutil import dump
 from app.infrastructure.store_common import Conds, Store, list_page, to_model
@@ -81,22 +79,6 @@ class DocumentStore(Store):
             args.append(document_id)
         return _version(await self.one(sql, *args))
 
-    async def get_version_by_id(self, user_id: UUID, version_id: UUID) -> DocumentVersion:
-        return _version(await self.one(
-            f"SELECT {_VERSION_COLS} FROM document_versions WHERE id = $1 AND user_id = $2",
-            version_id, user_id))
-
-    async def list_versions(self, user_id: UUID, document_id: UUID, page) -> Page:
-        c = Conds()
-        c.add("user_id = {}", user_id)
-        c.add("document_id = {}", document_id)
-        c.cursor(page)
-        sql, args = c.query(_VERSION_COLS, "document_versions", page.effective_limit())
-        rows = await self.q().fetch(sql, *args)
-        from app.domain.pagination import new_page
-        return new_page([_version(r) for r in rows], page.effective_limit(),
-                        lambda v: Cursor(v.created_at, v.id))
-
     async def next_version_number(self, document_id: UUID) -> int:
         # Row lock serialises writers; the loser then fails the revision check with 409.
         await self.q().fetchval(
@@ -113,45 +95,12 @@ class DocumentStore(Store):
             dump(p.selection), p.replacement, dump(p.evidence_refs), p.claim_status,
             p.applied_at, p.created_at)
 
-    async def get_proposal(self, user_id: UUID, document_id: UUID, proposal_id: UUID) -> RevisionProposal:
-        return to_model(RevisionProposal, await self.one(
-            f"SELECT {_PROPOSAL_COLS} FROM revision_proposals WHERE id = $1 AND user_id = $2 "
-            "AND document_id = $3", proposal_id, user_id, document_id))
-
-    async def mark_proposal_applied(self, id_: UUID, at: datetime) -> None:
-        await self.q().execute(
-            "UPDATE revision_proposals SET applied_at = $2 WHERE id = $1", id_, at)
-
     async def create_export(self, e: DocumentExport) -> None:
         await self.q().execute(
             f"INSERT INTO document_exports ({_EXPORT_COLS}) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)",
             e.id, e.user_id, e.document_id, e.version_id, e.format, e.template, e.language,
             dump(e.content), dump(e.blocks), e.content_hash, e.status, e.renderer_version,
             dump(e.result) if e.result else None, e.created_at, e.updated_at)
-
-    async def get_export(self, user_id: UUID, document_id: UUID, export_id: UUID) -> DocumentExport:
-        return _export(await self.one(
-            f"SELECT {_EXPORT_COLS} FROM document_exports WHERE id = $1 AND user_id = $2 "
-            "AND document_id = $3", export_id, user_id, document_id))
-
-    async def list_exports(self, user_id: UUID, document_id: UUID, page) -> Page:
-        c = Conds()
-        c.add("user_id = {}", user_id)
-        c.add("document_id = {}", document_id)
-        c.cursor(page)
-        sql, args = c.query(_EXPORT_COLS, "document_exports", page.effective_limit())
-        rows = await self.q().fetch(sql, *args)
-        from app.domain.pagination import new_page
-        return new_page([_export(r) for r in rows], page.effective_limit(),
-                        lambda e: Cursor(e.created_at, e.id))
-
-    async def update_export_result(self, e: DocumentExport) -> None:
-        tag = await self.q().execute(
-            "UPDATE document_exports SET status = $2, result = $3, updated_at = $4 "
-            "WHERE id = $1 AND user_id = $5 AND status = 'READY_TO_RENDER'",
-            e.id, e.status, dump(e.result) if e.result else None, e.updated_at, e.user_id)
-        if tag.split()[-1] == "0":
-            raise invalid_transition("export result already recorded")
 
     async def count_finalized_by_application(self, user_id: UUID, application_id: UUID) -> int:
         return await self.q().fetchval(

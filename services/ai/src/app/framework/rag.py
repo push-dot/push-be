@@ -3,15 +3,6 @@ from __future__ import annotations
 import logging
 import os
 
-_DIST = 0.6
-
-
-def accepted_hits(hits: list[dict], seen: set) -> list[dict]:
-    return [hit for hit in hits
-            if str(hit.get("evidence_id")) not in seen
-            and (hit.get("dist") or 0) < _DIST]
-
-
 def format_section(hits: list[dict]) -> str:
     if not hits:
         return ""

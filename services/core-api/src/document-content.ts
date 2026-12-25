@@ -2,9 +2,9 @@ import { HttpError, fieldError } from "./http.ts";
 
 /** TipTap document rules and edit helpers, ported from services/ai app/domain/content.py and document.py. */
 
-export type EvidenceRef = { evidenceId: string; start: number; end: number };
+type EvidenceRef = { evidenceId: string; start: number; end: number };
 export type Block = { id: string; text: string; evidenceRefs: Array<EvidenceRef>; claimStatus: string };
-export type QualityIssue = { code: string; severity: string; blockId?: string; message: string };
+type QualityIssue = { code: string; severity: string; blockId?: string; message: string };
 export type Quality = {
   jobFit: number | null;
   evidenceFidelity: number | null;
@@ -40,7 +40,7 @@ const validateUrl = (raw: string): void => {
   if (!host) {throw plain("url must have a host");}
 };
 
-export const nodeText = (n: Node): string => String(n.text ?? "") + children(n).map(nodeText).join("");
+const nodeText = (n: Node): string => String(n.text ?? "") + children(n).map(nodeText).join("");
 
 export type LineDiff = { unified: string; added: number; removed: number };
 

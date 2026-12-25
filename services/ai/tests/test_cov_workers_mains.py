@@ -198,9 +198,6 @@ class Jobs:
         self.calls.append(("status", job_id))
         return self.status
 
-    async def worker_set_state(self, job_id, state):
-        self.calls.append(("set_state", job_id, state))
-
     async def get(self, job_id):
         self.calls.append(("get", job_id))
         return self.job

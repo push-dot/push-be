@@ -30,12 +30,6 @@ class ApplicationStore(Store):
         return to_model(Application, await self.one(
             f"SELECT {_APP_SELECT} FROM applications WHERE id = $1 AND user_id = $2", id_, user_id))
 
-    async def find_by_job(self, user_id: UUID, job_id: UUID) -> Optional[Application]:
-        row = await self.q().fetchrow(
-            f"SELECT {_APP_SELECT} FROM applications WHERE user_id = $1 AND job_id = $2 "
-            "ORDER BY created_at DESC LIMIT 1", user_id, job_id)
-        return to_model(Application, row) if row else None
-
     async def list(self, user_id: UUID, stage: Optional[str], query: str, page) -> Page:
         c = Conds()
         c.add("user_id = {}", user_id)
@@ -64,23 +58,8 @@ class ApplicationStore(Store):
             "created_at) VALUES ($1,$2,$3,$4,$5,$6)",
             e.id, e.user_id, e.application_id, e.type, dump(e.payload), e.created_at)
 
-    async def list_events(self, user_id: UUID, application_id: UUID, page) -> Page:
-        c = Conds()
-        c.add("user_id = {}", user_id)
-        c.add("application_id = {}", application_id)
-        c.cursor(page)
-        sql, args = c.query(_EVENT_COLS, "application_events", page.effective_limit())
-        rows = await self.q().fetch(sql, *args)
-        return list_page(rows, page, ApplicationEvent, lambda e: Cursor(e.created_at, e.id))
-
 
 class SubmissionStore(Store):
-    async def create_draft(self, d: SubmissionDraft) -> None:
-        await self.q().execute(
-            f"INSERT INTO submission_drafts ({_DRAFT_COLS}) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
-            d.id, d.user_id, d.application_id, d.application_revision, d.mode, d.adapter,
-            dump(d.document_version_ids), d.confirmed_submitted, d.payload_hash, d.created_at)
-
     async def get_draft(self, user_id: UUID, id_: UUID) -> SubmissionDraft:
         return to_model(SubmissionDraft, await self.one(
             f"SELECT {_DRAFT_COLS} FROM submission_drafts WHERE id = $1 AND user_id = $2",

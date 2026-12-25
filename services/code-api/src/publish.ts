@@ -63,7 +63,7 @@ export interface PublishDraft {
   bundle: Uint8Array;
 }
 
-export const MAX_DIFF = 1024 * 1024;
+const MAX_DIFF = 1024 * 1024;
 export const MAX_BUNDLE = 10 * 1024 * 1024;
 
 export function publishKey(ownerUserId: string, sessionId: string, id: string): string {

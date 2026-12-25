@@ -32,13 +32,13 @@ const outcomeOf = (value: unknown): CodeOutcome => {
 };
 
 /** The words of one push. `name` is the session title, or 코드 작업 when it has none. */
-export const codeCopy = (outcome: CodeOutcome, name: string, actionType = "") => {
+const codeCopy = (outcome: CodeOutcome, name: string, actionType = "") => {
   if (outcome === "done") {return { title: "코드 작업이 끝났어요", body: `${name} · 바뀐 내용을 확인하고 올려 주세요` };}
   if (outcome === "action") {return { title: "승인할 작업이 있어요", body: `${name} · ${ACTION_WORDS.get(actionType)} 확인해 주세요` };}
   return { title: "코드 작업이 멈췄어요", body: `${name} · 무엇이 멈췄는지 확인해 주세요` };
 };
 
-export const recordCodeNotification = async (ctx: Ctx): Promise<Response> => {
+const recordCodeNotification = async (ctx: Ctx): Promise<Response> => {
   const body = await readObject(ctx.request);
   const userId = requireUuid(String(body.userId ?? ""), "userId");
   if (userId !== ctx.user.id) {throw new HttpError(403, "FORBIDDEN", "not your session");}

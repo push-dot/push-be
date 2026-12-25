@@ -16,5 +16,3 @@ export const stepTimer = () => {
     },
   };
 };
-
-export type StepTimer = ReturnType<typeof stepTimer>;

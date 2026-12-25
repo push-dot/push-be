@@ -22,7 +22,7 @@ test("an unreachable or refusing classifier is logged, without the content", asy
     assert.equal(await classifyEvents(ctx, USER, events), null);
   }
   const said = lines.join("\n");
-  assert.equal(said.match(/mail classification failed: 1 left unclassified/g)?.length, 2);
+  assert.equal(said.match(/mail classification failed: 1 left unclassified/g)?.length, 3);
   assert.equal(said.match(/event classification failed: 1 not decided/g)?.length, 3);
   assert.doesNotMatch(said, /secret words|b\.example/);
 });

@@ -13,7 +13,7 @@ import type { SessionNamespace } from "./types.ts";
 import { errorForLog } from "./error-log.ts";
 
 /** The longest wait for a company's rate limit, once per call. Also the wait when the company names none. */
-export const MAX_WAIT_SEC = 20;
+const MAX_WAIT_SEC = 20;
 
 const API: Readonly<Record<KeyCompany, { path: string; fields: ReadonlySet<string>; toolTypes: ReadonlySet<string> }>> = {
   ANTHROPIC: {

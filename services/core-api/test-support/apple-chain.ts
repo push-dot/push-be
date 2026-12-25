@@ -1,7 +1,7 @@
 // Signs App Store receipts and notices for tests: a real certificate chain with Apple's marker extensions.
 export type JwsHeader = { x5c?: Array<string>; alg?: string };
 
-export const bytesText = (bytes: Uint8Array): string => {
+const bytesText = (bytes: Uint8Array): string => {
   let bin = "";
   for (let i = 0; i < bytes.length; i++) {bin += String.fromCharCode(bytes[i]);}
   return bin;
@@ -30,7 +30,7 @@ export const concat = (...parts: Array<Uint8Array>): Uint8Array => {
   return out;
 };
 
-export const derLen = (length: number): Uint8Array => {
+const derLen = (length: number): Uint8Array => {
   if (length < 128) {return Uint8Array.from([length]);}
   if (length < 256) {return Uint8Array.from([0x81, length]);}
   return Uint8Array.from([0x82, length >> 8, length & 0xff]);
@@ -38,7 +38,7 @@ export const derLen = (length: number): Uint8Array => {
 
 export const tag = (id: number, body: Uint8Array): Uint8Array => concat(Uint8Array.from([id]), derLen(body.length), body);
 
-export const encodeOid = (value: string): Uint8Array => {
+const encodeOid = (value: string): Uint8Array => {
   const parts = value.split(".").map(Number);
   const bytes = [parts[0] * 40 + parts[1]];
   for (const part of parts.slice(2)) {
@@ -54,7 +54,7 @@ export const encodeOid = (value: string): Uint8Array => {
 };
 
 export const oid = (value: string): Uint8Array => tag(0x06, encodeOid(value));
-export const derInt = (bytes: Uint8Array): Uint8Array => {
+const derInt = (bytes: Uint8Array): Uint8Array => {
   let i = 0;
   while (i < bytes.length - 1 && bytes[i] === 0 && (bytes[i + 1] & 0x80) === 0) {i += 1;}
   const trimmed = bytes.subarray(i);
@@ -96,7 +96,7 @@ export const certDer = async (
   return tag(0x30, concat(tbs, alg, tag(0x03, concat(Uint8Array.from([0x00]), signature))));
 };
 
-export const extension = (id: string, value: Uint8Array, critical = false): Uint8Array =>
+const extension = (id: string, value: Uint8Array, critical = false): Uint8Array =>
   tag(0x30, concat(oid(id), critical ? tag(0x01, Uint8Array.from([0xff])) : new Uint8Array(), tag(0x04, value)));
 export const CA = extension("2.5.29.19", tag(0x30, tag(0x01, Uint8Array.from([0xff]))), true);
 export const APPLE_LEAF = extension("1.2.840.113635.100.6.11.1", tag(0x05, new Uint8Array()));

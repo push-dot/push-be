@@ -187,23 +187,6 @@ def chat_issues(text: str, *, surface: str = "chat") -> list[str]:
     return issues
 
 
-MAX_PARAGRAPH_SENTENCES = 2
-
-
-def paragraph_issues(text: str) -> list[str]:
-    """Chat/Code reply paragraphs longer than two sentences (the app makes one bubble per
-    paragraph)."""
-    issues = []
-    for paragraph in re.split(r"\n\s*\n", _reply_text(text)):
-        lines = [line for line in paragraph.splitlines() if line.strip()]
-        if not lines or all(_BULLET.match(line) for line in lines):
-            continue
-        sentences = sum(1 for _ in _chat_sentences(paragraph))
-        if sentences > MAX_PARAGRAPH_SENTENCES:
-            issues.append(f"문단이 길어요: {sentences}문장")
-    return issues
-
-
 plan_violations = plan_issues
 chat_ending_issues = chat_issues
 reply_issues = chat_issues

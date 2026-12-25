@@ -8,11 +8,6 @@ from __future__ import annotations
 
 from typing import Any
 
-_DIALOGUE = (
-    "SELECT role, text FROM messages "
-    "WHERE conversation_id = $1 AND role IN ('USER', 'ASSISTANT') "
-    "ORDER BY created_at DESC, id DESC LIMIT $2"
-)
 _LATEST = (
     "SELECT DISTINCT ON (conversation_id) conversation_id, role, text FROM messages "
     "WHERE conversation_id = ANY($1::uuid[]) AND role IN ('USER', 'ASSISTANT') "
@@ -25,16 +20,6 @@ def _row_text(row: Any) -> dict[str, str]:
         return {"role": str(row["role"]), "text": str(row["text"] or "")}
     except (KeyError, IndexError, TypeError):
         return {"role": "", "text": ""}
-
-
-async def conversation_dialogue(
-    db: Any, conversation_id: Any, limit: int = 40
-) -> list[dict[str, str]]:
-    """The latest `limit` USER/ASSISTANT bodies, oldest first."""
-    if db is None or conversation_id is None:
-        return []
-    rows = await db.q().fetch(_DIALOGUE, conversation_id, max(1, int(limit)))
-    return [_row_text(row) for row in reversed(list(rows or []))]
 
 
 async def latest_dialogue(

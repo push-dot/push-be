@@ -6,7 +6,7 @@ from app.db import ConflictError, NotFoundError
 from app.domain.entities import Application, ApplicationEvent, Submission, SubmissionDraft
 from app.domain.pagination import Cursor
 from app.infrastructure.store_applications import (
-    _APP_COLS, _DRAFT_COLS, _EVENT_COLS, _SUB_COLS, ApplicationStore, SubmissionStore,
+    _APP_COLS, _DRAFT_COLS, _SUB_COLS, ApplicationStore, SubmissionStore,
 )
 from tests.cov_fakes import NOW, USER, assert_scoped, entity, fake_db, page, row
 
@@ -40,17 +40,6 @@ async def test_get_foreign_or_missing_raises_not_found():
         await ApplicationStore(db).get(USER, uuid4())
 
 
-async def test_find_by_job_none_and_found():
-    r = _app_row()
-    db, conn = fake_db(None, r)
-    s = ApplicationStore(db)
-    job = uuid4()
-    assert await s.find_by_job(USER, job) is None
-    assert_scoped(conn.last, USER)
-    assert conn.last[2] == (USER, job)
-    assert (await s.find_by_job(USER, job)).id == r["id"]
-
-
 async def test_list_filters_and_cursor():
     rows = [_app_row(), _app_row()]
     db, conn = fake_db(rows)
@@ -80,29 +69,17 @@ async def test_update_conflict_reports_current_revision():
     assert update[2][-1] == 2 and "revision = $9" in update[1]
 
 
-async def test_add_event_and_list_events():
+async def test_add_event_dumps_the_payload():
     e = entity(ApplicationEvent, user_id=USER, payload={"at": NOW})
-    rows = [row(_EVENT_COLS, ApplicationEvent, user_id=USER)]
-    db, conn = fake_db(None, rows)
-    s = ApplicationStore(db)
-    await s.add_event(e)
+    db, conn = fake_db(None)
+    await ApplicationStore(db).add_event(e)
     assert conn.last[2][4] == {"at": "2026-01-02T03:04:05Z"}
-    app_id = uuid4()
-    p = await s.list_events(USER, app_id, page())
-    assert_scoped(conn.last, USER)
-    assert conn.last[2] == (USER, app_id, 51)
-    assert p.items[0].id == rows[0]["id"]
 
 
-async def test_submission_draft_round_trip():
-    v1 = uuid4()
-    d = entity(SubmissionDraft, user_id=USER, document_version_ids=[v1])
+async def test_get_draft_is_owner_scoped():
     r = row(_DRAFT_COLS, SubmissionDraft, user_id=USER)
-    db, conn = fake_db(None, r)
-    s = SubmissionStore(db)
-    await s.create_draft(d)
-    assert conn.last[2][6] == [str(v1)]
-    got = await s.get_draft(USER, r["id"])
+    db, conn = fake_db(r)
+    got = await SubmissionStore(db).get_draft(USER, r["id"])
     assert got.id == r["id"]
     assert_scoped(conn.last, USER)
 

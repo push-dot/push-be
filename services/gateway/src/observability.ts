@@ -165,14 +165,14 @@ export const reportServerError = (
   }).catch((error: unknown) => { console.warn("server error report failed", error instanceof Error ? error.name : ""); }));
 };
 
-export function captureToSentry(error: unknown, tags: Record<string, string>): void {
+function captureToSentry(error: unknown, tags: Record<string, string>): void {
   withScope((scope) => {
     for (const [key, value] of Object.entries(tags)) {scope.setTag(key, value);}
     captureException(error);
   });
 }
 
-export function redact(value: string): string {
+function redact(value: string): string {
   return value.replaceAll(SECRET_PATH, "$1***").replaceAll(SECRET_ASSIGN, "$1=***").replaceAll(URL_USERINFO, "$1");
 }
 

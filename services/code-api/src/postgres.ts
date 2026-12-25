@@ -15,7 +15,7 @@ import type {
   AttachmentMeta, CodeEvent, CodeMessage, EventKind, EventPage, MessageRole, NewSession, PluginInstall, Session, SessionOutcome, SessionStatus, SessionStore,
 } from "./types.ts";
 
-export interface SqlStatement {
+interface SqlStatement {
   text: string;
   params?: Array<unknown>;
 }

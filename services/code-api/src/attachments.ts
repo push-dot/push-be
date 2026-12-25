@@ -14,9 +14,9 @@ import { HttpError, fieldError, parseUuid } from "./http.ts";
 import type { AttachmentFile, AttachmentMeta, SessionStore } from "./types.ts";
 
 export const ATTACHMENT_MAX_BYTES = 10 << 20;
-export const MESSAGE_MAX_ATTACHMENTS = 10;
-export const MESSAGE_MAX_BYTES = 25 << 20;
-export const USER_QUOTA = { files: 300, bytes: 500 << 20 };
+const MESSAGE_MAX_ATTACHMENTS = 10;
+const MESSAGE_MAX_BYTES = 25 << 20;
+const USER_QUOTA = { files: 300, bytes: 500 << 20 };
 /** An upload no message used within a day is removed on the user's next upload. */
 const UNUSED_TTL_MS = 24 * 60 * 60_000;
 const MAX_NAME = 200;
@@ -51,7 +51,7 @@ export function classify(bytes: Uint8Array, declared: string): { kind: Attachmen
 }
 
 /** The file's own name, without folders or control characters. */
-export function displayName(raw: string): string {
+function displayName(raw: string): string {
   const base = raw.split(/[/\\]/).pop() ?? "";
   // oxlint-disable-next-line no-control-regex -- control characters are exactly what is removed
   const name = base.replaceAll(/[\u0000-\u001F\u007F]/g, "").trim();
@@ -80,7 +80,7 @@ export function attachmentIds(value: unknown): Array<string> {
 }
 
 /** Reads the multipart `file` part of an upload. */
-export async function readUpload(bytes: Uint8Array, contentType: string): Promise<{ name: string; declared: string; content: Uint8Array }> {
+async function readUpload(bytes: Uint8Array, contentType: string): Promise<{ name: string; declared: string; content: Uint8Array }> {
   if (!contentType.toLowerCase().startsWith("multipart/form-data")) {
     throw new HttpError(415, "UNSUPPORTED_MEDIA_TYPE", "send the file as multipart/form-data with a file part");
   }
