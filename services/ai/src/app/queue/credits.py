@@ -135,8 +135,8 @@ async def available_micro(conn, user_id, company_id, *, unused_holds: bool = Fal
 
 async def raise_hold(conn, job_id, usage_id, total: int, now, *, least: int | None = None) -> str | None:
     """Grow a chat turn's hold to `total` (what the turn used plus the most its open calls can cost) plus what the job
-    spent outside the turn. usage_id is the turn's own ai_usage row: it has only the last call until the turn ends, and
-    `total` already has it. When the balance does not reach `total` but does reach `least`, the hold takes all that is
+    spent outside the turn. usage_id is the turn's own ai_usage row: it has the total of the turn's ended calls, and
+    `total` already has them. When the balance does not reach `total` but does reach `least`, the hold takes all that is
     left. None when it is covered, else RUNNING_TURNS (other running work holds the credits) or BALANCE.
     Run it in a transaction: the owner row stays locked from the balance read to the write, so two turns never both
     take the last credits."""
@@ -242,12 +242,14 @@ async def _close(conn, job_id, now, status: str) -> tuple[int, int] | None:
 
 
 async def charge_late(conn, store, usage, job_id) -> None:
-    """Charge a request whose cost was known only after its job closed: once, never past the balance, and not for a
-    blank answer. Run it in a transaction: the owner row stays locked from the balance read to the write."""
-    if job_id and await conn.fetchval(_EMPTY_REPLY_ENDED, job_id):
-        return
+    """Charge a request whose cost was known only after its job closed: once, never past the balance, and only for a
+    job the person stopped. A job that is running or queued again is another try, and a try we lost is free; no job
+    column tells which try ended a DONE or FAILED one, so those are free too.
+    Run it in a transaction: the owner row stays locked from the balance read to the write."""
     company_id = await conn.fetchval("SELECT company_id FROM credit_reservations WHERE job_id = $1", job_id)
     await lock_owner(conn, usage.user_id, company_id)
+    if job_id and await conn.fetchval("SELECT status FROM ai_jobs WHERE id = $1", job_id) not in (None, "CANCELLED"):
+        return
     left = await available_micro(conn, usage.user_id, company_id, unused_holds=True)
     cost = min(usage.cost_micro_credits, left)
     if cost > 0:

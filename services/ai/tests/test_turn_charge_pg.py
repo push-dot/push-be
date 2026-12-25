@@ -70,9 +70,9 @@ async def _answered(pool, user, *script, books=None, hold=10_000):
     return gate, model.turn, jid
 
 
-async def _end(pool, gate, turn, jid):
+async def _end(pool, gate, turn, jid, status="DONE"):
     await settle_turn(gate, turn, True)
-    await pool.execute("UPDATE ai_jobs SET status = 'DONE' WHERE id = $1", jid)
+    await pool.execute("UPDATE ai_jobs SET status = $2 WHERE id = $1", jid, status)
     await settle(pool, jid)
     await asyncio.sleep(0)
     if gate.late:
@@ -115,7 +115,7 @@ async def test_a_cost_that_comes_late_is_charged_once(pg, record, late):  # noqa
     # Two turns' ids must differ in the shared database, so the request gets this job's name.
     turn["unreported"] = {f"gen-{jid}": DEEPSEEK}
     again = {**turn, "unreported": dict(turn["unreported"])}
-    await _end(pool, gate, turn, jid)
+    await _end(pool, gate, turn, jid, "CANCELLED")
     assert books.asked == 3
     assert await available(pool, user) == GRANT - 2_500 - late
     await gate.charge_unreported(again)
@@ -143,7 +143,7 @@ async def test_two_turns_of_one_user_that_end_together_are_both_charged_once(pg)
         gate, turn, jid = await _answered(pool, user, _usage(100, 10, cost), None, books=_Books(RECORD))
         turn["unreported"] = {f"gen-{jid}": DEEPSEEK}
         turns.append((gate, turn, jid))
-    await asyncio.gather(*(_end(pool, *turn) for turn in turns))
+    await asyncio.gather(*(_end(pool, *turn, "CANCELLED") for turn in turns))
     assert await available(pool, user) == GRANT - 2_500 - 5_000 - 2 * 465
     assert await _open_holds(pool, user) == 0
 
@@ -157,7 +157,7 @@ async def test_two_turns_that_end_together_share_what_is_left_of_the_balance(pg)
         gate, turn, jid = await _answered(pool, user, _usage(100, 10, 0.002), None, books=_Books(RECORD), hold=3_000)
         turn["unreported"] = {f"gen-{jid}": DEEPSEEK}
         turns.append((gate, turn, jid))
-    await asyncio.gather(*(_end(pool, *turn) for turn in turns))
+    await asyncio.gather(*(_end(pool, *turn, "CANCELLED") for turn in turns))
     # 2 x 5,000 used and 2 x 465 late against 6,000.
     assert await available(pool, user) == 0
     assert await _open_holds(pool, user) == 0
@@ -170,7 +170,7 @@ async def test_a_real_cost_above_the_balance_stops_at_zero(pg):  # noqa: F811
     books = _Books(RECORD)
     gate, turn, jid = await _answered(pool, user, _usage(100, 10, 0.001), None, books=books, hold=1_000)
     turn["unreported"] = {f"gen-{jid}": DEEPSEEK}
-    await _end(pool, gate, turn, jid)
+    await _end(pool, gate, turn, jid, "CANCELLED")
     assert await write_offs(pool, "user_id", user) == [1_500]
     assert await available(pool, user) == 0
     assert await _open_holds(pool, user) == 0

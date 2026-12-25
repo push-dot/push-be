@@ -40,8 +40,10 @@ def _asking_model():
         # Request id -> model, for each request that started to answer and did not report its usage (GateModel._open).
         _unreported: dict[str, str] | None = PrivateAttr(default=None)
 
-        def _keep_cost(self, message, usage: dict | None) -> None:
+        def _keep_cost(self, message, usage: dict | None, request_id: str | None = None) -> None:
             if message is not None and usage:
+                if request_id:
+                    message.response_metadata["request_ids"] = [request_id]
                 # A list, because merging two chunks joins lists and refuses two different numbers.
                 message.response_metadata["billed_usd"] = [reported_cost(usage, self.model_name)]
 
@@ -53,13 +55,14 @@ def _asking_model():
                     self._unreported.pop(request_id, None)
                 else:
                     self._unreported[request_id] = self.model_name
-            self._keep_cost(getattr(made, "message", None), usage)
+            self._keep_cost(getattr(made, "message", None), usage, chunk.get("id"))
             return made
 
         def _create_chat_result(self, response, generation_info=None):
             result = super()._create_chat_result(response, generation_info)
             for generation in result.generations:
-                self._keep_cost(generation.message, (result.llm_output or {}).get("token_usage"))
+                request_id = response.get("id") if isinstance(response, dict) else getattr(response, "id", None)
+                self._keep_cost(generation.message, (result.llm_output or {}).get("token_usage"), request_id)
             return result
 
         async def _agenerate(self, *args, **kwargs):
