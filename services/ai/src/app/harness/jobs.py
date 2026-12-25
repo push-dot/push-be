@@ -33,6 +33,7 @@ class BackgroundRetry(Exception):
 async def run_queue_turn(svc, ctx, cancelled) -> dict:
     from app.domain.employer_chat import turn_from_payload
     from app.domain.services.conversation import _live_event, done_payload, store_failed_reply
+    from app.harness.graph import StreamStalled
     from app.queue.worker import JobCancelled, JobFailed
 
     job = ctx.job
@@ -168,6 +169,11 @@ async def run_queue_turn(svc, ctx, cancelled) -> dict:
         await end_failed(err)
     except JobCancelled:
         raise
+    except StreamStalled:
+        # The second silence: the person is told now; a queue retry would only be silent for longer.
+        ai = state.get("ai") or {}
+        await end_failed(provider_failure(
+            TimeoutError(), str(ai.get("provider") or "OPENAI"), str(ai.get("model") or "unknown")))
     except Exception as err:
         await flush()
         if isinstance(err, ProviderHttpError):

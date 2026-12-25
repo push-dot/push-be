@@ -1,6 +1,6 @@
 """The AI provider fails in the middle of a turn: what the person reads, what they pay,
-how the job ends and whether the same message can be sent again. Whole path (tests/provider_turn.py), real Postgres
-(BILLING_PG_URL)."""
+how the job ends and whether the same message can be sent again. Whole path
+(tests/provider_turn.py), real Postgres (BILLING_PG_URL)."""
 
 from __future__ import annotations
 
@@ -21,6 +21,7 @@ from tests.provider_turn import (
     COST,
     EMPTY,
     GRANT,
+    SILENT,
     Provider,
     answer,
     chat,
@@ -220,3 +221,35 @@ async def test_a_killed_worker_leaves_a_job_that_runs_again_and_is_charged_once(
     )
     assert got.said.endswith(ANSWER)
     assert person.svc.messages[-1].text == ANSWER
+
+
+@pytest.mark.parametrize("kind", ["chat", "employer_ai"])
+@pytest.mark.parametrize("lang", ["ko", "en"])
+async def test_a_turn_without_any_answer_fails_with_a_sentence_at_once(pool, kind, lang):
+    async with Provider(SILENT) as provider:
+        person = await chat(pool, provider.url, kind=kind)
+        outcome, got = await _turn(person, SENT[lang])
+        assert len(provider.asked) == 2
+        assert (outcome, got.status, got.code, got.said) == (
+            "failed",
+            "FAILED",
+            "PROVIDER_ERROR",
+            FAILED[lang],
+        )
+        assert (got.ends, got.hold, got.balance) == (["error"], ("RELEASED", 0), GRANT)
+        assert person.svc.messages[-1].text == FAILED[lang]
+        await _sends_again(person, provider, SENT[lang])
+
+
+async def test_silence_after_a_tool_ran_ends_the_same_way(pool):
+    async with Provider(tool_call("remember", '{"text":"저는 부산에 살아요"}'), SILENT) as provider:
+        person = await chat(pool, provider.url)
+        outcome, got = await _turn(person, "저는 부산에 살아요. 기억해 줘")
+        assert len(provider.asked) == 3
+        assert (outcome, got.status, got.said, got.ends) == (
+            "failed",
+            "FAILED",
+            FAILED["ko"],
+            ["error"],
+        )
+        assert (got.hold, got.balance) == (("RELEASED", COST), GRANT - COST)
