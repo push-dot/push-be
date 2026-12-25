@@ -1128,7 +1128,7 @@ class HarnessRuntime:
 
     async def _remember_turn(self, payload: dict, reply: str) -> None:
         from app.harness.personal.conversation_memory import (
-            SAVE_TIMEOUT_S, remember_turn, self_hosted, shared_embedder)
+            SAVE_TIMEOUT_S, note_failed_save, remember_turn, self_hosted, shared_embedder)
         if not self_hosted():
             return
         try:
@@ -1138,6 +1138,7 @@ class HarnessRuntime:
         except Exception:
             # The reply is already saved; a turn left out of memory only recalls less later.
             logging.getLogger(__name__).warning("conversation memory save failed", exc_info=True)
+            note_failed_save()
 
     async def _persist_user_text(self, payload: dict[str, Any]) -> None:
         if not _user_text(payload):

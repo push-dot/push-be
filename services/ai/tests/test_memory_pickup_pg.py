@@ -18,7 +18,7 @@ from app.infrastructure.store_chat_jobs import assistant_message_id, user_messag
 
 asyncpg = pytest.importorskip("asyncpg")
 URL = os.environ.get("BILLING_PG_URL", "")
-pytestmark = pytest.mark.skipif(not URL, reason="BILLING_PG_URL is not set")
+needs_db = pytest.mark.skipif(not URL, reason="BILLING_PG_URL is not set")
 
 
 class Embedder:
@@ -120,6 +120,7 @@ async def pick_up(db, at: datetime, embedder=None) -> int:
     )
 
 
+@needs_db
 async def test_a_failed_save_is_picked_up_once(db):
     db, made = db
     at = hour()
@@ -137,6 +138,7 @@ async def test_a_failed_save_is_picked_up_once(db):
     assert await kept(db, user) == 1
 
 
+@needs_db
 async def test_two_workers_at_once_save_it_once(db):
     db, made = db
     at = hour()
@@ -147,6 +149,7 @@ async def test_two_workers_at_once_save_it_once(db):
     assert await kept(db, user) == 1
 
 
+@needs_db
 @pytest.mark.parametrize(
     "change",
     [
@@ -168,6 +171,7 @@ async def test_a_turn_without_the_right_to_a_memory_is_not_picked_up(db, change)
     assert await kept(db, user) == 0
 
 
+@needs_db
 @pytest.mark.parametrize(
     "how", [{"job_status": "CANCELLED"}, {"reply": "  "}], ids=["cancelled", "empty"]
 )
@@ -180,6 +184,7 @@ async def test_a_cancelled_or_empty_answer_is_not_picked_up(db, how):
     assert await pick_up(db, at) == 0
 
 
+@needs_db
 async def test_memories_deleted_while_the_text_is_embedded_stay_deleted(db):
     db, made = db
     at = hour()
@@ -197,6 +202,7 @@ async def test_memories_deleted_while_the_text_is_embedded_stay_deleted(db):
     assert await kept(db, user) == 0
 
 
+@needs_db
 async def test_a_turn_that_just_finished_or_finished_before_the_start_is_left(db):
     db, made = db
     at = hour()
@@ -223,3 +229,19 @@ async def test_a_failed_read_saves_nothing():
 
     now = datetime.now(UTC)
     assert await cm.save_missed(Broken(), Embedder(), now - timedelta(hours=1), now) == 0
+
+
+@needs_db
+async def test_the_mark_stays_only_while_something_is_left(db, monkeypatch):
+    db, made = db
+    at = hour()
+    user = await person(db, made, at)
+    await turn(db, user, at)
+    monkeypatch.setattr(cm, "_unsaved", False)
+
+    # Too young to take: looked at again. Taken: nothing is left.
+    assert await cm.save_missed(db, Embedder(), at - timedelta(minutes=1), at + timedelta(minutes=4)) == 0
+    assert cm._unsaved
+    monkeypatch.setattr(cm, "_unsaved", False)
+    assert await pick_up(db, at) == 1
+    assert not cm._unsaved
