@@ -13,6 +13,23 @@ _OP_COLS = ("id, user_id, type, application_id, status, progress, result, error,
             "input_request, pending_payload, created_at, updated_at")
 _APPR_COLS = ("id, user_id, revision, kind, application_id, target_id, target_revision, "
               "payload_hash, status, expires_at, decided_at, consumed_at, created_at, updated_at")
+# A company conversation is reached only by current members: a row of one is closed to a user who is
+# no member. {0} is the table whose user_id is asked about.
+_NOT_A_MEMBER = (
+    "c.company_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM company_members m "
+    "WHERE m.company_id = c.company_id AND m.user_id = {0}.user_id)"
+)
+_APPR_OPEN = (
+    "NOT EXISTS (SELECT 1 FROM conversations c WHERE c.id = approvals.conversation_id AND "
+    + _NOT_A_MEMBER.format("approvals") + ")"
+)
+# An operation belongs to the conversation of the messages that carry its id. They are its own user's,
+# which keeps the lookup on the index of messages.user_id.
+_OP_OPEN = (
+    "NOT EXISTS (SELECT 1 FROM messages s JOIN conversations c ON c.id = s.conversation_id "
+    "WHERE s.user_id = operations.user_id AND s.operation_id = operations.id AND "
+    + _NOT_A_MEMBER.format("operations") + ")"
+)
 
 
 def _op(row) -> Operation:
@@ -33,7 +50,8 @@ class OperationStore(Store):
 
     async def get(self, user_id: UUID, id_: UUID) -> Operation:
         return _op(await self.one(
-            f"SELECT {_OP_COLS} FROM operations WHERE id = $1 AND user_id = $2", id_, user_id))
+            f"SELECT {_OP_COLS} FROM operations WHERE id = $1 AND user_id = $2 AND {_OP_OPEN}",
+            id_, user_id))
 
     async def update(self, o: Operation) -> None:
         tag = await self.q().execute(
@@ -59,12 +77,14 @@ class ApprovalStore(Store):
 
     async def get(self, user_id: UUID, id_: UUID) -> Approval:
         return to_model(Approval, await self.one(
-            f"SELECT {_APPR_COLS} FROM approvals WHERE id = $1 AND user_id = $2", id_, user_id))
+            f"SELECT {_APPR_COLS} FROM approvals WHERE id = $1 AND user_id = $2 AND {_APPR_OPEN}",
+            id_, user_id))
 
     async def list(self, user_id: UUID, application_id: Optional[UUID],
                    status: Optional[str], page) -> Page:
         c = Conds()
         c.add("user_id = {}", user_id)
+        c.add(_APPR_OPEN)
         if application_id:
             c.add("application_id = {}", application_id)
         if status:
@@ -79,7 +99,7 @@ class ApprovalStore(Store):
             "approvals", a.id, a.user_id,
             "UPDATE approvals SET revision = revision + 1, status = $3, expires_at = $4, "
             "decided_at = $5, consumed_at = $6, updated_at = $7 "
-            "WHERE id = $1 AND user_id = $2 AND revision = $8",
+            f"WHERE id = $1 AND user_id = $2 AND revision = $8 AND {_APPR_OPEN}",
             a.id, a.user_id, a.status, a.expires_at, a.decided_at, a.consumed_at,
             a.updated_at, expected)
 
@@ -89,6 +109,6 @@ class ApprovalStore(Store):
             f"SELECT {_APPR_COLS} FROM approvals WHERE user_id = $1 AND kind = $2 AND "
             "application_id IS NOT DISTINCT FROM $3 AND target_id = $4 "
             "AND status IN ('APPROVED','PENDING') "
-            "AND (expires_at IS NULL OR expires_at > $5) "
+            f"AND (expires_at IS NULL OR expires_at > $5) AND {_APPR_OPEN} "
             "ORDER BY created_at DESC LIMIT 1",
             user_id, kind, application_id, target_id, now))
