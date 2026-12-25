@@ -10,8 +10,9 @@ import pytest
 from fakeredis.aioredis import FakeRedis
 
 from app.queue.admin import AdminJobs
-from app.queue.dispatcher import Dispatcher, PgJobs, kick_app
+from app.queue.dispatcher import Dispatcher, kick_app
 from app.queue.notices import dated, parse_notice, send_due_notices
+from app.queue.pg_jobs import PgJobs
 from app.queue.streams import StreamQueue
 
 asyncpg = pytest.importorskip("asyncpg")

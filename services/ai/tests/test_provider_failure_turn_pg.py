@@ -18,7 +18,7 @@ from app.domain.errors import FAILED_REPLY
 from app.harness import model_call
 from app.queue import circuit
 from app.queue.circuit import FAIL_THRESHOLD, ProviderCircuit
-from app.queue.dispatcher import PgJobs
+from app.queue.pg_jobs import PgJobs
 from tests.provider_turn import (
     ANSWER,
     COST,

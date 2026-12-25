@@ -6,7 +6,8 @@ import re
 from redis.asyncio import Redis
 
 from app.observability import init_observability, shutdown_observability
-from app.queue.dispatcher import Dispatcher, PgJobs
+from app.queue.dispatcher import Dispatcher
+from app.queue.pg_jobs import PgJobs
 from app.queue.streams import StreamQueue
 
 ADMIN_TOKEN_NAME = re.compile(r"[a-z0-9-]{1,32}")

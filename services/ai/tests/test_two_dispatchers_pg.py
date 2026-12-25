@@ -14,7 +14,7 @@ import pytest
 from fakeredis.aioredis import FakeRedis
 
 from app.clock import utcnow
-from app.queue import dispatcher as dispatcher_module
+from app.queue import periodic
 from app.queue.alerts import Alerts
 from app.queue.dispatcher import Dispatcher
 from app.queue.streams import StreamQueue
@@ -170,7 +170,7 @@ async def test_the_first_tick_does_not_wait():
 
 
 async def test_a_step_that_does_not_end_is_cancelled(monkeypatch):
-    monkeypatch.setattr(dispatcher_module, "STOP_WAIT_S", 0.1)
+    monkeypatch.setattr(periodic, "STOP_WAIT_S", 0.1)
     box = Dispatcher(StreamQueue(FakeRedis(decode_responses=True)), open_db, "s")
     task = asyncio.create_task(asyncio.sleep(60))
     await box.stop_periodic([task])

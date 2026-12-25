@@ -4,7 +4,7 @@ from uuid import UUID
 
 import pytest
 
-from app.queue.dispatcher import PgJobs
+from app.queue.pg_jobs import PgJobs
 from tests.test_queue_dispatcher import CHAT, NOW
 
 OWNER = UUID(int=9)

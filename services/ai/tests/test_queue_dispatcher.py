@@ -9,7 +9,14 @@ from fastapi.testclient import TestClient
 
 from app.queue.backoff import backoff_seconds
 from app.queue.config import (
-    FOLLOWUP_KEY, FOLLOWUP_SLACK_S, IDLE_OUTBOX_S, PROMOTE_S, RELEASE_S, SWEEP_S, heartbeat_limits, visibility_limits,
+    FOLLOWUP_KEY,
+    FOLLOWUP_SLACK_S,
+    IDLE_OUTBOX_S,
+    PROMOTE_S,
+    RELEASE_S,
+    SWEEP_S,
+    heartbeat_limits,
+    visibility_limits,
 )
 from app.queue.dispatcher import Dispatcher, kick_app
 from app.queue.streams import StreamQueue
@@ -186,7 +193,7 @@ async def test_a_malformed_delayed_member_does_not_block_later_due_jobs():
 @pytest.mark.asyncio
 async def test_the_dispatcher_promotes_delayed_jobs_between_sweeps(monkeypatch):
     redis = FakeRedis(decode_responses=True)
-    monkeypatch.setattr("app.queue.dispatcher.PROMOTE_S", 0.01)
+    monkeypatch.setattr("app.queue.periodic.PROMOTE_S", 0.01)
     queue = StreamQueue(redis)
     await queue.delay("q:chat", CHAT, NOW - timedelta(seconds=1))
     box = Dispatcher(queue, opener({"live": 0, "opened": 0}, [], []), SECRET, now=lambda: NOW)
@@ -446,7 +453,7 @@ async def test_dispatcher_purges_accounts_and_companies_every_maintenance_pass()
 @pytest.mark.asyncio
 async def test_the_dispatcher_requeues_a_dead_workers_job_between_sweeps(monkeypatch):
     redis = FakeRedis(decode_responses=True)
-    monkeypatch.setattr("app.queue.dispatcher.PROMOTE_S", 0.01)
+    monkeypatch.setattr("app.queue.periodic.PROMOTE_S", 0.01)
     jobs = [job(CHAT, "chat", "q:chat", "RUNNING", NOW - timedelta(seconds=heartbeat_limits()["chat"] + 1))]
     box, _ = dispatcher(redis, jobs=jobs)
     stop = asyncio.Event()
@@ -602,7 +609,7 @@ async def test_fast_ticks_keep_reading_the_db_while_a_job_runs():
 async def test_a_parked_job_starts_within_a_second_of_its_time_without_the_database(monkeypatch):
     assert RELEASE_S <= 1
     redis = FakeRedis(decode_responses=True)
-    monkeypatch.setattr("app.queue.dispatcher.RELEASE_S", 0.01)
+    monkeypatch.setattr("app.queue.periodic.RELEASE_S", 0.01)
     queue = StreamQueue(redis)
     due = NOW + timedelta(seconds=3)
     await queue.delay("q:chat", CHAT, due)
@@ -792,7 +799,7 @@ async def test_messages_older_than_30_days_are_listed_first_and_deleted_only_whe
 
 
 async def test_restarts_every_half_period_do_not_put_off_the_hourly_pass(monkeypatch):
-    monkeypatch.setattr("app.queue.dispatcher.SWEEP_S", 0.4)
+    monkeypatch.setattr("app.queue.periodic.SWEEP_S", 0.4)
     redis = FakeRedis(decode_responses=True)
     ran = []
 

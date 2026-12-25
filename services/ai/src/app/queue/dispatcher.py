@@ -6,7 +6,7 @@ import logging
 import os
 import time
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta
+from datetime import datetime
 from uuid import UUID
 
 from fastapi import FastAPI, Request
@@ -16,53 +16,26 @@ from app.account_purge import purge_deleted, unhide
 from app.clock import utcnow
 from app.db import POOL_IDLE_S
 from app.framework.tasks import spawn
-from app.queue.admin import AdminJobs
-from app.queue.credits import close_each
-from app.queue.locks import LockBusy, job_lock
-from app.ratelimit import sweep
 from app.queue.alerts import (
     db_conditions,
-    report_conditions,
-    provider_conditions,
     record_balance,
     record_server_error,
-    redis_conditions,
+    report_conditions,
 )
 from app.queue.config import (
-    ALERT_S,
-    BALANCE_S,
-    FOLLOWUP_RETRIES,
-    FOLLOWUP_RETRY_S,
     FOLLOWUP_SLACK_S,
     IDLE_OUTBOX_S,
     KICK_DB_TIMEOUT_S,
-    PROMOTE_S,
     QUEUE_GROUPS,
-    RELEASE_S,
-    SWEEP_S,
     heartbeat_limits,
     visibility_limits,
 )
-from app.queue.requeue import emptying_usage_rows
-from app.queue.notices import send_due_notices as send_due_notice_rows
+from app.queue.periodic import PeriodicWork
 from app.queue.streams import StreamQueue
+from app.ratelimit import sweep
 from app.workers.shutdown import stop_on_signals
 
 logger = logging.getLogger(__name__)
-
-BATCH = 500
-# The hourly pass is due when this key is gone. It lives in Redis, so a restart does not start the hour again,
-# and only the process that sets it runs the pass.
-SWEEP_KEY = "dispatcher:sweep"
-SWEEP_CHECK_S = 60
-# A finished job whose reservation is still RESERVED this long after is reconciled.
-RECONCILE_AFTER_S = 300
-# A deploy runs two dispatchers for a moment: one of them judges and sends the alerts at a time.
-ALERT_LOCK_KEY = "dispatcher:alerts"
-ALERT_LOCK_S = 120
-# How long a stopping dispatcher lets a step finish: inside the 30 s stop grace of compose.
-STOP_WAIT_S = 20
-
 
 @dataclass(frozen=True)
 class DispatchStats:
@@ -72,82 +45,7 @@ class DispatchStats:
     rehydrated: int
 
 
-class PgJobs(AdminJobs):
-
-    def transaction(self):
-        return self.conn.transaction()
-
-    async def pending_outbox(self):
-        """The rows stay locked until the transaction ends, so a second dispatcher skips them."""
-        rows = await self.conn.fetch(
-            "SELECT o.id, o.job_id, o.queue, j.run_after FROM outbox o "
-            "JOIN ai_jobs j ON j.id = o.job_id "
-            "WHERE o.dispatched_at IS NULL ORDER BY o.id LIMIT $1 "
-            "FOR UPDATE OF o SKIP LOCKED", BATCH)
-        return [_row(row, "id", "job_id", "queue", "run_after") for row in rows]
-
-    async def mark_dispatched(self, ids, at) -> None:
-        await self.conn.execute(
-            "UPDATE outbox SET dispatched_at = $1 WHERE id = ANY($2::bigint[])",
-            at, list(ids))
-
-    async def running_jobs(self):
-        rows = await self.conn.fetch(
-            "SELECT id, type, heartbeat_at FROM ai_jobs WHERE status = 'RUNNING'")
-        return [_row(row, "id", "type", "heartbeat_at") for row in rows]
-
-    async def mark_retry(self, ids, now, beats=None) -> list[dict]:
-        """Requeue jobs whose worker died; a lost heartbeat costs an attempt, so a job
-        that keeps killing its worker ends DEAD (reservation released) instead of looping.
-        `beats` maps each id to the heartbeat the caller read: a job that beat since is alive and stays."""
-        ids = list(ids)
-        seen = [(beats or {}).get(job_id) for job_id in ids]
-        # A job that ends DEAD here is emptied too, before close_each books what the rows still hold.
-        rows = await self.conn.fetch(
-            emptying_usage_rows(
-                "UPDATE ai_jobs SET attempts = attempts + 1, run_after = $1, updated_at = $1, "
-                "status = CASE WHEN attempts + 1 >= max_attempts THEN 'DEAD' ELSE 'RETRY' END "
-                "FROM unnest($2::uuid[], $3::timestamptz[]) AS seen(id, beat) "
-                "WHERE ai_jobs.id = seen.id AND ai_jobs.status = 'RUNNING' "
-                "AND (seen.beat IS NULL OR ai_jobs.heartbeat_at IS NOT DISTINCT FROM seen.beat) "
-                "RETURNING ai_jobs.id, ai_jobs.id AS job_id, ai_jobs.user_id, ai_jobs.company_id, "
-                "ai_jobs.queue, ai_jobs.status"),
-            now, ids, seen)
-        await close_each(self.conn, [row for row in rows if row["status"] == "DEAD"], now)
-        return [_row(row, "id", "queue", "status") for row in rows]
-
-    async def pending_jobs(self, now):
-        rows = await self.conn.fetch(
-            "SELECT id, queue, updated_at FROM ai_jobs "
-            "WHERE status IN ('QUEUED', 'RETRY') AND run_after <= $1 ORDER BY run_after LIMIT $2",
-            now, BATCH)
-        return [_row(row, "id", "queue", "updated_at") for row in rows]
-
-    async def log_admin_access(self, operator, method, path, status, detail) -> None:
-        await self.conn.execute(
-            "INSERT INTO admin_access_log (operator, method, path, status, detail) "
-            "VALUES ($1, $2, $3, $4, $5)",
-            operator, method, path, status, detail)
-
-    async def send_due_notices(self, now, push, mail):
-        return await send_due_notice_rows(self, now, push, mail)
-
-    async def reconcile_credits(self, now) -> int:
-        """Close reservations left RESERVED when a worker died between finish and settle."""
-        before = now - timedelta(seconds=RECONCILE_AFTER_S)
-        rows = await self.conn.fetch(
-            "SELECT r.job_id, r.user_id, r.company_id, j.status FROM credit_reservations r "
-            "JOIN ai_jobs j ON j.id = r.job_id "
-            "WHERE r.status = 'RESERVED' AND j.status IN ('DONE', 'FAILED', 'DEAD', 'CANCELLED') "
-            "AND j.updated_at < $1", before)
-        return await close_each(self.conn, rows, now)
-
-
-def _row(row, *keys):
-    return {key: row[key] for key in keys}
-
-
-class Dispatcher:
+class Dispatcher(PeriodicWork):
     def __init__(self, queue: StreamQueue, open_db, secret: str, *,
                  admin_token: str = "", admin_tokens: dict | None = None,
                  now=utcnow, alerts=None, push=None, mail=None, client=None, core=None):
@@ -233,12 +131,6 @@ class Dispatcher:
     async def close_kick_db(self) -> None:
         async with self._outbox:
             await self._drop_kick_db()
-
-    async def sweep_if_due(self, now) -> bool:
-        if not await self.queue.redis.set(SWEEP_KEY, now.isoformat(), nx=True, px=int(SWEEP_S * 1000)):
-            return False
-        await self.run_once(now, maintain=True)
-        return True
 
     async def send_due_notices(self, now) -> list[dict]:
         db = await self.open_db()
@@ -329,46 +221,6 @@ class Dispatcher:
         finally:
             await db.close()
 
-    async def check_alerts(self, now) -> None:
-        if self.alerts is None:
-            return
-        try:
-            async with job_lock(self.queue.redis, ALERT_LOCK_KEY, ALERT_LOCK_S):
-                await self._send_alerts(self.alerts, now)
-        except LockBusy:
-            return
-
-    async def _send_alerts(self, alerts, now) -> None:
-        await alerts.evaluate(
-            {**await redis_conditions(self.queue, now), **self.db_conditions, **self.provider_conditions},
-            now, redis=self.queue.redis)
-
-    async def check_provider(self, _now) -> None:
-        key = os.environ.get("OPENROUTER_API_KEY", "").strip()
-        if self.alerts is None or self.client is None or not key:
-            return
-        base = os.environ.get("AI_BASE_URL", "").strip() or "https://openrouter.ai/api/v1"
-        self.provider_conditions |= await provider_conditions(self.client, key, base)
-
-    async def run_followups(self, now) -> None:
-        """Due follow-ups: one call to core, which starts all that are due. Postgres is not read here."""
-        if self.core is None:
-            if not self._warned_no_core and await self.queue.followup_due(now):
-                self._warned_no_core = True
-                logger.warning("a follow-up is due but core cannot be called; "
-                               "set CORE_ORIGIN, INTERNAL_API_SECRET and INTERNAL_JOB_TOKEN")
-            return
-        due = await self.queue.take_followups(now)
-        if not due:
-            return
-        try:
-            await self.core.call("POST", "/api/v1/internal/notifications/followups-due", user_id="")
-        except Exception as err:
-            logger.warning("core did not run the due follow-ups: %s", type(err).__name__)
-            for followup_id, attempts in due:
-                if attempts < FOLLOWUP_RETRIES:
-                    await self.queue.book_followup(followup_id, now.timestamp() + FOLLOWUP_RETRY_S, attempts + 1)
-
     async def run_forever(self) -> None:
         import uvicorn
         app = kick_app(self)
@@ -386,37 +238,6 @@ class Dispatcher:
             stop.set()
             await self.stop_periodic(tasks)
             await self.close_kick_db()
-
-    async def stop_periodic(self, tasks) -> None:
-        """Each step that is running finishes; one still running after STOP_WAIT_S is cancelled."""
-        _, late = await asyncio.wait(tasks, timeout=STOP_WAIT_S)
-        for task in late:
-            task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):  # cancelled just above
-                await task
-
-    def start_periodic(self, stop: asyncio.Event) -> list[asyncio.Task]:
-        async def every(seconds: float, fn, *, at_once: bool = False) -> None:
-            wait = 0 if at_once else seconds
-            while not stop.is_set():
-                try:
-                    await asyncio.wait_for(stop.wait(), wait)
-                except TimeoutError:
-                    wait = seconds
-                    try:
-                        await fn(self.now())
-                    except Exception:
-                        logger.exception("dispatcher periodic task failed")
-
-        return [
-            spawn(every(SWEEP_CHECK_S, self.sweep_if_due), name="dispatcher.sweep"),
-            spawn(every(ALERT_S, self.check_alerts), name="dispatcher.alerts"),
-            spawn(every(BALANCE_S, self.check_provider), name="dispatcher.provider"),
-            # At once: a kick sent while no dispatcher listened waits in the outbox for this tick.
-            spawn(every(PROMOTE_S, self.tick, at_once=True), name="dispatcher.promote"),
-            spawn(every(RELEASE_S, self.release_due), name="dispatcher.release"),
-            spawn(every(PROMOTE_S, self.run_followups), name="dispatcher.followups"),
-        ]
 
     async def _requeue_stale(self, db, running, now) -> int:
         ids = []
