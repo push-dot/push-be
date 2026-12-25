@@ -3,6 +3,7 @@ import { test } from "node:test";
 
 import worker from "../src/index.ts";
 import { handle } from "../src/handler.ts";
+import { observabilityConfig, sentryOptions } from "../src/observability.ts";
 import type { Deps } from "../src/handler.ts";
 
 interface SentryCall {
@@ -37,6 +38,26 @@ function jsonBody(call: FetchCall): Array<LogRecord> {
   assertBody<Array<LogRecord>>(parsed);
   return parsed;
 }
+
+const PRIVATE = "made-up private note about Kim";
+// First in the file: after a request without a DSN, this process sends nothing to Sentry.
+test("a reported error reaches Sentry's wire without its text", async (t) => {
+  const calls = stubFetch(t);
+  t.mock.method(console, "error", () => {});
+  const pending: Array<Promise<unknown>> = [];
+  const env = {
+    APP_ENV: "production",
+    SENTRY_DSN: "https://key@sentry.example/1",
+    get DATABASE_URL(): string { throw new TypeError(PRIVATE); },
+  };
+  const res = await worker.fetch(new Request("https://push-be.example/api/v1/healthz"), env, { waitUntil: (promise) => pending.push(promise) });
+  await Promise.all(pending);
+  assert.equal(res.status, 500);
+  assert.doesNotMatch(await res.text(), /Kim/);
+  const sent = calls.filter((call) => call.url.includes("sentry.example")).map((call) => String(call.init.body)).join("");
+  assert.match(sent, /TypeError/);
+  assert.equal(sent.includes(PRIVATE), false);
+});
 
 test("no observability secrets answers normally and sends nothing", async (t) => {
   const calls = stubFetch(t);
@@ -188,4 +209,16 @@ test("a 5xx answer is reported to the dispatcher, a normal one is not", async (t
   assert.equal(calls.length, 0);
   assert.ok(await answer("/api/v1/postings") >= 500);
   assert.deepEqual(calls.map((call) => call.url), ["https://dispatch.example/internal/server-error"]);
+});
+
+test("an error event goes to Sentry without its message text and local variables", () => {
+  const error = new TypeError(PRIVATE);
+  const event = sentryOptions(observabilityConfig({}, "gateway")).beforeSend({
+    type: undefined,
+    message: PRIVATE,
+    extra: { __serialized__: { note: PRIVATE } },
+    exception: { values: [{ type: "TypeError", value: PRIVATE, stacktrace: { frames: [{ function: "read", vars: { note: PRIVATE } }] } }] },
+  }, { originalException: error });
+  assert.equal(JSON.stringify(event).includes(PRIVATE), false);
+  assert.equal(event.exception?.values?.[0]?.stacktrace?.frames?.[0]?.function, "read", "the frames stay");
 });
