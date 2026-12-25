@@ -241,10 +241,11 @@ async def _close(conn, job_id, now, status: str) -> tuple[int, int] | None:
         return amount, used
 
 
-async def charge_late(conn, store, usage, job_id, turn_row=None, generation=None) -> None:
+async def charge_late(conn, store, usage, job_id, turn_row=None, generation=None) -> bool | None:
     """Charge a request whose cost was known only after its job closed: once, never past the balance, and not for a
-    blank answer. turn_row and generation name the try that made the request: while the job runs or waits, or once
+    blank answer. turn_row and generation name the try that made the request: once the job waits to run again, or
     the row has another generation, that try was lost and costs nothing.
+    True: the try still runs, so nothing is known yet and the caller asks again.
     Run it in a transaction: the owner row stays locked from the balance read to the write."""
     if job_id and await conn.fetchval(_EMPTY_REPLY_ENDED, job_id):
         return
@@ -253,8 +254,10 @@ async def charge_late(conn, store, usage, job_id, turn_row=None, generation=None
     if job_id and turn_row:
         status = await conn.fetchval("SELECT status FROM ai_jobs WHERE id = $1", job_id)
         current = await conn.fetchval("SELECT reservation_gen FROM ai_usage WHERE id = $1", turn_row)
-        if status in ("QUEUED", "RETRY", "RUNNING") or current not in (None, generation):
+        if status in ("QUEUED", "RETRY") or current not in (None, generation):
             return
+        if status == "RUNNING":
+            return True
     left = await available_micro(conn, usage.user_id, company_id, unused_holds=True)
     cost = min(usage.cost_micro_credits, left)
     if cost > 0:
