@@ -99,7 +99,6 @@ async def test_resume_flow_saves_state_and_text_answers_the_gate():
 
 
 async def test_resume_turn_prefetches_pages_and_keeps_attachments(monkeypatch):
-    from app.harness import runtime as runtime_module
     from tests.harness_fakes import Rows
 
     async def fake_fetch(url):
@@ -116,7 +115,7 @@ async def test_resume_turn_prefetches_pages_and_keeps_attachments(monkeypatch):
 
 
 def test_gate_answer_forwards_option_ids():
-    from app.harness.runtime import _gate_answer
+    from app.harness.runtime_cards import _gate_answer
 
     assert _gate_answer({"optionId": "resume"}) == {"option_id": "resume"}
     assert _gate_answer({"optionId": "resume", "optionIds": ["portfolio", "resume"]}) == {
@@ -256,7 +255,7 @@ async def test_evidence_skip_resume_runs_no_turn(monkeypatch):
 
 
 async def test_loop_guard_retry_other_runs_a_system_note_turn():
-    from app.harness.runtime import LOOP_RETRY_NOTE
+    from app.harness.runtime_cards import LOOP_RETRY_NOTE
     from tests.harness_fakes import Rows
 
     approval_id = "11111111-1111-4111-8111-111111111111"
@@ -2054,10 +2053,10 @@ async def test_a_card_tap_after_a_routine_still_gets_the_fallback(monkeypatch):
     ctx.job["payload"].update(
         origin="routine", resume={"approvalId": str(UUID(int=7)), "optionId": "approve"})
 
-    async def stored_card(_approval_id):
+    async def stored_card(_db, _approval_id):
         return "EVIDENCE_DRAFT", {}
 
-    monkeypatch.setattr(runtime, "_stored_card", stored_card)
+    monkeypatch.setattr(runtime_module, "_stored_card", stored_card)
     ctx.job["payload"]["resume"]["optionId"] = "add"
 
     with pytest.raises(JobFailed):

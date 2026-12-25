@@ -5,15 +5,11 @@ import json
 import logging
 import time
 from datetime import UTC, datetime, timezone
-from types import SimpleNamespace
 from typing import Any
-from uuid import UUID
 
 from langchain_core.messages import (
     AIMessage,
-    RemoveMessage,
     SystemMessage,
-    ToolMessage,
 )
 from langgraph.errors import GraphRecursionError
 from langgraph.types import Command
@@ -27,7 +23,7 @@ from app.framework.log_event import TURN_DONE, log_event
 from app.framework.models import _content
 from app.framework.tasks import MEMORY_SAVE, side_by_side, spawn
 from app.framework.turn_times import mark, note
-from app.framework.untrusted import as_data, strip_exfil
+from app.framework.untrusted import strip_exfil
 from app.harness.binding import bound_core, bound_services
 from app.harness.consent import require_consent
 from app.harness.document_edits import env_core
@@ -56,16 +52,39 @@ from app.harness.personal.resume.subject import (
     turn_posting,
 )
 from app.harness.personal.resume.turn_intent import (
-    _ANSWER_WORDS,
     about_flow,
     obvious_flow_reply,
 )
 from app.harness.personal.terms import terms_apply
 from app.harness.personal.upcoming import upcoming_context
-from app.harness.policy import Tier
 from app.harness.quick_start_resume import quick_start_resume
 from app.harness.reply_lang import app_lang, lang_of_turn, turn_lang
 from app.harness.router import select_harness
+from app.harness.runtime_cards import (
+    _CLOSED,
+    LOOP_RETRY_NOTE,
+    RESULT_UNKNOWN,
+    _already_ran,
+    _answer_gate,
+    _answers_gate,
+    _approval_card,
+    _card_prompt,
+    _close_card,
+    _close_code_cards,
+    _evidence_added_note,
+    _gate_answer,
+    _is_pending,
+    _offer_yes_note,
+    _open_card_note,
+    _pending,
+    _reject_waiting,
+    _rejections,
+    _stale_answers,
+    _stored_card,
+    _stored_gate,
+    _supersede_choices,
+    _without_flow,
+)
 from app.harness.runtime_state import (
     _RESUME_KEYS,
     _column,
@@ -77,13 +96,11 @@ from app.harness.runtime_state import (
     _state,
     _turn_inputs,
     _user_message,
-    _user_message_id,
     _user_text,
     bot_context,
 )
 from app.harness.sources import TurnSources, current_sources, listed
 from app.harness.status import THINKING, Run, current_run, waiting_event, wire_time
-from app.harness.tool_events import _open_calls
 from app.harness.turn import drop_flow_notes, turn_model
 from app.harness.write_gate import _seen_text
 from app.jsonutil import to_jsonable
@@ -102,135 +119,6 @@ async def _shield_settle_turn(coro) -> None:
     except asyncio.CancelledError:
         await task
         raise
-
-
-def _evidence_added_note(args: dict) -> str:
-    summary = str(args.get("summary") or "").strip()[:1500]
-    return (
-        "[시스템] 사용자가 방금 Code에서 만든 프로젝트를 경력에 넣었어요. "
-        f"evidenceId={args.get('evidenceId', '')}. 내용: {summary}\n"
-        "이 대화에서 준비하던 공고가 있으면, 그 공고에 맞춘 이력서에 이 프로젝트를 넣는 수정을 "
-        "edit_document로 제안해요(공고 id를 넣어 공고용 사본을 고쳐요). "
-        "이력서가 없거나 공고가 없으면 한두 문장으로 경력에 저장됐다고만 알려요. "
-        "이 안내문은 사용자에게 보이지 않아요. 인용하지 마요."
-    )
-
-
-LOOP_RETRY_NOTE = (
-    "같은 도구를 같은 값으로 여러 번 불러서 멈췄어요. "
-    "이번에는 다른 도구나 다른 값으로 방법을 바꿔서 다시 해 주세요."
-)
-
-RESULT_UNKNOWN = {
-    "error": "RESULT_UNKNOWN",
-    "note": "이 작업이 끝났는지 알 수 없어요. 다시 실행하지 말고, 확인이 필요하다고 사용자에게 말해요.",
-}
-
-
-OFFER_YES_NOTE = (
-    "사용자가 확인 카드에서 \"네\"를 눌렀어요. 아래 내용을 지금 확인하고 결과를 알려 줘요. "
-    "확인 카드를 다시 띄우지 않아요."
-)
-
-
-def _offer_yes_note(title: str, question: str) -> str:
-    """The card's words are the model's own, maybe written after an outside page: data, not orders."""
-    words = "\n".join(part for part in (title, question) if part)
-    return f"{OFFER_YES_NOTE}\n{as_data(words, 'offer_card')}" if words else OFFER_YES_NOTE
-
-
-_CLOSED = {"status": "cancelled"}
-
-
-def _open_card_note(title: str, labels: list[str]) -> str:
-    """For a turn where the small check could not say whether the message was meant for the open card."""
-    card = as_data("\n".join([title, *(f"- {label}" for label in labels)]), "open_card")
-    return (
-        "이 메시지를 받기 전에 서류 작업 카드가 열려 있었고, 이제 닫혔어요. 메시지가 카드에 대한 답인지는 확인하지 못했어요.\n"
-        f"{card}\n"
-        "사용자의 메시지에 답해요. 다른 요청이면 그 요청만 처리하고 카드 질문은 다시 하지 않아요. "
-        "카드에 대한 답이 분명할 때만 start_document로 서류 작성을 다시 열어요.")
-
-
-def _answers_gate(text: str) -> bool:
-    return text.strip().startswith(_ANSWER_WORDS)
-
-
-def _without_flow(snapshot):
-    """The snapshot as the new request sees it: the flow the closed card belonged to is over."""
-    values = {**(getattr(snapshot, "values", None) or {}), "resume": dict(_CLOSED)}
-    return SimpleNamespace(values=values, tasks=(), next=())
-
-
-def _gate_answer(resume: dict) -> dict:
-    answer = {"option_id": resume.get("optionId")}
-    # A vault card's answer carries the id of the secret it saved, never a value.
-    if isinstance(resume.get("secretRef"), str):
-        answer["secret_ref"] = resume["secretRef"]
-    ids = resume.get("optionIds")
-    if isinstance(ids, list) and ids:
-        answer["option_ids"] = [str(item) for item in ids]
-    return answer
-
-
-def _pending(snapshot) -> dict | None:
-    for task in getattr(snapshot, "tasks", ()) or ():
-        for item in getattr(task, "interrupts", ()) or ():
-            if isinstance(item.value, dict):
-                return item.value
-    return None
-
-
-def _option_labels(raw: object) -> list[str]:
-    if isinstance(raw, str):
-        try:
-            raw = json.loads(raw)
-        except json.JSONDecodeError:
-            return []
-    if not isinstance(raw, list):
-        return []
-    labels = []
-    for item in raw:
-        if not isinstance(item, dict):
-            continue
-        label = str(item.get("label") or "").strip()
-        if label:
-            labels.append(label)
-    return labels
-
-
-def _already_ran(snapshot, job_id) -> bool:
-    """This job's own message is in the thread: a retry of a turn that already ran (a worker
-    restart). Its text is the question that opened the waiting gate, never an answer to it."""
-    mine = _user_message_id(job_id)
-    messages = (getattr(snapshot, "values", None) or {}).get("messages") or []
-    return mine is not None and any(getattr(m, "id", None) == mine for m in messages)
-
-
-def _stale_answers(snapshot, job_id) -> list:
-    """Removals for the text answers of this job's earlier run: a model that sees its own answer
-    comments on it instead of answering again."""
-    messages = (getattr(snapshot, "values", None) or {}).get("messages") or []
-    mine = _user_message_id(job_id)
-    start = next((i for i, m in enumerate(messages) if getattr(m, "id", None) == mine), None)
-    if mine is None or start is None:
-        return []
-    return [RemoveMessage(id=m.id) for m in messages[start + 1:]
-            if isinstance(m, AIMessage) and not m.tool_calls and m.id]
-
-
-def _rejections(values: dict, result: dict | None = None, *,
-                tiers: dict[str, Tier] | None = None,
-                write_result: dict | None = None) -> list:
-    content = json.dumps(result or {"rejected": True})
-    messages = []
-    for call in _open_calls(values):
-        answer = content
-        if write_result is not None and tiers is not None \
-                and tiers.get(call["name"]) in (Tier.SAFE_WRITE, Tier.RISKY_WRITE):
-            answer = json.dumps(write_result)
-        messages.append(ToolMessage(content=answer, tool_call_id=call["id"]))
-    return messages
 
 
 def _final_text(values: dict) -> str:
@@ -459,7 +347,7 @@ class HarnessRuntime:
         unasked = str(payload.get("origin") or "user_turn") != "user_turn" and not resume
         text = payload.get("text") or ""
         code_tap = None
-        kind, card_args = await self._stored_card(resume.get("approvalId"))
+        kind, card_args = await _stored_card(self.svc.db, resume.get("approvalId"))
         if kind == "EVIDENCE_DRAFT":
             if spec.id != "personal" or resume.get("optionId") != "add":
                 return
@@ -477,12 +365,12 @@ class HarnessRuntime:
                 return
             title = str(card_args.get("title") or "")
             if not title:
-                title, _ = await self._approval_card(resume.get("approvalId"))
+                title, _ = await _approval_card(self.svc.db, resume.get("approvalId"))
             text = _offer_yes_note(title, str(card_args.get("question") or ""))
             # The intent core carries over from the last message would start a flow instead.
             payload = {**payload, "text": text, "resume": {}, "system_note": True, "intent": None}
             resume = {}
-        if await self._stored_gate(resume.get("approvalId")) == "start_document":
+        if await _stored_gate(self.svc.db, resume.get("approvalId")) == "start_document":
             if resume.get("optionId") != "cancel":
                 return
             if waiting is None:
@@ -493,7 +381,7 @@ class HarnessRuntime:
                 )
                 return
             resume["optionId"] = "cancel"
-        if await self._stored_gate(resume.get("approvalId")) == OPEN_CODE_GATE:
+        if await _stored_gate(self.svc.db, resume.get("approvalId")) == OPEN_CODE_GATE:
             # The card answer is enough: no user message is made for the tap. "닫기" keeps the plan
             # and ends here; "Code로 만들기" opens the session from the plan on the card.
             if resume.get("optionId") != "code":
@@ -515,7 +403,7 @@ class HarnessRuntime:
         if (spec.id == "personal" and text.strip() and not code_request
                 and not _already_ran(snapshot, payload.get("job_id"))
                 and (resume_card or (waiting is None and flowing_now))):
-            title, labels = await self._card_prompt(waiting)
+            title, labels = await _card_prompt(self.svc.db, waiting)
             if not obvious_flow_reply(text, [*labels, *map(english_text, labels)]):
                 about = await about_flow(turn_model.get(), title, labels, text)
                 other = about is not True
@@ -539,7 +427,7 @@ class HarnessRuntime:
               and _already_ran(snapshot, payload.get("job_id"))):
             return
         elif not closing and waiting is not None and waiting.get("kind") in _TEXT_GATES and text:
-            await self._answer_gate(waiting.get("approval_id"))
+            await _answer_gate(self.svc.db, waiting.get("approval_id"))
             state = Command(resume={"text": text, **await self._inputs(payload)})
         elif not closing and waiting is not None and waiting.get("kind") in _TEXT_GATES:
             return
@@ -570,11 +458,10 @@ class HarnessRuntime:
                         *state["messages"][1:],
                     ]
             if waiting is not None:
-                await self._supersede_choices(payload["conversation_id"])
-                await self._reject_waiting(payload["conversation_id"])
+                await _supersede_choices(self.svc.db, payload["conversation_id"])
+                await _reject_waiting(self.svc.db, payload["conversation_id"])
             if closing:
-                await self._close_card(
-                    waiting.get("approval_id") if waiting is not None else None,
+                await _close_card(self.svc.db, waiting.get("approval_id") if waiting is not None else None,
                     payload["conversation_id"])
                 # The closed flow takes its posting with it; "바로 지원해 줘" may be what closed it.
                 flow = _saved_resume((snapshot.values or {}).get("resume"))
@@ -606,7 +493,7 @@ class HarnessRuntime:
             # A card tap is decided here, not by the model: the route opens Code from the plan.
             state["code_tap"] = code_tap
             if text.strip():
-                await self._close_code_cards(payload["conversation_id"])
+                await _close_code_cards(self.svc.db, payload["conversation_id"])
             if (spec.id == "personal" and flowing and waiting is None and text.strip()
                     and not code_request and not other):
                 # A message mid-flow with no gate open steers the flow instead of going unread.
@@ -744,7 +631,7 @@ class HarnessRuntime:
         run = current_run.get()
         if run is not None and run.offer and not (done or {}).get("awaiting"):
             # The app takes a tap only on the card the last waiting status names.
-            if await self._is_pending(run.offer):
+            if await _is_pending(self.svc.db, run.offer):
                 status = waiting_event(run.offer, "answer")
                 if status is not None:
                     yield "custom", status
@@ -759,140 +646,6 @@ class HarnessRuntime:
             if found:
                 chunk["sources"] = found
             yield "values", chunk
-
-    async def _is_pending(self, approval_id: str) -> bool:
-        row = await self.svc.db.q().fetchrow(
-            "SELECT status FROM approvals WHERE id = $1", UUID(approval_id))
-        return row is not None and str(row["status"]) == "PENDING"
-
-    async def _stored_gate(self, approval_id) -> str:
-        if not approval_id:
-            return ""
-        # A failed read is raised: the job is tried again, never run as if the card were another one.
-        row = await self.svc.db.q().fetchrow(
-            "SELECT tool_args FROM approvals WHERE id = $1", UUID(str(approval_id)))
-        if not row:
-            return ""
-        try:
-            raw = row["tool_args"]
-        except (KeyError, TypeError):
-            return ""
-        if isinstance(raw, str):
-            try:
-                raw = json.loads(raw)
-            except json.JSONDecodeError:
-                return ""
-        if isinstance(raw, dict):
-            return str(raw.get("gate") or "")
-        return ""
-
-    async def _stored_card(self, approval_id) -> tuple[str, dict]:
-        if not approval_id:
-            return "", {}
-        # A failed read is raised: the job is tried again, never run as if the card were another one.
-        row = await self.svc.db.q().fetchrow(
-            "SELECT kind, tool_args FROM approvals WHERE id = $1", UUID(str(approval_id)))
-        if not row:
-            return "", {}
-        try:
-            kind = row["kind"]
-            raw = row["tool_args"]
-        except (KeyError, TypeError):
-            return "", {}
-        if isinstance(raw, str):
-            try:
-                raw = json.loads(raw)
-            except json.JSONDecodeError:
-                return "", {}
-        if raw is None:
-            return str(kind or ""), {}
-        if not isinstance(raw, dict):
-            return "", {}
-        return str(kind or ""), raw
-
-    async def _approval_card(self, approval_id: Any) -> tuple[str, list[str]]:
-        if not approval_id:
-            return "", []
-        try:
-            row = await self.svc.db.q().fetchrow(
-                "SELECT title, options FROM approvals WHERE id = $1", UUID(str(approval_id)))
-        except Exception:
-            return "", []
-        if not row:
-            return "", []
-        try:
-            title = row["title"]
-        except (KeyError, IndexError, TypeError):
-            title = None
-        try:
-            options = row["options"]
-        except (KeyError, IndexError, TypeError):
-            options = None
-        return str(title or "").strip(), _option_labels(options)
-
-    async def _card_prompt(self, waiting: dict[str, Any] | None) -> tuple[str, list[str]]:
-        """The open card's question and option labels, for deciding whether text belongs to it."""
-        if waiting is None:
-            return "이력서 작업", []
-        title = str(waiting.get("title") or "").strip()
-        labels = _option_labels(waiting.get("options"))
-        if not title or not labels:
-            stored_title, stored_labels = await self._approval_card(waiting.get("approval_id"))
-            title = title or stored_title
-            labels = labels or stored_labels
-        return title or "이력서 작업", labels
-
-    async def _close_code_cards(self, conversation_id) -> None:
-        """A new message closes a Code-or-close card nobody tapped; the plan above it stays."""
-        await self.svc.db.q().execute(
-            "UPDATE approvals SET status = 'SUPERSEDED', updated_at = now(), "
-            "revision = revision + 1 WHERE conversation_id = $1 AND status = 'PENDING' "
-            "AND tool_args->>'gate' = $2",
-            UUID(str(conversation_id)),
-            OPEN_CODE_GATE,
-        )
-
-    async def _close_card(self, approval_id, conversation_id) -> None:
-        """The card the user left unanswered, and the flow it belonged to, end here."""
-        if approval_id:
-            await self.svc.db.q().execute(
-                "UPDATE approvals SET status = CASE WHEN kind IN ('RESUME_GATE', 'EMPLOYER_GATE') "
-                "THEN 'SUPERSEDED' ELSE 'REJECTED' END, "
-                "updated_at = now(), revision = revision + 1 "
-                "WHERE id = $1 AND status = 'PENDING'",
-                UUID(str(approval_id)),
-            )
-        await self.svc.db.q().execute(
-            "UPDATE conversations SET resume_state = $2::jsonb WHERE id = $1",
-            conversation_id,
-            json.dumps(_CLOSED, ensure_ascii=False),
-        )
-
-    async def _supersede_choices(self, conversation_id: Any) -> None:
-        """O-60: a new message passes by open choice cards. They are not refusals."""
-        await self.svc.db.q().execute(
-            "UPDATE approvals SET status = 'SUPERSEDED', updated_at = now(), "
-            "revision = revision + 1 WHERE conversation_id = $1 AND status = 'PENDING' "
-            "AND kind IN ('RESUME_GATE', 'EMPLOYER_GATE')",
-            conversation_id,
-        )
-
-    async def _reject_waiting(self, conversation_id) -> None:
-        await self.svc.db.q().execute(
-            "UPDATE approvals SET status = 'REJECTED', updated_at = now(), revision = revision + 1 "
-            "WHERE conversation_id = $1 AND status = 'PENDING' AND kind NOT IN ('RESUME_GATE', 'EMPLOYER_GATE') "
-            "AND (kind = 'TOOL_ACTION' OR job_id IS NOT NULL)",
-            conversation_id,
-        )
-
-    async def _answer_gate(self, approval_id) -> None:
-        if not approval_id:
-            return
-        await self.svc.db.q().execute(
-            "UPDATE approvals SET status = 'APPROVED', decided_at = now(), updated_at = now(), "
-            "revision = revision + 1 WHERE id = $1 AND status = 'PENDING'",
-            UUID(str(approval_id)),
-        )
 
     async def _save_resume_state(self, conversation_id, values: dict) -> None:
         saved = {key: values.get(key) for key in _RESUME_KEYS if key in values}

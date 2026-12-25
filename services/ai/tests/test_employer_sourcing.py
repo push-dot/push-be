@@ -115,7 +115,7 @@ async def test_offer_with_discriminatory_wording_is_dropped():
 
 
 def test_runtime_forwards_multi_select_answers():
-    from app.harness.runtime import _gate_answer
+    from app.harness.runtime_cards import _gate_answer
 
     assert _gate_answer({"optionIds": ["a", "b"]}) == {"option_id": None, "option_ids": ["a", "b"]}
 

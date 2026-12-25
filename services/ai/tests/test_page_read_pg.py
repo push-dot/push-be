@@ -18,7 +18,8 @@ from langchain_core.messages import ToolMessage
 
 from app.harness.approval import site_page
 from app.harness.registry import REGISTRY
-from app.harness.runtime import HarnessRuntime, _pending
+from app.harness.runtime import HarnessRuntime
+from app.harness.runtime_cards import _pending
 from app.queue.admin import AdminJobs
 from tests.fakes import data_json
 from tests.harness_fakes import ScriptedLC, managed_ai, run, service
