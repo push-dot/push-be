@@ -26,7 +26,7 @@ BOT_APPLIES = (
 @pytest.mark.parametrize(("switch", "label"), [
     ("true", "원티드 공고에서 지원하기"), ("false", "원티드에 바로 지원하기")])
 def test_the_button_says_where_applying_happens(monkeypatch, switch, label):
-    from app.harness.personal.resume.graph import _apply_fields
+    from app.harness.personal.resume.closing import _apply_fields
 
     monkeypatch.setenv("APPLY_ON_WEB_ONLY", switch)
     fields = _apply_fields({"inputs": {"posting": {"company": "원티드"}}}, None)

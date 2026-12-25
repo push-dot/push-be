@@ -6,8 +6,7 @@ import pytest
 from app.domain.a2ui import to_a2ui
 from app.domain.ui_text import english, english_text
 from app.harness import status
-from app.harness.personal.resume import gates
-from app.harness.personal.resume import graph as resume
+from app.harness.personal.resume import closing, gates
 from app.harness.personal.resume.progress import craft_text, done_summary, fit_card, verify_text
 from app.harness.personal.tools import CARD_LABEL
 from app.harness.reply_lang import message_lang
@@ -37,7 +36,7 @@ def test_every_status_line_and_phase_reply_is_english():
         *status.WAITING.values(),
         *status.STEPS,
         *CARD_LABEL.values(),
-        *resume._PHASE_DONE.values(),
+        *closing._PHASE_DONE.values(),
     ]
     company_only = re.compile(
         "우리 공고|지원자|인재|회사 정보|회사 글|공고 초안|공고를 게시|게시한 공고|마감|공고 작성"

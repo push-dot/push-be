@@ -25,7 +25,7 @@ from app.harness.evidence_loop import ask as evidence_ask
 from app.harness.evidence_loop import final as evidence_final
 from app.harness.personal import code_session, interview_prep
 from app.harness.personal import tools as personal_tools
-from app.harness.personal.resume import gates, posting_input, progress
+from app.harness.personal.resume import closing, gates, posting_input, progress
 from app.harness.personal.resume import graph as resume_graph
 from app.harness.personal.resume import tools as resume_tools
 from app.harness.tools import _description
@@ -159,17 +159,17 @@ def fixed_strings() -> dict[str, str]:
         "resume_graph",
         [
             gates._GATES,
-            resume_graph._PHASE_DONE,
+            closing._PHASE_DONE,
             gates._TEMPLATE_MAKE,
             resume_graph._READ_FAILED_ASK,
             posting_input._PASTED_POSTING,
-            resume_graph._SAVED_LINE,
+            closing._SAVED_LINE,
             gates._FILE_GATE,
-            resume_graph._FILE_TASK,
-            resume_graph._PROFILE_TASK,
-            resume_graph._PROFILE_SUB,
-            resume_graph._TARGET_LABELS,
-            resume_graph._LATE_LABELS,
+            closing._FILE_TASK,
+            closing._PROFILE_TASK,
+            closing._PROFILE_SUB,
+            closing._TARGET_LABELS,
+            closing._LATE_LABELS,
             resume_graph._feedback_text({}),
         ],
     )
@@ -195,8 +195,8 @@ def fixed_strings() -> dict[str, str]:
         summary = _description(spec)
         if re.search(r"[가-힣]", summary):
             bag[f"tool.{spec.name}"] = summary
-    for phase in resume_graph._PHASE_DONE:
-        bag[f"reply.{phase}"] = resume_graph._reply(phase, {})
+    for phase in closing._PHASE_DONE:
+        bag[f"reply.{phase}"] = closing._reply(phase, {})
     state = {"conversation_id": "c", "job_id": "j", "inputs": {}, "analysis": {}}
     for phase in gates._GATES:
         try:

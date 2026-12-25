@@ -682,7 +682,7 @@ def test_quality_diff_pairs_before_after():
 
 
 def test_present_message_has_fixed_parts_and_drops_empty_ones():
-    from app.harness.personal.resume.graph import present_message
+    from app.harness.personal.resume.closing import present_message
 
     view = {"drafts": {"markdown": "# 이력서", "verify_left": [
         {"level": "P1", "rule": "x", "detail": "기타"},
@@ -703,7 +703,7 @@ def test_present_message_has_fixed_parts_and_drops_empty_ones():
 
 
 def test_present_message_names_no_save_when_saving_failed():
-    from app.harness.personal.resume.graph import present_message
+    from app.harness.personal.resume.closing import present_message
 
     text = present_message({"drafts": {"markdown": "# 이력서"}}, {}, extras=True)
     assert "만든 것\n• 이력서\n" in text
@@ -712,7 +712,7 @@ def test_present_message_names_no_save_when_saving_failed():
 
 
 def test_present_message_lists_failed_and_late_github_and_attachment_reads():
-    from app.harness.personal.resume.graph import present_message
+    from app.harness.personal.resume.closing import present_message
 
     view = {"drafts": {"markdown": "# 이력서"}, "analysis": {
         "stage_late": ["github:acme-labs/shop-web"],
@@ -726,7 +726,7 @@ def test_present_message_lists_failed_and_late_github_and_attachment_reads():
 
 
 def test_a_budget_stopped_boost_promises_no_follow_up():
-    from app.harness.personal.resume.graph import present_message
+    from app.harness.personal.resume.closing import present_message
 
     view = {"drafts": {"markdown": "# 이력서"}, "boost_stopped": "budget",
             "output_targets": ["resume"]}

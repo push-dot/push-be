@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.domain.ui_text import english_text
-from app.harness.personal.resume import graph, phase_model
+from app.harness.personal.resume import closing, graph, phase_model
 from tests.test_harness_resume import (
     _Approvals,
     _base,
@@ -49,7 +49,7 @@ async def test_evidence_that_could_not_be_loaded_is_named(monkeypatch):
     monkeypatch.setattr(phase_model, "_fit_document", _fail)
     state = {"inputs": {}}
     await phase_model.resume_source_for(None, state, ctx=SimpleNamespace())
-    assert _EVIDENCE in graph.present_message(state, {}, extras=False)
+    assert _EVIDENCE in closing.present_message(state, {}, extras=False)
 
 
 def test_both_lines_have_english():
