@@ -521,7 +521,8 @@ class HarnessRuntime:
             return None
         try:
             return await self.svc.conversations.company_plan(company_id)
-        except Exception:
+        except Exception as exc:
+            logging.getLogger(__name__).warning("company plan not read: %s", type(exc).__name__)
             return None
 
     def _ai(self, payload: dict, spec, plan) -> ent.AiOptions | None:

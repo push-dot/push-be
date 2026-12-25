@@ -1177,7 +1177,8 @@ async def _or_nothing(read) -> list:
     """A read the prompt can do without."""
     try:
         return await read
-    except Exception:
+    except Exception as exc:
+        logging.getLogger(__name__).warning("prompt read failed: %s", type(exc).__name__)
         return []
 
 

@@ -38,7 +38,8 @@ async def load_document_markdown(db, state: dict) -> str:
             doc_id,
             user_id,
         )
-    except Exception:
+    except Exception as exc:
+        logging.getLogger(__name__).warning("profile document not read: %s", type(exc).__name__)
         return ""
     if not row:
         return ""
@@ -65,7 +66,8 @@ async def load_profile_resume(db, user_id) -> tuple[str, str]:
         row = await db.q().fetchrow(
             "SELECT resume_source_id FROM profiles WHERE user_id = $1", owner
         )
-    except Exception:
+    except Exception as exc:
+        logging.getLogger(__name__).warning("profile resume source not read: %s", type(exc).__name__)
         return "", ""
     try:
         source_id = row["resume_source_id"] if row else None
@@ -75,7 +77,8 @@ async def load_profile_resume(db, user_id) -> tuple[str, str]:
         return "", ""
     try:
         found = await read_source_text(db, owner, source_id)
-    except Exception:
+    except Exception as exc:
+        logging.getLogger(__name__).warning("profile resume file not read: %s", type(exc).__name__)
         return "", ""
     if not found or found.get("error"):
         return "", ""

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+
 _EFFORTS = frozenset({"LOW", "MEDIUM", "HIGH", "MAX"})
 _DEFAULTS = {"default_effort": "MEDIUM", "confirm_before_edit": True}
 _SELECT = (
@@ -44,7 +46,8 @@ def apply_chat_settings(state, row) -> dict:
 async def load_chat_settings(query, user_id) -> dict:
     try:
         row = await query.fetchrow(_SELECT, user_id)
-    except Exception:
+    except Exception as exc:
+        logging.getLogger(__name__).warning("chat settings not read: %s", type(exc).__name__)
         return dict(_DEFAULTS)
     if not isinstance(row, dict):
         return dict(_DEFAULTS)

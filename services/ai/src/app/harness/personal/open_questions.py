@@ -6,6 +6,7 @@ model can pick one up when the user comes back to it.
 
 from __future__ import annotations
 
+import logging
 import json
 from typing import Any
 
@@ -44,7 +45,8 @@ async def open_questions(db: Any, conversation_id: Any) -> str | None:
         return None
     try:
         rows = list(await db.q().fetch(_OPEN, conversation_id) or [])
-    except Exception:
+    except Exception as exc:
+        logging.getLogger(__name__).warning("open cards not read: %s", type(exc).__name__)
         return None
     lines = []
     for row in rows:
