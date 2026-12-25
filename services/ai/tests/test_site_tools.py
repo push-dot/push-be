@@ -10,7 +10,7 @@ import pytest
 
 from app.browser.site_session import SiteBrowser, SiteSession
 from app.harness.approval import approval_conversation_id
-from app.harness.personal import site_tools
+from app.harness.personal import site_page, site_tools
 from app.harness.personal.fill_secret import _PROPS
 from app.harness.personal.site_tools import (
     SiteClickArgs,
@@ -85,7 +85,7 @@ class FakeLocator:
                 "formId": self.form_id,
                 "inForm": self.in_form,
             }
-        if script == site_tools._MARK_FORM:
+        if script == site_page._MARK_FORM:
             return self.form_id or None
         return self.tag
 
@@ -238,7 +238,7 @@ async def test_snapshot_lists_elements_without_input_values(site_browser, page):
 @pytest.mark.parametrize("domain", ["google.com", "accounts.google.com", "http://"])
 async def test_site_open_refuses_google_and_invalid(monkeypatch, domain):
     browser = FakeBrowser()
-    monkeypatch.setattr(site_tools, "BROWSER", browser)
+    monkeypatch.setattr(site_page, "BROWSER", browser)
 
     result = await site_tools.site_open(ctx_of(), SiteOpenArgs(site=SiteArg(domain=domain)))
 
@@ -247,7 +247,7 @@ async def test_site_open_refuses_google_and_invalid(monkeypatch, domain):
 
 
 async def test_tools_without_session(monkeypatch):
-    monkeypatch.setattr(site_tools, "BROWSER", FakeBrowser())
+    monkeypatch.setattr(site_page, "BROWSER", FakeBrowser())
     ctx = ctx_of()
 
     assert await site_tools.site_click(ctx, SiteClickArgs(i=0)) == {"status": "no_session"}
@@ -306,7 +306,7 @@ ELEMENT_TOOL_IDS = ["click", "type", "select", "upload", "fill_secret", "submit"
 @pytest.mark.parametrize("tool,args", ELEMENT_TOOLS, ids=ELEMENT_TOOL_IDS)
 async def test_tools_refuse_off_site_before_touching_an_element(monkeypatch, tool, args):
     session = GuardedSession(on_site=False)
-    monkeypatch.setattr(site_tools, "BROWSER", FakeBrowser(session))
+    monkeypatch.setattr(site_page, "BROWSER", FakeBrowser(session))
 
     result = await tool(ctx_of(), args)
     if tool is site_tools.site_submit:
@@ -323,7 +323,7 @@ async def test_tools_refuse_off_site_before_touching_an_element(monkeypatch, too
 @pytest.mark.parametrize("tool,args", ELEMENT_TOOLS, ids=ELEMENT_TOOL_IDS)
 async def test_tools_refuse_blocked_page_before_touching_an_element(monkeypatch, tool, args):
     session = GuardedSession(blocker="captcha")
-    monkeypatch.setattr(site_tools, "BROWSER", FakeBrowser(session))
+    monkeypatch.setattr(site_page, "BROWSER", FakeBrowser(session))
 
     result = await tool(ctx_of(), args)
     if tool is site_tools.site_submit:
@@ -340,7 +340,7 @@ async def test_tools_refuse_blocked_page_before_touching_an_element(monkeypatch,
 
 async def test_site_click_rejects_input_and_missing_element(monkeypatch):
     session = FakeSession(elements=[FakeLocator(tag="input")])
-    monkeypatch.setattr(site_tools, "BROWSER", FakeBrowser(session))
+    monkeypatch.setattr(site_page, "BROWSER", FakeBrowser(session))
     ctx = ctx_of()
 
     assert await site_tools.site_click(ctx, SiteClickArgs(i=0)) == {"status": "bad_element"}
@@ -352,7 +352,7 @@ async def test_click_leaving_site_returns_no_page_data(monkeypatch):
     session._elements = [
         FakeLocator(on_click=lambda: setattr(session, "_on_site", False))
     ]
-    monkeypatch.setattr(site_tools, "BROWSER", FakeBrowser(session))
+    monkeypatch.setattr(site_page, "BROWSER", FakeBrowser(session))
 
     result = await site_tools.site_click(ctx_of(), SiteClickArgs(i=0))
 
@@ -367,7 +367,7 @@ async def test_click_leaving_site_returns_no_page_data(monkeypatch):
     ],
 )
 def test_navigation_link_is_not_submit_like(info, label):
-    assert site_tools._submit_like(info, label) is False
+    assert site_page._submit_like(info, label) is False
 
 
 @pytest.mark.parametrize(
@@ -378,16 +378,16 @@ def test_navigation_link_is_not_submit_like(info, label):
     ],
 )
 def test_script_link_stays_submit_like(info, label):
-    assert site_tools._submit_like(info, label) is True
+    assert site_page._submit_like(info, label) is True
 
 
 def test_buttons_stay_submit_like():
     assert (
-        site_tools._submit_like({"tag": "button", "type": "submit", "inForm": True}, "확인")
+        site_page._submit_like({"tag": "button", "type": "submit", "inForm": True}, "확인")
         is True
     )
     assert (
-        site_tools._submit_like({"tag": "button", "type": "", "inForm": False}, "지원하기")
+        site_page._submit_like({"tag": "button", "type": "", "inForm": False}, "지원하기")
         is True
     )
 
@@ -395,7 +395,7 @@ def test_buttons_stay_submit_like():
 async def test_site_click_navigation_link_is_free(monkeypatch):
     locator = FakeLocator(tag="a", label="지원하기", href="/apply/form")
     session = FakeSession(elements=[locator])
-    monkeypatch.setattr(site_tools, "BROWSER", FakeBrowser(session))
+    monkeypatch.setattr(site_page, "BROWSER", FakeBrowser(session))
 
     result = await site_tools.site_click(ctx_of(), SiteClickArgs(i=0))
 
@@ -415,7 +415,7 @@ async def test_site_click_navigation_link_post_is_guarded(monkeypatch):
 
     locator = FakeLocator(tag="a", label="지원하기", href="/apply/form", on_click=post)
     session._elements = [locator]
-    monkeypatch.setattr(site_tools, "BROWSER", FakeBrowser(session))
+    monkeypatch.setattr(site_page, "BROWSER", FakeBrowser(session))
 
     result = await site_tools.site_click(ctx_of(), SiteClickArgs(i=0))
 
@@ -426,7 +426,7 @@ async def test_site_click_navigation_link_post_is_guarded(monkeypatch):
         "url": page.url,
         "fields": [],
         "next": "site_submit",
-        "note": site_tools._SUBMIT_NEXT,
+        "note": site_page._SUBMIT_NEXT,
     }
     assert result["next"] == "site_submit"
     assert "site_submit" in result["note"]
@@ -436,7 +436,7 @@ async def test_site_click_navigation_link_post_is_guarded(monkeypatch):
 async def test_blocker_returns_only_status_and_reason():
     session = FakeSession(blocker="captcha")
 
-    assert await site_tools._view(session) == {"status": "blocked", "reason": "captcha"}
+    assert await site_page._view(session) == {"status": "blocked", "reason": "captcha"}
 
 
 async def test_site_fill_secret_uses_fill_secret(monkeypatch):
@@ -456,14 +456,14 @@ async def test_site_fill_secret_uses_fill_secret(monkeypatch):
     )
     page = FakePage()
     session = FakeSession(elements=[locator], page=page)
-    monkeypatch.setattr(site_tools, "BROWSER", FakeBrowser(session))
+    monkeypatch.setattr(site_page, "BROWSER", FakeBrowser(session))
     calls = []
 
     async def fake_fill_secret(page_arg, secret_ref, target, **kwargs):
         calls.append((page_arg, secret_ref, target, kwargs))
         return {"filled": True, "reason": "ok"}
 
-    monkeypatch.setattr(site_tools, "fill_secret", fake_fill_secret)
+    monkeypatch.setattr(site_page, "fill_secret", fake_fill_secret)
     core = FakeCore()
 
     result = await site_tools.site_fill_secret(
@@ -547,7 +547,7 @@ async def index_of(session, label: str) -> int:
 async def test_link_click_is_free(site_browser, page, monkeypatch):
     await show(page, '<a href="#menu">메뉴</a><div id="menu">열림</div>')
     session = session_for(site_browser, page)
-    monkeypatch.setattr(site_tools, "BROWSER", FakeBrowser(session))
+    monkeypatch.setattr(site_page, "BROWSER", FakeBrowser(session))
 
     result = await site_tools.site_click(ctx_of(), SiteClickArgs(i=await index_of(session, "메뉴")))
 
@@ -563,12 +563,12 @@ async def test_login_submit_is_free_and_posts(site_browser, page, monkeypatch):
         seen,
     )
     session = session_for(site_browser, page)
-    monkeypatch.setattr(site_tools, "BROWSER", FakeBrowser(session))
+    monkeypatch.setattr(site_page, "BROWSER", FakeBrowser(session))
 
     async def fake_fill_secret(page_arg, secret_ref, target, **kwargs):
         return {"filled": True, "reason": "ok"}
 
-    monkeypatch.setattr(site_tools, "fill_secret", fake_fill_secret)
+    monkeypatch.setattr(site_page, "fill_secret", fake_fill_secret)
     await session.snapshot()
     filled = await site_tools.site_fill_secret(
         ctx_of(), SiteFillSecretArgs(secret_ref=REF, i=0, field="username")
@@ -591,7 +591,7 @@ async def test_submit_buttons_need_approval_and_do_not_post(site_browser, page, 
         seen,
     )
     session = session_for(site_browser, page)
-    monkeypatch.setattr(site_tools, "BROWSER", FakeBrowser(session))
+    monkeypatch.setattr(site_page, "BROWSER", FakeBrowser(session))
 
     for label in ("지원하기", "제출"):
         i = await index_of(session, label)
@@ -604,7 +604,7 @@ async def test_submit_buttons_need_approval_and_do_not_post(site_browser, page, 
             "url": page.url,
             "fields": [],
             "next": "site_submit",
-            "note": site_tools._SUBMIT_NEXT,
+            "note": site_page._SUBMIT_NEXT,
         }
         assert result["next"] == "site_submit"
         assert "site_submit" in result["note"]
@@ -620,7 +620,7 @@ async def test_script_submit_is_aborted_and_needs_approval(site_browser, page, m
         "<button onclick=\"document.getElementById('f').requestSubmit()\">메뉴</button>",
     )
     session = session_for(site_browser, page)
-    monkeypatch.setattr(site_tools, "BROWSER", FakeBrowser(session))
+    monkeypatch.setattr(site_page, "BROWSER", FakeBrowser(session))
     i = await index_of(session, "메뉴")
 
     result = await site_tools.site_click(ctx_of(), SiteClickArgs(i=i))
@@ -632,7 +632,7 @@ async def test_script_submit_is_aborted_and_needs_approval(site_browser, page, m
         "url": page.url,
         "fields": [],
         "next": "site_submit",
-        "note": site_tools._SUBMIT_NEXT,
+        "note": site_page._SUBMIT_NEXT,
     }
     assert result["next"] == "site_submit"
     assert "site_submit" in result["note"]
@@ -657,7 +657,7 @@ async def test_delayed_script_submit_is_aborted_and_needs_approval(
         seen,
     )
     session = session_for(site_browser, page)
-    monkeypatch.setattr(site_tools, "BROWSER", FakeBrowser(session))
+    monkeypatch.setattr(site_page, "BROWSER", FakeBrowser(session))
     i = await index_of(session, "메뉴")
 
     result = await site_tools.site_click(ctx_of(), SiteClickArgs(i=i))
@@ -669,7 +669,7 @@ async def test_delayed_script_submit_is_aborted_and_needs_approval(
         "url": page.url,
         "fields": [],
         "next": "site_submit",
-        "note": site_tools._SUBMIT_NEXT,
+        "note": site_page._SUBMIT_NEXT,
     }
     assert result["next"] == "site_submit"
     assert "site_submit" in result["note"]
@@ -690,7 +690,7 @@ async def test_cross_site_form_submit_is_aborted_and_needs_approval(
         seen,
     )
     session = session_for(site_browser, page)
-    monkeypatch.setattr(site_tools, "BROWSER", FakeBrowser(session))
+    monkeypatch.setattr(site_page, "BROWSER", FakeBrowser(session))
     i = await index_of(session, "메뉴")
 
     result = await site_tools.site_click(ctx_of(), SiteClickArgs(i=i))
@@ -702,7 +702,7 @@ async def test_cross_site_form_submit_is_aborted_and_needs_approval(
         "url": page.url,
         "fields": [],
         "next": "site_submit",
-        "note": site_tools._SUBMIT_NEXT,
+        "note": site_page._SUBMIT_NEXT,
     }
     assert result["next"] == "site_submit"
     assert "site_submit" in result["note"]
@@ -720,7 +720,7 @@ async def test_site_submit_checks_label_and_url_then_clicks(site_browser, page, 
         seen,
     )
     session = session_for(site_browser, page)
-    monkeypatch.setattr(site_tools, "BROWSER", FakeBrowser(session))
+    monkeypatch.setattr(site_page, "BROWSER", FakeBrowser(session))
     i = await index_of(session, "지원하기")
     url = page.url
 
@@ -784,7 +784,7 @@ async def test_site_submit_tier_and_card_rows():
 async def test_type_fills_text_and_records_it(site_browser, page, monkeypatch):
     await show(page, "<input name=title>")
     session = session_for(site_browser, page)
-    monkeypatch.setattr(site_tools, "BROWSER", FakeBrowser(session))
+    monkeypatch.setattr(site_page, "BROWSER", FakeBrowser(session))
     i = await index_of(session, "title")
 
     result = await site_tools.site_type(ctx_of(), SiteTypeArgs(i=i, text="hello"))
@@ -812,7 +812,7 @@ async def test_type_refuses_secret_and_non_text_fields(
 ):
     await show(page, html)
     session = session_for(site_browser, page)
-    monkeypatch.setattr(site_tools, "BROWSER", FakeBrowser(session))
+    monkeypatch.setattr(site_page, "BROWSER", FakeBrowser(session))
     i = await index_of(session, label)
 
     assert await site_tools.site_type(ctx_of(), SiteTypeArgs(i=i, text="x")) == {
@@ -835,7 +835,7 @@ async def test_type_submit_on_input_is_aborted_and_needs_approval(
         seen,
     )
     session = session_for(site_browser, page)
-    monkeypatch.setattr(site_tools, "BROWSER", FakeBrowser(session))
+    monkeypatch.setattr(site_page, "BROWSER", FakeBrowser(session))
     i = await index_of(session, "title")
 
     result = await site_tools.site_type(ctx_of(), SiteTypeArgs(i=i, text="hello"))
@@ -847,7 +847,7 @@ async def test_type_submit_on_input_is_aborted_and_needs_approval(
         "url": page.url,
         "fields": [{"label": "title", "value": "hello", "kind": "text"}],
         "next": "site_submit",
-        "note": site_tools._SUBMIT_NEXT,
+        "note": site_page._SUBMIT_NEXT,
     }
     assert [request.method for request in failed] == ["POST"]
     assert not [method for method, _url in seen if method == "POST"]
@@ -864,7 +864,7 @@ async def test_select_option_checkbox_radio_and_date(site_browser, page, monkeyp
         "<input name=title>",
     )
     session = session_for(site_browser, page)
-    monkeypatch.setattr(site_tools, "BROWSER", FakeBrowser(session))
+    monkeypatch.setattr(site_page, "BROWSER", FakeBrowser(session))
 
     city = await index_of(session, "city")
     assert (await site_tools.site_select(ctx_of(), SiteSelectArgs(i=city, value="부산")))[
@@ -914,14 +914,14 @@ async def test_upload_allowed_pdf_sets_the_file(site_browser, page, monkeypatch)
     pdf = b"%PDF-1.4\nhello\n%%EOF\n"
     await show(page, "<input type=file name=resume>")
     session = session_for(site_browser, page)
-    monkeypatch.setattr(site_tools, "BROWSER", FakeBrowser(session))
+    monkeypatch.setattr(site_page, "BROWSER", FakeBrowser(session))
     i = await index_of(session, "resume")
 
     async def load(_ctx, file_id):
         assert file_id == UUID(REF)
         return {"name": "resume.pdf", "mime": "application/pdf", "size": len(pdf), "data": pdf}
 
-    monkeypatch.setattr(site_tools, "_load_user_file", load)
+    monkeypatch.setattr(site_page, "_load_user_file", load)
     result = await site_tools.site_upload(ctx_of(), SiteUploadArgs(i=i, file_id=UUID(REF)))
 
     assert result["status"] == "ok"
@@ -935,13 +935,13 @@ async def _fake_upload(monkeypatch, name="resume.pdf"):
     )
     button = FakeLocator(tag="button", label="지원하기")
     session = FakeSession(elements=[file_locator, button])
-    monkeypatch.setattr(site_tools, "BROWSER", FakeBrowser(session))
+    monkeypatch.setattr(site_page, "BROWSER", FakeBrowser(session))
 
     async def load(_ctx, file_id):
         assert file_id == UUID(REF)
         return {"name": name, "mime": "application/pdf", "size": 3, "data": b"pdf"}
 
-    monkeypatch.setattr(site_tools, "_load_user_file", load)
+    monkeypatch.setattr(site_page, "_load_user_file", load)
     return session, button
 
 
@@ -1062,13 +1062,13 @@ async def test_upload_refuses_bad_files(
 ):
     await show(page, "<input type=file name=resume>")
     session = session_for(site_browser, page)
-    monkeypatch.setattr(site_tools, "BROWSER", FakeBrowser(session))
+    monkeypatch.setattr(site_page, "BROWSER", FakeBrowser(session))
     i = await index_of(session, "resume")
 
     async def load(_ctx, _file_id):
         return loaded
 
-    monkeypatch.setattr(site_tools, "_load_user_file", load)
+    monkeypatch.setattr(site_page, "_load_user_file", load)
     assert await site_tools.site_upload(
         ctx_of(), SiteUploadArgs(i=i, file_id=UUID(REF))
     ) == {"status": expected}
@@ -1078,7 +1078,7 @@ async def test_upload_refuses_bad_files(
 async def test_upload_refuses_a_non_file_input(site_browser, page, monkeypatch):
     await show(page, "<input name=title>")
     session = session_for(site_browser, page)
-    monkeypatch.setattr(site_tools, "BROWSER", FakeBrowser(session))
+    monkeypatch.setattr(site_page, "BROWSER", FakeBrowser(session))
     i = await index_of(session, "title")
 
     assert await site_tools.site_upload(
@@ -1094,7 +1094,7 @@ async def test_site_submit_requires_the_exact_filled_fields(site_browser, page, 
         seen,
     )
     session = session_for(site_browser, page)
-    monkeypatch.setattr(site_tools, "BROWSER", FakeBrowser(session))
+    monkeypatch.setattr(site_page, "BROWSER", FakeBrowser(session))
     title = await index_of(session, "title")
     assert (
         await site_tools.site_type(ctx_of(), SiteTypeArgs(i=title, text="hello"))
@@ -1145,7 +1145,7 @@ async def test_click_forbidden_actions_are_not_allowed(
     seen: list[tuple[str, str]] = []
     await show(page, html, seen)
     session = session_for(site_browser, page)
-    monkeypatch.setattr(site_tools, "BROWSER", FakeBrowser(session))
+    monkeypatch.setattr(site_page, "BROWSER", FakeBrowser(session))
     i = await index_of(session, label)
     before = list(seen)
 
@@ -1163,7 +1163,7 @@ async def test_site_submit_refuses_a_forbidden_button(site_browser, page, monkey
         seen,
     )
     session = session_for(site_browser, page)
-    monkeypatch.setattr(site_tools, "BROWSER", FakeBrowser(session))
+    monkeypatch.setattr(site_page, "BROWSER", FakeBrowser(session))
     i = await index_of(session, "결제하기")
     before = list(seen)
 
@@ -1182,7 +1182,7 @@ async def test_site_submit_refuses_a_forbidden_button(site_browser, page, monkey
 
 async def test_site_submit_bad_element_reports_not_submitted(monkeypatch):
     session = FakeSession(elements=[])
-    monkeypatch.setattr(site_tools, "BROWSER", FakeBrowser(session))
+    monkeypatch.setattr(site_page, "BROWSER", FakeBrowser(session))
 
     result = await site_tools.site_submit(
         ctx_of(),
@@ -1199,7 +1199,7 @@ async def test_site_submit_bad_element_reports_not_submitted(monkeypatch):
 async def test_site_submit_forbidden_button_reports_not_submitted(monkeypatch):
     button = FakeLocator(tag="button", label="결제하기")
     session = FakeSession(elements=[button])
-    monkeypatch.setattr(site_tools, "BROWSER", FakeBrowser(session))
+    monkeypatch.setattr(site_page, "BROWSER", FakeBrowser(session))
 
     result = await site_tools.site_submit(
         ctx_of(),
@@ -1221,7 +1221,7 @@ async def test_site_submit_click_failure_reports_not_submitted(monkeypatch):
 
     locator = FakeLocator(tag="button", label="지원하기", on_click=fail_click)
     session = FakeSession(elements=[locator])
-    monkeypatch.setattr(site_tools, "BROWSER", FakeBrowser(session))
+    monkeypatch.setattr(site_page, "BROWSER", FakeBrowser(session))
 
     result = await site_tools.site_submit(
         ctx_of(),
@@ -1241,7 +1241,7 @@ async def test_site_submit_changed_fields_report_not_submitted_without_clicking(
     button = FakeLocator(tag="button", label="지원하기")
     session = FakeSession(elements=[field, button])
     session._filled[0] = {"label": "title", "value": "hello", "kind": "text"}
-    monkeypatch.setattr(site_tools, "BROWSER", FakeBrowser(session))
+    monkeypatch.setattr(site_page, "BROWSER", FakeBrowser(session))
 
     result = await site_tools.site_submit(
         ctx_of(),
@@ -1265,7 +1265,7 @@ async def test_site_submit_changed_fields_report_not_submitted_without_clicking(
 async def test_site_submit_success_reports_submitted_and_clicks_once(monkeypatch):
     button = FakeLocator(tag="button", label="지원하기")
     session = FakeSession(elements=[button])
-    monkeypatch.setattr(site_tools, "BROWSER", FakeBrowser(session))
+    monkeypatch.setattr(site_page, "BROWSER", FakeBrowser(session))
 
     result = await site_tools.site_submit(
         ctx_of(),
@@ -1306,5 +1306,5 @@ async def test_load_user_file_scopes_the_query_to_the_owner():
     ctx.user_id = "11111111-1111-4111-8111-111111111111"
     ctx.db = DB()
 
-    assert await site_tools._load_user_file(ctx, UUID(REF)) is None
+    assert await site_page._load_user_file(ctx, UUID(REF)) is None
     assert calls[0][1] == (UUID(REF), UUID(ctx.user_id))

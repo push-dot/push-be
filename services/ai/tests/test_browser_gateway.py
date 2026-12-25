@@ -19,7 +19,7 @@ from app.browser.gateway import (
 from app.browser.worker_client import BrowserWorkerClient, RemoteGateway, _flatten
 from app.clock import utcnow
 from app.domain.access_mode import AccessMode
-from app.harness.personal import site_tools
+from app.harness.personal import site_page, site_tools
 from app.harness.personal.site_tools import (
     LiveViewArgs,
     SubmitFormArgs,
@@ -278,7 +278,7 @@ def session_for(**kwargs):
 
 def wire(monkeypatch, session):
     """Route the tool-level gateway to this fake session."""
-    monkeypatch.setattr(site_tools, "BROWSER", FakeBrowser(session))
+    monkeypatch.setattr(site_page, "BROWSER", FakeBrowser(session))
     return session
 
 
@@ -664,7 +664,7 @@ async def test_handover_refuses_actions_until_end_or_expiry(monkeypatch):
 
 async def test_request_live_view_holds_handover_for_ten_minutes_not_token_lifetime(monkeypatch):
     session = session_for()
-    monkeypatch.setattr(site_tools, "BROWSER", FakeBrowser(session))
+    monkeypatch.setattr(site_page, "BROWSER", FakeBrowser(session))
 
     class LiveGateway:
         def __init__(self, result):

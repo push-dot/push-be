@@ -20,7 +20,7 @@ async def _end_browser_handover(user_id: UUID) -> None:
     """Best effort: the operation is already finished, and the lock expires on its own."""
     try:
         from app.browser.worker_client import gateway_for
-        from app.harness.personal.site_tools import BROWSER
+        from app.harness.personal.site_page import BROWSER
         gateway = gateway_for(BROWSER)
         end = getattr(gateway, "end_handover", None)
         if callable(end):
@@ -28,7 +28,7 @@ async def _end_browser_handover(user_id: UUID) -> None:
     except Exception:
         logger.warning("failed to end remote browser handover for %s", user_id)
     try:
-        from app.harness.personal.site_tools import BROWSER
+        from app.harness.personal.site_page import BROWSER
         session = BROWSER.session_of(str(user_id))
         if session is not None:
             session.end_handover()
