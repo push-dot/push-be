@@ -3,6 +3,7 @@
 Each test runs inside a transaction that is rolled back.
 """
 
+import asyncio
 import json
 import os
 import uuid
@@ -813,3 +814,128 @@ async def test_content_reports_go_after_three_years_and_new_unhandled_ones_are_c
     assert before.count("post") >= 1
     await db.execute("UPDATE content_reports SET handled_at = now() WHERE reporter_id = $1", user)
     assert [kind for kind, _ in await AdminJobs(db).new_reports()].count("post") == before.count("post") - 1
+
+
+# Rows that name a person and outlive the account, each on purpose: money records (전자상거래법), an invite's and an
+# operator alert's history, and the OAuth state of a connection, which goes by its own expiry.
+KEPT_WITHOUT_THE_USER = {
+    "billing_ledger": "n", "bot_invite_uses": "n", "browser_actions": "n",
+    "iap_subscriptions": "n", "ops_alerts": "n", "oauth_states": "",
+}
+
+
+async def test_every_table_that_names_a_user_has_a_decision_for_account_deletion(db):
+    rows = await db.fetch(
+        "SELECT c.oid::regclass::text AS name, coalesce((SELECT k.confdeltype::text FROM pg_constraint k "
+        "WHERE k.contype = 'f' AND k.conrelid = c.oid AND k.conkey = ARRAY[a.attnum] "
+        "AND k.confrelid = 'users'::regclass LIMIT 1), '') AS action "
+        "FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid AND NOT a.attisdropped "
+        "WHERE c.relkind IN ('r', 'p') AND a.attname IN ('user_id', 'owner_user_id') "
+        "AND c.relnamespace::regnamespace::text NOT IN ('pg_catalog', 'information_schema')"
+    )
+    assert len(rows) > 100
+    assert {r["name"]: r["action"] for r in rows if r["action"] != "c"} == KEPT_WITHOUT_THE_USER
+    # Any other key on users, whatever its column is called, must not stop the purge.
+    stops = await db.fetch(
+        "SELECT conrelid::regclass::text AS name FROM pg_constraint "
+        "WHERE contype = 'f' AND confrelid = 'users'::regclass AND confdeltype NOT IN ('c', 'n')"
+    )
+    assert [r["name"] for r in stops] == []
+
+
+async def seed_person_with_files(conn, days_ago: int) -> tuple[uuid.UUID, list[str]]:
+    """An account with one stored object in every place that holds one."""
+    ids = {k: uuid.uuid4() for k in ("user", "company", "conversation", "job", "application", "session")}
+    mark = str(ids["user"])
+    keys = [f"{name}/{mark}" for name in
+            ("sources", "applications", "bin", "images", "attachments", "workspace", "code", "publish")]
+    source, application, binned, image, attachment, workspace, code, publish = keys
+    user = ids["user"]
+    for sql, args in (
+        ("INSERT INTO users (id, provider, provider_subject, display_name, deletion_requested_at) "
+         "VALUES ($1, 'test', $3, 'u', now() - make_interval(days => $2))", (user, days_ago, mark)),
+        ("INSERT INTO sources (id, user_id, file_name, mime_type, size, sha256, path, object_key) "
+         "VALUES ($1, $2, 'a', 'application/pdf', 1, 'x', 'p', $3)", (uuid.uuid4(), user, source)),
+        ("INSERT INTO jobs (id, user_id, company, title, source_kind, source_text) "
+         "VALUES ($1, $2, 'co', 'dev', 'posting', 't')", (ids["job"], user)),
+        ("INSERT INTO applications (id, user_id, job_id, company, title) VALUES ($1, $2, $3, 'co', 'dev')",
+         (ids["application"], user, ids["job"])),
+        ("INSERT INTO application_files (id, application_id, file_name, mime_type, size, storage_key, object_key) "
+         "VALUES ($1, $2, 'a', 'application/pdf', 1, $3, $3)", (uuid.uuid4(), ids["application"], application)),
+        ("INSERT INTO material_bin (user_id, kind, id, deleted_at, snapshot) VALUES ($1, 'file', $2, now(), $3::jsonb)",
+         (user, uuid.uuid4(), json.dumps({"object_key": binned}))),
+        ("INSERT INTO upload_images (key, user_id, mime_type, object_key, size) VALUES ($2, $1, 'image/png', $3, 1)",
+         (user, mark, image)),
+        ("INSERT INTO companies (id, name) VALUES ($1, $2)", (ids["company"], mark)),
+        ("INSERT INTO conversations (id, user_id) VALUES ($1, $2)", (ids["conversation"], user)),
+        ("INSERT INTO conversation_attachments (id, conversation_id, company_id, file_name, mime_type, object_key) "
+         "VALUES ($1, $2, $3, 'a', 'application/pdf', $4)",
+         (uuid.uuid4(), ids["conversation"], ids["company"], attachment)),
+        ("INSERT INTO workspace_files (conversation_id, name, object_key) VALUES ($1, 'a.pdf', $2)",
+         (ids["conversation"], workspace)),
+        ("INSERT INTO code.code_sessions (id, owner_user_id, title, status) VALUES ($1, $2, 'c', 'completed')",
+         (ids["session"], user)),
+        ("INSERT INTO code.code_attachments (id, owner_user_id, name, media_type, kind, size_bytes, created_at, object_key) "
+         "VALUES ($1, $2, 'a', 'text/plain', 'text', 1, now(), $3)", (uuid.uuid4(), user, code)),
+        ("INSERT INTO code.code_publishes (session_id, id, run_id, status, repo_full_name, branch, base_branch, "
+         "commit_sha, title, summary, files, diff, diff_truncated, created_at, object_key) "
+         "VALUES ($1, $2, $3, 'DISCARDED', 'a/b', 'b', 'main', 'c', 't', 's', '[]', '', false, now(), $4)",
+         (ids["session"], uuid.uuid4(), uuid.uuid4(), publish)),
+    ):
+        await conn.execute(sql, *args)
+    return user, keys
+
+
+async def queued(conn, keys: list[str]) -> list[str]:
+    rows = await conn.fetch(
+        "SELECT object_key FROM file_purges WHERE object_key = ANY($1::text[]) "
+        "UNION ALL SELECT object_key FROM code.code_attachment_purges WHERE object_key = ANY($1::text[])", keys
+    )
+    return sorted(r["object_key"] for r in rows)
+
+
+async def test_every_stored_file_of_a_purged_person_is_queued_for_deletion(db):
+    _, gone = await seed_person_with_files(db, days_ago=31)
+    _, kept = await seed_person_with_files(db, days_ago=29)
+    assert await queued(db, gone + kept) == []
+
+    await purge_deleted(db, None)
+
+    assert await queued(db, gone) == sorted(gone)
+    assert await queued(db, kept) == []
+
+
+async def test_a_purge_cut_off_midway_finishes_on_the_next_runs_and_two_at_once_do_it_once():
+    # Committed rows on real connections, not the rolled-back one: the two runs have to see each other.
+    one, two = await asyncpg.connect(URL), await asyncpg.connect(URL)
+    try:
+        user, keys = await seed_person_with_files(one, days_ago=31)
+
+        class CutOff:
+            """The connection is lost at the first statement after the accounts."""
+
+            async def fetch(self, sql, *args):
+                if sql == account_purge.PURGE_SQL:
+                    return await one.fetch(sql, *args)
+                raise ConnectionError("lost")
+
+            async def execute(self, sql, *args):
+                raise ConnectionError("lost")
+
+        other, other_keys = await seed_person_with_files(one, days_ago=29)
+        await purge_deleted(CutOff(), None)
+        assert await one.fetchval("SELECT count(*) FROM users WHERE id = $1", user) == 0
+        await one.execute(
+            "UPDATE users SET deletion_requested_at = now() - interval '31 days' WHERE id = $1", other
+        )
+
+        await asyncio.gather(purge_deleted(one, None), purge_deleted(two, None))
+
+        assert await one.fetchval("SELECT count(*) FROM users WHERE id = ANY($1::uuid[])", [user, other]) == 0
+        assert await queued(one, keys) == sorted(keys)
+    finally:
+        await one.execute("DELETE FROM companies WHERE name = ANY($1::text[])", [str(user), str(other)])
+        for table in ("file_purges", "code.code_attachment_purges"):
+            await one.execute(f"DELETE FROM {table} WHERE object_key = ANY($1::text[])", keys + other_keys)
+        await one.close()
+        await two.close()

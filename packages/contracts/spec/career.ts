@@ -1060,6 +1060,7 @@ export const schemas = {
     scopes: arr(str),
     gmailStatus: enumOf("CONNECTED", "DISCONNECTED", "DISABLED", "NEEDS_REAUTH"),
     calendarStatus: enumOf("CONNECTED", "DISCONNECTED", "NEEDS_REAUTH"),
+    changeNotice: { ...enumOf("OFF", "ON", "ENDED"), description: "Notice of changes in Google Calendar. OFF: never asked for, or switched off. ON: running. ENDED: it ran out or Google refused to renew it; the person asks the Bot again." },
     needsReauth: bool,
     lastSyncedAt: nullable(dateTime),
     consentRequired: { type: "boolean", description: "The user must agree first: PUT /me/consents/connections/calendar with version consentVersion. With connected true, sync and import answer 403 CONNECTION_CONSENT_REQUIRED until then and the Bot does not read this material." },

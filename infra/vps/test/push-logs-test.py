@@ -82,6 +82,22 @@ class Clean(unittest.TestCase):
         self.assertTrue(marked)
         self.assertLessEqual(marked, logs.STEPS)
 
+    def test_an_operator_notice(self):
+        line = {"event": "alert.sent", "alert": "db_size", "recovered": False, "discord": "failed", "mail": "off",
+                "discordStatus": 429}
+        self.assertEqual(logs.clean(json.dumps(line)), line)
+        unanswered = {**line, "discordStatus": None}
+        self.assertEqual(logs.clean(json.dumps(unanswered)), {k: v for k, v in line.items() if k != "discordStatus"})
+        out = logs.clean(json.dumps({**line, "alert": MAIL, "discord": PHONE}))
+        self.assertEqual(out["hidden"], ["alert", "discord"])
+
+    def test_every_condition_of_the_alerts_is_listed(self):
+        code = (HERE.parents[2] / "services" / "ai" / "src" / "app" / "queue" / "alerts.py").read_text()
+        names = set(re.findall(r'"([a-z]+(?:_[a-z]+)+)"(?:\]? =|:) \(', code))
+        names |= {f"ai_balance_{usd}" for usd in re.search(r"BALANCE_LIMITS_USD = \(([0-9, ]+)\)", code)[1].split(", ")}
+        names |= {"alert_test", "alert_discord_failed", "alert_mail_failed"}
+        self.assertEqual(names, logs.ALERTS)
+
     def test_private_values_in_every_field(self):
         values = [PHONE, "01012345678", PHONE_INT, INTL, float(PHONE_INT), -PHONE_INT, RRN, 9001011234567, MAIL, NAME,
                   f"chat {PHONE}", [PHONE], {"a": MAIL}, f"{JOB}{PHONE}", "0" * 21 + "01012345678"]

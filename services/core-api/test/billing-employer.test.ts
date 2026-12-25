@@ -7,7 +7,7 @@ import { handle } from '../src/handler.ts';
 import type { CoreEnv, Deps } from '../src/handler.ts';
 import type { JsonObject } from "../src/json.ts";
 import { resetLimits } from "../src/ratelimit.ts";
-import { b64url, b64std, text64, jws, concat, tag, oid, CA, APPLE_MID, appleChain } from "../test-support/apple-chain.ts";
+import { b64url, b64std, text64, jws, concat, tag, oid, CA, APPLE_LEAF, APPLE_MID, appleChain, certDer } from "../test-support/apple-chain.ts";
 import type { ChainShape } from "../test-support/apple-chain.ts";
 
 const jsonOf = <T>(res: Response): Promise<T> => res.json();
@@ -1685,4 +1685,31 @@ test("a Google test purchase is marked as one, and its revocation and expiry not
   }
   const other = await oidc.sign({ iss: "https://accounts.google.com", aud: "another-service", exp: NOW.getTime() / 1000 + 600 });
   await assert.rejects(stores.decodeGoogleNotification({ message: { data: btoa("{}") } }, "Bearer " + other), /invalid webhook signature/);
+});
+
+const signPkcs1 = async (head: JsonObject, body: string, key: CryptoKey): Promise<string> => {
+  const data = `${text64(JSON.stringify(head))}.${text64(body)}`;
+  return `${data}.${b64url(new Uint8Array(await crypto.subtle.sign("RSASSA-PKCS1-v1_5", key, new TextEncoder().encode(data))))}`;
+};
+const rsaPair = () => crypto.subtle.generateKey(
+  { name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" }, true, ["sign", "verify"]);
+const ecPair = () => crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+
+test("a store message signed under another algorithm than the store's own is refused, though the signature holds", async () => {
+  const pair = await rsaPair();
+  const exported = await crypto.subtle.exportKey("jwk", pair.publicKey);
+  const jwk = { kty: "RSA", alg: "RS256", use: "sig", kid: "oidc-alg", n: exported.n, e: exported.e };
+  const claims = JSON.stringify({ email: PUBSUB_SENDER, email_verified: true, ...pubsubClaims });
+  const google = await signPkcs1({ alg: "PS256", kid: "oidc-alg", typ: "JWT" }, claims, pair.privateKey);
+  await refusal("Google push token", playHook(refundData, google), envOf({ GOOGLE_OIDC_AUDIENCE: AUDIENCE }), 400, "VALIDATION_ERROR", "invalid webhook signature", certsFetch([jwk]));
+
+  // A chain under the test root whose leaf is an RSA key.
+  const [root, mid, leaf] = [await ecPair(), await ecPair(), await rsaPair()];
+  const rootDer = await certDer(root.publicKey, root.privateKey, "root", "root", 1, [CA]);
+  const midDer = await certDer(mid.publicKey, root.privateKey, "mid", "root", 2, [CA, APPLE_MID]);
+  const leafDer = await certDer(leaf.publicKey, mid.privateKey, "leaf", "mid", 3, [APPLE_LEAF]);
+  const note = await signPkcs1({ alg: "PS256", x5c: [b64std(leafDer), b64std(midDer)] },
+    JSON.stringify({ notificationType: "REFUND", data: { bundleId: BUNDLE_ID } }), leaf.privateKey);
+  await refusal("App Store notice", storeHook("/api/v1/billing/webhook/app-store", JSON.stringify({ signedPayload: note })),
+    envOf({ APPLE_ROOT_PEM: `-----BEGIN CERTIFICATE-----\n${b64std(rootDer)}\n-----END CERTIFICATE-----` }), 400, "VALIDATION_ERROR", "invalid webhook signature");
 });

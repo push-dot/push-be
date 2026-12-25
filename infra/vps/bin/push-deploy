@@ -4,8 +4,8 @@
 # (restrict,command="..."), so that key gets no shell, only these verbs:
 #   release <sha>   tar of the repo on stdin -> /opt/push-be/releases/<sha>
 #   env             KEY='value' lines on stdin -> /opt/push-be/.env (0600)
-#   up <sha>        check the rendered compose, then build and start it; a changed push-bot or push-agent
-#                   runs beside the old one until it is healthy
+#   up <sha>        check the rendered compose, then build and start it; a changed push-bot, push-agent or
+#                   dispatcher runs beside the old one until it is healthy
 #   ps | logs       current release status, last 200 log lines
 #   away <part> <seconds>   "staging" only: take one part of the test server away for 5 to 60 seconds
 # Prefix any verb with "staging" to act on the test server instead:
@@ -220,6 +220,7 @@ case "$verb" in
     [ "$PROJECT" = push-ai ] || prefix=staging-
     exchange "${prefix}push-bot"
     exchange "${prefix}push-agent"
+    exchange "${prefix}dispatcher"
     compose "$dir" up -d --build --remove-orphans
     for pair in ${exchanged[@]+"${exchanged[@]}"}; do
       [ "$(containers_of "${pair% *}")" = "${pair#* }" ] || die "the last up did not keep the one new ${pair% *}"

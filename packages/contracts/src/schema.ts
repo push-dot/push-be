@@ -8646,6 +8646,11 @@ export interface components {
         GoogleIntegration: {
             /** @enum {string} */
             calendarStatus: "CONNECTED" | "DISCONNECTED" | "NEEDS_REAUTH";
+            /**
+             * @description Notice of changes in Google Calendar. OFF: never asked for, or switched off. ON: running. ENDED: it ran out or Google refused to renew it; the person asks the Bot again.
+             * @enum {string}
+             */
+            changeNotice: "OFF" | "ON" | "ENDED";
             connected: boolean;
             /** @description The user must agree first: PUT /me/consents/connections/calendar with version consentVersion. With connected true, sync and import answer 403 CONNECTION_CONSENT_REQUIRED until then and the Bot does not read this material. */
             consentRequired: boolean;

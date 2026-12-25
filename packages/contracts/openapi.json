@@ -8991,6 +8991,15 @@
             ],
             "type": "string"
           },
+          "changeNotice": {
+            "description": "Notice of changes in Google Calendar. OFF: never asked for, or switched off. ON: running. ENDED: it ran out or Google refused to renew it; the person asks the Bot again.",
+            "enum": [
+              "OFF",
+              "ON",
+              "ENDED"
+            ],
+            "type": "string"
+          },
           "connected": {
             "type": "boolean"
           },
@@ -9041,6 +9050,7 @@
           "scopes",
           "gmailStatus",
           "calendarStatus",
+          "changeNotice",
           "needsReauth",
           "lastSyncedAt",
           "consentRequired",

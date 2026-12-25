@@ -1,4 +1,5 @@
 import asyncio
+import signal
 from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid4
 
@@ -607,6 +608,8 @@ async def test_a_parked_job_starts_within_a_second_of_its_time_without_the_datab
     await queue.delay("q:chat", CHAT, due)
     clock, holder = [NOW], {"live": 0, "opened": 0}
     box = Dispatcher(queue, opener(holder, [], []), SECRET, now=lambda: clock[0])
+    # As after an earlier tick: the tick at start has nothing to read.
+    box._busy, box._outbox_read_at = False, NOW
     stop = asyncio.Event()
     tasks = box.start_periodic(stop)
     try:
@@ -882,10 +885,41 @@ async def test_a_followup_is_given_up_after_ten_retries():
 
 
 @pytest.mark.asyncio
-async def test_without_core_settings_followups_are_left_to_the_hourly_run():
+async def test_without_core_settings_followups_are_left_to_the_hourly_run(caplog):
     redis = FakeRedis(decode_responses=True)
     queue = StreamQueue(redis)
     box = Dispatcher(queue, opener({"live": 0, "opened": 0}, [], []), SECRET)
     await queue.book_followup(str(CHAT), NOW.timestamp())
+    await box.run_followups(NOW - timedelta(seconds=1))
+    assert "follow-up is due" not in caplog.text
     await box.run_followups(NOW)
+    await box.run_followups(NOW + timedelta(minutes=1))
+    assert caplog.text.count("follow-up is due") == 1
     assert await redis.zcard(FOLLOWUP_KEY) == 1
+
+
+@pytest.mark.asyncio
+async def test_sigterm_lets_the_running_step_finish(monkeypatch):
+    pytest.importorskip("uvicorn")
+    monkeypatch.setenv("DISPATCH_PORT", "0")
+    queue = StreamQueue(FakeRedis(decode_responses=True))
+    box = Dispatcher(queue, opener({"live": 0, "opened": 0}, [], []), SECRET)
+    began, finished = asyncio.Event(), []
+
+    async def tick(now):
+        began.set()
+        await asyncio.sleep(0.5)
+        finished.append(True)
+
+    box.tick = tick
+    running = asyncio.create_task(box.run_forever())
+    loop = asyncio.get_running_loop()
+    try:
+        await asyncio.wait_for(began.wait(), 5)
+        await asyncio.sleep(0.1)
+        signal.raise_signal(signal.SIGTERM)
+        await asyncio.wait_for(running, 10)
+        assert finished == [True]
+    finally:
+        loop.remove_signal_handler(signal.SIGTERM)
+        loop.remove_signal_handler(signal.SIGINT)
