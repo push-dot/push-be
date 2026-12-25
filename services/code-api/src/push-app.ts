@@ -8,7 +8,7 @@
  * matter here are the core-api routes. This adapter signs the same HMAC the
  * AI worker's CoreClient signs (gateway signInternal / core_client.sign_core_request)
  * and calls CORE_ORIGIN as the session user. core-api then applies that user's
- * permissions, including approval cards for apply_to_posting and accept_offer.
+ * permissions, including approval cards for accept_offer.
  *
  * Tools that are not HTTP (fit score, document edit, memories, page reads)
  * stay in the Python harness. They need the model and the bot database.
@@ -51,7 +51,6 @@ export const PUSH_APP_TOOLS: ReadonlyArray<PushAppTool> = [
   { name: "create_calendar_event", description: "일정을 추가해요", tier: "SAFE_WRITE", method: "POST", path: "/api/v1/calendar/events" },
   { name: "update_calendar_event", description: "일정을 수정해요", tier: "SAFE_WRITE", method: "PATCH", path: "/api/v1/calendar/events/{event_id}", pathParams: ["event_id"] },
   { name: "delete_calendar_event", description: "일정을 삭제해요", tier: "RISKY_WRITE", method: "DELETE", path: "/api/v1/calendar/events/{event_id}", pathParams: ["event_id"] },
-  { name: "apply_to_posting", description: "이 공고에 지원해요", tier: "RISKY_WRITE", method: "POST", path: "/api/v1/postings/{posting_id}/apply", pathParams: ["posting_id"] },
   { name: "accept_offer", description: "제안을 수락해요", tier: "RISKY_WRITE", method: "POST", path: "/api/v1/me/offers/{offer_id}/accept", pathParams: ["offer_id"] },
   { name: "decline_offer", description: "제안을 거절해요", tier: "RISKY_WRITE", method: "POST", path: "/api/v1/me/offers/{offer_id}/decline", pathParams: ["offer_id"] },
   { name: "send_offer_message", description: "제안에 답장을 보내요", tier: "RISKY_WRITE", method: "POST", path: "/api/v1/me/offers/{offer_id}/messages", pathParams: ["offer_id"] },

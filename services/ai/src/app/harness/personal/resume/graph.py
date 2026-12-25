@@ -28,6 +28,7 @@ from app.harness.evidence_loop.ledger import assume
 from app.harness.evidence_loop.review import Reviewer, run_reviewers
 from app.harness.evidence_loop.subagent import mid_model, squash
 from app.harness.evidence_loop.verify import finding, fix_once
+from app.harness.personal.prompt import apply_on_web_only
 from app.harness.personal.resume.booster import boost_cycle
 from app.harness.personal.resume.drafts import chosen_document_text, draft_text, drafts_from_chosen
 from app.harness.personal.resume.explore import budget_for, prefetch, run_explore
@@ -846,7 +847,9 @@ def _apply_fields(state: dict, follow: dict | None) -> dict:
     fields: dict = {}
     if company:
         fields["company"] = company
-        actions.append({"id": "apply", "label": f"{company}에 바로 지원하기"})
+        label = (f"{company} 공고에서 지원하기" if apply_on_web_only()
+                 else f"{company}에 바로 지원하기")
+        actions.append({"id": "apply", "label": label})
     if follow:
         actions.append(follow)
     fields["actions"] = actions
