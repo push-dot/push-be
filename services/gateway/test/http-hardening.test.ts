@@ -49,6 +49,27 @@ test("fo-web origins get allow-origin and credentials; an unknown https origin d
   assert.equal(denied.headers.get("access-control-allow-credentials"), null);
 });
 
+test("the two web hosts get allow-origin on the preflight and the answer; a look-alike gets nothing", async () => {
+  resetLimits();
+  const deps = { query: async () => [] } as Deps;
+  const ask = (origin: string, method: string): Promise<Response> => handle(new Request("https://push-be.example/api/v1/auth/me", {
+    method,
+    headers: { origin, ...(method === "OPTIONS" ? { "access-control-request-method": "GET" } : {}) },
+  }), env, deps);
+  for (const method of ["OPTIONS", "GET"]) {
+    for (const origin of ["https://personal.push.devcyjoon.tech", "https://company.push.devcyjoon.tech"]) {
+      const res = await ask(origin, method);
+      assert.equal(res.headers.get("access-control-allow-origin"), origin, `${method} ${origin}`);
+      assert.equal(res.headers.get("access-control-allow-credentials"), "true", `${method} ${origin}`);
+    }
+    for (const origin of ["https://personal.push.devcyjoon.tech.example.com", "http://personal.push.devcyjoon.tech", "https://other.push.devcyjoon.tech"]) {
+      const res = await ask(origin, method);
+      assert.equal(res.headers.get("access-control-allow-origin"), null, `${method} ${origin}`);
+      assert.equal(res.headers.get("access-control-allow-credentials"), null, `${method} ${origin}`);
+    }
+  }
+});
+
 test("a cursor timestamp is sent to Postgres in canonical ISO form", async () => {
   resetLimits();
   const seen: Array<Array<unknown>> = [];

@@ -22,7 +22,7 @@ _PAGES_PER_TURN = 2
 # A posting of Push's own web app: the link apply_link gives.
 POSTING_LINK = "https://push.devcyjoon.tech/postings/"
 _PUSH_POSTING = re.compile(
-    r"https?://push\.devcyjoon\.tech/postings/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})"
+    r"https?://(?:(?:personal|company)\.)?push\.devcyjoon\.tech/postings/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})"
     r"/?(?:[?#].*)?",
     re.IGNORECASE,
 )

@@ -53,6 +53,8 @@ const ALLOWED_ORIGINS = new Set([
   "tauri://localhost", "http://tauri.localhost", "https://tauri.localhost",
   "https://push-fo-web.youngjoon568.workers.dev",
   "https://push.devcyjoon.tech",
+  "https://personal.push.devcyjoon.tech",
+  "https://company.push.devcyjoon.tech",
 ]);
 const ALLOWED_HEADERS = new Set([
   "origin", "content-type", "accept", "authorization",

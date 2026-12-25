@@ -43,7 +43,7 @@
     "BOT_CHECKS_ENABLED": "true",
     "COMPANY_MAIL_ENABLED": "true",
     // Web origins OAuth login may return to at <origin>/auth/callback (comma list).
-    "OAUTH_REDIRECT_ORIGINS": "https://push-fo-web.youngjoon568.workers.dev,https://push.devcyjoon.tech",
+    "OAUTH_REDIRECT_ORIGINS": "https://push-fo-web.youngjoon568.workers.dev,https://push.devcyjoon.tech,https://personal.push.devcyjoon.tech,https://company.push.devcyjoon.tech",
     // Providers return here after sign-in and connect. The host is a custom domain of the gateway, set in Cloudflare. Every address must be entered at the provider first.
     "OAUTH_CALLBACK_ORIGIN": "https://api.push.devcyjoon.tech",
     // Which services return to that host: google, notion, github_app, github_login, apple. The others stay on the host of the request.

@@ -1,0 +1,32 @@
+// Sign-in may return to each web host that wrangler.jsonc names for production, and only to its /auth/callback.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+
+import { oauthStart } from "../src/routes/auth.ts";
+import { ctxFor, recorder } from "../test-support/recorder.ts";
+
+const config = readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8");
+const origins = /"OAUTH_REDIRECT_ORIGINS": "([^"]*)"/.exec(config.slice(0, config.indexOf('"env"')))?.[1] ?? "";
+const HOSTS = ["push-fo-web.youngjoon568.workers.dev", "push.devcyjoon.tech", "personal.push.devcyjoon.tech", "company.push.devcyjoon.tech"];
+
+const start = async (redirect: string): Promise<number> => {
+  const env = { APP_ENV: "production", GOOGLE_CLIENT_ID: "g", GOOGLE_CLIENT_SECRET: "s", OAUTH_REDIRECT_ORIGINS: origins };
+  const ctx = ctxFor({ query: recorder().query }, env, new Date("2026-12-26T00:00:00Z"));
+  ctx.request = new Request(`https://core.example/api/v1/auth/google/start?codeChallenge=x&codeChallengeMethod=S256&redirectUri=${encodeURIComponent(redirect)}`);
+  ctx.url = new URL(ctx.request.url);
+  try {
+    return (await oauthStart(ctx)).status;
+  } catch (error) {
+    return (error as { status: number }).status;
+  }
+};
+
+test("sign-in start takes /auth/callback of the four production hosts and nothing else of them", async () => {
+  for (const host of HOSTS) {
+    assert.equal(await start(`https://${host}/auth/callback`), 200, host);
+    assert.equal(await start(`https://${host}/auth/other`), 400, host);
+  }
+  assert.equal(await start("https://other.push.devcyjoon.tech/auth/callback"), 400);
+  assert.equal(await start("https://personal.push.devcyjoon.tech.example.com/auth/callback"), 400);
+});
