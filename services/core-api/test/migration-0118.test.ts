@@ -9,6 +9,8 @@ import { livePg } from "./parity/pg.ts";
 const URL_ = process.env.BILLING_PG_URL;
 const DIR = new URL("../../../db/migrations/", import.meta.url);
 
+const sql = (file: string): string => readFileSync(new URL(file, DIR), "utf8");
+
 test("migration 0118 runs twice, and site_sessions refuses every Google domain", async (t) => {
   if (!URL_) {return t.skip("set BILLING_PG_URL to a Postgres that may create a database");}
   const name = `mig0118_${crypto.randomUUID().replaceAll("-", "")}`;
@@ -25,7 +27,6 @@ test("migration 0118 runs twice, and site_sessions refuses every Google domain",
   scratch.pathname = `/${name}`;
   const db = await livePg(scratch.toString(), 1);
   const rows = async (sql: string, params: Array<unknown> = []) => (await db.query(sql, params)).rows;
-  const sql = (file: string): string => readFileSync(new URL(file, DIR), "utf8");
   try {
     const files = readdirSync(DIR).filter((file) => file.endsWith(".sql")).sort();
     for (const file of files) {await db.query(sql(file));}
