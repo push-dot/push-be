@@ -276,13 +276,18 @@ CONVERSATION_MEMORIES_SQL = (
 def remove_images(storage_dir: str, keys) -> None:
     # shortcut: only clears this host's disk; delete from R2 too when images move there.
     directory = image_dir(storage_dir)
+    failed: Counter = Counter()
     for key in keys:
         if os.path.basename(key) != key:
             continue
         try:
             os.remove(os.path.join(directory, key))
-        except OSError:
+        except FileNotFoundError:
             pass
+        except OSError as exc:
+            failed[type(exc).__name__] += 1
+    for name, count in failed.items():
+        logger.warning("%s images of deleted accounts not removed: %s", count, name)
 
 
 async def _purge(pool, sql: str, period: str) -> list[str]:

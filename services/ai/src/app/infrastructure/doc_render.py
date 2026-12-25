@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import io
 import zipfile
 from xml.sax.saxutils import escape
@@ -104,7 +105,8 @@ def render_pdf(md_lines: list[str], template: str | None = None,
         return data
     try:
         stamped = _stamp_photo(data, photo_bytes)
-    except Exception:
+    except Exception as exc:
+        logging.getLogger(__name__).warning("photo left off a PDF: %s", type(exc).__name__)
         return data
     return stamped if stamped is not None else data
 

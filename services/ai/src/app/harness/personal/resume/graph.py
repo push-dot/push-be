@@ -1398,9 +1398,12 @@ async def _attached_source_text(db, state: dict) -> str:
     for item in inputs.get("attachments") or []:
         try:
             found = await read_source_text(db, state.get("user_id"), item)
-        except Exception:
+        except Exception as exc:
+            logging.getLogger(__name__).warning("attached file left out of the resume: %s", type(exc).__name__)
             continue
         if not found or found.get("error"):
+            logging.getLogger(__name__).warning(
+                "attached file left out of the resume: %s", found.get("error") if found else "not found")
             continue
         text = str(found.get("text") or "").strip()
         if text:
@@ -1430,7 +1433,8 @@ async def resume_source_for(
         return "profile", profile
     try:
         evidence = await _fit_document(ctx or _context(db, state), FitArgs())
-    except Exception:
+    except Exception as exc:
+        logging.getLogger(__name__).warning("evidence left out of the resume: %s", type(exc).__name__)
         evidence = ""
     if evidence.strip():
         return "library", evidence
