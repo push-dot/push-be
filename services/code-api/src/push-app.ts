@@ -225,7 +225,7 @@ export async function sendCore(caller: PushAppCaller, call: CoreCall, extra: { c
       : await (caller.fetchImpl ?? fetch)(url, init);
     text = await response.text();
   } catch {
-    throw new HttpError(502, "TOOL_FAILED", "Push did not answer");
+    throw new HttpError(502, "PROVIDER_ERROR", "Push did not answer");
   }
   if (response.status === 204) {return {};}
   // Not JSON: an error answer still carries its status.
