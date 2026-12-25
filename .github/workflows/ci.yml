@@ -310,8 +310,9 @@ jobs:
           cache-dependency-glob: services/ai/uv.lock
       - name: Install dependencies
         working-directory: services/ai
-        # test: the services/ai suite runs below to capture its SQL.
-        run: uv sync --locked --extra migrate --extra test --python 3.12
+        # test: the services/ai suite runs below to capture its SQL. local: uvicorn, playwright, reportlab and the
+        # LangGraph checkpointer, without which their tests are skipped.
+        run: uv sync --locked --extra migrate --extra local --extra test --python 3.12
       # The NLTK word lists that split text; without them llama_index downloads from GitHub during the tests.
       - name: Point NLTK_DATA at the runner's temp folder
         run: echo "NLTK_DATA=$RUNNER_TEMP/nltk" >> "$GITHUB_ENV"
@@ -371,7 +372,8 @@ jobs:
         run: npm ci
       # BILLING_PG_URL: the billing money tests (core-api test/billing-money.test.ts, ai tests/test_credits_settle_pg.py) and the
       # archived-document tests (core-api test/documents-archived-pg.test.ts, ai tests/test_archived_documents_pg.py) run on
-      # this migrated schema here and skip elsewhere; -rs lists every ai skip, so a lost URL shows.
+      # this migrated schema here and skip elsewhere; -rs lists every ai skip, so a lost URL shows. RAG_PG_URL: the
+      # retriever, pipeline and admin queue tests that need a real Postgres. The browser files are left to test-browser.
       # The suites run at the same time, each on its own copy of the database. The ai suite runs as two processes: files
       # test_[a-n]* and all other test files, so a new file lands in one of them.
       - name: Capture SQL from the core, gateway and ai tests
@@ -387,7 +389,7 @@ jobs:
           suite() {
             local name="$1" db="$2" dir="$3"
             shift 3
-            (cd "$dir" && BILLING_PG_URL="$PG_SERVER/$db" SQL_CAPTURE="$RUNNER_TEMP/sql-$name.jsonl" exec "$@") \
+            (cd "$dir" && BILLING_PG_URL="$PG_SERVER/$db" RAG_PG_URL="$PG_SERVER/$db" SQL_CAPTURE="$RUNNER_TEMP/sql-$name.jsonl" exec "$@") \
               > "$RUNNER_TEMP/test-$name.log" 2>&1 &
             names+=("$name")
             pids+=("$!")
@@ -397,9 +399,11 @@ jobs:
           suite gateway push_gateway services/gateway \
             node --experimental-strip-types --import ./test-support/no-network.ts --import "$register" --test --test-timeout=120000 'test/**/*.ts'
           suite ai-a-n push_ai services/ai \
-            env PYTHONPATH="$GITHUB_WORKSPACE/scripts/sql-check" uv run --no-sync pytest -q -rs -p sql_capture -o 'python_files=test_[a-n]*.py'
+            env PYTHONPATH="$GITHUB_WORKSPACE/scripts/sql-check" uv run --no-sync pytest -q -rs -p sql_capture -o 'python_files=test_[a-n]*.py' \
+            --ignore=tests/test_fill_secret.py
           suite ai-rest push_ai2 services/ai \
-            env PYTHONPATH="$GITHUB_WORKSPACE/scripts/sql-check" uv run --no-sync pytest -q -rs -p sql_capture -o 'python_files=test_[!a-n]*.py'
+            env PYTHONPATH="$GITHUB_WORKSPACE/scripts/sql-check" uv run --no-sync pytest -q -rs -p sql_capture -o 'python_files=test_[!a-n]*.py' \
+            --ignore=tests/test_site_browser.py --ignore=tests/test_site_tools.py
           # Wait for every suite before judging any; a killed one has a non-zero status too.
           failed=()
           for i in "${!pids[@]}"; do
@@ -414,8 +418,8 @@ jobs:
             echo "::error::failed test suites: ${failed[*]}"
             exit 1
           fi
-          # A skipped test did not run. These reasons are allowed until the job installs what the tests need.
-          allowed="^SKIPPED \[[0-9]+\] [^ ]+: (RETENTION_PG_URL is not set|RAG_PG_URL not set|could not import '(playwright\.async_api|uvicorn|reportlab|reportlab\.pdfgen\.canvas|langgraph\.checkpoint\.postgres)': .*)$"
+          # A skipped test did not run. One reason is allowed: the next step runs those files with RETENTION_PG_URL.
+          allowed='^SKIPPED \[[0-9]+\] [^ ]+: RETENTION_PG_URL is not set$'
           if grep -h '^SKIPPED' "$RUNNER_TEMP/test-ai-a-n.log" "$RUNNER_TEMP/test-ai-rest.log" | grep -Ev "$allowed"; then
             echo "::error::an AI test was skipped for a reason that is not allowed (listed above)"
             exit 1
@@ -437,7 +441,6 @@ jobs:
           BILLING_PG_URL: postgres://push:push@localhost:5432/push
         run: |
           set -euo pipefail
-          uv sync --locked --extra migrate --extra local --extra test --python 3.12
           uv run --no-sync python -m pytest -q -rs tests/test_retention_pg.py tests/test_checkpoint_erase_pg.py tests/test_odd_characters_pg.py \
             | tee "$RUNNER_TEMP/test-retention.log"
           if grep -q '^SKIPPED' "$RUNNER_TEMP/test-retention.log"; then
@@ -480,6 +483,42 @@ jobs:
           fi
           node scripts/sql-check/prepare.mjs "$RUNNER_TEMP/sql.jsonl" --source "$RUNNER_TEMP/fragments.jsonl" "$RUNNER_TEMP/sites.jsonl" \
             | psql postgres://push:push@localhost:5432/push -v ON_ERROR_STOP=1 -f -
+
+  # The site and page tests in a real browser. No database; beside test-db so that it does not get slower.
+  test-browser:
+    needs: changes
+    if: needs.changes.outputs.ai == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: services/ai/uv.lock
+      - name: Install dependencies
+        working-directory: services/ai
+        run: uv sync --locked --extra local --extra test --python 3.12
+      # The browser version that uv.lock pins. --with-deps also installs its system libraries.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ hashFiles('services/ai/uv.lock') }}
+      - name: Chromium
+        working-directory: services/ai
+        run: uv run --no-sync playwright install --with-deps chromium
+      - name: Browser tests
+        working-directory: services/ai
+        run: |
+          set -euo pipefail
+          uv run --no-sync python -m pytest -q -rs tests/test_fill_secret.py tests/test_site_browser.py tests/test_site_tools.py \
+            | tee "$RUNNER_TEMP/test-browser.log"
+          if grep -q '^SKIPPED' "$RUNNER_TEMP/test-browser.log"; then
+            echo "::error::a browser test was skipped"
+            exit 1
+          fi
 
   test-core:
     needs: changes
@@ -730,7 +769,7 @@ jobs:
   # before it failed, so this job always runs and reads the results. Nothing waits for it.
   merge-ok:
     name: merge-ok (${{ github.event_name }})
-    needs: [changes, health, test-ai, lint-ai, lint-ts, test-gateway, test-db, test-core, test-code-api, test-sms-api, test-vps, test-vps-logs, bundle-core, bundle-gateway, bundle-code-api, release-content]
+    needs: [changes, health, test-ai, lint-ai, lint-ts, test-gateway, test-db, test-browser, test-core, test-code-api, test-sms-api, test-vps, test-vps-logs, bundle-core, bundle-gateway, bundle-code-api, release-content]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 2
