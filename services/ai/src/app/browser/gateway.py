@@ -570,7 +570,9 @@ async def record_action(
                 # An array goes past the connection's text codec.
                 [storable_text(str(label))[:_MAX_LABEL] for label in (field_labels or [])][:_MAX_FIELDS],
             )
-        except Exception:
+        except Exception as exc:
+            logging.getLogger(__name__).warning(
+                "browser action row not written: %s", type(exc).__name__)
             return
     try:
         await record_audit_event(
@@ -583,7 +585,8 @@ async def record_action(
             args={"action": action, "fields": field_labels or []},
             refusal_reason=refusal_reason,
         )
-    except Exception:
+    except Exception as exc:
+        logging.getLogger(__name__).warning("browser audit not written: %s", type(exc).__name__)
         return
 
 

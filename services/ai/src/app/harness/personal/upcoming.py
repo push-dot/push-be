@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 from uuid import UUID
@@ -87,7 +88,8 @@ def _format_date(value: date) -> str:
 async def _rows(db, sql: str, *args) -> list:
     try:
         return list(await db.q().fetch(sql, *args) or [])
-    except Exception:
+    except Exception as exc:
+        logging.getLogger(__name__).warning("upcoming rows not read: %s", type(exc).__name__)
         return []
 
 
@@ -182,7 +184,8 @@ async def upcoming_context(db, user_id, conversation_id, conversation, *, now=No
     kst_start = datetime.combine(kst_now.date(), time.min, tzinfo=KST).astimezone(UTC)
     try:
         seen = await db.q().fetchrow(_FIRST_TURN, cid, kst_start)
-    except Exception:
+    except Exception as exc:
+        logging.getLogger(__name__).warning("first turn not read: %s", type(exc).__name__)
         return None
     if seen:
         return None
@@ -312,14 +315,16 @@ async def company_bot_lines(db: Any, user_id: Any) -> str | None:
         return None
     try:
         bots = list(await db.q().fetch(_COMPANY_BOTS, uid) or [])
-    except Exception:
+    except Exception as exc:
+        logging.getLogger(__name__).warning("company bots not read: %s", type(exc).__name__)
         return None
     if not bots:
         return None
     conversation_ids = [_field(row, "conversation_id") for row in bots]
     try:
         latest = await latest_dialogue(db, conversation_ids)
-    except Exception:
+    except Exception as exc:
+        logging.getLogger(__name__).warning("latest dialogue not read: %s", type(exc).__name__)
         return None
     lines = []
     for row in bots:

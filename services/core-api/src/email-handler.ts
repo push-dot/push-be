@@ -3,6 +3,7 @@ import type { Query } from "./db.ts";
 import { handle } from "./handler.ts";
 import type { CoreEnv } from "./handler.ts";
 import { sha256Hex } from "./http.ts";
+import { errorForLog } from "./error-log.ts";
 
 /** Cloudflare's ForwardableEmailMessage, narrowed to what the inbound path uses. */
 export interface InboundEmailMessage {
@@ -150,7 +151,8 @@ export const handleInboundEmail = async (
   if (message.rawSize <= MAX_RAW_BYTES) {
     try {
       text = maskResidentNumbers(extractEmailText(await new Response(message.raw).text()));
-    } catch {
+    } catch (error) {
+      console.error(`inbound mail text not read: ${errorForLog(error)}`);
       text = "";
     }
   }

@@ -1,3 +1,4 @@
+import { outside } from "../outside.ts";
 import { timingSafeEqual } from "node:crypto";
 
 import { recordAuditEvent } from "../audit.ts";
@@ -51,7 +52,7 @@ const openWatch = async (ctx: Ctx, address: string): Promise<{ channelId: string
   const token = randomToken();
   const channelId = crypto.randomUUID();
   const accessToken = await googleAccessToken(ctx);
-  const res = await (ctx.deps.fetch ?? fetch)(
+  const res = await outside(ctx.deps.fetch ?? fetch, "google")(
     "https://www.googleapis.com/calendar/v3/calendars/primary/events/watch",
     {
       method: "POST",

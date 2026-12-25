@@ -47,6 +47,7 @@ class ResumeState(BaseModel):
     user_id: str = ""
     job_id: str = ""
     profile_document_id: str = ""
+    profile_unsaved: bool = False
     source_saved: bool | None = None
     intake_asks: int = 0
     gate_epoch: int = 0

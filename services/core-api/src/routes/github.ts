@@ -1,3 +1,4 @@
+import { github } from "../outside.ts";
 import { usageFromArtifact } from "../artifact-usage.ts";
 import { auditActorFromRequest, recordAuditEvent } from "../audit.ts";
 import { base64ToBytes, hmacSha256Hex } from "../crypto.ts";
@@ -112,7 +113,7 @@ export const CONTENTS_READ = { contents: "read", metadata: "read" } as const;
 export const installationToken = async (ctx: Ctx, installationId: number, scope: TokenScope): Promise<string> => {
   if (!ctx.env.GITHUB_APP_ID || !ctx.env.GITHUB_APP_PRIVATE_KEY) {throw notConfigured("github app is not configured");}
   const token = await appToken(ctx);
-  const http = ctx.deps.fetch ?? fetch;
+  const http = github(ctx);
   const body: JsonObject = scope.repo === undefined ? {} : { repositories: [scope.repo.split("/")[1] ?? ""] };
   if (scope.permissions) {body.permissions = { ...scope.permissions };}
   const res = await http(`https://api.github.com/app/installations/${installationId}/access_tokens`, {
@@ -150,7 +151,7 @@ const accountLogin = async (ctx: Ctx, installationId: number): Promise<string | 
   if (!ctx.env.GITHUB_APP_ID || !ctx.env.GITHUB_APP_PRIVATE_KEY) {return null;}
   try {
     const token = await appToken(ctx);
-    const http = ctx.deps.fetch ?? fetch;
+    const http = github(ctx);
     const res = await http(`https://api.github.com/app/installations/${installationId}`, {
       headers: {
         authorization: `Bearer ${token}`,
@@ -273,7 +274,7 @@ export const githubRepos = async (ctx: Ctx): Promise<Response> => {
   const installationId = installationIdOf((await load(ctx))?.installation_id);
   if (installationId === null) {throw notConnected();}
   const token = await installationToken(ctx, installationId, { permissions: METADATA_READ });
-  const http = ctx.deps.fetch ?? fetch;
+  const http = github(ctx);
   const repos: Array<InstallationRepo> = [];
   for (let page = 1; page <= REPO_PAGES_MAX; page++) {
     const res = await http(`https://api.github.com/installation/repositories?per_page=${REPOS_PER_PAGE}&page=${page}`, {
@@ -320,7 +321,7 @@ const artifactOf = async (ctx: Ctx, userId: string, repo: string, workflowRunId:
     const installationId = installationIdOf(installation?.installation_id);
     if (installationId === null) {return { artifact: null, token: null };}
     const token = await installationToken(ctx, installationId, { repo });
-    const res = await (ctx.deps.fetch ?? fetch)(`https://api.github.com/repos/${repo}/actions/runs/${workflowRunId}/artifacts`, {
+    const res = await github(ctx)(`https://api.github.com/repos/${repo}/actions/runs/${workflowRunId}/artifacts`, {
       headers: {
         authorization: `Bearer ${token}`,
         accept: "application/vnd.github+json",
@@ -462,7 +463,7 @@ export const githubRepoFiles = async (ctx: Ctx): Promise<Response> => {
     throw new HttpError(409, "GITHUB_NOT_CONNECTED", "connect GitHub first");
   }
   const token = await installationToken(ctx, installationId, { repo, permissions: CONTENTS_READ });
-  const res = await (ctx.deps.fetch ?? fetch)(`https://api.github.com/repos/${repo}/git/trees/HEAD?recursive=1`, {
+  const res = await github(ctx)(`https://api.github.com/repos/${repo}/git/trees/HEAD?recursive=1`, {
     headers: {
       authorization: `Bearer ${token}`,
       accept: "application/vnd.github+json",
@@ -522,7 +523,7 @@ export const githubContents = async (ctx: Ctx): Promise<Response> => {
   }
   const token = await installationToken(ctx, installationId, { repo, permissions: CONTENTS_READ });
   const encoded = path.split("/").map((part) => encodeURIComponent(part)).join("/");
-  const res = await (ctx.deps.fetch ?? fetch)(`https://api.github.com/repos/${repo}/contents/${encoded}`, {
+  const res = await github(ctx)(`https://api.github.com/repos/${repo}/contents/${encoded}`, {
     headers: {
       authorization: `Bearer ${token}`,
       accept: "application/vnd.github+json",

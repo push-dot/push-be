@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from contextvars import ContextVar
 from uuid import UUID
 
@@ -94,7 +95,8 @@ async def _link_id(db, user_id, url: str):
 async def note_tool(name, args, result, *, user_id, db) -> None:
     try:
         await _note_tool(name, args, result, user_id=user_id, db=db)
-    except Exception:
+    except Exception as exc:
+        logging.getLogger(__name__).warning("answer source not noted: %s", type(exc).__name__)
         return
 
 
@@ -134,5 +136,7 @@ async def stamp_created_by(db, document_id, conversation_id) -> None:
         return
     try:
         await db.q().execute(_STAMP_SQL, doc_id, _uuid(conversation_id))
-    except Exception:
+    except Exception as exc:
+        logging.getLogger(__name__).warning(
+            "document not linked to its chat: %s", type(exc).__name__)
         return

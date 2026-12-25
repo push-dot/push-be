@@ -1,3 +1,4 @@
+import { outside } from "./outside.ts";
 import { asJsonObject, isJsonObject } from "./json.ts";
 import type { JsonObject } from "./json.ts";
 import type { RunTokens } from "./run-settle.ts";
@@ -56,7 +57,7 @@ const count = (value: unknown): number => {
 export const usageFromArtifact = async (
   ctx: Ctx, token: string, repo: string, artifactId: number, name = "push-evidence.json",
 ): Promise<RunTokens | null> => {
-  const res = await (ctx.deps.fetch ?? fetch)(`https://api.github.com/repos/${repo}/actions/artifacts/${artifactId}/zip`, {
+  const res = await outside(ctx.deps.fetch ?? fetch, "download", "GITHUB_API_ERROR")(`https://api.github.com/repos/${repo}/actions/artifacts/${artifactId}/zip`, {
     headers: {
       authorization: `Bearer ${token}`,
       accept: "application/vnd.github+json",

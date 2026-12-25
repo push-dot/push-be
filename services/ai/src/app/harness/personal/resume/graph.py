@@ -342,6 +342,7 @@ class ResumeGraphState(TypedDict, total=False):
     boost_rounds: dict
     boost_stopped: str
     profile_document_id: str
+    profile_unsaved: bool
     source_saved: bool | None
     intake_asks: int
     gate_epoch: int
@@ -1397,9 +1398,14 @@ async def _attached_source_text(db, state: dict) -> str:
     for item in inputs.get("attachments") or []:
         try:
             found = await read_source_text(db, state.get("user_id"), item)
-        except Exception:
+        except Exception as exc:
+            logging.getLogger(__name__).warning(
+                "attached file left out of the resume: %s", type(exc).__name__)
             continue
         if not found or found.get("error"):
+            logging.getLogger(__name__).warning(
+                "attached file left out of the resume: %s",
+                found.get("error") if found else "not found")
             continue
         text = str(found.get("text") or "").strip()
         if text:
@@ -1429,7 +1435,9 @@ async def resume_source_for(
         return "profile", profile
     try:
         evidence = await _fit_document(ctx or _context(db, state), FitArgs())
-    except Exception:
+    except Exception as exc:
+        logging.getLogger(__name__).warning(
+            "evidence left out of the resume: %s", type(exc).__name__)
         evidence = ""
     if evidence.strip():
         return "library", evidence
@@ -2020,7 +2028,9 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
                     emit(plan)
             if phase == "craft":
                 await _emit_papers(db, current, stored)
-                doc_id = await save_profile_document({**current, **stored})
+                view = {**current, **stored}
+                doc_id = await save_profile_document(view)
+                stored["profile_unsaved"] = bool(view.get("profile_unsaved"))
                 if doc_id:
                     stored["profile_document_id"] = doc_id
             saved_to = ""
@@ -2044,8 +2054,12 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
                         working(SAVE_DOCUMENT)
                         emit({"token": "Push 프로필에 저장하는 중…"})
                         doc_id = await save_profile_document(view) or known
+                        stored["profile_unsaved"] = bool(view.get("profile_unsaved"))
                     if doc_id:
                         stored["profile_document_id"] = doc_id
+                    if view.get("profile_unsaved"):
+                        doc_id = ""
+                    if doc_id:
                         saved_to = "Push 프로필에 저장"
                     name, headline = await profile_card_names(db, view)
                     emit(_todo(_PROFILE_STEPS))
@@ -2057,7 +2071,9 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
                 reply = craft_text(
                     int(current.get("draft_version") or 1),
                     [str(item) for item in changes] if isinstance(changes, list) else [],
-                    str(stored.get("profile_document_id") or current.get("profile_document_id") or ""),
+                    "" if stored.get("profile_unsaved")
+                    else str(stored.get("profile_document_id")
+                             or current.get("profile_document_id") or ""),
                     kind=paper_kind(_targets(current)[0]),
                 ) or reply
                 left = verify_text(findings)

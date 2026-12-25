@@ -10,6 +10,7 @@ import { ensureEventTriggers, eventServiceOf } from "./event-triggers.ts";
 import type { EventService } from "./event-triggers.ts";
 import { serviceConnected, serviceFeature, serviceState } from "./service-registry.ts";
 import type { ServiceState } from "./service-registry.ts";
+import { outside } from "../outside.ts";
 import {
   consumeCheckBudget,
   enqueueRoutineTurn,
@@ -157,7 +158,7 @@ const eventCandidates = async (
 
 type Decision = { wake: boolean; title: string; reason: string };
 
-const classifyEvents = async (
+export const classifyEvents = async (
   ctx: Ctx,
   userId: string,
   candidates: ReadonlyArray<EventCandidate>,
@@ -173,7 +174,7 @@ const classifyEvents = async (
   if (secret) {headers.set("x-push-ai-secret", secret);}
   let res: Response;
   try {
-    res = await (ctx.deps.fetch ?? fetch)(origin + "/internal/events/classify", {
+    res = await outside(ctx.deps.fetch ?? fetch, "classify")(origin + "/internal/events/classify", {
       method: "POST",
       headers,
       body: JSON.stringify({
@@ -184,10 +185,14 @@ const classifyEvents = async (
         })),
       }),
     });
-  } catch {
+  } catch (error) {
+    console.error(`event classification failed: ${candidates.length} not decided, ${errorForLog(error)}`);
     return null;
   }
-  if (!res.ok) {return null;}
+  if (!res.ok) {
+    console.error(`event classification failed: ${candidates.length} not decided, status ${res.status}`);
+    return null;
+  }
   const body = asJsonObject(await res.json().catch(() => null));
   const payload = asJsonObject(body.data);
   const raw = asJsonObject(payload.decisions);

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import logging
 import os
 import re
 import socket
@@ -10,7 +11,7 @@ import urllib.robotparser
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from html.parser import HTMLParser
-from urllib.parse import quote, urljoin
+from urllib.parse import quote, urldefrag, urljoin
 
 import httpx
 
@@ -246,8 +247,7 @@ class _PinnedTransport(httpx.AsyncBaseTransport):
             network_backend=_PinnedBackend(self.pins))
 
     async def handle_async_request(self, request: httpx.Request):
-        from httpx._transports.default import (
-            AsyncResponseStream, map_httpcore_exceptions)
+        from httpx._transports.default import AsyncResponseStream, map_httpcore_exceptions
         req = httpcore.Request(
             method=request.method,
             url=httpcore.URL(
@@ -394,7 +394,8 @@ class RenderLimit(Exception):
 
 
 async def _render_remote(url: str, allow_hop: AllowHop,
-                         robots_ok: Callable[[str], Awaitable[bool]]) -> str:
+                         robots_ok: Callable[[str], Awaitable[bool]],
+                         landed: list[str] | None = None) -> str:
     """The Cloudflare browser reads the page. It stays on the host we already checked, and the
     page it ended on must pass the same rules as every other hop."""
     from app.browser import worker_client
@@ -413,10 +414,20 @@ async def _render_remote(url: str, allow_hop: AllowHop,
     final = str(page.get("url") or "")
     if final != url and not ((allow_hop is None or allow_hop(final)) and await robots_ok(final)):
         return ""
+    if final != url and landed is not None:
+        landed.append(final)
     return _WS_RE.sub(" ", str(page.get("text") or "")).strip()[:_MAX_TEXT]
 
 
-async def _render_text(url: str, allow_hop: AllowHop = None) -> str:
+async def _render_text(url: str, allow_hop: AllowHop = None,
+                       robots_ok: Callable[[str], Awaitable[bool]] | None = None,
+                       landed: list[str] | None = None) -> str:
+    """The local browser reads the page. An address the page itself moves on to (script, meta
+    refresh, a redirect inside the browser) passes the same rules as every other hop; `landed`
+    gets the one it ended on."""
+    def moved(address: str) -> bool:
+        return robots_ok is not None and urldefrag(address).url != urldefrag(url).url
+
     async def guard(route):
         req_url = route.request.url
         if not req_url.startswith(("http://", "https://")):
@@ -431,13 +442,33 @@ async def _render_text(url: str, allow_hop: AllowHop = None) -> str:
         except Exception:
             await route.abort()
             return
+        request = route.request
+        # The main frame only: what a frame inside the page loads does not move the page.
+        if (robots_ok is not None and request.is_navigation_request()
+                and request.frame.parent_frame is None and moved(req_url)
+                and not await robots_ok(req_url)):
+            await route.abort()
+            return
         await route.continue_()
 
+    async def arrived(final: str) -> bool:
+        # The guard is not asked about a redirect the browser follows: check the last address too.
+        if robots_ok is None or not final.startswith("http") or not moved(final):
+            return True
+        if not ((allow_hop is None or allow_hop(final)) and await robots_ok(final)):
+            return False
+        if landed is not None:
+            landed.append(final)
+        return True
+
     async with _RENDER_SLOTS:
-        return await _render_with_browser(url, guard)
+        if robots_ok is None:
+            return await _render_with_browser(url, guard)
+        return await _render_with_browser(url, guard, arrived)
 
 
-async def _render_with_browser(url: str, guard) -> str:
+async def _render_with_browser(
+        url: str, guard, arrived: Callable[[str], Awaitable[bool]] | None = None) -> str:
     from playwright.async_api import async_playwright
 
     proxy_server, proxy_port = await _start_egress_proxy()
@@ -459,6 +490,8 @@ async def _render_with_browser(url: str, guard) -> str:
                 except Exception:
                     pass
                 text = await page.evaluate("document.body.innerText")
+                if arrived is not None and not await arrived(page.url):
+                    return ""
                 return _WS_RE.sub(" ", text or "").strip()[:_MAX_TEXT]
             finally:
                 await browser.close()
@@ -534,18 +567,29 @@ async def fetch_page(url: str, *, allow_hop: AllowHop = None) -> Page:
                 url, text, is_html = await _read_page(client, url, check_hop, allow_hop)
         except RobotsDisallowed as denied:
             return Page(denied.url, "", ROBOTS_REASON)
+        async def robots_ok(address: str) -> bool:
+            # The client reaches only a host that was checked and pinned: without this the other
+            # site's robots.txt is never read, and a missing one allows.
+            try:
+                transport.pins[_url_host(address)] = await _assert_public(address)
+            except Exception:
+                return False
+            return await _robots_allows(client, address)
+
+        landed: list[str] = []
+
         async def render(page: str) -> str:
             # app.browser loads the harness, which imports this module.
             from app.browser import worker_client
 
             if worker_client.enabled():
-                return await _render_remote(
-                    page, allow_hop, lambda final: _robots_allows(client, final))
-            return await (_render_text(page) if allow_hop is None
-                          else _render_text(page, allow_hop))
+                return await _render_remote(page, allow_hop, robots_ok, landed)
+            return await _render_text(page, allow_hop, robots_ok, landed)
 
         try:
-            return Page(url, await _with_render_fallback(url, text, is_html, render))
+            read = await _with_render_fallback(url, text, is_html, render)
+            # The caller links the source: the address the words came from.
+            return Page(landed[-1] if landed and read != text else url, read)
         except RenderLimit:
             return Page(url, text, RENDER_LIMIT_REASON)
 
@@ -598,7 +642,8 @@ async def _github_readme(client: httpx.AsyncClient, owner: str, repo: str) -> st
         r = await client.get(
             f"https://raw.githubusercontent.com/{owner}/{repo}/HEAD/README.md",
             headers={"User-Agent": _UA})
-    except Exception:
+    except Exception as exc:
+        logging.getLogger(__name__).warning("GitHub not reached: %s", type(exc).__name__)
         return ""
     if r.status_code != 200:
         return ""
@@ -642,7 +687,8 @@ async def _github_get(path: str, params: dict | None, transport) -> httpx.Respon
         async with httpx.AsyncClient(timeout=20, follow_redirects=True, transport=transport) as c:
             r = await c.get(f"https://api.github.com{path}", params=params,
                             headers=_github_headers())
-    except Exception:
+    except Exception as exc:
+        logging.getLogger(__name__).warning("GitHub not reached: %s", type(exc).__name__)
         return None
     return _check_limit(r)
 
@@ -698,7 +744,8 @@ async def fetch_github_tree(owner: str, repo: str, transport=None) -> list[str]:
                 f"https://api.github.com/repos/{owner}/{repo}/git/trees/HEAD",
                 params={"recursive": "1"},
                 headers=_github_headers())
-    except Exception:
+    except Exception as exc:
+        logging.getLogger(__name__).warning("GitHub not reached: %s", type(exc).__name__)
         return []
     if _check_limit(r).status_code != 200:
         return []
@@ -716,7 +763,8 @@ async def fetch_github_file(owner: str, repo: str, path: str, transport=None, *,
             r = await c.get(
                 f"https://raw.githubusercontent.com/{owner}/{repo}/HEAD/{quote(path, safe='/')}",
                 headers={"User-Agent": _UA})
-    except Exception:
+    except Exception as exc:
+        logging.getLogger(__name__).warning("GitHub not reached: %s", type(exc).__name__)
         return ""
     return r.text[:limit] if _check_limit(r).status_code == 200 else ""
 
@@ -735,7 +783,8 @@ async def fetch_github_context(username: str, transport=None, *, repos=()) -> st
             readmes = await asyncio.gather(*(_github_readme(c, username, n) for n in names))
     except GithubRateLimited:
         raise
-    except Exception:
+    except Exception as exc:
+        logging.getLogger(__name__).warning("GitHub not reached: %s", type(exc).__name__)
         return ""
     lines = []
     for repo in listed:

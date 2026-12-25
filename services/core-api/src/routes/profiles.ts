@@ -253,12 +253,18 @@ async function listProfiles(ctx: Ctx): Promise<Response> {
     const jamo = params.length - 2;
     const hangul = params.length - 1;
     const hangulJamo = params.length;
-    sql += ` AND (
-      u.display_name ILIKE '%' || $${raw} || '%' ESCAPE '\\' OR p.headline ILIKE '%' || $${raw} || '%' ESCAPE '\\' OR p.search_text ILIKE '%' || $${raw} || '%' ESCAPE '\\'
-      OR ($${cho} <> '' AND p.search_choseong LIKE '%' || $${cho} || '%' ESCAPE '\\')
-      OR ($${jamo} <> '' AND p.search_jamo LIKE $${jamo} || '%' ESCAPE '\\')
-      OR ($${hangul} <> '' AND (u.display_name ILIKE '%' || $${hangul} || '%' ESCAPE '\\' OR p.search_jamo LIKE $${hangulJamo} || '%' ESCAPE '\\'))
-    )`;
+    // One branch for each way to match, so that each can use its own index; an OR over two tables reads every profile.
+    const named = "SELECT sn.user_id FROM profiles sn JOIN users su ON su.id = sn.user_id WHERE";
+    const written = "SELECT s.user_id FROM profiles s WHERE";
+    sql += ` AND p.user_id IN (${[
+      `${named} su.display_name ILIKE '%' || $${raw} || '%' ESCAPE '\\'`,
+      `${written} s.headline ILIKE '%' || $${raw} || '%' ESCAPE '\\'`,
+      `${written} s.search_text ILIKE '%' || $${raw} || '%' ESCAPE '\\'`,
+      `${written} $${cho} <> '' AND s.search_choseong LIKE '%' || $${cho} || '%' ESCAPE '\\'`,
+      `${written} $${jamo} <> '' AND s.search_jamo LIKE $${jamo} || '%' ESCAPE '\\'`,
+      `${named} $${hangul} <> '' AND su.display_name ILIKE '%' || $${hangul} || '%' ESCAPE '\\'`,
+      `${written} $${hangul} <> '' AND s.search_jamo LIKE $${hangulJamo} || '%' ESCAPE '\\'`,
+    ].join(" UNION ")})`;
     rank = relevance("u.display_name", "p.headline", "$" + raw, "$" + cho, "$" + hangul) + ", ";
   }
   if (sort === "latest") {rank = "";}

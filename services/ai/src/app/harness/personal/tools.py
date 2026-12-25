@@ -563,7 +563,8 @@ async def _audit_read(ctx: ToolContext, event_code: str, step: str, target_id: s
             target_id=target_id,
             args=args,
         )
-    except Exception:
+    except Exception as exc:
+        logging.getLogger(__name__).warning("read audit not written: %s", type(exc).__name__)
         return
 
 
@@ -1961,7 +1962,8 @@ async def _timed_open(opening, label: dict) -> tuple[dict | None, dict | None]:
             return await opening
     except TimeoutError:
         return None, {**label, "error": "TIMEOUT"}
-    except Exception:
+    except Exception as exc:
+        logging.getLogger(__name__).warning("source not read: %s", type(exc).__name__)
         return None, {**label, "error": "TOOL_FAILED"}
 
 

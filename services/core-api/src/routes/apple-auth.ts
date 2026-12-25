@@ -1,3 +1,4 @@
+import { outside } from "../outside.ts";
 import { HttpError, sha256Hex, withTrace } from "../http.ts";
 import { one, query } from "../db.ts";
 import type { JsonObject } from "../json.ts";
@@ -90,7 +91,7 @@ const appleEnv = (ctx: Ctx) => {
 };
 
 const fetchJwks = async (ctx: Ctx): Promise<Array<Jwk>> => {
-  const fetchImpl = withTrace(ctx.traceId ?? ctx.rid, ctx.deps.fetch ?? fetch);
+  const fetchImpl = withTrace(ctx.traceId ?? ctx.rid, outside(ctx.deps.fetch ?? fetch, "signIn"));
   let body: JsonObject;
   try {
     const res = await fetchImpl(APPLE_KEYS);
@@ -234,7 +235,7 @@ export const appleCallback = async (ctx: Ctx): Promise<Response> => {
       grant_type: "authorization_code",
       redirect_uri: String(rec.redirect_uri),
     });
-    const tokenRes = await withTrace(ctx.traceId ?? ctx.rid, ctx.deps.fetch ?? fetch)(APPLE_TOKEN, {
+    const tokenRes = await withTrace(ctx.traceId ?? ctx.rid, outside(ctx.deps.fetch ?? fetch, "signIn"))(APPLE_TOKEN, {
       method: "POST",
       headers: { accept: "application/json", "content-type": "application/x-www-form-urlencoded" },
       body,
@@ -286,7 +287,7 @@ export const appleNative = async (ctx: Ctx): Promise<Response> => {
 };
 
 const postForm = async (ctx: Ctx, url: string, form: Record<string, string>): Promise<Response> =>
-  withTrace(ctx.traceId ?? ctx.rid, ctx.deps.fetch ?? fetch)(url, {
+  withTrace(ctx.traceId ?? ctx.rid, outside(ctx.deps.fetch ?? fetch, "signIn"))(url, {
     method: "POST",
     headers: { accept: "application/json", "content-type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams(form),

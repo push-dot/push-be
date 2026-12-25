@@ -285,7 +285,7 @@ async def test_fetch_page_text_pins_resolved_ip_and_extracts_html(monkeypatch):
 
     transport = _pinned(monkeypatch, _no_robots(handler))
 
-    async def no_render(url):
+    async def no_render(url, *_args):
         raise AssertionError("long static text must not trigger a browser render")
 
     monkeypatch.setattr(web_page, "_render_text", no_render)
@@ -329,7 +329,7 @@ async def test_fetch_page_text_caps_render_time(monkeypatch):
     _pinned(monkeypatch, _no_robots(lambda r: httpx.Response(
         200, headers={"content-type": "text/html"}, text=_html("Loading"))))
 
-    async def hang(url):
+    async def hang(url, *_args):
         await asyncio.sleep(10)
         return "never"
 
@@ -423,7 +423,7 @@ async def test_fetch_page_text_short_page_uses_longer_render(monkeypatch):
         200, headers={"content-type": "text/html"}, text=_html("<div id=app>Loading</div>"))))
     rendered = []
 
-    async def render(url):
+    async def render(url, *_args):
         rendered.append(url)
         return "Rendered job description with many details"
 
@@ -432,13 +432,13 @@ async def test_fetch_page_text_short_page_uses_longer_render(monkeypatch):
         "Rendered job description with many details"
     assert rendered == ["https://spa.example/"]
 
-    async def shorter(url):
+    async def shorter(url, *_args):
         return "x"
 
     monkeypatch.setattr(web_page, "_render_text", shorter)
     assert await web_page.fetch_page_text("https://spa.example/") == "Loading"
 
-    async def broken(url):
+    async def broken(url, *_args):
         raise RuntimeError("chromium missing")
 
     monkeypatch.setattr(web_page, "_render_text", broken)

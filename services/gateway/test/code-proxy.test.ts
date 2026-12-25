@@ -334,7 +334,7 @@ test("a body announced as over the limit is a 413 and is not forwarded", async (
 test("the caller gets the Code worker's refusal, an empty 204, or an error when it does not answer", async () => {
   const cases: Array<[() => Promise<Request>, number, string]> = [
     [() => internalRequest("internal"), 503, "TEMPORARILY_UNAVAILABLE"],
-    [async () => publicRequest(), 500, "INTERNAL"],
+    [async () => publicRequest(), 503, "TEMPORARILY_UNAVAILABLE"],
   ];
   for (const [request, downStatus, downCode] of cases) {
     const answering = async (fetch: (request: Request) => Promise<Response>): Promise<Response> => {

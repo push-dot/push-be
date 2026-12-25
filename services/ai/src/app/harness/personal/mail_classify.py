@@ -6,6 +6,7 @@ message id; anything else is ignored so a bad answer cannot mark a row classifie
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from app.domain import entities as ent
@@ -69,6 +70,7 @@ async def classify_messages(
     }
     try:
         answer = await single_call(light, SYSTEM, brief)
-    except Exception:
+    except Exception as exc:
+        logging.getLogger(__name__).warning("mail classification failed: %s", type(exc).__name__)
         return None
     return parse_categories(answer, {message["id"] for message in brief["messages"]})

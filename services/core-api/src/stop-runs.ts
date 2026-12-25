@@ -1,3 +1,4 @@
+import { github } from "./outside.ts";
 import { query } from "./db.ts";
 import { stopRunKeys } from "./openrouter-keys.ts";
 import { endCodeSession, stopCodeSession } from "./routes/code-session.ts";
@@ -19,7 +20,7 @@ const RUNNING_WORKFLOWS = `SELECT r.repo_full_name, r.workflow_run_id, g.install
 /** GitHub then reports the run as completed (cancelled), and routes/github.ts closes it and returns the hold. */
 const cancelWorkflow = async (ctx: Ctx, repo: string, workflowRunId: string, installationId: number): Promise<boolean> => {
   const token = await installationToken(ctx, installationId, { repo });
-  const res = await (ctx.deps.fetch ?? fetch)(`https://api.github.com/repos/${repo}/actions/runs/${workflowRunId}/cancel`, {
+  const res = await github(ctx)(`https://api.github.com/repos/${repo}/actions/runs/${workflowRunId}/cancel`, {
     method: "POST",
     headers: {
       authorization: `Bearer ${token}`, accept: "application/vnd.github+json",

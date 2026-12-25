@@ -1,3 +1,4 @@
+import { outside } from "../outside.ts";
 import { isMissingRelation, query } from "../db.ts";
 import { isJsonObject } from "../json.ts";
 import type { JsonObject } from "../json.ts";
@@ -69,7 +70,7 @@ const send = async (ctx: Ctx, app: string, messages: Array<JsonObject>): Promise
   // Expo needs the access token only when the account turns on enhanced push security.
   const token = ctx.env.EXPO_ACCESS_TOKEN?.trim() ?? "";
   try {
-    const res = await (ctx.deps.fetch ?? fetch)(EXPO_PUSH, {
+    const res = await outside(ctx.deps.fetch ?? fetch, "expo")(EXPO_PUSH, {
       method: "POST",
       headers: {
         ...(token ? { authorization: `Bearer ${token}` } : undefined),

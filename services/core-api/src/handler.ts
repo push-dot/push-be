@@ -73,6 +73,7 @@ import type { CoreEnv, Ctx, Deps, UserRow } from "./types.ts";
 import { observabilityConfig, reportError } from "./observability.ts";
 import { giveRefreshCookie, takeRefreshCookie } from "./web-session.ts";
 import { storableCtx } from "./storable.ts";
+import { errorForLog } from "./error-log.ts";
 
 const SERVICE = "core-api";
 
@@ -587,8 +588,9 @@ async function idempotent(ctx: Ctx, path: string, route: (ctx: Ctx, path: string
       await query(ctx.deps.query,
         "UPDATE idempotency_keys SET response_status = $2, response_body = $3, response_headers = $4::jsonb WHERE id = $1",
         [id, response.status, new Uint8Array(), JSON.stringify(headers)]);
-    } catch {
+    } catch (error) {
       // The client still receives the result. A later retry may run again.
+      console.error(`idempotency answer not kept: ${errorForLog(error)}`);
     }
     return new Response(null, { status: response.status, headers: response.headers });
   }
@@ -598,8 +600,9 @@ async function idempotent(ctx: Ctx, path: string, route: (ctx: Ctx, path: string
     await query(ctx.deps.query,
       "UPDATE idempotency_keys SET response_status = $2, response_body = $3, response_headers = $4::jsonb WHERE id = $1",
       [id, response.status, bytes, JSON.stringify(headers)]);
-  } catch {
+  } catch (error) {
     // The client still receives the result. A later retry may run again.
+    console.error(`idempotency answer not kept: ${errorForLog(error)}`);
   }
   return new Response(bytes, { status: response.status, headers: response.headers });
 }

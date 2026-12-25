@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -186,7 +187,8 @@ async def run_subagent(model, name: str, summary: str, system: str, brief: dict,
         emit(line(name, "run", summary, where))
         try:
             result = mask_resident_numbers_in(await fn(args))
-        except Exception:
+        except Exception as exc:
+            logging.getLogger(__name__).warning("sub-agent tool failed: %s", type(exc).__name__)
             result = {"error": "TOOL_FAILED"}
         emit(line(name, "err" if "error" in result else "ok", summary, where,
                   str(result["error"]) if "error" in result else result_line(result)))
