@@ -262,6 +262,10 @@ async def test_the_bot_links_to_the_posting_when_applying_is_web_only(monkeypatc
     assert "apply_link로 공고 링크를 받아" in fixed_prompt()
     result = await APPLY_LINK.run(None, APPLY_LINK.args_model.model_validate({"posting_id": posting}))
     assert result["link"] == f"https://push.devcyjoon.tech/postings/{posting}"
+    monkeypatch.setenv("PERSONAL_WEB_ORIGIN", "https://personal.push.devcyjoon.tech/")
+    result = await APPLY_LINK.run(None, APPLY_LINK.args_model.model_validate({"posting_id": posting}))
+    link = f"https://personal.push.devcyjoon.tech/postings/{posting}"
+    assert result == {"link": link, "message": f"웹에서 지원해 주세요. {link}"}
 
 
 async def test_code_is_off_on_production_for_every_plan(monkeypatch):

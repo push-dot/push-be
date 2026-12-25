@@ -126,6 +126,8 @@ export interface CoreEnv {
   /** Signs the 60s one-time live-view token. Falls back to INTERNAL_API_SECRET. */
   BROWSER_VIEWER_SECRET?: string;
   APP_WEB_ORIGIN?: string;
+  /** The web app for people; posting links open on it. */
+  PERSONAL_WEB_ORIGIN?: string;
   OAUTH_REDIRECT_ORIGINS?: string;
   /** HTTPS origin OAuth callbacks are registered on; empty uses the request origin. */
   OAUTH_CALLBACK_ORIGIN?: string;
