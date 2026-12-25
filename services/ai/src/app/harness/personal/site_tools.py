@@ -14,10 +14,10 @@ import mimetypes
 import re
 from collections.abc import Awaitable, Callable
 from datetime import timedelta
-from typing import Any, Literal, cast
+from typing import Any, cast
 from uuid import UUID, uuid4
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 from app.browser.gateway import (
     _CLASSIFY,
@@ -43,7 +43,21 @@ from app.clock import utcnow
 from app.domain import entities as ent
 from app.harness.approval import approval_conversation_id, approval_id_for
 from app.harness.personal.fill_secret import _PROPS, _field_ok, canonical_host, fill_secret
-from app.harness.personal.vault import SiteArg, _site, is_google
+from app.harness.personal.site_args import (
+    FillFormArgs,
+    LiveViewArgs,
+    SiteClickArgs,
+    SiteCloseArgs,
+    SiteFillSecretArgs,
+    SiteOpenArgs,
+    SiteSelectArgs,
+    SiteSubmitArgs,
+    SiteTypeArgs,
+    SiteUploadArgs,
+    SubmitFormArgs,
+    ViewPageArgs,
+)
+from app.harness.personal.vault import _site, is_google
 from app.harness.policy import Tier
 from app.harness.tools import ToolContext, ToolSpec
 from app.infrastructure.files import stored_bytes
@@ -185,71 +199,6 @@ async def _load_user_file(ctx: ToolContext, file_id: UUID) -> dict[str, Any] | N
     except Exception:
         return None
     return {"name": name, "mime": mime, "size": size, "data": data}
-
-
-class SiteOpenArgs(BaseModel):
-    site: SiteArg
-
-
-class SiteClickArgs(BaseModel):
-    i: int
-
-
-class SiteTypeArgs(BaseModel):
-    i: int
-    text: str = Field(max_length=2000)
-
-
-class SiteSelectArgs(BaseModel):
-    i: int
-    value: str
-
-
-class SiteUploadArgs(BaseModel):
-    i: int
-    file_id: UUID
-
-
-class SiteSubmitField(BaseModel):
-    label: str
-    value: str = Field(description="file이면 site_upload 결과의 파일 이름")
-    kind: Literal["text", "select", "file", "secret"]
-
-
-class SiteSubmitArgs(BaseModel):
-    i: int
-    label: str
-    url: str
-    fields: list[SiteSubmitField]
-
-
-class SiteFillSecretArgs(BaseModel):
-    secret_ref: UUID
-    i: int
-    field: Literal["password", "username", "otp"]
-
-
-class SiteCloseArgs(BaseModel):
-    pass
-
-
-class FillFormArgs(BaseModel):
-    snapshot_id: str = Field(min_length=8, max_length=80)
-    fields: dict[str, str]
-
-
-class SubmitFormArgs(BaseModel):
-    snapshot_id: str = Field(min_length=8, max_length=80)
-    label: str = Field(min_length=1, max_length=80)
-    form_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
-
-
-class ViewPageArgs(BaseModel):
-    pass
-
-
-class LiveViewArgs(BaseModel):
-    pass
 
 
 async def _view(session: SiteSession) -> dict[str, Any]:
