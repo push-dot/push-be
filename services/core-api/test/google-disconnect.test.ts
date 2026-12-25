@@ -196,7 +196,7 @@ test("a retry waits while only Drive is connected", async () => {
 });
 
 test("googleComplete leaves queued revocations waiting for the last disconnect", async () => {
-  const { googleComplete } = await import("../src/routes/integrations.ts");
+  const { googleComplete } = await import("../src/routes/google-account.ts");
   const { seal } = await import("../src/token-seal.ts");
   const { ctxFor } = await import("../test-support/recorder.ts");
   const { createHash } = await import("node:crypto");

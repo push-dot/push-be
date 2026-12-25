@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 
 import { bytesToBase64, encryptAes, masterKey } from "../src/crypto.ts";
-import { purgeOldGoogleEvents } from "../src/routes/integrations.ts";
+import { purgeOldGoogleEvents } from "../src/routes/google-calendar.ts";
 import { botsPg } from "../test-support/bots-pg.ts";
 import type { BotsPg } from "../test-support/bots-pg.ts";
 import { fakeGoogle } from "../test-support/fake-google.ts";

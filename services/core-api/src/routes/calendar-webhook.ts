@@ -9,7 +9,8 @@ import { callbackOrigin } from "../oauth-origin.ts";
 import { errorForLog } from "../error-log.ts";
 import { termsApply, termsApplyTo, termsSql } from "../switches.ts";
 import type { Ctx } from "../types.ts";
-import { googleAccessToken, stopChannels } from "./integrations.ts";
+import { stopChannels } from "./google-calendar.ts";
+import { googleAccessToken } from "./google-client.ts";
 import { requireJob } from "./notification-jobs.ts";
 
 const CALENDAR_WEBHOOK = "/api/v1/integrations/google/calendar/webhook";

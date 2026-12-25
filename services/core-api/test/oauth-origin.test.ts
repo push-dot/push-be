@@ -37,7 +37,7 @@ test("only a listed service uses the configured origin, and unset means google",
 });
 
 test("google connect builds its callback on the configured origin", async () => {
-  const { googleConnect } = await import("../src/routes/integrations.ts");
+  const { googleConnect } = await import("../src/routes/google-account.ts");
   const { query } = recorder();
   const ctx = ctxFor({ query }, {
     APP_ENV: "production",
@@ -121,9 +121,9 @@ const login = () => import("../src/routes/auth.ts");
 const FLOWS: Array<Flow> = [
   {
     name: "google calendar", service: "google", path: "/api/v1/integrations/google/callback",
-    start: async () => [(await import("../src/routes/integrations.ts")).googleConnect,
+    start: async () => [(await import("../src/routes/google-account.ts")).googleConnect,
       post("/api/v1/integrations/google/connect", { codeChallenge: "x".repeat(43), codeChallengeMethod: "S256", redirectUri: `${APP}/google/callback` })],
-    finish: async () => (await import("../src/routes/integrations.ts")).googleCallback,
+    finish: async () => (await import("../src/routes/google-account.ts")).googleCallback,
   },
   {
     name: "google drive", service: "google", path: "/api/v1/integrations/drive/callback",

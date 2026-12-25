@@ -1,7 +1,7 @@
 import { outside } from "../outside.ts";
 import { createSocialAccount } from "./phone-auth.ts";
 import { endAllConnections } from "../connections-off.ts";
-import { stopCalendarWatches } from "./integrations.ts";
+import { stopCalendarWatches } from "./google-calendar.ts";
 import { verifyPkce } from "../crypto.ts";
 import { isMissingRelation, isUndefinedColumn, isUnique, query, one } from "../db.ts";
 import type { Row } from "../db.ts";
