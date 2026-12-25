@@ -9,6 +9,7 @@ import { routes as integrationsRoutes, schemas as integrationsSchemas } from "./
 import { routes as routinesRoutes, schemas as routinesSchemas } from "./routines.ts";
 import { routes as codeRoutes, schemas as codeSchemas } from "./code.ts";
 import { routes as conversationsRoutes, schemas as conversationsSchemas } from "./conversations.ts";
+import { routes as approvalsRoutes, schemas as approvalsSchemas } from "./approvals.ts";
 import { routes as documentsRoutes, schemas as documentsSchemas } from "./documents.ts";
 import { routes as postingsRoutes, schemas as postingsSchemas } from "./postings.ts";
 import { sharedSchemas } from './shared.ts';
@@ -42,6 +43,7 @@ const areas = [
   { routes: routinesRoutes, schemas: routinesSchemas },
   { routes: codeRoutes, schemas: codeSchemas },
   { routes: conversationsRoutes, schemas: conversationsSchemas },
+  { routes: approvalsRoutes, schemas: approvalsSchemas },
   { routes: documentsRoutes, schemas: documentsSchemas },
   { routes: sourcesRoutes, schemas: sourcesSchemas },
   { routes: calendarRoutes, schemas: calendarSchemas },
