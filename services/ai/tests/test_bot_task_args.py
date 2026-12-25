@@ -3,7 +3,7 @@ from datetime import datetime
 import pytest
 from pydantic import ValidationError
 
-from app.harness.personal.tools import ListTasksArgs, UpsertTaskArgs
+from app.harness.personal.tool_args import ListTasksArgs, UpsertTaskArgs
 
 
 def test_new_task_requires_a_title_and_forbids_revision():

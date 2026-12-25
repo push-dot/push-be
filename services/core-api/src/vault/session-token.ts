@@ -166,9 +166,3 @@ export const renewSessionToken = async (
     ttlMs,
   });
 };
-
-export const createSessionToken = issueSessionToken;
-export const issueBrowserSessionToken = issueSessionToken;
-export const verifyBrowserSessionToken = verifySessionToken;
-export const renewBrowserSessionToken = renewSessionToken;
-export const renewOnHeartbeat = renewSessionToken;

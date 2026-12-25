@@ -99,7 +99,7 @@ _NO_POSTING_ASK = "공고 링크와 이력서를 보내 주시면 이 초안을 
 async def score_text(run: ResumeRun, state: dict, text: str) -> dict:
     from app.framework.fit_judge import judge_fit
     from app.framework.permit import AiPermit
-    from app.harness.personal.tools import current_ai_gate
+    from app.harness.binding import current_ai_gate
     from app.infrastructure.posting_fit_cache import read_plan
 
     user_id = _fit_user(state)
@@ -129,7 +129,7 @@ async def score_draft(run: ResumeRun, state: dict) -> dict:
 
 
 async def analyze_fit(run: ResumeRun, state: dict) -> float | None:
-    from app.harness.personal.tools import current_ai_gate
+    from app.harness.binding import current_ai_gate
 
     if current_ai_gate() is None or not _has_posting(state):
         return None

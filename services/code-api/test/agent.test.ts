@@ -5,7 +5,11 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
-import { ACTION_RULES, TOKEN_ENV, ownKeyConfig, CHECKPOINT, CHECKPOINT_FILE, ContainerRunner, INSTALL_PLUGINS, RESTORE, OPENROUTER_MODEL, PROXIED_KEY, PUSH_ACTION, REPLY_RULES, actionDraftOf, branchOf, diffEvents, opencodeConfig, parseAgentLine, pluginFiles, redactor } from "../src/agent.ts";
+import { ContainerRunner } from "../src/agent.ts";
+import { CHECKPOINT, CHECKPOINT_FILE, RESTORE, branchOf } from "../src/agent-git.ts";
+import { ACTION_RULES, PUSH_ACTION, REPLY_RULES, actionDraftOf } from "../src/agent-actions.ts";
+import { TOKEN_ENV, ownKeyConfig, INSTALL_PLUGINS, OPENROUTER_MODEL, PROXIED_KEY, opencodeConfig, pluginFiles } from "../src/agent-config.ts";
+import { diffEvents, parseAgentLine, redactor } from "../src/agent-output.ts";
 import type { Action, ActionDraft } from "../src/actions.ts";
 import { coreRuns } from "../src/core-runs.ts";
 import type { CoreRuns, LostRun, PublishedAs, PullRequestDraft, RunUsage } from "../src/core-runs.ts";

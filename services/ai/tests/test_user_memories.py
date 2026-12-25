@@ -2,9 +2,9 @@ from uuid import uuid4
 
 import pytest
 
+from app.domain.access_mode import AccessMode
 from app.harness.personal import memories
 from app.harness.policy import Decision, Exposure, Tier, decide
-from app.domain.access_mode import AccessMode
 
 USER = uuid4()
 
@@ -239,7 +239,7 @@ async def test_forget_of_a_fact_does_not_need_the_users_own_request():
 def test_remember_tool_args_refuse_whitespace_only_text():
     from pydantic import ValidationError
 
-    from app.harness.personal.tools import RememberArgs
+    from app.harness.personal.tool_args import RememberArgs
 
     assert RememberArgs(text=" 원격 근무 ").text == " 원격 근무 "
     for blank in (" ", "\n\t ", "\u3000"):
@@ -273,7 +273,7 @@ def _tool_ctx(**overrides):
 async def test_remember_tool_marks_only_a_user_turn_without_untrusted_text_as_a_user_request(
     monkeypatch,
 ):
-    from app.harness.personal import tools as personal_tools
+    from app.harness.personal import memory_tools, tool_args
 
     seen = {}
 
@@ -282,13 +282,13 @@ async def test_remember_tool_marks_only_a_user_turn_without_untrusted_text_as_a_
         return {"saved": False}
 
     monkeypatch.setattr(memories, "remember", fake_remember)
-    args = personal_tools.RememberArgs(text="퇴사 시기는 내가 정해", kind="decision")
+    args = tool_args.RememberArgs(text="퇴사 시기는 내가 정해", kind="decision")
 
-    await personal_tools._remember(_tool_ctx(exposure=Exposure.RUN), args)
+    await memory_tools._remember(_tool_ctx(exposure=Exposure.RUN), args)
     assert seen["user_request"] is False
-    await personal_tools._remember(_tool_ctx(origin="routine"), args)
+    await memory_tools._remember(_tool_ctx(origin="routine"), args)
     assert seen["user_request"] is False
-    await personal_tools._remember(_tool_ctx(), args)
+    await memory_tools._remember(_tool_ctx(), args)
     assert seen["user_request"] is True
 
 
@@ -296,7 +296,7 @@ async def test_remember_tool_marks_only_a_user_turn_without_untrusted_text_as_a_
 async def test_forget_tool_marks_only_a_user_turn_without_untrusted_text_as_a_user_request(
     monkeypatch,
 ):
-    from app.harness.personal import tools as personal_tools
+    from app.harness.personal import memory_tools, tool_args
 
     seen = {}
 
@@ -305,11 +305,11 @@ async def test_forget_tool_marks_only_a_user_turn_without_untrusted_text_as_a_us
         return {"forgotten": False}
 
     monkeypatch.setattr(memories, "forget", fake_forget)
-    args = personal_tools.ForgetMemoryArgs(memory_id=uuid4())
+    args = tool_args.ForgetMemoryArgs(memory_id=uuid4())
 
-    await personal_tools._forget_memory(_tool_ctx(exposure=Exposure.THREAD), args)
+    await memory_tools._forget_memory(_tool_ctx(exposure=Exposure.THREAD), args)
     assert seen["user_request"] is False
-    await personal_tools._forget_memory(_tool_ctx(), args)
+    await memory_tools._forget_memory(_tool_ctx(), args)
     assert seen["user_request"] is True
 
 
@@ -319,7 +319,8 @@ async def test_a_personal_turn_sends_the_memories_after_the_fixed_prompt(monkeyp
 
     from app.framework.untrusted import as_data
     from app.harness.runtime import HarnessRuntime
-    from tests.harness_fakes import CONV, USER as FAKE_USER, managed_ai, run, service
+    from tests.harness_fakes import CONV, managed_ai, run, service
+    from tests.harness_fakes import USER as FAKE_USER
     from tests.test_thread_memory import UsageLC
 
     async def kept(_db, _user_id, _bot_id=None):
@@ -356,7 +357,8 @@ def test_forget_memory_is_a_risky_write_after_untrusted_text():
 async def test_prompt_lists_topic_titles_but_never_their_bodies(monkeypatch):
     from app.harness.personal import memory_topics
     from app.harness.runtime import HarnessRuntime
-    from tests.harness_fakes import CONV, USER as FAKE_USER, managed_ai, run, service
+    from tests.harness_fakes import CONV, managed_ai, run, service
+    from tests.harness_fakes import USER as FAKE_USER
     from tests.test_thread_memory import UsageLC
 
     async def titles(_db, _user_id, _bot_id=None):

@@ -62,7 +62,7 @@ async def find_matching_postings(postings, user_vectors, conditions, *, score_fi
 
 
 async def run_quick_match(db, user_id, inputs, job_id=None):
-    from app.harness.personal.tools import current_ai_gate
+    from app.harness.binding import current_ai_gate
     from app.infrastructure.posting_fit_cache import load_fit
     from app.infrastructure.posting_match import (
         latest_document_id,

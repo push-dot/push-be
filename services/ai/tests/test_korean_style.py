@@ -23,7 +23,7 @@ from app.harness import approval, status
 from app.harness import graph as chat_graph
 from app.harness.evidence_loop import ask as evidence_ask
 from app.harness.evidence_loop import final as evidence_final
-from app.harness.personal import code_session, interview_prep
+from app.harness.personal import card_rows, code_session, document_tools, interview_prep, tool_core
 from app.harness.personal import tools as personal_tools
 from app.harness.personal.resume import analysis_nodes, closing, gates, posting_input, progress
 from app.harness.personal.resume import tools as resume_tools
@@ -136,7 +136,7 @@ def fixed_strings() -> dict[str, str]:
             a2ui._CLOSERS,
         ],
     )
-    _add(bag, "personal_tools", [personal_tools.CARD_LABEL, personal_tools._PROFILE_FIELDS])
+    _add(bag, "personal_tools", [tool_core.CARD_LABEL, card_rows._PROFILE_FIELDS])
     _add(
         bag,
         "resume_progress",
@@ -265,7 +265,7 @@ def fixed_strings() -> dict[str, str]:
     _add(
         bag,
         "document_event",
-        personal_tools._document_event("j", "c", "d", [{"sign": "+", "text": "a"}]),
+        document_tools._document_event("j", "c", "d", [{"sign": "+", "text": "a"}]),
     )
     bag["interview_question"] = interview_prep._question("SQL")
     bag["resume_workflow.error"] = "이력서나 근거를 먼저 등록해 주세요."
@@ -517,12 +517,12 @@ def test_reply_style_has_the_paragraph_rule():
     assert "빈 줄을 하나 둬요" in REPLY_STYLE
 
 
-def test_bot_prompt_has_the_paragraph_rule():
+def test_the_prompt_file_has_the_paragraph_rule():
     prompt = (Path(korean_style.__file__).parent / "harness" / "personal" / "prompt.md").read_text()
     assert "빈 줄을 하나 둬요" in prompt
 
 
-def test_questions_are_plain_text_in_reply_style_and_bot_prompt():
+def test_questions_are_plain_text_in_reply_style_and_the_prompt_file():
     prompt = (Path(korean_style.__file__).parent / "harness" / "personal" / "prompt.md").read_text()
     assert "굵은 글씨(**)는 쓰지 않아요" in REPLY_STYLE
     assert "굵은 글씨(**)는 쓰지 않아요" in prompt

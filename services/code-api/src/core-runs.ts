@@ -9,10 +9,10 @@ import { HttpError, base64Of, isJsonObject } from "./http.ts";
 import type { Json, JsonObject } from "./http.ts";
 import { sendCore } from "./push-app.ts";
 import type { Instance } from "./sandbox.ts";
-import type { ToolEnv } from "./session.ts";
+import type { ToolEnv } from "./session-values.ts";
 
 /** A run's credit reservation. Its model key comes after, from CoreRuns.key. */
-interface RunGrant {
+export interface RunGrant {
   /** GitHub App installation token for the session's repository. Null when the session has none. */
   githubToken: string | null;
   /** The plan's Code limit is used up, so this run takes purchased credits. */

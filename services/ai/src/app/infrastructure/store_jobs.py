@@ -5,7 +5,7 @@ from uuid import UUID
 
 from app.domain.entities import GapAnalysis, JobPosting
 from app.domain.pagination import Cursor, Page
-from app.infrastructure.store_common import SENT_BY_APPLY, Conds, Store, like_contains
+from app.infrastructure.store_common import Conds, Store, like_contains
 from app.jsonutil import dump
 
 _JOB_COLS = ("id, user_id, revision, company, title, source_kind, source_url, source_text, "
@@ -98,11 +98,6 @@ class GapAnalysisStore(Store):
             "UPDATE gap_analyses SET stale = true WHERE user_id = $1 AND job_id = $2 AND id <> $3",
             user_id, job_id, except_id)
 
-    async def count_by_application(self, user_id: UUID, application_id: UUID) -> int:
-        return await self.q().fetchval(
-            "SELECT count(*) FROM gap_analyses WHERE user_id = $1 AND application_id = $2",
-            user_id, application_id)
-
 
 # The same switch as REFERENCE_AVAILABLE in core-api consents.ts: while it is off nobody's sample is written or used.
 REFERENCE_AVAILABLE = False
@@ -132,14 +127,6 @@ class ReferenceSampleStore(Store):
             "VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
             sample_id, source_user_id, job_category, tenure_years, fit_score, band,
             dump(part_scores), plan, dump(features))
-
-    async def application_owner(self, application_id, company_id):
-        return await self.q().fetchval(
-            "SELECT a.user_id FROM applications a "
-            "JOIN jobs j ON j.id = a.job_id "
-            "JOIN job_postings p ON p.id = j.source_posting_id "
-            "WHERE a.id = $1 AND p.company_id = $2 AND " + SENT_BY_APPLY,
-            application_id, company_id)
 
     async def latest_fit(self, application_id):
         return await self.q().fetchval(

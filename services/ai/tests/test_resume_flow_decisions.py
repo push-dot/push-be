@@ -183,7 +183,7 @@ async def test_present_card_points_at_the_profile(monkeypatch):
     _flat(monkeypatch)
     from app.db import NotFoundError
     from app.domain.services.document import DocumentService
-    from app.harness.personal.tools import bound_services
+    from app.harness.binding import bound_services
     from tests.stubs import FakeDB
 
     class Store:

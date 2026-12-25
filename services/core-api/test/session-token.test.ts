@@ -8,7 +8,6 @@ import {
   SESSION_TOKEN_TTL_S,
   SessionTokenError,
   issueSessionToken,
-  renewOnHeartbeat,
   renewSessionToken,
   verifySessionToken,
 } from "../src/vault/session-token.ts";
@@ -75,7 +74,7 @@ test("a heartbeat renews the same user and session for another 15 minutes", asyn
   const keys = { v1: SECRET, v2: OTHER };
   const token = await issueSessionToken({ userId: USER, sessionId: SESSION, kid: "v2", keys, now: NOW });
   const beat = new Date(NOW.getTime() + 10 * 60 * 1000);
-  const renewed = await renewOnHeartbeat(token, keys, beat);
+  const renewed = await renewSessionToken(token, keys, beat);
   const claims = await verifySessionToken(renewed, keys, beat);
   assert.equal(claims.userId, USER);
   assert.equal(claims.sessionId, SESSION);

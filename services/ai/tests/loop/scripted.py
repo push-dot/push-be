@@ -123,9 +123,9 @@ def service(case: dict):
 # Every module that fetches a page or judges fit (its own provider call, outside the turn model) by a name
 # bound at import; a scripted run reads the case's pages and gets a fixed fit score instead.
 _PATCHED = (("app.harness.runtime", "fetch_page_text"),
-            ("app.harness.personal.tools", "fetch_page"), ("app.harness.personal.resume.tools", "fetch_page"),
+            ("app.harness.personal.reading_tools", "fetch_page"), ("app.harness.personal.resume.tools", "fetch_page"),
             ("app.harness.personal.resume.source_agents", "fetch_page"), ("app.framework.fit_judge", "judge_fit"),
-            ("app.harness.personal.resume.tools", "judge_fit"), ("app.harness.personal.tools", "judge_fit"),
+            ("app.harness.personal.resume.tools", "judge_fit"), ("app.harness.personal.career_tools", "judge_fit"),
             ("push_agent.harness.tools", "judge_fit"), ("app.infrastructure.posting_fit_cache", "judge_fit"))
 
 
@@ -148,9 +148,8 @@ def offline(pages: dict[str, str]):
     saved = []
     for name, attr in _PATCHED:
         module = importlib.import_module(name)
-        if hasattr(module, attr):
-            saved.append((module, attr, getattr(module, attr)))
-            setattr(module, attr, fakes[attr])
+        saved.append((module, attr, getattr(module, attr)))
+        setattr(module, attr, fakes[attr])
     try:
         yield
     finally:

@@ -8,7 +8,7 @@ import type { CodeDeps } from "../src/handler.ts";
 import { MemoryNonceStore } from "../src/nonce.ts";
 import { allowedModels, defaultModel } from "../src/models.ts";
 import { SessionRuntime, localHost } from "../src/session.ts";
-import type { ToolEnv } from "../src/session.ts";
+import type { ToolEnv } from "../src/session-values.ts";
 import { DEFAULT_IDLE_MS, containerSandbox, idleMsOf } from "../src/sandbox.ts";
 import type { ContainerLike } from "../src/sandbox.ts";
 import { MemoryStore } from "../src/store.ts";

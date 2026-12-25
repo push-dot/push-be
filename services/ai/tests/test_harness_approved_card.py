@@ -18,6 +18,7 @@ from app.harness.memory import (
     shorten_tool_results,
     split_card_line,
 )
+from app.harness.personal import document_tools
 from app.harness.personal import tools as personal_tools
 from app.harness.personal.memories import remember
 from app.harness.personal.resume.tools import RESUME_TOOLS
@@ -349,8 +350,8 @@ async def test_the_document_card(monkeypatch, option, note):
     async def apply(core, user_id, diff, target=None):
         return {}
 
-    monkeypatch.setattr(personal_tools, "_page_hunks", hunks)
-    monkeypatch.setattr(personal_tools, "apply_edit", apply)
+    monkeypatch.setattr(document_tools, "_page_hunks", hunks)
+    monkeypatch.setattr(document_tools, "apply_edit", apply)
     edit = _call("edit_document", "c1", document_id=str(FIRST), before="가", after="나")
     graph, model = _graph(
         _tools("edit_document"), [{"tool_calls": [edit]}, {"content": "ok"}], MemApprovals()

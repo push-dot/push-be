@@ -75,8 +75,3 @@ class InterviewStore(Store):
             "starts_at = $3, ends_at = $4, revision = revision + 1, updated_at = now() "
             "WHERE id = $1",
             id_, title, starts_at, ends_at)
-
-    async def count_by_application(self, user_id: UUID, application_id: UUID) -> int:
-        return await self.q().fetchval(
-            "SELECT count(*) FROM interviews WHERE user_id = $1 AND application_id = $2",
-            user_id, application_id)

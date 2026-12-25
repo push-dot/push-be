@@ -27,7 +27,7 @@ class _Unsaved:
 
 
 async def test_a_version_that_was_not_saved_is_not_told_as_saved(caplog):
-    from app.harness.personal.tools import bound_services
+    from app.harness.binding import bound_services
 
     craft = {"markdown": "# 김서준\n- 결제 API", "changes": ["x"]}
     outputs = {"analyze": {"scenario": "D"}, "craft": craft}
