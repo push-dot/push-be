@@ -177,7 +177,7 @@ class ScramServer:
         client_key = hmac.new(self.salted, b"Client Key", hashlib.sha256).digest()
         stored = hashlib.sha256(client_key).digest()
         client_sig = hmac.new(stored, auth_msg, hashlib.sha256).digest()
-        recovered = bytes(a ^ b for a, b in zip(base64.b64decode(proof_b64), client_sig))
+        recovered = bytes(a ^ b for a, b in zip(base64.b64decode(proof_b64), client_sig, strict=False))
         self.proof_ok = hashlib.sha256(recovered).digest() == stored
         server_key = hmac.new(self.salted, b"Server Key", hashlib.sha256).digest()
         sig = hmac.new(server_key, auth_msg, hashlib.sha256).digest()

@@ -742,6 +742,11 @@ async def test_notification_keys_of_a_purged_user_go_and_do_not_come_back(db):
     assert await db.fetchval("SELECT count(*) FROM notification_dedupes WHERE dedupe_key = $1", keys[5]) == 1
 
 
+def _write_image(path: str) -> None:
+    with open(path, "wb") as file:
+        file.write(b"x")
+
+
 async def test_a_purged_users_post_images_and_avatar_are_removed_from_disk(db, tmp_path):
     directory = image_dir(str(tmp_path))
     os.makedirs(directory, exist_ok=True)
@@ -759,8 +764,7 @@ async def test_a_purged_users_post_images_and_avatar_are_removed_from_disk(db, t
         )
         await db.execute("INSERT INTO profiles (user_id, avatar_key) VALUES ($1, $2)", user, f"{name}-avatar.png")
         for kind in ("post", "avatar"):
-            with open(os.path.join(directory, f"{name}-{kind}.png"), "wb") as file:
-                file.write(b"x")
+            _write_image(os.path.join(directory, f"{name}-{kind}.png"))
 
     await purge_deleted(db, str(tmp_path))
 

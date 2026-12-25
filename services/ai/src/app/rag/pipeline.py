@@ -62,6 +62,6 @@ class Ingestor:
             "text": node.get_content(),
             "metadata": {**metadata, "node_id": node.node_id},
             "embedding": vector,
-        } for seq, (node, vector) in enumerate(zip(nodes, vectors))]
+        } for seq, (node, vector) in enumerate(zip(nodes, vectors, strict=False))]
         await self.store.replace(source_type, source_id, self.embedder.model, rows)
         return len(rows)

@@ -141,9 +141,9 @@ def test_client_ip_trusts_cloudflare_header_only_with_the_gateway_secret(monkeyp
     assert _client_ip({"headers": forged, "client": ("4.4.4.4", 5)}) == "4.4.4.4"
     monkeypatch.setenv("AI_SHARED_SECRET", "s3cret")
     assert _client_ip({"headers": forged, "client": ("4.4.4.4", 5)}) == "4.4.4.4"
-    wrong = forged + [(b"x-push-ai-secret", b"nope")]
+    wrong = [*forged, (b"x-push-ai-secret", b"nope")]
     assert _client_ip({"headers": wrong, "client": ("4.4.4.4", 5)}) == "4.4.4.4"
-    right = forged + [(b"x-push-ai-secret", b"s3cret")]
+    right = [*forged, (b"x-push-ai-secret", b"s3cret")]
     assert _client_ip({"headers": right, "client": ("4.4.4.4", 5)}) == "1.1.1.1"
     only_xff = [(b"x-forwarded-for", b"2.2.2.2"), (b"x-push-ai-secret", b"s3cret")]
     assert _client_ip({"headers": only_xff, "client": ("4.4.4.4", 5)}) == "4.4.4.4"
@@ -167,7 +167,7 @@ async def test_non_http_and_missing_deps_and_non_api_pass_through():
 
 async def test_public_path_skips_auth_until_ip_limit():
     reset_for_tests()
-    app, seen = inner(200)
+    app, _seen = inner(200)
     m = ApiMiddleware(app)
     d = deps()
     for _ in range(60):

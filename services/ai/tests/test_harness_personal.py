@@ -145,7 +145,7 @@ _PYTHON = {
 }
 
 P = "11111111-1111-4111-8111-111111111111"
-O = "44444444-4444-4444-8444-444444444444"
+OFFER = "44444444-4444-4444-8444-444444444444"
 E = "55555555-5555-4555-8555-555555555555"
 T = "66666666-6666-4666-8666-666666666666"
 U = "33333333-3333-4333-8333-333333333333"
@@ -157,10 +157,10 @@ _CORE = {
     "unbookmark_posting": ({"posting_id": P}, ("DELETE", f"/api/v1/postings/{P}/bookmark")),
     "apply_to_posting": ({"posting_id": P}, ("POST", f"/api/v1/postings/{P}/apply")),
     "list_offers": ({}, ("GET", "/api/v1/me/offers")),
-    "get_offer": ({"offer_id": O}, ("GET", f"/api/v1/me/offers/{O}")),
-    "accept_offer": ({"offer_id": O}, ("POST", f"/api/v1/me/offers/{O}/accept")),
-    "decline_offer": ({"offer_id": O}, ("POST", f"/api/v1/me/offers/{O}/decline")),
-    "send_offer_message": ({"offer_id": O, "body": "hi"}, ("POST", f"/api/v1/me/offers/{O}/messages")),
+    "get_offer": ({"offer_id": OFFER}, ("GET", f"/api/v1/me/offers/{OFFER}")),
+    "accept_offer": ({"offer_id": OFFER}, ("POST", f"/api/v1/me/offers/{OFFER}/accept")),
+    "decline_offer": ({"offer_id": OFFER}, ("POST", f"/api/v1/me/offers/{OFFER}/decline")),
+    "send_offer_message": ({"offer_id": OFFER, "body": "hi"}, ("POST", f"/api/v1/me/offers/{OFFER}/messages")),
     "send_offer": ({"profile_id": U, "message": "커피챗 하실래요?"}, ("POST", f"/api/v1/profiles/{U}/offer")),
     "list_calendar_events": ({}, ("GET", "/api/v1/calendar/events?from=")),
     "create_calendar_event": ({"type": "INTERVIEW", "title": "면접", "starts_at": "2026-10-23T01:00:00Z", "ends_at": "2026-10-23T02:00:00Z"}, ("POST", "/api/v1/calendar/events")),
@@ -411,7 +411,7 @@ async def test_core_ids_cannot_rewrite_the_path():
             "name": "bookmark_posting",
             "id": "c1",
             "type": "tool_call",
-            "args": {"posting_id": f"../../me/offers/{O}/accept?x="},
+            "args": {"posting_id": f"../../me/offers/{OFFER}/accept?x="},
         }]}, {"content": "done"}]),
         db=None,
         core=CoreClient("http://core.test", "secret", httpx.MockTransport(handler)),
@@ -901,7 +901,7 @@ async def test_edit_document_id_cannot_rewrite_the_path():
             "name": "edit_document",
             "id": "c1",
             "type": "tool_call",
-            "args": {"document_id": f"x/../../postings/{O}/apply?", "after": "hi"},
+            "args": {"document_id": f"x/../../postings/{OFFER}/apply?", "after": "hi"},
         }]}, {"content": "done"}]),
         db=None,
         core=CoreClient("http://core.test", "secret", httpx.MockTransport(handler)),

@@ -418,7 +418,7 @@ async def test_the_saved_pdf_goes_to_the_bucket_and_the_row_keeps_the_key(monkey
     monkeypatch.setattr(files, "put_object", put)
     monkeypatch.setattr(files, "delete_object", delete)
     db = _Exec()
-    bucket, token = _bind()
+    _bucket, token = _bind()
     try:
         assert await docs._insert_source(db, {"user_id": str(USER)}, "이력서.pdf", b"%PDF", 1)
     finally:

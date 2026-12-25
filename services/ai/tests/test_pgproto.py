@@ -286,6 +286,10 @@ def _self_signed(tmp: Path) -> tuple[Path, Path]:
     return cert, key
 
 
+def _has_openssl() -> bool:
+    return subprocess.run(["openssl", "version"], capture_output=True).returncode == 0
+
+
 def _listen() -> socket.socket:
     sock = socket.create_server(("127.0.0.1", 0))
     sock.settimeout(10)
@@ -293,8 +297,7 @@ def _listen() -> socket.socket:
 
 
 async def test_tcp_tls_is_started_by_asyncio_not_a_prewrapped_socket(tmp_path, monkeypatch):
-    openssl = subprocess.run(["openssl", "version"], capture_output=True)
-    if openssl.returncode != 0:
+    if not _has_openssl():
         pytest.skip("openssl is not available")
     cert, key = _self_signed(tmp_path)
     server_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)

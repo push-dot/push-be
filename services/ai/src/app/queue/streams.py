@@ -177,7 +177,7 @@ class StreamQueue:
         if not queues:
             return set()
         flags = await self.redis.mget([PAUSE_PREFIX + queue for queue in queues])
-        return {queue for queue, flag in zip(queues, flags) if flag is not None}
+        return {queue for queue, flag in zip(queues, flags, strict=False) if flag is not None}
 
     async def pause(self, queue: str) -> None:
         await self.redis.set(PAUSE_PREFIX + queue, "1")

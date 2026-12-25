@@ -76,7 +76,7 @@ def _md_to_pdf_reportlab(md: str, out) -> None:
     pdfmetrics.registerFont(UnicodeCIDFont("HYGothic-Medium"))
     c = canvas.Canvas(out if hasattr(out, "write") else str(out),
                       pagesize=A4)
-    width, height = A4
+    _width, height = A4
     margin, y = 20 * mm, height - 20 * mm
     max_chars = 42
 

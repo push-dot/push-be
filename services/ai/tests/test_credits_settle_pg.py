@@ -369,7 +369,7 @@ async def test_usage_racing_a_close_never_leaves_a_negative_balance(credit_db):
         jid = await job(pool, user, rng.randint(0, credits), 0, company=company)
         store = AiUsageStore(DB(pool))
 
-        async def write(cost, delay):
+        async def write(cost, delay, store=store, user=user, jid=jid):
             # Spread the writes before, during and after the close.
             await asyncio.sleep(delay)
             try:
@@ -377,7 +377,7 @@ async def test_usage_racing_a_close_never_leaves_a_negative_balance(credit_db):
             except LostClaim:
                 pass
 
-        async def finish():
+        async def finish(jid=jid):
             await pool.execute("UPDATE ai_jobs SET status = 'DONE' WHERE id = $1", jid)
             await settle(pool, jid)
 
@@ -864,7 +864,7 @@ async def queued_behind_owner(pool, user, *calls):
     row in this order."""
     async def waiting(count):
         sql = "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
-        while await pool.fetchval(sql) < count:
+        while await pool.fetchval(sql) < count:  # noqa: ASYNC110  the database is polled; no event tells
             await asyncio.sleep(0.02)
 
     tasks = []

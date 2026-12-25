@@ -21,7 +21,7 @@ def test_cursor_roundtrip():
     dec = decode_cursor(c.encode())
     assert dec.created_at == c.created_at
     assert dec.id == c.id
-    with pytest.raises(Exception):
+    with pytest.raises(ValueError):
         decode_cursor("!!!notbase64!!!")
 
 

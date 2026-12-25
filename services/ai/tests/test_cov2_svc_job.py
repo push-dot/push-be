@@ -194,7 +194,7 @@ async def test_analyze_gate_rejection_writes_nothing():
 
 async def test_analyze_cannot_touch_another_users_job_or_application():
     s = _svc()
-    j, app, ids = _seed(s, user=A)
+    j, app, _ids = _seed(s, user=A)
     assert (await _code(s.analyze(B, j.id, app.id, 1, [], None))
             ).code == "NOT_FOUND"
     j_b, _, _ = _seed(s, user=B)
@@ -223,7 +223,7 @@ async def test_analyze_rejects_application_of_another_job():
 
 async def test_analyze_rejects_missing_foreign_or_archived_evidence():
     s = _svc()
-    j, app, ids = _seed(s)
+    j, app, _ids = _seed(s)
     foreign = f.evidence(B, "B's secret")
     s.evidence.put(foreign)
     for eid in (uuid4(), foreign.id):

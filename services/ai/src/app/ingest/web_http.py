@@ -42,7 +42,7 @@ class _PinnedBackend:
     def __getattr__(self, name: str):
         return getattr(self._inner, name)
 
-    async def connect_tcp(self, host: str, port: int, timeout=None,
+    async def connect_tcp(self, host: str, port: int, timeout=None,  # noqa: ASYNC109  httpcore's signature
                           local_address=None, socket_options=None):
         ips = self._pins.get(host.lower())
         if not ips:

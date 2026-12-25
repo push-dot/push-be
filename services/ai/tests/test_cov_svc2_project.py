@@ -53,7 +53,7 @@ def test_build_blueprints_cycles_required_then_preferred_gaps():
     out = build_blueprints(user_id, app_id, gap_id,
                            _analysis(app_id, ["go", "k8s"], ["rust"]), T0)
     assert [b.skills for b in out] == [["go"], ["k8s"], ["rust"], ["go"]]
-    assert [b.title for b in out][0] == "Gap project 1: go"
+    assert next(b.title for b in out) == "Gap project 1: go"
     assert all(b.state == ent.BLUEPRINT_DRAFT and b.revision == 1 for b in out)
     assert all(b.user_id == user_id and b.application_id == app_id
                and b.gap_analysis_id == gap_id for b in out)
@@ -315,7 +315,7 @@ async def test_verify_evidence_unknown_or_foreign_evidence_is_not_found():
 
 
 async def test_verify_evidence_stale_revision_conflicts():
-    svc, store, user_id, project_id, e = _verify_fixture(ev_rev=2)
+    svc, _store, user_id, project_id, e = _verify_fixture(ev_rev=2)
     with pytest.raises(DomainError) as err:
         await svc.verify_evidence(user_id, project_id, e.id, 1)
     assert _code(err) == "REVISION_CONFLICT"

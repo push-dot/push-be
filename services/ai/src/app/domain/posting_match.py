@@ -13,7 +13,7 @@ def cosine_similarity(left, right) -> float:
     dot = 0.0
     left_norm = 0.0
     right_norm = 0.0
-    for one, other in zip(left, right):
+    for one, other in zip(left, right, strict=True):
         dot += float(one) * float(other)
         left_norm += float(one) * float(one)
         right_norm += float(other) * float(other)

@@ -146,7 +146,7 @@ def _changed_lines(hunks: list) -> int:
 
 
 def _common(a: list, b: list) -> int:
-    return next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+    return next((i for i, (x, y) in enumerate(zip(a, b, strict=False)) if x != y), min(len(a), len(b)))
 
 
 async def _document_lines(ctx: ToolContext, document_id: UUID, version_id: UUID | None = None) -> list[str] | None:

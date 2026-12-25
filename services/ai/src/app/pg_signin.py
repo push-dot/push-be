@@ -38,7 +38,7 @@ def scram_client_proof(password: str, client_first_bare: str,
     stored_key = hashlib.sha256(client_key).digest()
     auth = f"{client_first_bare},{server_first},{client_final_wo_proof}"
     client_sig = hmac.new(stored_key, auth.encode(), hashlib.sha256).digest()
-    proof = bytes(a ^ b for a, b in zip(client_key, client_sig))
+    proof = bytes(a ^ b for a, b in zip(client_key, client_sig, strict=True))
     server_key = hmac.new(salted, b"Server Key", hashlib.sha256).digest()
     server_sig = hmac.new(server_key, auth.encode(), hashlib.sha256).digest()
     return base64.b64encode(proof).decode(), server_sig
