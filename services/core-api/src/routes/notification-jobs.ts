@@ -99,24 +99,23 @@ const DUE_REMINDERS = claimed(`SELECT e.user_id, e.id, e.title, 'remind:' || e.i
 
 // One row per user and posting: a bookmark or an application the user has not submitted yet. The push bot is
 // the delivery target, so its mute and the user's deadline setting decide whether the row leaves the query.
-const BRIEFING_DEADLINES = `SELECT x.user_id, p.id, p.title, p.id::text AS source_id, 'posting' AS source_kind,
+// Starts from the postings due that day: the lateral part reads only their bookmarks and applications.
+export const BRIEFING_DEADLINES = `SELECT x.user_id, p.id, p.title, p.id::text AS source_id, 'posting' AS source_kind,
       pb.id AS bot_id, c.id AS conversation_id
-    FROM (
-      SELECT bk.user_id, bk.posting_id FROM users u0 JOIN bookmarks bk ON bk.user_id = u0.id
+    FROM job_postings p
+    CROSS JOIN LATERAL (
+      SELECT bk.user_id FROM users u0 JOIN bookmarks bk ON bk.user_id = u0.id WHERE bk.posting_id = p.id
       UNION
-      SELECT a.user_id, j.source_posting_id AS posting_id
-      FROM applications a JOIN jobs j ON j.id = a.job_id
-      WHERE a.stage IN ('DISCOVERED', 'PREPARING', 'READY') AND j.source_posting_id IS NOT NULL
+      SELECT a.user_id FROM jobs j JOIN applications a ON a.job_id = j.id
+      WHERE j.source_posting_id = p.id AND a.stage IN ('DISCOVERED', 'PREPARING', 'READY')
     ) x
-    JOIN job_postings p ON p.id = x.posting_id AND p.deadline = $1::date AND p.closed_at IS NULL
     JOIN bots pb ON pb.user_id = x.user_id AND pb.kind = 'push' AND pb.deleted_at IS NULL AND NOT pb.notifications_muted
     JOIN users u ON u.id = x.user_id AND u.deletion_requested_at IS NULL
     LEFT JOIN user_settings s ON s.user_id = x.user_id
     LEFT JOIN LATERAL (
       SELECT id FROM conversations WHERE bot_id = pb.id ORDER BY created_at LIMIT 1
     ) c ON true
-    WHERE COALESCE(s.notify_deadline, true)
-      AND EXISTS (SELECT 1 FROM job_postings src WHERE src.id = p.id)`;
+    WHERE p.deadline = $1::date AND p.closed_at IS NULL AND COALESCE(s.notify_deadline, true)`;
 
 const BRIEFING_INTERVIEWS = `SELECT e.user_id, e.id, e.title, e.starts_at, e.id::text AS source_id,
       'calendar_event' AS source_kind, pb.id AS bot_id, c.id AS conversation_id

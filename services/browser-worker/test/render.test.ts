@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import { BrowserBudget, LEASE_MS, MONTH_LIMIT_MS } from "../src/budget.ts";
 import type { BudgetStorage } from "../src/budget.ts";
-import { handleRender, mayLoad, publicUrl } from "../src/render.ts";
+import { handleRender, mayLoad, publicUrl, readerPage } from "../src/render.ts";
 import type { Renderer } from "../src/render.ts";
 import type { BrowserEnv } from "../src/types.ts";
 
@@ -140,4 +140,10 @@ test("a render charges the time from open to close once: also a page that timed 
   });
   await read(page, "00000000-0000-4000-8000-0000000b7075");
   assert.equal(charged.length, 5);
+});
+
+test("the page reader goes by the name the AI service reads with", async () => {
+  const asked: Array<object> = [];
+  await readerPage({ newPage: async (options) => {asked.push(options);} });
+  assert.deepEqual(asked, [{ locale: "ko-KR", userAgent: "PushBot/1.0 (+https://push.devcyjoon.tech/bot)" }]);
 });

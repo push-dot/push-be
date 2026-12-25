@@ -1,3 +1,4 @@
+import { outside } from "../outside.ts";
 import { auditActorFromRequest, recordAuditEvent } from "../audit.ts";
 import { masterKey } from "../crypto.ts";
 import { one, query } from "../db.ts";
@@ -106,7 +107,7 @@ export const driveAccessToken = async (ctx: Ctx, connection: DriveConnection): P
 };
 
 const readText = async (ctx: Ctx, token: string, fileId: string, mimeType: string): Promise<string> => {
-  const http = ctx.deps.fetch ?? fetch;
+  const http = outside(ctx.deps.fetch ?? fetch, "download");
   const url = mimeType === GOOGLE_DOC
     ? `${DRIVE_API}${encodeURIComponent(fileId)}/export?mimeType=text/plain`
     : `${DRIVE_API}${encodeURIComponent(fileId)}?alt=media`;
@@ -136,7 +137,7 @@ export const importOneDriveFile = async (ctx: Ctx, fileId: string): Promise<Impo
     const connection = await loadDriveConnection(ctx);
     if (!connection) {throw integrationRequired();}
     const token = await driveAccessToken(ctx, connection);
-    const http = ctx.deps.fetch ?? fetch;
+    const http = outside(ctx.deps.fetch ?? fetch, "google");
     const metaRes = await http(
       `${DRIVE_API}${encodeURIComponent(fileId)}?fields=id,name,mimeType,size,webViewLink`,
       { headers: { authorization: "Bearer " + token } },

@@ -142,7 +142,8 @@ class AIGate:
                 await self._permit(user_id).check()
                 c = await self.chat.chat(
                     self.managed_key, name + ":online", system, user)
-        except Exception:
+        except Exception as exc:
+            logging.getLogger(__name__).warning("company research failed: %s", type(exc).__name__)
             return ""
         await self._meter(user_id, model or _SEARCH_MODEL,
                           c.input_tokens, c.output_tokens, job_id, cost=_cost_of(name, c))
@@ -250,10 +251,17 @@ class AIGate:
         user_id, job_id = turn["owner"]
         waiting = turn["unreported"]
         url = str(getattr(self._levers_config(), "ai_base_url", "")).rstrip("/") + "/generation"
+        known: dict[str, dict] = {}
         async with httpx.AsyncClient(transport=transport, timeout=10) as client:
             for delay in _RECORD_DELAYS_S:
                 await asyncio.sleep(delay)
                 for request_id, model in list(waiting.items()):
+                    if usage := known.get(request_id):
+                        if not await self._charge_late(
+                                user_id, job_id, request_id, model, usage,
+                                usage_id=turn.get("usage_id"), generation=turn.get("usage_generation")):
+                            waiting.pop(request_id, None)
+                        continue
                     try:
                         answer = await client.get(
                             url, params={"id": request_id}, headers={"Authorization": "Bearer " + self.managed_key})
@@ -269,16 +277,17 @@ class AIGate:
                         # The recorded cost of a web search request also has the search fee.
                         "cost_usd": None if model.endswith(":online") else record.get("total_cost"),
                     }
-                    waiting.pop(request_id, None)
-                    await self._charge_late(
-                        user_id, job_id, request_id, model, usage,
-                        usage_id=turn.get("usage_id"), generation=turn.get("usage_generation"))
+                    known[request_id] = usage
+                    if not await self._charge_late(
+                            user_id, job_id, request_id, model, usage,
+                            usage_id=turn.get("usage_id"), generation=turn.get("usage_generation")):
+                        waiting.pop(request_id, None)
                 if not waiting:
                     return
-        logging.getLogger(__name__).warning("%d cut requests have no cost on record and stay free", len(waiting))
+        logging.getLogger(__name__).warning("%d cut requests were not charged and stay free", len(waiting))
 
     async def _charge_late(self, user_id, job_id, request_id: str, model: str, usage: dict, *,
-                           usage_id=None, generation=None) -> None:
+                           usage_id=None, generation=None) -> bool | None:
         from app.queue.credits import charge_late
 
         row = ent.AiUsage(
@@ -290,9 +299,9 @@ class AIGate:
 
         async def work():
             tried = {"turn_row": usage_id, "generation": generation} if usage_id else {}
-            await charge_late(self.db.q(), self.usage, row, job_id, **tried)
+            return await charge_late(self.db.q(), self.usage, row, job_id, **tried)
 
-        await self.db.run(work)
+        return await self.db.run(work)
 
     async def _settle(self, usage_id: Optional[UUID], model: str,
                       input_tokens: int, output_tokens: int,

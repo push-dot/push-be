@@ -269,6 +269,9 @@ async def site_granted(db, conversation_id, url: str) -> bool:
 async def remember_site(db, conversation_id, url: str) -> None:
     """Written for an answered 항상 허용 just before the tool runs, with what the page is known
     to be now. A job that dies first remembers nothing."""
+    # No DNS name is longer, and the column would refuse it and fail the turn.
+    if len(site_host(url)) > 253:
+        return
     page = await site_page(db, conversation_id, url)
     await db.q().execute(
         "INSERT INTO bot_site_grants (bot_id, host, kind) SELECT c.bot_id, $2, $3 "

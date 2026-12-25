@@ -2,6 +2,8 @@ import { recordAuditEvent } from "./audit.ts";
 import { query } from "./db.ts";
 import { asJsonObject } from "./json.ts";
 import type { Ctx } from "./types.ts";
+import { outside } from "./outside.ts";
+import { errorForLog } from "./error-log.ts";
 
 export const MAIL_CATEGORIES = ["RECRUITING", "INTERVIEW", "RESULT", "OTHER"] as const;
 export type MailCategory = (typeof MAIL_CATEGORIES)[number];
@@ -92,7 +94,7 @@ export const classifyWithAi = async (
   if (secret) {headers.set("x-push-ai-secret", secret);}
   let res: Response;
   try {
-    res = await (ctx.deps.fetch ?? fetch)(origin + "/internal/mail/classify", {
+    res = await outside(ctx.deps.fetch ?? fetch, "classify")(origin + "/internal/mail/classify", {
       method: "POST",
       headers,
       body: JSON.stringify({
@@ -105,10 +107,14 @@ export const classifyWithAi = async (
         })),
       }),
     });
-  } catch {
+  } catch (error) {
+    console.error(`mail classification failed: ${messages.length} left unclassified, ${errorForLog(error)}`);
     return out;
   }
-  if (!res.ok) {return out;}
+  if (!res.ok) {
+    console.error(`mail classification failed: ${messages.length} left unclassified, status ${res.status}`);
+    return out;
+  }
   const body = asJsonObject(await res.json().catch(() => ({})));
   const payload = asJsonObject(body.data);
   const raw = payload.categories ?? payload.results;

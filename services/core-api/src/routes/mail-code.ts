@@ -19,6 +19,7 @@ const ownerOf = (ctx: Ctx, purpose: MailPurpose, email: string) =>
 const latestMail = (where: string) => `SELECT sent_at FROM contact_email_codes WHERE ${where} AND purpose = $2 ORDER BY sent_at DESC LIMIT 1`;
 const consumeMailOpen = (where: string) => `UPDATE contact_email_codes SET consumed_at = $2 WHERE ${where} AND purpose = $3 AND consumed_at IS NULL`;
 const INSERT_MAIL = "INSERT INTO contact_email_codes (id, user_id, email, code_hash, expires_at, attempts, sent_at, consumed_at, purpose) VALUES ($1,$2,$3,$4,$5,0,$6,NULL,$7)";
+const FREE_COOLDOWN = "UPDATE contact_email_codes SET sent_at = $2 WHERE id = $1";
 const activeMail = (where: string) => `SELECT id, email, code_hash, expires_at, attempts FROM contact_email_codes WHERE ${where} AND purpose = $2 AND consumed_at IS NULL ORDER BY sent_at DESC LIMIT 1`;
 const TAKE_MAIL_ATTEMPT = "UPDATE contact_email_codes SET attempts = attempts + 1 WHERE id = $1 AND attempts < $2 AND consumed_at IS NULL RETURNING attempts";
 const CONSUME_MAIL = "UPDATE contact_email_codes SET consumed_at = $2 WHERE id = $1 AND consumed_at IS NULL RETURNING id";
@@ -54,6 +55,10 @@ export const sendMailCode = async (ctx: Ctx, purpose: MailPurpose, email: string
     text: `인증 코드: ${code}\n10분 안에 입력해 주세요.`,
     html: `<p>인증 코드: <strong>${code}</strong></p><p>10분 안에 입력해 주세요.</p>`,
     idempotencyKey: id,
+  }).catch(async (error: unknown) => {
+    // A mail that did not go out must not hold back the next try.
+    await query(ctx.deps.query, FREE_COOLDOWN, [id, new Date(ctx.now.getTime() - MAIL_COOLDOWN_SEC * 1000).toISOString()]);
+    throw error;
   });
   return { cooldownSeconds: MAIL_COOLDOWN_SEC, expiresAt: ts(expires) };
 };

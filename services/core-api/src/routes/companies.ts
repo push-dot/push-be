@@ -1,3 +1,4 @@
+import { outside } from "../outside.ts";
 import { boundTransaction, lockOwner } from "../billing/credits.ts";
 import { isLockTimeout, isUndefinedColumn, isUnique, one, query } from "../db.ts";
 import type { Query, Row } from "../db.ts";
@@ -160,8 +161,8 @@ const rowOf = (body: unknown): JsonObject | null => {
   return Object.fromEntries(Object.entries(row));
 };
 
-const postNts = async (ctx: Ctx, url: string, payload: unknown): Promise<JsonObject | null> => {
-  const fetchImpl = ctx.deps.fetch ?? fetch;
+export const postNts = async (ctx: Ctx, url: string, payload: unknown): Promise<JsonObject | null> => {
+  const fetchImpl = outside(ctx.deps.fetch ?? fetch, "nts");
   let res: Response;
   try {
     res = await fetchImpl(url, {

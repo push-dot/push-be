@@ -67,6 +67,15 @@ def _request_id(resp) -> str | None:
     return headers.get("x-request-id") or headers.get("x-openrouter-request-id")
 
 
+def _json(resp) -> dict:
+    """{} for a body that is not a JSON object, such as a proxy's error page: the status still counts."""
+    try:
+        body = resp.json()
+    except ValueError:
+        return {}
+    return body if isinstance(body, dict) else {}
+
+
 class OpenAIClient:
     def __init__(self, base_url: str = "https://openrouter.ai/api/v1", config=None):
         self._client = httpx.AsyncClient(timeout=60)
@@ -86,11 +95,13 @@ class OpenAIClient:
             self.base_url + "/chat/completions",
             json=body,
             headers=headers)
-        body = resp.json()
+        body = _json(resp)
         if resp.status_code != 200:
             msg = (body.get("error") or {}).get("message") or \
                 f"openai status {resp.status_code}"
             raise ProviderHttpError(resp.status_code, msg, _request_id(resp))
+        if not body:
+            raise ProviderHttpError(502, "openai returned an unreadable answer", _request_id(resp))
         if not body.get("choices"):
             raise ValueError("openai returned no choices")
         return ent.AICompletion(
@@ -120,7 +131,7 @@ class OpenAIClient:
                 headers=headers) as resp:
             if resp.status_code != 200:
                 await resp.aread()
-                body = resp.json()
+                body = _json(resp)
                 msg = (body.get("error") or {}).get("message") or \
                     f"openai status {resp.status_code}"
                 raise ProviderHttpError(resp.status_code, msg, _request_id(resp))

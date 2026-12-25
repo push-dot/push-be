@@ -129,10 +129,11 @@ async def test_chat_without_choices_is_an_error():
         await _client(handler).chat(KEY, FREE, "", "hi")
 
 
-async def test_chat_non_json_gateway_page_raises_value_error():
+async def test_chat_non_json_gateway_page_keeps_its_status():
     handler, _ = _capture(httpx.Response(502, content=b"<html>bad gateway"))
-    with pytest.raises(ValueError):
+    with pytest.raises(ProviderHttpError) as raised:
         await _client(handler).chat(KEY, FREE, "", "hi")
+    assert raised.value.status_code == 502
 
 
 async def test_chat_timeout_propagates_to_caller():

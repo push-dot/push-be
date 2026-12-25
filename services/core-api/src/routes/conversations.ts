@@ -24,6 +24,7 @@ import { DOCUMENT_MAX_BYTES, assertCompanyStorageRoom, declaredTooLarge, isPdf }
 import { langOf } from "./agenda.ts";
 import { rejectArchived } from "./documents.ts";
 import { readObject, sentByApply } from "./recruiting-shared.ts";
+import { errorForLog } from "../error-log.ts";
 
 const AI_PROVIDERS = new Set(["OPENAI", "OPENROUTER", "CLAUDE", "GEMINI", "GROK"]);
 const EFFORTS = new Set(["LOW", "MEDIUM", "HIGH", "MAX"]);
@@ -259,8 +260,9 @@ export async function archiveConversation(ctx: Ctx, idRaw: string, archived = tr
   if (archived) {
     try {
       await query(ctx.deps.query, ARCHIVE_ORPHAN_EVIDENCE, [ctx.user.id, id, now]);
-    } catch {
+    } catch (error) {
       // A conflicting evidence write does not fail the archive.
+      console.error(`evidence of an archived chat not archived: ${errorForLog(error)}`);
     }
   }
   return data(200, convDto(updated), ctx.rid);

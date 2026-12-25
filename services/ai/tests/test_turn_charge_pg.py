@@ -123,6 +123,62 @@ async def test_a_cost_that_comes_late_is_charged_once(pg, record, late):  # noqa
     assert await _open_holds(pool, user) == 0
 
 
+def _after_first_try(monkeypatch, gate, then):
+    """Counts the late charge's tries and runs `then` right after the first one."""
+    tries, charge = [], gate._charge_late
+
+    async def counted(*args, **kwargs):
+        later = await charge(*args, **kwargs)
+        tries.append(later)
+        if len(tries) == 1:
+            await then()
+        return later
+
+    monkeypatch.setattr(gate, "_charge_late", counted)
+    return tries
+
+
+async def _cut(pool, user, books):
+    await grant(pool, GRANT, user=user)
+    gate, turn, jid = await _answered(pool, user, _usage(100, 10, 0.001), None, books=books)
+    turn["unreported"] = {f"gen-{jid}": DEEPSEEK}
+    return gate, turn, jid
+
+
+async def test_a_cost_known_while_the_job_is_still_closing_is_charged_at_the_next_try(pg, monkeypatch):  # noqa: F811
+    pool, new_user, _ = pg
+    user, books = await new_user(), _Books(RECORD)
+    gate, turn, jid = await _cut(pool, user, books)
+
+    async def close():
+        await pool.execute("UPDATE ai_jobs SET status = 'DONE' WHERE id = $1", jid)
+        await settle(pool, jid)
+
+    tries = _after_first_try(monkeypatch, gate, close)
+    # The turn's reported usage is booked first; the late charge of the cut request is then called by hand.
+    await settle_turn(gate, {**turn, "unreported": {}}, True)
+    await gate.charge_unreported(turn)
+    assert (len(tries), books.asked, turn["unreported"]) == (2, 1, {})
+    assert await available(pool, user) == GRANT - 2_500 - 465
+
+
+@pytest.mark.parametrize(("status", "expected_tries"), [("RUNNING", 4), ("QUEUED", 1), ("RETRY", 1)])
+async def test_a_job_that_never_closes_is_not_charged(pg, monkeypatch, status, expected_tries):  # noqa: F811
+    pool, new_user, _ = pg
+    user, books = await new_user(), _Books(RECORD)
+    gate, turn, jid = await _cut(pool, user, books)
+    await pool.execute("UPDATE ai_jobs SET status = $2 WHERE id = $1", jid, status)
+
+    async def nothing():
+        pass
+
+    tries = _after_first_try(monkeypatch, gate, nothing)
+    await gate.charge_unreported(turn)
+    assert (len(tries), books.asked) == (expected_tries, 1)
+    assert await pool.fetchval(
+        "SELECT count(*) FROM ai_usage WHERE user_id = $1 AND input_tokens = 8", user) == 0
+
+
 async def test_a_cut_request_openrouter_never_records_leaves_no_hold(pg):  # noqa: F811
     pool, new_user, _ = pg
     user = await new_user()
