@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { macEquals, verifyCodeRequest } from "../src/hmac.ts";
+import { MAX_BODY_BYTES, macEquals, verifyCodeRequest } from "../src/hmac.ts";
 import { NOW, SECRET, USER, signedRequest } from "./sign.ts";
 
 const nowMs = NOW.getTime();
@@ -62,4 +62,24 @@ test("the signature covers x-code-nonce", async () => {
 test("an empty secret is not treated as open", async () => {
   const res = await verifyCodeRequest(await signedRequest("GET", "/api/v1/code/sessions", ""), "", nowMs);
   assert.ok(res instanceof Response && res.status === 500);
+});
+
+test("a signature header that is not 64 hex characters is a 401, and the body is not read", async () => {
+  for (const header of ["x-push-code-sig", "x-push-body-sha256"]) {
+    const request = await signedRequest("POST", "/api/v1/code/sessions", "x".repeat(MAX_BODY_BYTES + 1));
+    request.headers.set(header, "not-hex");
+    const res = await verifyCodeRequest(request, SECRET, nowMs);
+    assert.ok(res instanceof Response && res.status === 401, header);
+    assert.equal(request.bodyUsed, false, header);
+  }
+});
+
+test("a signed body over the limit is a 413, also without a content-length header", async () => {
+  const request = await signedRequest("POST", "/api/v1/code/sessions", "x".repeat(MAX_BODY_BYTES + 1));
+  assert.equal(request.headers.get("content-length"), null);
+  const res = await verifyCodeRequest(request, SECRET, nowMs);
+  assert.ok(res instanceof Response && res.status === 413);
+  if (!(res instanceof Response)) {return;}
+  const body: { error: { code: string } } = await res.json();
+  assert.equal(body.error.code, "PAYLOAD_TOO_LARGE");
 });

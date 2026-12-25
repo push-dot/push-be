@@ -277,3 +277,79 @@ test("a client that hangs up aborts the request to the code worker", async () =>
   client.abort();
   assert.equal(forwarded.signal.aborted, true);
 });
+
+const codeOfBody = async (res: Response): Promise<string> => {
+  const body: { error: { code: string } } = await res.json();
+  return body.error.code;
+};
+
+const internalRequest = async (audience: "user" | "internal"): Promise<Request> => {
+  const body = JSON.stringify({ userId: USER, title: "Code" });
+  const signed = await signedRequest("POST", "/api/v1/internal/code/sessions", body, { audience, key: "bot-turn:9" });
+  return new Request("https://push-be.example/api/v1/internal/code/sessions", { method: "POST", headers: signed.headers, body });
+};
+
+const publicRequest = (): Request => new Request("https://push-be.example/api/v1/code/sessions", {
+  method: "POST", headers: { authorization: "Bearer dev-token", "content-type": "application/json" }, body: "{}",
+});
+
+test("the internal Code route answers only a caller signed as internal", async () => {
+  resetLimits();
+  const { env, deps, seen } = harness("PRO");
+  const res = await handle(await internalRequest("user"), env, deps);
+  assert.equal(res.status, 401);
+  assert.equal(await codeOfBody(res), "UNAUTHENTICATED");
+  assert.equal(seen.length, 0);
+});
+
+test("a Code origin without https, or no code api at all, sends nothing", async () => {
+  for (const request of [() => internalRequest("internal"), async () => publicRequest()]) {
+    resetLimits();
+    const plain = harness("PRO");
+    const refused = await handle(await request(), { ...plain.env, CODE_ORIGIN: "http://code.example" }, plain.deps);
+    assert.equal(refused.status, 500);
+    assert.equal(await codeOfBody(refused), "INTERNAL");
+    assert.equal(plain.seen.length, 0);
+
+    resetLimits();
+    const off = harness("PRO");
+    const missing = await handle(await request(), { ...off.env, CODE: undefined }, off.deps);
+    assert.equal(missing.status, 500);
+    assert.equal(await codeOfBody(missing), "NOT_CONFIGURED");
+  }
+});
+
+test("a body announced as over the limit is a 413 and is not forwarded", async () => {
+  resetLimits();
+  const { env, deps, seen } = harness("PRO");
+  // A multipart upload reaches the Code route with its headers as sent.
+  const res = await handle(new Request("https://push-be.example/api/v1/code/attachments", {
+    method: "POST", headers: { authorization: "Bearer dev-token", "content-type": "multipart/form-data; boundary=b", "content-length": String(20 << 20) }, body: "--b--",
+  }), env, deps);
+  assert.equal(res.status, 413);
+  assert.equal(await codeOfBody(res), "PAYLOAD_TOO_LARGE");
+  assert.equal(seen.length, 0);
+});
+
+test("the caller gets the Code worker's refusal, an empty 204, or an error when it does not answer", async () => {
+  const cases: Array<[() => Promise<Request>, number, string]> = [
+    [() => internalRequest("internal"), 503, "TEMPORARILY_UNAVAILABLE"],
+    [async () => publicRequest(), 500, "INTERNAL"],
+  ];
+  for (const [request, downStatus, downCode] of cases) {
+    const answering = async (fetch: (request: Request) => Promise<Response>): Promise<Response> => {
+      resetLimits();
+      const { env, deps } = harness("PRO");
+      return handle(await request(), { ...env, CODE: { fetch } }, deps);
+    };
+    const refused = await answering(async () => Response.json({ error: { code: "CONFLICT", message: "busy" } }, { status: 409 }));
+    assert.equal(refused.status, 409);
+    assert.equal(await codeOfBody(refused), "CONFLICT");
+    const empty = await answering(async () => new Response(null, { status: 204 }));
+    assert.equal(empty.status, 204);
+    assert.equal(await empty.text(), "");
+    const down = await answering(async () => { throw new Error("binding gone"); });
+    assert.equal(down.status, downStatus);
+    assert.equal(await codeOfBody(down), downCode);
+  }
+});

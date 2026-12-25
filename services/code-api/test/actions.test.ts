@@ -300,3 +300,13 @@ test("another user, another session's action, or an unknown action id is NOT_FOU
   assert.equal(api.core.calls.length + other.core.calls.length, 0);
   assert.equal((await api.store.getAction(api.id, issue?.id ?? ""))?.status, "PENDING");
 });
+
+test("a pending merge whose pull request cannot be read keeps the state it was proposed with", async () => {
+  const api = await setup();
+  await api.propose([{ type: "merge", title: "Rename the flag", body: null, target: null }]);
+  api.core.mergeable = "blocked";
+  api.core.errors["pull-state"] = { status: 502, code: "GITHUB_UNAVAILABLE", message: "down" };
+  const listed = await api.call("GET", api.base);
+  assert.equal(listed.status, 200);
+  assert.match(JSON.stringify(listed.json.data?.[0]?.merge), /"mergeable":"clean"/);
+});

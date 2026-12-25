@@ -40,3 +40,22 @@ test("returning another token's stale lease does not hold up this request", { ti
   gate.open?.();
   assert.ok(background.length >= 1);
 });
+
+test("a failed return of unused hits does not fail the next request", async () => {
+  resetLimits();
+  let now = NOW;
+  let tried = 0;
+  const query: Query = async (sql) => {
+    if (sql.includes("GREATEST(0, hits")) {
+      tried += 1;
+      throw new Error("db down");
+    }
+    return [{ id: USER, created_at: "2026-01-02T03:04:05Z", expires_at: "2099-01-01T00:00:00Z", hits: 4, granted: 4 }];
+  };
+  const deps = { query, now: () => now, sleep: () => new Promise<void>(() => {}), waitUntil: () => {} } as Deps;
+  const me = (token: string) => handle(new Request("https://push-be.example/api/v1/auth/me", { headers: { authorization: `Bearer ${token}` } }), env, deps);
+  assert.equal((await me("token-a")).status, 200);
+  now = new Date(NOW.getTime() + 6000);
+  assert.equal((await me("token-b")).status, 200);
+  assert.equal(tried, 1);
+});
