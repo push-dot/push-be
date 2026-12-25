@@ -34,6 +34,8 @@ export interface FrontEnv {
   /** The VPS dispatcher that alerts the operators about 5xx answers. Empty sends nothing. */
   DISPATCH_ORIGIN?: string;
   DISPATCH_SECRET?: string;
+  /** Test server only. The key staging-front sends; with it the gateway takes the caller's address from that front. */
+  ENTRANCE_KEY?: string;
   DEV_AUTH_TOKEN?: string;
   DEV_USER_ID?: string;
   MANAGED_AI?: string;

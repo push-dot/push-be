@@ -134,6 +134,7 @@ develop에 push하면 테스트 서버가 배포된다. main은 지금처럼 운
 - GitHub 환경 `staging`이 `DATABASE_URL`, `REDIS_PASSWORD`, `AI_SHARED_SECRET`, `INTERNAL_API_SECRET`, `INTERNAL_JOB_TOKEN`, `DISPATCH_SECRET`, `ADMIN_TOKEN`, `TOKEN_ENCRYPTION_KEY`(core만), `DEV_AUTH_TOKEN`과 변수 `AI_HOST`, `DISPATCH_HOST`, `CORE_ORIGIN`을 덮어쓴다. 나머지는 저장소 값을 쓴다.
 - 운영 프록시가 테스트 호스트를 받으려면 저장소 변수 `STAGING_AI_HOST`, `STAGING_DISPATCH_HOST`가 있어야 한다. 테스트 push-agent에 공개 호스트를 주려면 `STAGING_AGENT_HOST`(저장소 변수)와 `staging` 환경의 `AGENT_HOST`를 같은 값으로 넣는다.
 - 운영 프록시는 `STAGING_DISPATCH_HOST`를 `staging-dispatcher:8091`로 보낸다. `push-ai_staging-edge`에서 이 이름은 `staging-front`(Traefik, 64 MB)가 가진다. `staging-front`는 `/sms-api/`를 `staging-sms-api`로, 나머지를 디스패처(`staging-dispatcher-app`)로 보낸다(`traefik/staging-front*.yml`). 그래서 테스트 서버의 경로는 운영 프록시를 다시 배포하지 않고 테스트 배포만으로 바뀐다. `test/routes.sh`가 실제 Traefik 이미지로 이 경로들을 확인한다.
+- `ENTRANCE_KEY`를 넣으면 테스트 디스패처 호스트의 `/api/v1/`와 `/health` 요청을 `staging-front`가 테스트 게이트웨이로 넘긴다. 우리 서버를 먼저 거치는 입구이고, `ENTRANCE_KEY`가 비어 있으면 꺼진다.
 - 마이그레이션은 `gh workflow run migrate.yml --ref develop -f transport=tcp -f environment=staging`으로 돌린다.
 - 처음 한 번은 root가 `push-deploy`를 다시 설치하고 `/opt/push-be-staging`을 만들어야 한다. `harden.sh`를 다시 돌리거나 아래 세 줄을 실행한다.
 

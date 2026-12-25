@@ -80,6 +80,22 @@ export function clientIp(request: Request): string {
     || "";
 }
 
+/**
+ * A request that came in through the test server's own front (infra/vps/traefik/staging-front-routes.yml). The key
+ * header never goes further. With the right key the caller's address is the one that front saw, in place of the
+ * front's own, so limits, core and the AI service see the caller.
+ */
+export async function fromEntrance(request: Request, env: FrontEnv): Promise<Request> {
+  const key = request.headers.get("x-push-entrance-key");
+  if (key === null) {return request;}
+  const headers = new Headers(request.headers);
+  headers.delete("x-push-entrance-key");
+  const caller = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
+  if (caller && await secretEquals(key, env.ENTRANCE_KEY || "")) {headers.set("cf-connecting-ip", caller);}
+  // The new request takes over the body stream and the abort signal.
+  return new Request(request, { headers });
+}
+
 export function corsHeaders(request: Request, env: FrontEnv): Headers {
   const headers = new Headers();
   const origin = request.headers.get("origin") || "";

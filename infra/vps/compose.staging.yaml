@@ -189,6 +189,10 @@ services:
       sbom: false
     user: "65532:65532"
     command: ["--configFile=/etc/traefik/staging-front.yml"]
+    # Both used by traefik/staging-front-routes.yml. An empty key: no way in to the gateway.
+    environment:
+      ENTRANCE_KEY: ${ENTRANCE_KEY:-}
+      ENTRANCE_ORIGIN: ${CORE_ORIGIN:-}
     # A release build must not slow the chats: these weights count only when the processor is full.
     cpu_shares: 4096
     mem_limit: 64m
