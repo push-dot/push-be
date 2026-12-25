@@ -74,6 +74,23 @@ async def test_the_job_guide_opens_no_apply_tool_while_web_only(monkeypatch, swi
     assert "apply_link로 공고 링크를 주고, 지원은 사용자가 웹에서 직접 해요." in guide["text"]
 
 
+@pytest.mark.parametrize("switch", ["true", "false"])
+async def test_the_documents_guide_says_nothing_of_applying_while_web_only(monkeypatch, switch):
+    from pathlib import Path
+
+    from app.harness.personal import tools
+
+    monkeypatch.setenv("APPLY_ON_WEB_ONLY", switch)
+    ctx = ToolContext.__new__(ToolContext)
+    object.__setattr__(ctx, "read_guides", set())
+    guide = await _read_guide(ctx, ReadGuideArgs(name="documents"))
+    written = (Path(tools.__file__).parents[1] / "guides" / "documents.md").read_text("utf-8")
+    written = tools.GUIDE_TOOLS_LINE.sub("", written, count=1)
+    sentence = " 그 공고에 지원할 때는 공고용 사본을 document_ids로 넣어요."
+    assert sentence in written
+    assert guide["text"] == (written.replace(sentence, "") if switch == "true" else written)
+
+
 def _notes(messages) -> list:
     return [m.content for m in messages
             if isinstance(m, SystemMessage) and "서류를 맞춘 공고" in m.content]
