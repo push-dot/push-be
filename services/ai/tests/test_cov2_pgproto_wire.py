@@ -294,7 +294,7 @@ async def test_fetch_decodes_typed_columns():
             ("at", 1184), ("ids", 2951), ("null", 25), ("missing", 25)]
     c = conn(msg(b"1"), msg(b"2"), rowdesc(*cols),
              datarow(str(U1).encode(), b"7", b"t", b'{"a": 1}', b"\\x00ff",
-                     b"2026-10-17 12:30:00+00", ("{%s,%s}" % (U1, U2)).encode(), None),
+                     b"2026-10-17 12:30:00+00", f"{{{U1},{U2}}}".encode(), None),
              complete("SELECT 1"), READY)
     row = await c.fetchrow("SELECT ...")
     assert dict(row) == {
@@ -462,9 +462,9 @@ class _Custom:
     (datetime(2026, 1, 2, tzinfo=timezone(timedelta(hours=9))),
      (0, b"2026-01-02T00:00:00+09:00")),
     (bytearray(b"\x00\xff"), (17, b"\\x00ff")),
-    ({"k": U1}, (3802, ('{"k": "%s"}' % U1).encode())),
+    ({"k": U1}, (3802, f'{{"k": "{U1}"}}'.encode())),
     ([], (2951, b"{}")),
-    ((U1, U2), (2951, ("{%s,%s}" % (U1, U2)).encode())),
+    ((U1, U2), (2951, f"{{{U1},{U2}}}".encode())),
     ([1, True, 3], (1016, b"{1,1,3}")),
     (["a", 'b"c', 1], (1009, b'{"a","b\\"c","1"}')),
     (_Custom(), (0, b"custom")),
@@ -572,6 +572,6 @@ async def test_scram_rejects_ok_without_a_final_message():
 
 def test_array_null_elements():
     assert _parse_array('{a,NULL,"NULL"}') == ["a", None, "NULL"]
-    assert _decode_text(2951, "{%s,NULL}" % U1) == [U1, None]
+    assert _decode_text(2951, f"{{{U1},NULL}}") == [U1, None]
     assert _decode_text(1007, "{1,NULL}") == [1, None]
     assert _bind_param(["a", None]) == (1009, b'{"a",NULL}')

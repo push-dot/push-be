@@ -4,6 +4,7 @@ Runs on a migrated Postgres (BILLING_PG_URL, set by the CI test-db job) and skip
 """
 
 import asyncio
+import contextlib
 import json
 import random
 from datetime import UTC, datetime, timedelta
@@ -372,10 +373,8 @@ async def test_usage_racing_a_close_never_leaves_a_negative_balance(credit_db):
         async def write(cost, delay, store=store, user=user, jid=jid):
             # Spread the writes before, during and after the close.
             await asyncio.sleep(delay)
-            try:
+            with contextlib.suppress(LostClaim):
                 await store.create_for_job(usage(user, cost), jid)
-            except LostClaim:
-                pass
 
         async def finish(jid=jid):
             await pool.execute("UPDATE ai_jobs SET status = 'DONE' WHERE id = $1", jid)

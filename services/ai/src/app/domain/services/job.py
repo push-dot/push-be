@@ -274,10 +274,7 @@ class JobService:
         if category is None or tenure is None:
             return
         plan = ctx.get("plan")
-        if plan is None or str(plan).strip() == "":
-            plan = "FREE"
-        else:
-            plan = str(plan).strip()
+        plan = "FREE" if plan is None or str(plan).strip() == "" else str(plan).strip()
         if plan not in _SAMPLE_PLANS:
             return
         fit = analysis.fit_score

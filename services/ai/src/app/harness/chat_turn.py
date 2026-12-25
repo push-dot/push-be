@@ -366,12 +366,15 @@ async def _close_turn(
         # Not awaited: the answer's end does not wait for the embedding server.
         spawn(_remember_turn(runtime.svc.db, payload, strip_exfil(reply, seen)), name=MEMORY_SAVE)
     run = current_run.get()
-    if run is not None and run.offer and not (sent.done or {}).get("awaiting"):
+    if (
+        run is not None and run.offer
+        and not (sent.done or {}).get("awaiting")
         # The app takes a tap only on the card the last waiting status names.
-        if await _is_pending(runtime.svc.db, run.offer):
-            status = waiting_event(run.offer, "answer")
-            if status is not None:
-                yield "custom", status
+        and await _is_pending(runtime.svc.db, run.offer)
+    ):
+        status = waiting_event(run.offer, "answer")
+        if status is not None:
+            yield "custom", status
     found = listed()
     if sent.done is not None:
         extra = {"operation": to_jsonable(operation)} if operation is not None else {}

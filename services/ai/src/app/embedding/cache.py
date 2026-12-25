@@ -28,7 +28,7 @@ class CachedEmbedder:
         if missing:
             vectors = await self.inner.embed(missing)
             if len(vectors) != len(missing):
-                raise ValueError("embedder returned %d vectors for %d texts" % (len(vectors), len(missing)))
+                raise ValueError(f"embedder returned {len(vectors)} vectors for {len(missing)} texts")
             fresh = dict(zip(missing, vectors, strict=True))
             async with self.redis.pipeline(transaction=False) as pipe:
                 for text, vector in fresh.items():

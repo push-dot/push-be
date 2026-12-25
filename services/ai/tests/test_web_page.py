@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 
 from app.ingest import web_browser
 from app.ingest.web_browser import _parse_connect_target, _start_egress_proxy
@@ -73,10 +74,8 @@ async def test_proxy_pipes_to_validated_ip(monkeypatch):
         await writer.drain()
         assert await reader.readexactly(4) == b"ping"
         writer.close()
-        try:
+        with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(writer.wait_closed(), timeout=2)
-        except TimeoutError:
-            pass
     finally:
         server.close()
         echo_server.close()
@@ -86,9 +85,7 @@ async def test_proxy_pipes_to_validated_ip(monkeypatch):
                 close_clients()
 
         async def _wait(open_server):
-            try:
+            with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(open_server.wait_closed(), timeout=2)
-            except TimeoutError:
-                pass
 
         await asyncio.gather(_wait(server), _wait(echo_server))

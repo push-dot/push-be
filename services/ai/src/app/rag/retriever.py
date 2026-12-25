@@ -68,6 +68,6 @@ def _hit(item) -> Hit:
         source_id=UUID(str(meta["source_id"])),
         document_id=UUID(str(document_id)) if document_id else None,
         score=float(item.score or 0),
-        citation_id="%s:%s:%s" % (meta["source_type"], meta["source_id"], meta["seq"]),
+        citation_id=f"{meta['source_type']}:{meta['source_id']}:{meta['seq']}",
         source_type=str(meta["source_type"]),
     )

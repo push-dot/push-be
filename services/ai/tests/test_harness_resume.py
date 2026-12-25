@@ -87,7 +87,7 @@ async def _run(graph, payload, config):
         pass
     snap = await graph.aget_state(config)
     for task in snap.tasks:
-        for item in getattr(task, "interrupts", ()) or ():
+        for _item in getattr(task, "interrupts", ()) or ():
             pass
     # custom events are not on the snapshot; collect them from a second pass? no.
     return snap

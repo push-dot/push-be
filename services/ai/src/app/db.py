@@ -179,13 +179,12 @@ class DB:
         return tx if tx is not None else self.pool
 
     async def do(self, fn: Callable[[], Awaitable[Any]]) -> Any:
-        async with self.pool.acquire() as conn:
-            async with conn.transaction():
-                token = _tx.set(conn)
-                try:
-                    return await fn()
-                finally:
-                    _tx.reset(token)
+        async with self.pool.acquire() as conn, conn.transaction():
+            token = _tx.set(conn)
+            try:
+                return await fn()
+            finally:
+                _tx.reset(token)
 
     async def run(self, fn: Callable[[], Awaitable[Any]]) -> Any:
         from app.claimctx import LostClaim

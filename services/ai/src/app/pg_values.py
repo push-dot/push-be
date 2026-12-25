@@ -193,7 +193,7 @@ def _bind_param(value: Any) -> tuple[int, bytes | None]:
         if all(isinstance(v, UUID) for v in value):
             body = "{" + ",".join(str(v) for v in value) + "}"
             return _UUIDARRAY, body.encode()
-        if all(isinstance(v, bool) or isinstance(v, int) for v in value):
+        if all(isinstance(v, (bool, int)) for v in value):
             body = "{" + ",".join(str(int(v)) for v in value) + "}"
             return _INT8ARRAY, body.encode()
         return _TEXTARRAY, ("{" + ",".join(map(_array_item, value)) + "}").encode()

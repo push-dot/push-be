@@ -87,7 +87,7 @@ async def forgotten():
 
 
 asyncio.run(forgotten())
-warnings.warn(f"Expected int [input_value={TEXT!r}]", UserWarning)
+warnings.warn(f"Expected int [input_value={TEXT!r}]", UserWarning, stacklevel=1)
 thread = threading.Thread(target=database)
 thread.start()
 thread.join()

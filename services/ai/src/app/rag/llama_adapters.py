@@ -55,7 +55,7 @@ class TeiRerank(BaseNodePostprocessor):
         scores = await self._reranker.rerank(query, texts)
         if len(scores) != len(nodes):
             raise ValueError(
-                "reranker returned %d scores for %d nodes" % (len(scores), len(nodes)))
+                f"reranker returned {len(scores)} scores for {len(nodes)} nodes")
         order = sorted(
             range(len(nodes)), key=lambda index: scores[index], reverse=True)[: self.top_n]
         return [

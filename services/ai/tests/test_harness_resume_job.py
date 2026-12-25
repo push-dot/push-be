@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import json
 from unittest.mock import AsyncMock
 
@@ -114,10 +115,8 @@ async def test_a_retried_gate_answer_finishes_the_run_the_failed_attempt_left():
     first = await run(runtime, _payload(JOB_A, "이 공고에 지원해줘"))
     approval_id = next(chunk["id"] for mode, chunk in first if mode == "custom" and chunk.get("type") == "approval")
     resume = {"resume": {"approvalId": approval_id, "optionId": "approve"}}
-    try:
+    with contextlib.suppress(DomainError):
         await run(runtime, _payload(JOB_B, **resume))
-    except DomainError:
-        pass
     await run(runtime, _payload(JOB_B, **resume))
     assert svc.messages[-1].text == "지원했어요"
 
