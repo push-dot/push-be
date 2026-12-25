@@ -598,3 +598,22 @@ test("each ended Notion revoke writes one line without the token", async () => {
   assert.equal(info.mock.callCount(), 2);
   assert.equal(lines.join("").includes("secret-token"), false);
 });
+
+test("an expired sign-in state is refused before any code is exchanged", async () => {
+  const { calls, query } = recorder((sql) => (sql.startsWith("DELETE FROM oauth_states")
+    ? [{ ...stateRow(sql)?.[0], expires_at: "2026-12-21T23:59:59Z" }] : null));
+  const res = await call("/integrations/notion/callback?state=state-1&code=code-1", { query, fetch: unusedFetch });
+  assert.equal(res.status, 401);
+  assert.equal(calls.some((c) => c.sql.includes("INSERT INTO notion_connections")), false);
+});
+
+test("a 401 without a refresh token marks the connection for reconnecting", async () => {
+  const connection = await connectionRow({ refresh: false });
+  const fake = notionFake(() => new Response("{}", { status: 401 }));
+  const { calls, query } = recorder((sql) => (sql.includes("FROM notion_connections") ? [connection] : null));
+  await assert.rejects(
+    () => notionFetch(ctxFor({ query, fetch: fake.fetch }, env(), NOW), connection, "GET", `/pages/${PAGE}`),
+    (error: unknown) => error instanceof HttpError && error.code === "NOTION_RECONNECT_REQUIRED",
+  );
+  assert.ok(calls.some((c) => c.sql.includes("UPDATE notion_connections SET needs_reauth = true")));
+});

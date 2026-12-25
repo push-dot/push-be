@@ -231,3 +231,65 @@ test("google connect is refused and hidden until GOOGLE_CALENDAR_ENABLED is on",
   assert.match(await (await handle(statusReq(), env, deps)).text(), /"enabled": ?false/);
   assert.match(await (await handle(statusReq(), { ...env, GOOGLE_CALENDAR_ENABLED: "true" }, deps)).text(), /"enabled": ?true/);
 });
+
+const calendarOnly = async (answer: (url: string, init?: RequestInit) => Response, path: string, init: { method?: string; body?: string; breakSql?: string } = {}) => {
+  const { handle } = await import("../src/handler.ts");
+  const { bytesToBase64, encryptAes, masterKey } = await import("../src/crypto.ts");
+  const master = "failure-master-key";
+  const sealed = await encryptAes(await masterKey(master), "access-token", USER, "google");
+  const stored = recorder((sql) => {
+    if (sql.includes("FROM google_integrations")) {
+      return [{
+        user_id: USER, access_ciphertext: bytesToBase64(sealed.ciphertext), access_nonce: bytesToBase64(sealed.nonce),
+        refresh_ciphertext: null, refresh_nonce: null, token_expires_at: null, created_at: "2026-10-01T00:00:00Z", updated_at: "2026-10-01T00:00:00Z",
+        scopes: [GMAIL, CALENDAR],
+      }];
+    }
+    if (sql.includes("FROM google_messages")) {return [{ id: USER, external_id: "m1" }];}
+    return null;
+  });
+  const query: typeof stored.query = async (sql, params) => {
+    if (init.breakSql && sql.includes(init.breakSql)) {throw new Error("database down");}
+    return stored.query(sql, params);
+  };
+  const env = {
+    ...ENV, GOOGLE_CLIENT_ID: "c", GOOGLE_CLIENT_SECRET: "test-client-secret", TOKEN_ENCRYPTION_KEY: master,
+    GOOGLE_GMAIL_BETA_ENABLED: "true", GOOGLE_CALENDAR_ENABLED: "true",
+  };
+  const res = await handle(new Request("https://core.example/api/v1/integrations/google" + path, {
+    method: init.method ?? "GET", body: init.body,
+    headers: { authorization: "Bearer t", "content-type": "application/json", "idempotency-key": crypto.randomUUID() },
+  }), env, { query, now: () => NOW, fetch: async (input, options) => answer(String(input), options) });
+  return { status: res.status, text: await res.text(), calls: stored.calls };
+};
+
+test("a google sync that cannot save its rows is a failure, not a success", async () => {
+  const out = await calendarOnly((url) => Response.json(url.includes("/calendar/")
+    ? { nextSyncToken: "s2", items: [{ id: "e1", status: "confirmed", summary: "call", start: { dateTime: "2026-11-05T02:00:00Z" }, end: { dateTime: "2026-11-05T03:00:00Z" } }] }
+    : { messages: [] }), "/sync", { method: "POST", breakSql: "calendar_events" });
+  assert.equal(out.status, 502);
+  assert.ok(out.calls.some((c) => c.sql.includes("UPDATE operations SET status = 'FAILED'")));
+  assert.equal(out.calls.some((c) => c.sql.includes("status = 'SUCCEEDED'")), false);
+});
+
+test("a calendar event Google did not add is an error and stores nothing", async () => {
+  const body = JSON.stringify({ title: "면접", startsAt: "2026-11-05T02:00:00Z", endsAt: "2026-11-05T03:00:00Z" });
+  for (const answer of [
+    () => new Response("{}", { status: 500 }),
+    // "Already there", but the existing event cannot be read back.
+    (_url: string, init?: RequestInit) => new Response("{}", { status: init?.method === "POST" ? 409 : 500 }),
+  ]) {
+    const out = await calendarOnly(answer, "/events", { method: "POST", body });
+    assert.equal(out.status, 502, out.text);
+    assert.equal(out.calls.some((c) => c.sql.includes("calendar_events")), false);
+  }
+});
+
+test("an HTML-only mail is read as its text", async () => {
+  const html = "<style>p{color:red}</style><p>면접 <b>안내</b></p><script>track()</script>";
+  const out = await calendarOnly(() => Response.json({
+    payload: { mimeType: "multipart/alternative", parts: [{ mimeType: "text/html", body: { data: Buffer.from(html).toString("base64url") } }] },
+  }), "/messages/" + USER);
+  assert.equal(out.status, 200, out.text);
+  assert.equal(parseJson<{ data: { body: string } }>(out.text).data.body, "면접 안내");
+});

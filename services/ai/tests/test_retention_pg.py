@@ -11,6 +11,7 @@ import pytest
 
 from app import account_purge
 from app.account_purge import MESSAGE_REPORTS_SQL, RETENTION, purge_deleted
+from app.infrastructure.images import image_dir
 
 asyncpg = pytest.importorskip("asyncpg")
 URL = os.environ.get("RETENTION_PG_URL", "")
@@ -736,3 +737,63 @@ async def test_notification_keys_of_a_purged_user_go_and_do_not_come_back(db):
     # A live user's removed watch key still comes back (0081).
     await db.execute("DELETE FROM notification_dedupes WHERE dedupe_key = $1", keys[5])
     assert await db.fetchval("SELECT count(*) FROM notification_dedupes WHERE dedupe_key = $1", keys[5]) == 1
+
+
+async def test_a_purged_users_post_images_and_avatar_are_removed_from_disk(db, tmp_path):
+    directory = image_dir(str(tmp_path))
+    os.makedirs(directory, exist_ok=True)
+    for name, days in (("gone", 31), ("kept", 29)):
+        user = uuid.uuid4()
+        await db.execute(
+            "INSERT INTO users (id, provider, provider_subject, display_name, deletion_requested_at) "
+            "VALUES ($1, 'test', md5(random()::text), 'u', now() - make_interval(days => $2))",
+            user, days,
+        )
+        await db.execute(
+            "INSERT INTO posts (id, user_id, category, title, body, image_keys) "
+            "VALUES ($1, $2, 'dev', 't', 'b', $3::jsonb)",
+            uuid.uuid4(), user, json.dumps([f"{name}-post.png"]),
+        )
+        await db.execute("INSERT INTO profiles (user_id, avatar_key) VALUES ($1, $2)", user, f"{name}-avatar.png")
+        for kind in ("post", "avatar"):
+            with open(os.path.join(directory, f"{name}-{kind}.png"), "wb") as file:
+                file.write(b"x")
+
+    await purge_deleted(db, str(tmp_path))
+
+    assert sorted(os.listdir(directory)) == ["kept-avatar.png", "kept-post.png"]
+
+
+async def test_expired_codes_and_ownerless_store_payments_go_only_when_due(db):
+    user = uuid.uuid4()
+    await db.execute(
+        "INSERT INTO users (id, provider, provider_subject, display_name) VALUES ($1, 'test', md5(random()::text), 'u')",
+        user,
+    )
+    exchange, integration = [str(uuid.uuid4()) for _ in range(2)], [str(uuid.uuid4()) for _ in range(2)]
+    for code, other, hours in zip(exchange, integration, (25, 23), strict=True):
+        await db.execute(
+            "INSERT INTO exchange_codes (code, code_challenge, expires_at) "
+            "VALUES ($1, 'c', now() - make_interval(hours => $2))", code, hours,
+        )
+        await db.execute(
+            "INSERT INTO integration_codes (code, user_id, code_challenge, payload, expires_at) "
+            "VALUES ($1, $2, 'c', '{}', now() - make_interval(hours => $3))", other, user, hours,
+        )
+    due, young, owned = (str(uuid.uuid4()) for _ in range(3))
+    for chain, owner, age in ((due, None, "5 years 1 day"), (young, None, "5 years -1 day"), (owned, user, "6 years")):
+        await db.execute(
+            "INSERT INTO iap_subscriptions (id, user_id, platform, original_transaction_id, product_id, status, "
+            "detached_at) VALUES ($1, $2, 'APP_STORE', $3, 'p', 'EXPIRED', now() - $4::text::interval)",
+            uuid.uuid4(), owner, chain, age,
+        )
+
+    await purge_deleted(db, None)
+
+    async def left(table, column, values):
+        rows = await db.fetch(f"SELECT {column} AS v FROM {table} WHERE {column} = ANY($1::text[])", values)
+        return {row["v"] for row in rows}
+
+    assert await left("exchange_codes", "code", exchange) == {exchange[1]}
+    assert await left("integration_codes", "code", integration) == {integration[1]}
+    assert await left("iap_subscriptions", "original_transaction_id", [due, young, owned]) == {young, owned}

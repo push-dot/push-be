@@ -251,3 +251,12 @@ test("each ended Google revoke writes one line without the token", async () => {
   assert.deepEqual(info.mock.calls.map((call) => call.arguments), ["revoked", "already_gone"].map((answer) =>
     [JSON.stringify({ event: "revoke_ended", provider: "google", answer })]));
 });
+
+test("an unreadable Calendar token is not sent to Google and the data is still deleted", async () => {
+  const row = { ...await integrationRow(), access_ciphertext: "AA==", access_nonce: "AA==", refresh_ciphertext: "AA==", refresh_nonce: "AA==" };
+  const { res, calls, google } = await disconnect({ row });
+  assert.equal(res.status, 204);
+  assert.equal(google.requests.length, 0);
+  assert.ok(calls.some((c) => c.sql.startsWith("WITH m AS (DELETE FROM google_messages")));
+  assert.equal(calls.some((c) => c.sql === "DELETE FROM oauth_revocations WHERE id = $1"), false);
+});
