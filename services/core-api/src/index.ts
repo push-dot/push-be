@@ -16,6 +16,7 @@ import { purgeExpiredAuditPartitions, purgeOldAdminAccessLog, purgeOldBrowserAct
 import { sweepPaymentRecords } from "./billing/payment-retention.ts";
 import { purgeFiles, sweepOrphans } from "./files.ts";
 import { purgeEphemeral } from "./routes/vault.ts";
+import { purgeSignInRepeats } from "./sign-in-repeat.ts";
 import { purgeOldGoogleEvents } from "./routes/integrations.ts";
 import { retryRevocations } from "./oauth-revocations.ts";
 import { settleDueRuns } from "./run-settle.ts";
@@ -93,6 +94,9 @@ const worker = {
       const mode = env.STORAGE_SWEEP_QUEUE === "1" ? "queue" : "log";
       ctx.waitUntil(sweepOrphans(deps.query, { files: env.FILES, images: env.IMAGES }, new Date(), mode).catch((error: unknown) => {
         console.error(`scheduled orphan sweep threw: ${errorForLog(error)}`);
+      }));
+      ctx.waitUntil(purgeSignInRepeats(deps.query, new Date()).catch((error: unknown) => {
+        console.error(`scheduled sign-in repeat purge threw: ${errorForLog(error)}`);
       }));
       const request = new Request("https://core.internal/api/v1/internal/memory-tidy/run", {
         method: "POST",

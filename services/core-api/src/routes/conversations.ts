@@ -360,9 +360,8 @@ export const enqueueChatMessage = async (
   const audience = companyId ? "EMPLOYER" : "PERSONAL";
   const queue = queueFor(type, plan, audience);
   const pressure = await checkBackpressure(ctx.deps.query, queue, plan, { userId: ctx.user.id, companyId });
-  // O-76: over the depth gate the turn still queues; the dispatcher holds it in
-  // q:delayed instead of rejecting it, and the queued status shows `ahead`.
-  const delayed = !pressure.ok;
+  // O-76: over the depth gate a turn is not rejected and not held back either: it stands on the stream in its
+  // order, the next free place takes it, and the queued status shows `ahead`.
   const headerKey = (ctx.request.headers.get("idempotency-key") || "").trim();
   const { jobId } = await enqueueJob(ctx.deps.query, {
     now: ctx.now,
@@ -374,7 +373,6 @@ export const enqueueChatMessage = async (
     idempotencyKey: headerKey || undefined,
     conversationId,
     liveOwner,
-    runAfter: delayed ? new Date(ctx.now.getTime() + pressure.retryAfterSec * 1000) : undefined,
   }, ctx.deps.transaction);
   if (headerKey) {
     const existing = await one(ctx.deps.query,
@@ -393,8 +391,8 @@ export const enqueueChatMessage = async (
   const inserted = await one(ctx.deps.query,
     "WITH conv AS (SELECT id FROM conversations WHERE id = $2 AND ((company_id IS NULL AND user_id = $1) OR (" + memberOfCaller("company_id", "$1") + "))), "
     + "msg AS (INSERT INTO messages (id, user_id, conversation_id, role, text, attachments, operation_id, created_at) SELECT $4, $1, conv.id, 'USER', $5, $6::jsonb, NULL, now() FROM conv ON CONFLICT (id) DO NOTHING RETURNING id), "
-    + REJECT_WAITING + ", ev AS (INSERT INTO chat_events (job_id, type, payload) SELECT j.id, 'status', " + QUEUED_STATUS("$7") + " FROM ai_jobs j WHERE j.id = $3 AND EXISTS (SELECT 1 FROM msg) RETURNING job_id) SELECT conv.id FROM conv",
-    [ctx.user.id, conversationId, jobId, messageId, text, JSON.stringify(attachments), lang]);
+    + REJECT_WAITING + ", ev AS (INSERT INTO chat_events (job_id, type, payload) SELECT j.id, 'status', " + QUEUED_STATUS("$7", "$8::boolean") + " FROM ai_jobs j WHERE j.id = $3 AND EXISTS (SELECT 1 FROM msg) RETURNING job_id) SELECT conv.id FROM conv",
+    [ctx.user.id, conversationId, jobId, messageId, text, JSON.stringify(attachments), lang, !pressure.ok]);
   if (!inserted) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
   if (guarded.found) {await noteSecretInChat(ctx, jobId, messageId);}
   const kick = withDispatcher(ctx.env, ctx.deps.fetch ?? fetch, () => kickDispatcher(queue), ctx.traceId ?? ctx.rid);

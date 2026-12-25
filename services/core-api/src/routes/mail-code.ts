@@ -58,8 +58,14 @@ export const sendMailCode = async (ctx: Ctx, purpose: MailPurpose, email: string
   return { cooldownSeconds: MAIL_COOLDOWN_SEC, expiresAt: ts(expires) };
 };
 
-/** Consumes the newest open code for this email and returns its id, or throws EMAIL_CODE_INVALID, EMAIL_CODE_EXPIRED or RATE_LIMITED. */
-export const checkMailCode = async (ctx: Ctx, purpose: MailPurpose, email: string, code: string): Promise<string> => {
+export const consumeMailCode = async (ctx: Ctx, id: string): Promise<void> => {
+  if (!(await one(ctx.deps.query, CONSUME_MAIL, [id, ctx.now.toISOString()]))) {
+    throw new HttpError(400, "EMAIL_CODE_INVALID", "code is invalid");
+  }
+};
+
+/** Checks the newest open code for this email and takes one attempt. Returns the code row id, still unconsumed. */
+export const matchMailCode = async (ctx: Ctx, purpose: MailPurpose, email: string, code: string): Promise<string> => {
   const owner = ownerOf(ctx, purpose, email);
   const row = await one(ctx.deps.query, activeMail(owner.where), [owner.key, purpose]);
   if (!row || String(row.email) !== email) {throw new HttpError(400, "EMAIL_CODE_INVALID", "code is invalid");}
@@ -72,8 +78,12 @@ export const checkMailCode = async (ctx: Ctx, purpose: MailPurpose, email: strin
   if (await sha256Hex(`${String(row.id)}:${code}`) !== String(row.code_hash)) {
     throw new HttpError(400, "EMAIL_CODE_INVALID", "code is invalid", { attemptsLeft: Math.max(0, MAIL_ATTEMPTS - Number(attempt.attempts)) });
   }
-  if (!(await one(ctx.deps.query, CONSUME_MAIL, [String(row.id), ctx.now.toISOString()]))) {
-    throw new HttpError(400, "EMAIL_CODE_INVALID", "code is invalid");
-  }
   return String(row.id);
+};
+
+/** Consumes the newest open code for this email and returns its id, or throws EMAIL_CODE_INVALID, EMAIL_CODE_EXPIRED or RATE_LIMITED. */
+export const checkMailCode = async (ctx: Ctx, purpose: MailPurpose, email: string, code: string): Promise<string> => {
+  const id = await matchMailCode(ctx, purpose, email, code);
+  await consumeMailCode(ctx, id);
+  return id;
 };

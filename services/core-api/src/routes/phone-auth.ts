@@ -6,6 +6,7 @@ import { allow, ipLimitKey } from "../ratelimit.ts";
 import { createSmsSender, smsConfigured } from "../sms/sender.ts";
 import { noteSignup } from "../signup-risk.ts";
 import type { Ctx, UserRow } from "../types.ts";
+import { finishSignInStep } from "../sign-in-repeat.ts";
 import { clearDeletion, issue, resolveUser } from "./auth.ts";
 import { readObject } from "./recruiting-shared.ts";
 
@@ -35,7 +36,7 @@ const TAKE_ATTEMPT = "UPDATE phone_codes SET attempts = attempts + 1 WHERE id = 
 const DROP_CODE = "DELETE FROM phone_codes WHERE id = $1";
 const CONSUME_ONE = "UPDATE phone_codes SET consumed_at = $2 WHERE id = $1 AND consumed_at IS NULL RETURNING id";
 const BY_PHONE = "SELECT id FROM users WHERE phone = $1 AND is_employer = false";
-const INSERT_USER = "INSERT INTO users (id, provider, provider_subject, display_name, locale, created_at, email, email_verified_at, is_employer, password_hash, phone) VALUES ($1,'phone',$2,'user','ko',$3,NULL,NULL,false,NULL,$2)";
+const INSERT_USER = "INSERT INTO users (id, provider, provider_subject, display_name, locale, created_at, email, email_verified_at, is_employer, password_hash, phone) VALUES ($1,'phone',$2,'user','ko',$3,NULL,NULL,false,NULL,$2) ON CONFLICT DO NOTHING";
 const INSERT_SOCIAL = "INSERT INTO users (id, provider, provider_subject, display_name, locale, created_at, email, email_verified_at, is_employer, password_hash, phone) VALUES ($1,$2,$3,'user','ko',$4,$5,$6,false,NULL,$7)";
 const ME = "SELECT id, provider, provider_subject, is_employer FROM users WHERE id = $1";
 const LIST_PROVIDERS = "SELECT provider FROM user_identities WHERE user_id = $1";
@@ -185,11 +186,6 @@ const sendPhone = async (ctx: Ctx): Promise<Response> => {
   return data(202, await sendPhoneCode(ctx, phone), ctx.rid);
 };
 
-const finishOwned = async (ctx: Ctx, userId: string, phone: string, created: boolean): Promise<Response> => {
-  await bindIdentity(ctx, userId, "phone", phone);
-  return session(ctx, userId, created);
-};
-
 const insertSocial = async (ctx: Ctx, userId: string, social: Pick<Social, "provider" | "subject">, phone: string | null, email: string | null): Promise<void> => {
   const now = ctx.now.toISOString();
   await query(ctx.deps.query, INSERT_SOCIAL, [userId, social.provider, social.subject, now, email, email ? now : null, phone]);
@@ -250,29 +246,45 @@ export const createSocialAccount = async (ctx: Ctx, social: Social): Promise<Res
   return session(ctx, userId, true);
 };
 
+// The personal account of a verified phone, made when there is none. ON CONFLICT: a caught violation would abort the
+// transaction this may run in.
+const accountOf = async (ctx: Ctx, phone: string): Promise<{ userId: string; created: boolean }> => {
+  const owner = await one(ctx.deps.query, BY_PHONE, [phone]);
+  if (owner) {return { userId: String(owner.id), created: false };}
+  const userId = crypto.randomUUID();
+  const made = await query(ctx.deps.query, INSERT_USER, [userId, phone, ctx.now.toISOString()])
+    .then((result) => result.rowCount !== 0)
+    .catch((error: unknown) => {
+      if (!isUnique(error)) {throw error;}
+      return false;
+    });
+  if (made) {return { userId, created: true };}
+  const raced = await one(ctx.deps.query, BY_PHONE, [phone]);
+  // No personal account holds the phone, so the clash is a leftover ('phone', number) login on another account.
+  if (!raced) {throw taken("phone");}
+  return { userId: String(raced.id), created: false };
+};
+
 const verifyPhone = async (ctx: Ctx): Promise<Response> => {
   const body = await readObject(ctx.request);
   const phone = phoneOf(body);
   const code = codeOf(body);
+  let codeId: string | null = null;
   if (isReviewPhone(ctx.env, phone)) {
     await checkReviewCode(ctx, phone, code);
   } else {
-    await consumePhoneCode(ctx, await checkPhoneCode(ctx, phone, code));
+    codeId = await checkPhoneCode(ctx, phone, code);
   }
-  const owner = await one(ctx.deps.query, BY_PHONE, [phone]);
-  if (owner) {return finishOwned(ctx, String(owner.id), phone, false);}
-  const userId = crypto.randomUUID();
-  try {
-    await query(ctx.deps.query, INSERT_USER, [userId, phone, ctx.now.toISOString()]);
-  } catch (error) {
-    if (!isUnique(error)) {throw error;}
-    const raced = await one(ctx.deps.query, BY_PHONE, [phone]);
-    // No personal account holds the phone, so the clash is a leftover ('phone', number) login on another account.
-    if (!raced) {throw taken("phone");}
-    return finishOwned(ctx, String(raced.id), phone, false);
-  }
-  await noteSignup(ctx, userId, null);
-  return finishOwned(ctx, userId, phone, true);
+  const { userId, created } = await finishSignInStep(ctx, async (inner) => {
+    if (codeId) {await consumePhoneCode(inner, codeId);}
+    const account = await accountOf(inner, phone);
+    await bindIdentity(inner, account.userId, "phone", phone);
+    await clearDeletion(inner, account.userId);
+    return account;
+  });
+  // Best effort and outside the transaction: it must not undo the account.
+  if (created) {await noteSignup(ctx, userId, null);}
+  return data(200, { ...await issue(ctx, userId), created }, ctx.rid);
 };
 
 export const dispatchPhoneAuth = async (ctx: Ctx, path: string): Promise<Response | null> => {

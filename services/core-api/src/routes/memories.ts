@@ -36,6 +36,8 @@ const CURRENT = `SELECT ${COLS} FROM user_memories WHERE id = $1 AND user_id = $
 const DELETE = "DELETE FROM user_memories WHERE id = $1 AND user_id = $2 RETURNING id, bot_id, text";
 const CLEAR = "DELETE FROM user_memories WHERE user_id = $1 RETURNING bot_id, text";
 const CLEAR_CONVERSATIONS = "DELETE FROM conversation_memories WHERE user_id = $1";
+// The AI saves a missed turn later only if it finished after this (ai conversation_memory.py).
+const MARK_CLEARED = "UPDATE user_consents SET conversation_memory_cleared_at = now() WHERE user_id = $1";
 const LIST_TOPICS = `SELECT id, title, body, bot_id, created_at, updated_at FROM user_memory_topics WHERE user_id = $1 ORDER BY updated_at DESC, id LIMIT ${LIST_LIMIT}`;
 const DELETE_TOPIC = "DELETE FROM user_memory_topics WHERE id = $1 AND user_id = $2 RETURNING id";
 const CLEAR_TOPICS = "DELETE FROM user_memory_topics WHERE user_id = $1";
@@ -164,7 +166,11 @@ const deleteTopic = async (ctx: Ctx, idRaw: string): Promise<Response> => {
 };
 
 const clearConversationMemories = async (ctx: Ctx): Promise<Response> => {
-  await query(ctx.deps.query, CLEAR_CONVERSATIONS, [ctx.user.id]);
+  // The mark first: it waits for a save that holds the consent row, and the delete then takes that row too.
+  await inTransaction(ctx)(async (q) => {
+    await query(q, MARK_CLEARED, [ctx.user.id]);
+    await query(q, CLEAR_CONVERSATIONS, [ctx.user.id]);
+  });
   return noContent(ctx.rid);
 };
 
