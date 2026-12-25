@@ -349,6 +349,7 @@ const otherAccount = (): HttpError => new HttpError(409, "PURCHASE_OTHER_ACCOUNT
 const liveAccount = async (q: Query, userId: string): Promise<boolean> =>
   Boolean(await one(q, "SELECT 1 FROM users WHERE id = $1 AND deletion_requested_at IS NULL", [userId]));
 
+const SET_PLAN = "UPDATE users SET plan = $2, subscription_status = 'ACTIVE', period_ends_at = COALESCE($3::timestamptz, period_ends_at) WHERE id = $1";
 const PURCHASE_ROW = "SELECT user_id, expires_at FROM iap_subscriptions WHERE original_transaction_id = $1";
 const MOVE_PURCHASE = "UPDATE iap_subscriptions SET user_id = $2, detached_at = NULL WHERE original_transaction_id = $1";
 const END_PLAN = "UPDATE users SET plan = 'FREE', subscription_status = 'CANCELED' WHERE id = $1 AND " + STRIPE_LAPSED;
@@ -455,9 +456,7 @@ export const verifyIap = async (ctx: Ctx): Promise<Response> => {
       return;
     }
     await claimPurchase(tx, ctx.user.id, platform, receipt, "ACTIVE", named !== null);
-    await query(q,
-      "UPDATE users SET plan = $2, subscription_status = 'ACTIVE', period_ends_at = COALESCE($3::timestamptz, period_ends_at) WHERE id = $1",
-      [ctx.user.id, current, receipt.expiresAt]);
+    await query(q, SET_PLAN, [ctx.user.id, current, receipt.expiresAt]);
     const lapsed = linked
       ? await one(q, "SELECT 1 FROM iap_subscriptions WHERE original_transaction_id = $1 AND (status = 'CANCELED' OR (status = 'ACTIVE' AND expires_at <= $2::timestamptz))", [linked, ctx.now.toISOString()])
       : null;
@@ -563,9 +562,7 @@ const storeNote = async (
     "UPDATE iap_subscriptions SET status = 'ACTIVE', product_id = $2, expires_at = COALESCE($3::timestamptz, expires_at), sandbox = $4 WHERE original_transaction_id = $1 RETURNING expires_at",
     [transactionId, productId, expiresAt, sandbox]);
   if ((await currentStoreSubscription(ctx, userId)) === transactionId) {
-    await query(ctx.deps.query,
-      "UPDATE users SET plan = $2, subscription_status = 'ACTIVE', period_ends_at = COALESCE($3::timestamptz, period_ends_at) WHERE id = $1",
-      [userId, kind, expiresAt]);
+    await query(ctx.deps.query, SET_PLAN, [userId, kind, expiresAt]);
     const end = updated?.expires_at;
     await grantStorePeriod(ctx.deps.query, {
       userId, token: transactionId, expiresAt: storeExpiry(end) ?? expiresAt,
@@ -576,8 +573,18 @@ const storeNote = async (
 
 type AppleNote = Awaited<ReturnType<StoreReceipts["decodeAppleNotification"]>>;
 
-/** Books a pack the app never reported, for the account the purchase names. The reason when it cannot. */
-const bookNotice = async (ctx: Ctx, note: AppleNote): Promise<string | null> => {
+/** One subscription the app never reported, as verify books a first purchase. The caller holds the account's lock. */
+const bookSubscription = async (ctx: Ctx, userId: string, note: AppleNote, plan: "PRO" | "ULTRA"): Promise<void> => {
+  await claimPurchase(ctx, userId, "APP_STORE", note, "ACTIVE", true);
+  await query(ctx.deps.query, SET_PLAN, [userId, plan, note.expiresAt]);
+  await grantStorePeriod(ctx.deps.query, {
+    userId, token: note.originalTransactionId, expiresAt: note.expiresAt,
+    amount: grantMicro("PERSONAL", plan), now: ctx.now, fresh: true, sandbox: note.sandbox === true, receipt: "paid",
+  });
+};
+
+/** Books a purchase the app never reported (a pack, or a subscription of `plan`), for the account it names. The reason when it cannot. */
+const bookNotice = async (ctx: Ctx, note: AppleNote, plan?: "PRO" | "ULTRA"): Promise<string | null> => {
   const named = note.accountToken ?? null;
   if (note.sandbox === true && !sandboxAllowed(ctx, named ?? "")) {return null;}
   if (named) {await lockUser(ctx, named);}
@@ -589,7 +596,8 @@ const bookNotice = async (ctx: Ctx, note: AppleNote): Promise<string | null> => 
   }
   if (!named) {return "no_account_name";}
   if (!await liveAccount(ctx.deps.query, named)) {return "account_gone";}
-  await bookPack(ctx, named, "APP_STORE", note, true);
+  if (plan) {await bookSubscription(ctx, named, note, plan);}
+  else {await bookPack(ctx, named, "APP_STORE", note, true);}
   return null;
 };
 
@@ -601,14 +609,52 @@ const recordUnbooked = (ctx: Ctx, note: AppleNote, reason: string): Promise<void
   await recordOpsAlert({ ...ctx, deps: { ...ctx.deps, query: q } }, "iap_notice_unbooked", `product=${note.productId}${transaction}${reason}`);
 });
 
-/** A pack refunded before it was booked keeps a REFUNDED row, so a late purchase notice books nothing. */
-const keepRefund = (ctx: Ctx, note: AppleNote): Promise<void> => inTransactionOf(ctx)(async (q) => {
+/**
+ * A purchase refunded before it was booked keeps a row, so a late purchase notice books nothing: REFUNDED for a pack, CANCELED
+ * with the refunded period's end for a subscription. A subscription row needs a live account, as a row without one would shut
+ * out whoever subscribes again.
+ */
+const keepRefund = async (ctx: Ctx, note: AppleNote, status: "REFUNDED" | "CANCELED"): Promise<boolean> => {
   const named = note.accountToken ?? null;
-  if (note.sandbox === true && !sandboxAllowed(ctx, named ?? "")) {return;}
-  if (named) {await lockOwner(q, "PERSONAL", named);}
-  await query(q,
-    "INSERT INTO iap_subscriptions (id, user_id, platform, original_transaction_id, product_id, status, sandbox, bundle_id, detached_at) SELECT $1, u.id, 'APP_STORE', $3, $4, 'REFUNDED', $5, $6, CASE WHEN u.id IS NULL THEN now() END FROM (SELECT 1) one LEFT JOIN users u ON u.id = $2::uuid ON CONFLICT (original_transaction_id) DO NOTHING",
-    [crypto.randomUUID(), named, note.originalTransactionId, note.productId, note.sandbox === true, note.bundleId ?? null]);
+  if (note.sandbox === true && !sandboxAllowed(ctx, named ?? "")) {return false;}
+  if (named) {await lockUser(ctx, named);}
+  if (status === "CANCELED" && !(named && await liveAccount(ctx.deps.query, named))) {return false;}
+  const kept = await query(ctx.deps.query,
+    "INSERT INTO iap_subscriptions (id, user_id, platform, original_transaction_id, product_id, status, sandbox, bundle_id, detached_at, expires_at) SELECT $1, u.id, 'APP_STORE', $3, $4, $7::text, $5, $6, CASE WHEN u.id IS NULL THEN now() END, $8::timestamptz FROM (SELECT 1) one LEFT JOIN users u ON u.id = $2::uuid ON CONFLICT (original_transaction_id) DO NOTHING",
+    [crypto.randomUUID(), named, note.originalTransactionId, note.productId, note.sandbox === true, note.bundleId ?? null, status, note.expiresAt]);
+  return kept.rowCount === 1;
+};
+
+const SUBSCRIPTION_ROW = "SELECT user_id, expires_at, status FROM iap_subscriptions WHERE original_transaction_id = $1";
+
+/**
+ * An Apple subscription notice. Apple delivers notices late and again, so the signed expiresDate orders them, never the arrival.
+ * The reason when a purchase cannot be booked.
+ */
+const subscriptionNotice = (ctx: Ctx, note: AppleNote, plan: "PRO" | "ULTRA"): Promise<string | null> => inTransactionOf(ctx)(async (q) => {
+  const tx: Ctx = { ...ctx, deps: { ...ctx.deps, query: q } };
+  const type = note.notificationType.toUpperCase();
+  // An upgrade starts its period at once; a downgrade shows with the next renewal.
+  const grant = type === "SUBSCRIBED" || type === "DID_RENEW" || (type === "DID_CHANGE_RENEWAL_PREF" && note.subtype === "UPGRADE");
+  const read = () => one(q, SUBSCRIPTION_ROW, [note.originalTransactionId]);
+  const seen = await read();
+  const owner = seen ? seen.user_id : note.accountToken;
+  if (owner) {await lockUser(tx, owner);}
+  const row = await read();
+  if (!row) {
+    // The row a refund leaves must not reach storeNote: nothing was given, so the plan stays.
+    if ((type === "REFUND" || type === "REVOKE") && await keepRefund(tx, note, "CANCELED")) {return null;}
+    if (grant && note.expiresAt !== null && Date.parse(note.expiresAt) > ctx.now.getTime()) {return bookNotice(tx, note, plan);}
+  } else {
+    const end = storeExpiry(row.expires_at);
+    const newer = end && note.expiresAt ? Date.parse(note.expiresAt) - Date.parse(end) : 1;
+    // About an older period, or about one that already ended or was refunded: nothing more to give or to take.
+    if (newer < 0 || (newer === 0 && row.status === "CANCELED")) {return null;}
+    // A purged account's row has nobody to grant to.
+    if (grant && !row.user_id) {return null;}
+  }
+  await storeNote(tx, grant ? "DID_RENEW" : type, note.originalTransactionId, note.productId, note.expiresAt, note.sandbox === true, false, note.bundleId);
+  return null;
 });
 
 export const appleWebhook = async (ctx: Ctx): Promise<Response> => {
@@ -617,13 +663,21 @@ export const appleWebhook = async (ctx: Ctx): Promise<Response> => {
   const note = await storePort(ctx).decodeAppleNotification(raw);
   const type = note.notificationType.toUpperCase();
   const app = appOf(ctx.env, note.bundleId);
+  const kind = productKind(ctx.env, note.productId, app);
   if (type === "ONE_TIME_CHARGE" && note.originalTransactionId) {
     if (requireKind(ctx.env, note.productId, app) !== "TOPUP") {throw new HttpError(400, "VALIDATION_ERROR", "unknown product", { field: "productId" });}
     const reason = await inTransactionOf(ctx)((q) => bookNotice({ ...ctx, deps: { ...ctx.deps, query: q } }, note));
     if (reason) {await recordUnbooked(ctx, note, reason);}
     return data(200, { received: true }, ctx.rid);
   }
-  if ((type === "REFUND" || type === "REVOKE") && note.originalTransactionId && productKind(ctx.env, note.productId, app) === "TOPUP") {await keepRefund(ctx, note);}
+  if ((kind === "PRO" || kind === "ULTRA") && note.originalTransactionId) {
+    const reason = await subscriptionNotice(ctx, note, kind);
+    if (reason) {await recordUnbooked(ctx, note, reason);}
+    return data(200, { received: true }, ctx.rid);
+  }
+  if ((type === "REFUND" || type === "REVOKE") && note.originalTransactionId && kind === "TOPUP") {
+    await inTransactionOf(ctx)((q) => keepRefund({ ...ctx, deps: { ...ctx.deps, query: q } }, note, "REFUNDED"));
+  }
   await grantNote(ctx, note.notificationType, note.originalTransactionId, note.productId, note.expiresAt, note.sandbox === true, false, note.bundleId);
   return data(200, { received: true }, ctx.rid);
 };

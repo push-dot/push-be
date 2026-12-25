@@ -1,0 +1,73 @@
+[
+  {
+    "build": [12, 11],
+    "commit": ["2a1b5215", "8bef4d3a"],
+    "version": "1.0.0",
+    "headers": { "X-Client-App": "push-bot", "X-Client-Version": "1.0.0", "Accept-Language": "ko" },
+    "requests": [
+      { "name": "no token", "method": "GET", "path": "me/profile", "auth": false, "status": 401, "fields": [], "code": "UNAUTHENTICATED" },
+      { "name": "wrong bot id", "method": "GET", "path": "bots/00000000-0000-4000-8000-000000000000", "status": 404, "fields": [], "code": "NOT_FOUND" },
+
+      { "name": "profile edit", "method": "PATCH", "path": "me/profile", "body": { "intro": "path test" }, "step": 2, "status": 200, "fields": ["data"] },
+      { "name": "file upload", "method": "POST", "path": "sources?kind=RESUME", "headers": { "Content-Type": "text/plain", "X-File-Name": "path-test.txt" }, "raw": "path test", "step": 2, "status": 201, "fields": ["data.id"], "save": { "sourceId": "data.id" } },
+      { "name": "file delete", "method": "DELETE", "path": "materials/file/{sourceId}", "step": 3, "status": 204, "fields": [] },
+      { "name": "device register", "method": "POST", "path": "me/devices", "body": { "token": "{deviceToken}", "platform": "ios", "app": "push-bot" }, "step": 3, "status": 201, "fields": [] },
+      {
+        "name": "chat", "method": "POST", "path": "bots/push/messages/stream", "body": { "text": "안녕하세요. 한 문장으로 답해 주세요." }, "step": 5, "status": 200, "fields": [],
+        "headers": { "Accept": "text/event-stream", "A2UI-Version": "1.0" },
+        "stream": { "reconnect": "bots/push/stream?after={seq}" }
+      },
+
+      { "name": "consents", "method": "GET", "path": "me/consents", "status": 200, "fields": ["data.terms"] },
+      { "name": "bot access", "method": "GET", "path": "me/bot-access", "status": 200, "fields": ["data.status"] },
+      { "name": "profile", "method": "GET", "path": "me/profile", "status": 200, "fields": ["data"] },
+      { "name": "settings", "method": "GET", "path": "me/settings", "status": 200, "fields": ["data"] },
+      { "name": "bots", "method": "GET", "path": "bots", "status": 200, "fields": ["data.0.id", "data.0.kind", "data.0.displayName", "data.0.lastActivityAt"] },
+      { "name": "bot", "method": "GET", "path": "bots/push", "status": 200, "fields": ["data.id", "data.kind", "data.displayName", "data.lastActivityAt"] },
+      { "name": "transcript", "method": "GET", "path": "bots/push/transcript?limit=30", "headers": { "A2UI-Version": "1.0" }, "status": 200, "fields": ["data", "page.hasMore"], "shows": "chat" },
+      { "name": "billing", "method": "GET", "path": "billing", "status": 200, "fields": ["data.plan", "data.monthlyMicroCredits", "data.spentMicroCredits", "data.paymentsEnabled"] },
+      { "name": "bookmarks", "method": "GET", "path": "me/bookmarks?limit=20", "status": 200, "fields": ["data"] },
+      { "name": "links", "method": "GET", "path": "me/links?limit=100", "status": 200, "fields": ["data"] },
+      { "name": "memories", "method": "GET", "path": "me/memories", "status": 200, "fields": ["data"] },
+      { "name": "uploads", "method": "GET", "path": "sources?kind=UPLOAD&limit=100", "status": 200, "fields": ["data"] },
+      { "name": "applications", "method": "GET", "path": "applications?limit=50&applied=true", "status": 200, "fields": ["data", "page"] },
+      { "name": "code sessions", "method": "GET", "path": "code/sessions", "status": 403, "fields": [], "code": "PLAN_REQUIRED" },
+      { "name": "google", "method": "GET", "path": "integrations/google", "status": 200, "fields": ["data.connected"] },
+      { "name": "github", "method": "GET", "path": "integrations/github", "status": 200, "fields": ["data.enabled", "data.connected"] },
+
+      {
+        "name": "refresh", "method": "POST", "path": "auth/refresh", "auth": false, "headers": { "X-Client-App": null, "Idempotency-Key": null },
+        "body": { "refreshToken": "{refreshToken}" }, "step": 100, "status": 200, "fields": ["data.accessToken", "data.refreshToken", "data.expiresIn"],
+        "save": { "token": "data.accessToken", "refreshToken": "data.refreshToken" }
+      },
+      { "name": "logout", "method": "POST", "path": "auth/logout", "body": { "refreshToken": "{refreshToken}", "app": "push-bot", "pushToken": "{deviceToken}" }, "step": 101, "status": 204, "fields": [] }
+    ]
+  },
+  {
+    "build": 11,
+    "commit": "8bef4d3a",
+    "version": "1.0.0",
+    "headers": { "X-Client-App": "push-bot", "X-Client-Version": "1.0.0" },
+    "requests": [
+      { "name": "terms", "method": "PUT", "path": "me/consents/terms", "body": { "age14": true, "serviceTerms": true, "privacy": true, "marketing": false, "termsVersion": "1.2" }, "step": 1, "until": "2027-01-20", "status": 200, "fields": [] },
+      { "name": "AI consent", "method": "PUT", "path": "me/consents", "body": { "referenceData": true, "aiTransferVersion": "1.0" }, "step": 1, "status": 200, "fields": [] },
+      { "name": "device unregister", "method": "DELETE", "path": "me/devices/{deviceToken}", "step": 4, "status": 204, "fields": [] }
+    ]
+  },
+  {
+    "build": 12,
+    "commit": "2a1b5215",
+    "version": "1.0.0",
+    "headers": { "X-Client-App": "push-bot", "X-Client-Version": "1.0.0", "Accept-Language": "ko" },
+    "requests": [
+      { "name": "legal", "method": "GET", "path": "legal", "step": 0, "status": 200, "fields": ["data.version"], "save": { "legalVersion": "data.version" } },
+      { "name": "terms", "method": "PUT", "path": "me/consents/terms", "body": { "age14": true, "serviceTerms": true, "privacy": true, "marketing": false, "termsVersion": "{legalVersion}" }, "step": 1, "status": 200, "fields": [] },
+      { "name": "AI consent", "method": "PUT", "path": "me/consents", "body": { "aiTransfer": true, "aiTransferVersion": "2.0" }, "step": 1, "status": 200, "fields": [] },
+      { "name": "device unregister", "method": "POST", "path": "me/devices/unregister", "body": { "token": "{deviceToken}" }, "step": 4, "status": 204, "fields": [] },
+
+      { "name": "code limits", "method": "GET", "path": "me/code-limits", "status": 200, "fields": ["data.limits", "data.purchasedMicroCredits"] },
+      { "name": "notion", "method": "GET", "path": "integrations/notion", "status": 200, "fields": ["data.enabled", "data.connected"] },
+      { "name": "drive", "method": "GET", "path": "integrations/drive", "status": 200, "fields": ["data.enabled", "data.connected"] }
+    ]
+  }
+]
