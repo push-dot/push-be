@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { handle, resetLimits } from '../src/handler.ts';
@@ -67,6 +68,44 @@ test("the two web hosts get allow-origin on the preflight and the answer; a look
       const res = await ask(origin, method);
       assert.equal(res.headers.get("access-control-allow-origin"), null, `${method} ${origin}`);
       assert.equal(res.headers.get("access-control-allow-credentials"), null, `${method} ${origin}`);
+    }
+  }
+});
+
+const STAGING_HOSTS = ["https://personal.staging.push.devcyjoon.tech", "https://company.staging.push.devcyjoon.tech"];
+
+test("the extra web origins of a setting get the CORS headers exactly; without the setting they get none", async () => {
+  resetLimits();
+  const deps = { query: async () => [] } as Deps;
+  const extra = { ...env, EXTRA_WEB_ORIGINS: `,${STAGING_HOSTS.join(", ")},` } as FrontEnv;
+  const ask = (e: FrontEnv, origin: string, method: string): Promise<Response> => {
+    const headers = new Headers({ origin });
+    if (method === "OPTIONS") {headers.set("access-control-request-method", "GET");}
+    return handle(new Request("https://push-be.example/api/v1/auth/me", { method, headers }), e, deps);
+  };
+  for (const method of ["OPTIONS", "GET"]) {
+    for (const origin of STAGING_HOSTS) {
+      const res = await ask(extra, origin, method);
+      assert.equal(res.headers.get("access-control-allow-origin"), origin, `${method} ${origin}`);
+      assert.equal(res.headers.get("access-control-allow-credentials"), "true", `${method} ${origin}`);
+      const production = await ask(env, origin, method);
+      assert.equal(production.headers.get("access-control-allow-origin"), null, `${method} ${origin}`);
+      assert.equal(production.headers.get("access-control-allow-credentials"), null, `${method} ${origin}`);
+    }
+    for (const origin of ["http://personal.staging.push.devcyjoon.tech", "https://personal.staging.push.devcyjoon.tech.example.com", "https://other.staging.push.devcyjoon.tech"]) {
+      const res = await ask(extra, origin, method);
+      assert.equal(res.headers.get("access-control-allow-origin"), null, `${method} ${origin}`);
+    }
+  }
+});
+
+test("the test server's web hosts stand only in the staging part of both configs", () => {
+  for (const path of ["../wrangler.jsonc", "../../core-api/wrangler.jsonc"]) {
+    const config = readFileSync(new URL(path, import.meta.url), "utf8");
+    const split = config.indexOf('"env"');
+    for (const host of STAGING_HOSTS) {
+      assert.ok(!config.slice(0, split).includes(host), `${path} production ${host}`);
+      assert.ok(config.slice(split).includes(host), `${path} staging ${host}`);
     }
   }
 });
