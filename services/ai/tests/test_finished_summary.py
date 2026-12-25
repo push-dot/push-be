@@ -1,8 +1,8 @@
-from app.harness.graph import _tool_event
 from app.harness.personal.tools import PERSONAL_TOOLS
 from app.harness.policy import Tier
 from app.harness.status import tool_status
 from app.harness.tense import finished_summary
+from app.harness.tool_events import _tool_event
 
 
 def test_finished_summary_uses_past_tense_for_a_plain_yo_verb():

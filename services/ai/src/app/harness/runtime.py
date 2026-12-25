@@ -34,13 +34,7 @@ from app.harness.binding import bound_core, bound_services
 from app.harness.consent import require_consent
 from app.harness.document_edits import env_core
 from app.harness.evidence_loop import stats
-from app.harness.graph import (
-    RECURSION_LIMIT,
-    _open_calls,
-    _seen_text,
-    build_harness_graph,
-    quick_start_resume,
-)
+from app.harness.graph import RECURSION_LIMIT, _seen_text, build_harness_graph, quick_start_resume
 from app.harness.model import GateModel, StubModel, settle_turn
 from app.harness.personal.code_session import (
     OPEN_CODE_GATE,
@@ -84,6 +78,7 @@ from app.harness.source_text import (
 )
 from app.harness.sources import TurnSources, current_sources, listed
 from app.harness.status import THINKING, Run, current_run, waiting_event, wire_time
+from app.harness.tool_events import _open_calls
 from app.harness.turn import drop_flow_notes, turn_model
 from app.infrastructure.store_chat_jobs import assistant_message_id, user_message_id
 from app.ingest.web_page import fetch_page_text
