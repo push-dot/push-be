@@ -35,8 +35,8 @@ class ExperimentService:
                     status=spec.get("status") or ent.EXPERIMENT_ACTIVE,
                     exclusion_group=spec.get("exclusion_group") or "",
                     created_at=now, updated_at=now))
-            except Exception:
-                raise internal()
+            except Exception as err:
+                raise internal() from err
 
     async def assignment(self, user_id: UUID, key: str) -> ent.ExperimentAssignment:
         exp = await self._get(key)
@@ -54,8 +54,8 @@ class ExperimentService:
             return await self.experiments.get_assignment(key, user_id)
         except NotFoundError:
             return await self._enrol(user_id, key, exp)
-        except Exception:
-            raise internal()
+        except Exception as err:
+            raise internal() from err
 
     async def _enrol(
             self, user_id: UUID, key: str, exp: ent.Experiment) -> ent.ExperimentAssignment:
@@ -66,10 +66,10 @@ class ExperimentService:
         try:
             await self.experiments.create_assignment(a)
             return await self.experiments.get_assignment(key, user_id)
-        except NotFoundError:
-            raise internal()
-        except Exception:
-            raise internal()
+        except NotFoundError as err:
+            raise internal() from err
+        except Exception as err:
+            raise internal() from err
 
     async def record_event(self, user_id: UUID, key: str, event: str) -> None:
         if not 1 <= len(event) <= 100:
@@ -81,15 +81,15 @@ class ExperimentService:
             await self.experiments.record_event(ent.ExperimentEvent(
                 id=uuid4(), experiment_key=key, user_id=user_id,
                 variant=a.variant, event=event, created_at=utcnow()))
-        except Exception:
-            raise internal()
+        except Exception as err:
+            raise internal() from err
 
     async def results(self, key: str) -> dict:
         exp = await self._get(key)
         try:
             counts = await self.experiments.result_counts(key)
-        except Exception:
-            raise internal()
+        except Exception as err:
+            raise internal() from err
         out = []
         for v in exp.variants:
             c = counts.get(v, {})
@@ -103,8 +103,8 @@ class ExperimentService:
     async def _enrolled(self, user_id: UUID, key: str, group: str) -> bool:
         try:
             keys = await self.experiments.group_keys(group)
-        except Exception:
-            raise internal()
+        except Exception as err:
+            raise internal() from err
         if key not in keys:
             return True
         h = int(hashlib.sha256(f"{user_id}:{group}".encode()).hexdigest(), 16)
@@ -114,9 +114,9 @@ class ExperimentService:
         try:
             exp = await self.experiments.get(key)
         except NotFoundError:
-            raise not_found()
-        except Exception:
-            raise internal()
+            raise not_found() from None
+        except Exception as err:
+            raise internal() from err
         if not exp.variants:
             raise validation_field("variants", "must be non-empty")
         return exp

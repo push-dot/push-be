@@ -36,14 +36,14 @@ class InterviewService:
             try:
                 v = await self.interviews.get(user_id, id_)
             except NotFoundError:
-                raise not_found()
+                raise not_found() from None
             if v.revision != expected:
                 raise revision_conflict(v.revision)
             try:
                 app = await self.applications.get(user_id, v.application_id)
                 job = await self.jobs.get(user_id, app.job_id)
-            except Exception:
-                raise internal()
+            except Exception as err:
+                raise internal() from err
             eids = [str(e) for e in v.evidence_ids]
             questions = [
                 {"question": "Describe your experience with: " + req,
@@ -56,7 +56,7 @@ class InterviewService:
                 try:
                     e = await self.evidence.get(user_id, eid)
                 except NotFoundError:
-                    raise not_found()
+                    raise not_found() from None
                 rows.append(e)
                 star_answers.append({
                     "evidenceIds": [str(eid)], "situation": e.title,

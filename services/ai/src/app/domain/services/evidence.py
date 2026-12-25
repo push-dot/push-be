@@ -51,7 +51,7 @@ def validate_evidence_input(kind: str, title: str, source_text: str,
         try:
             validate_https_url(source_url)
         except ValueError:
-            raise validation_field("sourceUrl", "must be an http(s) URL without credentials")
+            raise validation_field("sourceUrl", "must be an http(s) URL without credentials") from None
 
 
 class EvidenceService:
@@ -65,8 +65,8 @@ class EvidenceService:
     async def list(self, user_id: UUID, kind: str | None, query: str, page) -> ent.Page:
         try:
             return await self.evidence.list(user_id, kind, query, page)
-        except Exception:
-            raise internal()
+        except Exception as err:
+            raise internal() from err
 
     async def import_(self, user_id: UUID, source_id: UUID | None, text: str,
                       source_url: str | None, content_hash: str,
@@ -79,7 +79,7 @@ class EvidenceService:
             try:
                 validate_https_url(source_url)
             except ValueError:
-                raise validation_field("sourceUrl", "must be an http(s) URL without credentials")
+                raise validation_field("sourceUrl", "must be an http(s) URL without credentials") from None
         if source_id is not None and not text:
             text = await self._source_text(user_id, source_id)
         now = utcnow()
@@ -106,13 +106,13 @@ class EvidenceService:
         try:
             src = await self.sources.get(user_id, source_id)
         except NotFoundError:
-            raise validation_field("sourceId", "source not found")
-        except Exception:
-            raise internal()
+            raise validation_field("sourceId", "source not found") from None
+        except Exception as err:
+            raise internal() from err
         try:
             data = await self.sources.content(user_id, source_id)
-        except Exception:
-            raise internal()
+        except Exception as err:
+            raise internal() from err
         if not data:
             raise unreadable_source()
         if src.mime_type == "application/pdf":

@@ -44,11 +44,11 @@ class ResumeWorkflowService:
         try:
             app = await self.applications.get(user_id, application_id)
         except NotFoundError:
-            raise not_found()
+            raise not_found() from None
         try:
             j = await self.jobs.get(user_id, app.job_id)
         except NotFoundError:
-            raise not_found()
+            raise not_found() from None
         pool = await self._evidence_pool(user_id)
         denied = await self.approvals.denied_evidence(user_id, app.id)
         eids = []

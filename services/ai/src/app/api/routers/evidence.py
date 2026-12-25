@@ -42,7 +42,7 @@ async def get_source_profile_draft(id: str, request: Request):
     try:
         await d.sources.get(user.id, sid)
     except NotFoundError:
-        raise not_found()
+        raise not_found() from None
     text = await d.evidence._source_text(user.id, sid)
     quality = assess_text_quality(text)
     if quality == UNREADABLE:

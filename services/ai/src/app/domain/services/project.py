@@ -84,7 +84,7 @@ class ProjectService:
         try:
             user = await self.ai.users.get(user_id)
         except NotFoundError:
-            raise not_found()
+            raise not_found() from None
         cap = blueprint_cap(user.plan)
         op = None
 
@@ -93,11 +93,11 @@ class ProjectService:
             try:
                 app = await self.applications.get(user_id, application_id)
             except NotFoundError:
-                raise not_found()
+                raise not_found() from None
             try:
                 analysis = await self.analyses.get(user_id, gap_analysis_id)
-            except Exception:
-                raise not_found()
+            except Exception as err:
+                raise not_found() from err
             if analysis.application_id != application_id:
                 raise validation_field(
                     "gapAnalysisId", "analysis belongs to another application")
@@ -132,7 +132,7 @@ class ProjectService:
             try:
                 e = await self.projects.get_evidence(user_id, project_id, evidence_id)
             except NotFoundError:
-                raise not_found()
+                raise not_found() from None
             if e.revision != expected:
                 raise revision_conflict(e.revision)
             if e.status in (PEV_VERIFIED, PEV_SELF_REPORTED):
@@ -146,30 +146,30 @@ class ProjectService:
             try:
                 await self.projects.update_evidence(e, expected)
             except Exception as err:
-                raise map_revision_err(err)
+                raise map_revision_err(err) from err
             e.revision = expected + 1
             try:
                 r = await self.projects.get_run(user_id, project_id, e.run_id)
             except NotFoundError:
-                raise not_found()
+                raise not_found() from None
             if r.state == RUN_VERIFYING:
                 r.state = RUN_VERIFIED
                 r.updated_at = now
                 try:
                     await self.projects.update_run(r, r.revision)
                 except Exception as err:
-                    raise map_revision_err(err)
+                    raise map_revision_err(err) from err
             try:
                 b = await self.projects.get_blueprint(user_id, project_id)
             except NotFoundError:
-                raise not_found()
+                raise not_found() from None
             if b.state == ent.BLUEPRINT_IN_PROGRESS:
                 b.state = ent.BLUEPRINT_VERIFIED
                 b.updated_at = now
                 try:
                     await self.projects.update_blueprint(b, b.revision)
                 except Exception as err:
-                    raise map_revision_err(err)
+                    raise map_revision_err(err) from err
             op = ent.Operation(
                 id=uuid4(), user_id=user_id, type=ent.OP_PROJECT_VERIFY,
                 application_id=b.application_id, status=ent.OP_SUCCEEDED,

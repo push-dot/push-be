@@ -21,30 +21,30 @@ class ApplicationService:
     async def list(self, user_id: UUID, stage: str | None, query: str, page):
         try:
             return await self.applications.list(user_id, stage, query, page)
-        except Exception:
-            raise internal()
+        except Exception as err:
+            raise internal() from err
 
     async def get(self, user_id: UUID, id_: UUID) -> ent.Application:
         try:
             return await self.applications.get(user_id, id_)
         except NotFoundError:
-            raise not_found()
-        except Exception:
-            raise internal()
+            raise not_found() from None
+        except Exception as err:
+            raise internal() from err
 
     async def create(self, user_id: UUID, job_id: UUID, notes: str) -> ent.Application:
         try:
             j = await self.jobs.get(user_id, job_id)
         except NotFoundError:
-            raise not_found()
-        except Exception:
-            raise internal()
+            raise not_found() from None
+        except Exception as err:
+            raise internal() from err
         now = utcnow()
         a = ent.Application(
             id=uuid4(), user_id=user_id, revision=1, job_id=job_id, company=j.company,
             title=j.title, stage="DISCOVERED", notes=notes, created_at=now, updated_at=now)
         try:
             await self.applications.create(a)
-        except Exception:
-            raise internal()
+        except Exception as err:
+            raise internal() from err
         return a

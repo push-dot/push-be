@@ -28,7 +28,7 @@ async def _visible_conversation(request: Request, id_: str):
     try:
         return await _shares(request).get(current_user(request).id, conversation_id)
     except NotFoundError:
-        raise not_found()
+        raise not_found() from None
 
 
 SHARE_TTL = timedelta(days=30)

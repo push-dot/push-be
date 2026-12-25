@@ -47,9 +47,9 @@ class OperationService:
         try:
             return await self.ops.get(user_id, id_)
         except NotFoundError:
-            raise not_found()
-        except Exception:
-            raise internal()
+            raise not_found() from None
+        except Exception as err:
+            raise internal() from err
 
     async def submit_input(self, user_id: UUID, id_: UUID, fields: dict,
                            source_id: UUID | None) -> ent.Operation:
@@ -63,7 +63,7 @@ class OperationService:
             try:
                 op = await self.ops.get(user_id, id_)
             except NotFoundError:
-                raise not_found()
+                raise not_found() from None
             if ent.terminal_operation_status(op.status):
                 raise invalid_transition("operation already finished")
             if op.status != ent.OP_NEEDS_INPUT or op.input_request is None:
@@ -102,7 +102,7 @@ class OperationService:
             try:
                 op = await self.ops.get(user_id, id_)
             except NotFoundError:
-                raise not_found()
+                raise not_found() from None
             if ent.terminal_operation_status(op.status):
                 out = op
                 return

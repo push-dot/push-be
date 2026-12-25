@@ -139,7 +139,7 @@ def validate_job_input(company: str, title: str, kind: str,
         try:
             validate_https_url(source_url)
         except ValueError:
-            raise validation_field("sourceUrl", "must be an http(s) URL without credentials")
+            raise validation_field("sourceUrl", "must be an http(s) URL without credentials") from None
     if not 1 <= len(source_text) <= 200000:
         raise validation_field(
             "sourceText", "collected source text is required (1-200000 characters)")
@@ -161,9 +161,9 @@ class JobService:
         try:
             return await self.jobs.get(user_id, id_)
         except NotFoundError:
-            raise not_found()
-        except Exception:
-            raise internal()
+            raise not_found() from None
+        except Exception as err:
+            raise internal() from err
 
     async def create(self, user_id: UUID, company: str, title: str, source_kind: str,
                      source_url: str | None, source_text: str,
@@ -179,8 +179,8 @@ class JobService:
             created_at=now, updated_at=now)
         try:
             await self.jobs.create(j)
-        except Exception:
-            raise internal()
+        except Exception as err:
+            raise internal() from err
         return j
 
     async def analyze(self, user_id: UUID, job_id: UUID, application_id: UUID,
@@ -198,13 +198,13 @@ class JobService:
             try:
                 j = await self.jobs.get(user_id, job_id)
             except NotFoundError:
-                raise not_found()
+                raise not_found() from None
             if j.revision != expected:
                 raise revision_conflict(j.revision)
             try:
                 app = await self.applications.get(user_id, application_id)
             except NotFoundError:
-                raise not_found()
+                raise not_found() from None
             if app.job_id != job_id:
                 raise validation_field(
                     "applicationId", "application does not belong to this job")
@@ -214,7 +214,7 @@ class JobService:
                     e = await self.evidence.get(user_id, eid)
                 except NotFoundError:
                     raise validation_field(
-                        "evidenceIds", "evidence " + str(eid) + " not found")
+                        "evidenceIds", "evidence " + str(eid) + " not found") from None
                 if e.archived:
                     raise validation_field(
                         "evidenceIds", "evidence " + str(eid) + " is archived")

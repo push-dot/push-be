@@ -194,9 +194,9 @@ class DB:
             return await self.do(fn)
         except (DomainError, LostClaim):
             raise
-        except Exception:
+        except Exception as err:
             logger.exception("transaction failed")
-            raise internal()
+            raise internal() from err
 
     async def revision_guard(self, table: str, id_, user_id) -> None:
         row = await self.q().fetchrow(
