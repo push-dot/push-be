@@ -7,7 +7,7 @@ So a new caller has to name a user, and an agreement taken back stops a running 
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 from app.domain.employer_chat import current_employer_plan
@@ -43,7 +43,7 @@ class AiPermit:
             raise consent_required()
 
     async def _agreed(self) -> bool:
-        row = await self._query().fetchrow(
+        row = await cast("Callable[[], Any]", self._query)().fetchrow(
             _AGREED, UUID(str(self._user_id)), current_employer_plan() is not None
         )
         return row is not None and bool(row["given"])

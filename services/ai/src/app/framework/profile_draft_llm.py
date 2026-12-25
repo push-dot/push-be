@@ -4,7 +4,7 @@ import asyncio
 import logging
 import re
 from dataclasses import replace
-from typing import Annotated
+from typing import Annotated, Any
 
 from pydantic import AliasChoices, BaseModel, BeforeValidator, ConfigDict, Field
 
@@ -118,6 +118,7 @@ def _clip(value: str, limit: int) -> str:
 
 def _normalize(parsed: ProfileDraftExtraction) -> dict:
     careers = []
+    item: Any
     for item in parsed.careers[:MAX_CAREERS]:
         career = {
             "company": _clip(item.company, MAX_CAREER_FIELD_CHARS),

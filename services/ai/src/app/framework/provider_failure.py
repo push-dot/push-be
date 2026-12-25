@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import re
+from typing import cast
 
 from app.domain.errors import DomainError, provider_error
 
@@ -114,7 +115,7 @@ def category_of(err: BaseException) -> str:
     # A moderation refusal is 403 too, but it is about the input, not the key.
     if status == 403 and _moderated(err):
         return UPSTREAM
-    return _BY_STATUS.get(status, UPSTREAM)
+    return _BY_STATUS.get(cast("int", status), UPSTREAM)
 
 
 def is_context_overflow(err: BaseException) -> bool:
