@@ -669,6 +669,29 @@ jobs:
       transport: tcp
     secrets: inherit
 
+  # A release pull request shows at once that staging does not run what the merge would give. HEAD of a
+  # pull request's checkout is the merge of its head into main. No secret, no environment.
+  release-content:
+    if: github.event_name == 'pull_request' && github.base_ref == 'main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The commit staging runs must be here to compare its content.
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci
+      - name: Compare with the content staging runs
+        env:
+          STAGING_GATEWAY_ORIGIN: ${{ vars.CORE_ORIGIN || 'https://push-be-staging.youngjoon568.workers.dev' }}
+        run: node --experimental-strip-types services/gateway/scripts/staging-path-test.ts --only-content --expect-tree "$(git rev-parse 'HEAD^{tree}')"
+
   # Before production: the released app's paths on staging, which must run the same content as this commit.
   path-test-before-production:
     needs: changes
