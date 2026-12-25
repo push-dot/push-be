@@ -30,7 +30,7 @@ import type { ActionDraft } from "./actions.ts";
 import { workspaceName } from "./attachments.ts";
 import { isEnglish, runLost } from "./run-lost.ts";
 import { HttpError, base64Of, isJsonObject } from "./http.ts";
-import type { Json, JsonObject } from "./http.ts";
+import type { JsonObject } from "./http.ts";
 import type { CoreRuns, RunUsage } from "./core-runs.ts";
 import { NO_FUNDS_MARK } from "./egress.ts";
 import { keyCompanyOf } from "./models.ts";
@@ -43,6 +43,7 @@ import { CA_ENV, CA_SOURCE, SandboxError } from "./sandbox.ts";
 import type { ReadyTiming, Sandbox, SandboxProcess, StartWhy } from "./sandbox.ts";
 import type { AttachmentFile } from "./types.ts";
 import { RunError, codeOf, failureOf } from "./agent-error.ts";
+import { WORKSPACE, PATH, redactor, clip, emptyUsage, parseAgentLine, addUsage, diffEvents, valueOf, lastLines } from "./agent-output.ts";
 
 /**
  * models.ts ids to the ids OpenRouter serves them under, with their context window (OpenRouter
@@ -94,110 +95,7 @@ const SETTLE_RETRIES = 3;
 /** The person's own program filled the memory or the disk: such a run is not lost through our fault. */
 const OUT_OF_ROOM = /out of memory|cannot allocate memory|no space left|ENOSPC|ENOMEM|heap limit/i;
 
-const WORKSPACE = "/workspace";
 const MAX_TEXT = 4000;
-const MAX_FILE_PATCH = 32_000;
-const MAX_FILES = 40;
-const PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
-
-/** Removes the run's secrets, and anything shaped like a key or token, from text that leaves the sandbox. */
-export function redactor(secrets: Array<string>): (text: string) => string {
-  const exact = secrets.filter((secret) => secret.length >= 8);
-  return (text) => {
-    let out = text;
-    for (const secret of exact) {out = out.split(secret).join("[redacted]");}
-    return out
-      .replaceAll(/\bsk-(?:ant|proj|svcacct)-[\w-]{20,}/g, "[redacted]")
-      .replaceAll(/sk-or-v1-[A-Za-z0-9]+/g, "[redacted]")
-      .replaceAll(/\bgh[pousr]_[A-Za-z0-9]{20,}/g, "[redacted]")
-      .replaceAll(/x-access-token:[^@\s]+@/g, "x-access-token:[redacted]@");
-  };
-}
-
-function clip(text: string, max: number): string {
-  return text.length > max ? `${text.slice(0, max)}…` : text;
-}
-
-const emptyUsage = (): RunUsage => ({ input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0 });
-
-function count(value: Json | undefined): number {
-  const n = typeof value === "number" ? value : Number(value);
-  return Number.isFinite(n) && n > 0 ? Math.round(n) : 0;
-}
-
-function objectOf(value: unknown): JsonObject {
-  return isJsonObject(value) ? value : {};
-}
-
-/** The tool input fields worth showing. File contents and long arguments stay in the sandbox. */
-const TOOL_FIELDS = ["filePath", "path", "pattern", "command", "url", "description"];
-
-export interface AgentLine {
-  events: Array<RunnerEvent>;
-  usage?: RunUsage;
-  error?: string;
-  text?: string;
-  agentSession?: string;
-}
-
-/** One line of `opencode run --format json` as runner events. Lines that are not events give nothing. */
-export function parseAgentLine(line: string, scrub: (text: string) => string): AgentLine {
-  let raw: unknown;
-  try { raw = JSON.parse(line); } catch { return { events: [] }; }
-  const event = objectOf(raw);
-  const type = event.type;
-  const part = objectOf(event.part);
-  const agentSession = typeof event.sessionID === "string" ? event.sessionID : undefined;
-  if (type === "text") {
-    const text = typeof part.text === "string" ? scrub(part.text) : "";
-    if (!text.trim()) {return { events: [], agentSession };}
-    return { events: [{ kind: "token", payload: { text } }], text, agentSession };
-  }
-  if (type === "tool_use") {
-    const state = objectOf(part.state);
-    const input = objectOf(state.input);
-    const shown: JsonObject = {};
-    for (const key of TOOL_FIELDS) {
-      if (typeof input[key] === "string") {shown[key] = clip(scrub(input[key]), 500);}
-    }
-    const payload: JsonObject = {
-      name: typeof part.tool === "string" ? part.tool : "tool",
-      status: state.status === "error" ? "error" : "completed",
-      input: shown,
-    };
-    if (typeof state.title === "string" && state.title) {payload.title = clip(scrub(state.title), 200);}
-    if (state.status === "error" && typeof state.error === "string") {payload.error = clip(scrub(state.error), 500);}
-    return { events: [{ kind: "tool", payload }], agentSession };
-  }
-  if (type === "step_finish") {
-    const tokens = objectOf(part.tokens);
-    const cache = objectOf(tokens.cache);
-    return {
-      events: [],
-      usage: {
-        input: count(tokens.input), output: count(tokens.output), reasoning: count(tokens.reasoning),
-        cacheRead: count(cache.read), cacheWrite: count(cache.write),
-      },
-      agentSession,
-    };
-  }
-  if (type === "error") {
-    const error = objectOf(event.error);
-    const data = objectOf(error.data);
-    const message = typeof data.message === "string" ? data.message : typeof error.name === "string" ? error.name : "agent error";
-    return { events: [], error: clip(scrub(message), 500), agentSession };
-  }
-  return { events: [], agentSession };
-}
-
-function addUsage(into: RunUsage, add: RunUsage): void {
-  into.input += add.input;
-  into.output += add.output;
-  into.reasoning += add.reasoning;
-  into.cacheRead += add.cacheRead;
-  into.cacheWrite += add.cacheWrite;
-}
-
 /** OpenCode's config: one OpenRouter provider holding the Code models. The key comes from the env, not this text. */
 export function opencodeConfig(model: string): string {
   return JSON.stringify({
@@ -261,23 +159,6 @@ export function ownKeyConfig(company: KeyCompany, model: string): string {
     },
     permission: { edit: "allow", bash: "allow", webfetch: "allow", external_directory: "deny" },
   });
-}
-
-/** `git diff` output as one diff event per file. */
-export function diffEvents(patch: string, scrub: (text: string) => string): Array<RunnerEvent> {
-  const files = patch.split(/^(?=diff --git )/m).filter((chunk) => chunk.startsWith("diff --git "));
-  const events: Array<RunnerEvent> = [];
-  for (const chunk of files.slice(0, MAX_FILES)) {
-    const header = /^diff --git a\/(.+?) b\/(.+)$/m.exec(chunk);
-    const path = header ? header[2] : "";
-    if (!path) {continue;}
-    const truncated = chunk.length > MAX_FILE_PATCH;
-    const payload: JsonObject = { path, patch: scrub(truncated ? chunk.slice(0, MAX_FILE_PATCH) : chunk) };
-    if (truncated) {payload.truncated = true;}
-    events.push({ kind: "diff", payload });
-  }
-  if (files.length > MAX_FILES) {events.push({ kind: "status", payload: { phase: "diff", moreFiles: files.length - MAX_FILES } });}
-  return events;
 }
 
 /** OpenCode's global config folder in the container. It reads skills, agents and commands from here. */
@@ -1192,16 +1073,6 @@ export class ContainerRunner implements AgentRunner {
     }
     return { lines, exitCode: await proc.exitCode };
   }
-}
-
-function valueOf(lines: Array<string>, key: string): string {
-  const prefix = `${key}=`;
-  const line = [...lines].reverse().find((item) => item.startsWith(prefix));
-  return line ? line.slice(prefix.length).trim() : "";
-}
-
-function lastLines(lines: Array<string>): string {
-  return clip(lines.slice(-5).join("\n"), 500);
 }
 
 /** The token the container gets in place of the user's key. It works only from this container and until the run ends. */
