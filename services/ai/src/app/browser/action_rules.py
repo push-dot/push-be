@@ -8,10 +8,7 @@ import re
 from typing import Any
 from urllib.parse import urlsplit
 
-from app.browser.site_session import (
-    _MAX_LABEL,
-    _SENSITIVE_LABELS,
-)
+from app.browser.page_scripts import _MAX_LABEL, _SENSITIVE_LABELS
 from app.harness.personal.fill_secret import canonical_host
 
 _SUBMIT_WORDS = (

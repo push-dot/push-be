@@ -33,11 +33,8 @@ from app.browser.action_rules import (
     sanitize_form,
     sensitive_label,
 )
-from app.browser.site_session import (
-    BrowserBusy,
-    SiteBrowser,
-    SiteSession,
-)
+from app.browser.site_browser import BrowserBusy, SiteBrowser
+from app.browser.site_session import SiteSession
 from app.clock import utcnow
 from app.harness.personal.fill_secret import canonical_host
 from app.ingest.web_address import _resolve_public, is_public_ip

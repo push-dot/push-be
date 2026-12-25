@@ -455,7 +455,7 @@ async def test_view_page_returns_normalized_origins_and_frame_origins():
 
 
 async def test_local_browser_does_not_set_a_user_agent():
-    from app.browser.site_session import SiteBrowser
+    from app.browser.site_browser import SiteBrowser
 
     captured: dict = {}
 

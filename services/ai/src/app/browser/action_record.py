@@ -8,10 +8,8 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from app.browser.action_rules import _MAX_FIELDS, normalize_origin
-from app.browser.site_session import (
-    _MAX_LABEL,
-    SiteSession,
-)
+from app.browser.page_scripts import _MAX_LABEL
+from app.browser.site_session import SiteSession
 from app.config import site_writes_off
 from app.domain.storable import storable_text
 from app.harness.personal.fill_secret import canonical_host

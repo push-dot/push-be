@@ -19,14 +19,10 @@ from app.browser.action_rules import (
     _submit_like,
 )
 from app.browser.gateway import BrowserGateway
-from app.browser.site_session import (
-    _CHECKED_LABEL,
-    _TYPE_REFUSED,
-    _UNCHECKED_LABEL,
-    SiteBrowser,
-    SiteSession,
-    _is_site_host,
-)
+from app.browser.page_scripts import _CHECKED_LABEL, _TYPE_REFUSED, _UNCHECKED_LABEL
+from app.browser.site_browser import SiteBrowser
+from app.browser.site_session import SiteSession
+from app.browser.site_state import _is_site_host
 from app.browser.worker_client import gateway_for
 from app.harness.personal.fill_secret import _PROPS, _field_ok, canonical_host, fill_secret
 from app.harness.personal.site_args import (
