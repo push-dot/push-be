@@ -38,7 +38,7 @@ test("google connect builds its callback on the configured origin", async () => 
   assert.equal(new URL(body.data.authorizationUrl).searchParams.get("redirect_uri"), "https://staging.example/api/v1/integrations/google/callback");
 });
 
-test("notion connect builds its callback on the configured origin", async () => {
+test("notion connect keeps its callback on the host of the request", async () => {
   const { notionConnect } = await import("../src/routes/notion.ts");
   const { query } = recorder();
   const ctx = ctxFor({ query }, {
@@ -52,7 +52,7 @@ test("notion connect builds its callback on the configured origin", async () => 
   ctx.request = new Request("https://core.example/api/v1/integrations/notion/connect", { method: "POST" });
   ctx.url = new URL(ctx.request.url);
   const body = parseJson<{ data: { authorizationUrl: string } }>(await (await notionConnect(ctx)).text());
-  assert.equal(new URL(body.data.authorizationUrl).searchParams.get("redirect_uri"), "https://staging.example/api/v1/integrations/notion/callback");
+  assert.equal(new URL(body.data.authorizationUrl).searchParams.get("redirect_uri"), "https://core.example/api/v1/integrations/notion/callback");
 });
 
 test("only Google login moves its callback to the configured origin", async () => {

@@ -1840,7 +1840,7 @@ async def test_queue_turn_provider_rate_limit_streams_and_stores_the_fallback_re
     assert svc.messages[0].id == assistant_message_id(ctx.job["id"])
 
 
-async def test_queue_turn_failure_after_a_token_keeps_the_partial_reply_only():
+async def test_queue_turn_failure_after_a_token_says_the_reply_was_cut():
     class Graph:
         async def astream(self, *args, **kwargs):
             yield "custom", {"token": "반쯤"}
@@ -1850,11 +1850,14 @@ async def test_queue_turn_failure_after_a_token_keeps_the_partial_reply_only():
     ctx = _JobCtx()
     with pytest.raises(JobFailed) as err:
         await jobs.run_queue_turn(svc, ctx, _not_cancelled)
+    cut = "The reply was cut off. Please send it again."
     assert ctx.events == [
         ("token", {"text": "반쯤"}),
+        ("token", {"text": "\n\n" + cut}),
         ("error", {"error": err.value.error}),
     ]
-    assert svc.messages == []
+    assert (err.value.error["code"], err.value.error["message"]) == ("TURN_INTERRUPTED", cut)
+    assert [message.text for message in svc.messages] == ["반쯤\n\n" + cut]
 
 
 async def test_queue_turn_cancel_stores_no_fallback_reply():

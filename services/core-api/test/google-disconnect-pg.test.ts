@@ -10,7 +10,7 @@ import type { BotsPg } from "../test-support/bots-pg.ts";
 const URL_ = process.env.BILLING_PG_URL;
 const SKIP = "set BILLING_PG_URL to a migrated Postgres";
 const MASTER = "google-disconnect-pg-master";
-const CALENDAR = "https://www.googleapis.com/auth/calendar.events";
+const CALENDAR = "https://www.googleapis.com/auth/calendar.events.owned";
 
 let db: BotsPg | undefined;
 before(async () => { if (URL_) {db = await botsPg(URL_);} });

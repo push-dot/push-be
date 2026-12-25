@@ -19,7 +19,7 @@ import { consentStatus, requireConnectionConsent, withdrawConnectionConsent } fr
 
 const PURPOSE = "google";
 const SCOPE_GMAIL = "https://www.googleapis.com/auth/gmail.readonly";
-const SCOPE_CALENDAR = "https://www.googleapis.com/auth/calendar.events";
+const SCOPE_CALENDAR = "https://www.googleapis.com/auth/calendar.events.owned";
 const AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 const APP_CALLBACK = "push://integrations/google/callback";
 const WEB_CALLBACK = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/integrations\/google\/callback$/;
@@ -68,6 +68,7 @@ const appRedirect = (base: string, params: Record<string, string>, rid: string):
 const configured = (ctx: Ctx): boolean => Boolean(ctx.env.GOOGLE_CLIENT_ID && ctx.env.GOOGLE_CLIENT_SECRET);
 // Off unless the environment turns it on: production waits for the privacy policy that covers it.
 const connectable = (ctx: Ctx): boolean => configured(ctx) && ctx.env.GOOGLE_CALENDAR_ENABLED === "true" && termsApply(ctx);
+// Turn on only after the agreement text and the privacy policy name Gmail again.
 const gmailBeta = (ctx: Ctx): boolean => ctx.env.GOOGLE_GMAIL_BETA_ENABLED === "true";
 const http = (ctx: Ctx): typeof fetch => withTrace(ctx.traceId ?? ctx.rid, ctx.deps.fetch ?? fetch);
 const addMs = (ctx: Ctx, ms: number): string => formatJsonTimestamp(new Date(ctx.now.getTime() + ms));

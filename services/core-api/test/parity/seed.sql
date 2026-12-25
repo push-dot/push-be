@@ -137,7 +137,7 @@ INSERT INTO project_evidence (id, user_id, revision, project_id, run_id, commit_
 
 -- integrations group (AES key: bytes 0..31; fake tokens only)
 INSERT INTO google_integrations (user_id, access_ciphertext, access_nonce, refresh_ciphertext, refresh_nonce, scopes, token_expires_at, gmail_history_id, calendar_sync_token, last_synced_at, created_at, updated_at) VALUES
-    ('11111111-1111-4111-8111-111111111111', decode('16b7c8056ee6e2f6b529e1940473a4f79d4a4f9c', 'hex'), decode('010101010101010101010101', 'hex'), decode('e95c348b723a2738d78589c1dbe9642016a2fffc', 'hex'), decode('020202020202020202020202', 'hex'), '["https://www.googleapis.com/auth/gmail.readonly", "https://www.googleapis.com/auth/calendar.events"]', '2099-01-01T00:00:00Z', '100', 'sync-1', '2026-10-20T00:00:00Z', '2026-10-01T00:00:00Z', '2026-10-20T00:00:00Z');
+    ('11111111-1111-4111-8111-111111111111', decode('16b7c8056ee6e2f6b529e1940473a4f79d4a4f9c', 'hex'), decode('010101010101010101010101', 'hex'), decode('e95c348b723a2738d78589c1dbe9642016a2fffc', 'hex'), decode('020202020202020202020202', 'hex'), '["https://www.googleapis.com/auth/gmail.readonly", "https://www.googleapis.com/auth/calendar.events.owned"]', '2099-01-01T00:00:00Z', '100', 'sync-1', '2026-10-20T00:00:00Z', '2026-10-01T00:00:00Z', '2026-10-20T00:00:00Z');
 
 INSERT INTO google_messages (id, user_id, external_id, thread_id, application_id, sender, subject, snippet, received_at, created_at) VALUES
     ('f8000000-0000-4000-8000-000000000001', '11111111-1111-4111-8111-111111111111', 'old-1', 't-1', NULL, 'recruiter@acme.example', '면접 안내', '안녕하세요', '2026-10-18T00:00:00Z', '2026-10-18T00:00:00Z'),

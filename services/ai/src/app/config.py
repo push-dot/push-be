@@ -99,6 +99,7 @@ def load_config() -> Config:
         managed_ai_key=os.environ.get("OPENROUTER_API_KEY", ""),
         ai_base_url=env("AI_BASE_URL", "https://openrouter.ai/api/v1"),
         storage_dir=env("STORAGE_DIR", "./data/sources"),
+        # Turn on only after the agreement text and the privacy policy name Gmail again.
         gmail_beta=os.environ.get("GOOGLE_GMAIL_BETA_ENABLED") == "true",
         calendar_enabled=os.environ.get("GOOGLE_CALENDAR_ENABLED") == "true",
         drive_enabled=os.environ.get("GOOGLE_DRIVE_ENABLED") == "true",

@@ -15,7 +15,7 @@ GOOGLE_CALLBACK_URI = "push://integrations/google/callback"
 OAUTH_PURPOSE_GOOGLE = "GOOGLE"
 
 GOOGLE_SCOPE_GMAIL = "https://www.googleapis.com/auth/gmail.readonly"
-GOOGLE_SCOPE_CALENDAR = "https://www.googleapis.com/auth/calendar.events"
+GOOGLE_SCOPE_CALENDAR = "https://www.googleapis.com/auth/calendar.events.owned"
 
 
 class IntegrationCode(BaseModel):

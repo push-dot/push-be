@@ -210,7 +210,7 @@ test("the jobs leave out the rows of an account the terms do not apply to", SKIP
         [botId]);
       await db!.pg.query(
         `INSERT INTO google_integrations (user_id, access_ciphertext, access_nonce, scopes)
-         VALUES ($1, 'x', 'x', '["https://www.googleapis.com/auth/calendar.events"]'::jsonb)`,
+         VALUES ($1, 'x', 'x', '["https://www.googleapis.com/auth/calendar.events.owned"]'::jsonb)`,
         [user.id]);
       const followup = await db!.pg.query(
         `INSERT INTO bot_wakeups (user_id, bot_id, dedupe_key, slot_key, scheduled_for, status, model_called, source, payload)
