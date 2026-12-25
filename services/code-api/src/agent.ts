@@ -42,6 +42,7 @@ import type { AgentRunner, CheckpointStore, PublishJob, PublishResult, RunInput,
 import { CA_ENV, CA_SOURCE, SandboxError } from "./sandbox.ts";
 import type { ReadyTiming, Sandbox, SandboxProcess, StartWhy } from "./sandbox.ts";
 import type { AttachmentFile } from "./types.ts";
+import { RunError, codeOf, failureOf } from "./agent-error.ts";
 
 /**
  * models.ts ids to the ids OpenRouter serves them under, with their context window (OpenRouter
@@ -98,16 +99,6 @@ const MAX_TEXT = 4000;
 const MAX_FILE_PATCH = 32_000;
 const MAX_FILES = 40;
 const PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
-
-class RunError extends Error {
-  readonly code: string;
-  readonly details: JsonObject | null;
-  constructor(code: string, message: string, details: JsonObject | null = null) {
-    super(message);
-    this.code = code;
-    this.details = details;
-  }
-}
 
 /** Removes the run's secrets, and anything shaped like a key or token, from text that leaves the sandbox. */
 export function redactor(secrets: Array<string>): (text: string) => string {
@@ -1213,27 +1204,5 @@ function lastLines(lines: Array<string>): string {
   return clip(lines.slice(-5).join("\n"), 500);
 }
 
-const codeOf = (reason: unknown): string => (reason instanceof RunError ? reason.code : "");
-
 /** The token the container gets in place of the user's key. It works only from this container and until the run ends. */
 const randomToken = (): string => `push-run-${crypto.randomUUID()}${crypto.randomUUID()}`.replaceAll("-", "");
-
-/** Refusals of a run start whose details the app shows. */
-const WITH_DETAILS: ReadonlySet<string> = new Set([
-  "CODE_LIMIT_REACHED", "CODE_KEY_REQUIRED", "CODE_KEY_REFUSED", "CONNECTION_CONSENT_REQUIRED", "TERMS_UPDATE_REQUIRED",
-]);
-
-function failureOf(error: unknown, timedOut: boolean, scrub: (text: string) => string): JsonObject {
-  if (timedOut) {return { code: "RUN_TIMEOUT", message: "the run took longer than 30 minutes" };}
-  if (error instanceof RunError || error instanceof SandboxError) {
-    const failure: JsonObject = { code: error.code, message: scrub(error.message) };
-    if (error instanceof RunError && error.details) {failure.details = error.details;}
-    return failure;
-  }
-  if (error instanceof HttpError) {
-    const failure: JsonObject = { code: error.code, message: scrub(error.message) };
-    if (WITH_DETAILS.has(error.code) && isJsonObject(error.details)) {failure.details = error.details;}
-    return failure;
-  }
-  return { code: "RUN_FAILED", message: "the run failed" };
-}
