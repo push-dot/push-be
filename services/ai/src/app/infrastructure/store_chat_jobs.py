@@ -6,6 +6,8 @@ from uuid import NAMESPACE_URL, UUID, uuid5
 
 from app.claimctx import LostClaim, bound_claim
 from app.db import DB
+from app.domain.services.ai import usage_row_id
+from app.queue.requeue import emptying_turn_rows
 
 # One Workflow attempt is prepare 3 min + generate 3 min + persist 1 min.
 # Each step retries 5 times (6 tries) and backs off 2+4+8+16+32 seconds.
@@ -327,10 +329,12 @@ class ChatJobStore:
     async def worker_fail(self, job_id, error, now) -> Optional[dict]:
         # RUNNING only: a job finished, cancelled or requeued meanwhile must stay that way.
         row = await self.db.q().fetchrow(
-            "UPDATE ai_jobs SET attempts=attempts+1, error=$2, updated_at=$3, "
-            "status=CASE WHEN attempts+1 >= max_attempts THEN 'DEAD' ELSE 'RETRY' END "
-            "WHERE id=$1 AND status='RUNNING' RETURNING status, attempts, max_attempts, queue",
-            job_id, _dump_error(error), now)
+            emptying_turn_rows(
+                "UPDATE ai_jobs SET attempts=attempts+1, error=$2, updated_at=$3, "
+                "status=CASE WHEN attempts+1 >= max_attempts THEN 'DEAD' ELSE 'RETRY' END "
+                "WHERE id=$1 AND status='RUNNING' RETURNING id, status, attempts, max_attempts, queue",
+                "$4", "$5", " WHERE status = 'RETRY'"),
+            job_id, _dump_error(error), now, [job_id], [usage_row_id(job_id, "chat")])
         return dict(row) if row else None
 
     async def worker_fail_final(self, job_id, error, now) -> None:
@@ -339,24 +343,27 @@ class ChatJobStore:
             "WHERE id=$1 AND status='RUNNING'",
             job_id, _dump_error(error), now)
 
+    async def _requeue(self, update: str, job_id, *args) -> None:
+        """`update` puts the RUNNING job $1 back to QUEUED; its parameters end before the two arrays."""
+        n = len(args) + 2
+        await self.db.q().execute(  # type: ignore[no-untyped-call]
+            emptying_turn_rows(update + " WHERE id=$1 AND status='RUNNING' RETURNING id", f"${n}", f"${n + 1}"),
+            job_id, *args, [job_id], [usage_row_id(job_id, "chat")])
+
     async def worker_release(self, job_id, now) -> None:
-        await self.db.q().execute(
-            "UPDATE ai_jobs SET status='QUEUED', heartbeat_at=NULL, updated_at=$2 "
-            "WHERE id=$1 AND status='RUNNING'",
-            job_id, now)
+        await self._requeue(
+            "UPDATE ai_jobs SET status='QUEUED', heartbeat_at=NULL, updated_at=$2", job_id, now)
 
     async def worker_hold(self, job_id: UUID, run_after: datetime, now: datetime) -> None:
         """B-28: a held job stays QUEUED with its attempts untouched."""
-        await self.db.q().execute(  # type: ignore[no-untyped-call]
-            "UPDATE ai_jobs SET status='QUEUED', heartbeat_at=NULL, run_after=$2, "
-            "updated_at=$3 WHERE id=$1 AND status='RUNNING'",
+        await self._requeue(
+            "UPDATE ai_jobs SET status='QUEUED', heartbeat_at=NULL, run_after=$2, updated_at=$3",
             job_id, run_after, now)
 
     async def worker_forward(self, job_id, queue, now) -> None:
         """Hand a claimed job to another stream; the row follows so retries and rehydration use it."""
-        await self.db.q().execute(
-            "UPDATE ai_jobs SET status='QUEUED', queue=$2, heartbeat_at=NULL, updated_at=$3 "
-            "WHERE id=$1 AND status='RUNNING'",
+        await self._requeue(
+            "UPDATE ai_jobs SET status='QUEUED', queue=$2, heartbeat_at=NULL, updated_at=$3",
             job_id, queue, now)
 
     async def worker_touch(self, job_id, now) -> bool:

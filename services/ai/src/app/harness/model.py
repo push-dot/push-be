@@ -176,7 +176,10 @@ class GateModel:
 
     def _late(self) -> Any:
         charge = getattr(self.gate, "_charge_late", None)
-        return None if charge is None else partial(charge, self.user_id, self.job_id)
+        if charge is None:
+            return None
+        return partial(charge, self.user_id, self.job_id, usage_id=self.turn.get("usage_id"),
+                       generation=self.turn.get("usage_generation"))
 
     def _config(self) -> Any:
         if hasattr(self.gate, "_factory_config"):

@@ -11,10 +11,13 @@ import pytest
 from langchain_core.messages import AIMessage
 from langchain_core.outputs import ChatGeneration, LLMResult
 
+from app.db import DB
 from app.domain import entities as ent
 from app.framework.llm import AiUsageCallback
 from app.harness.model import GateModel, settle_turn
+from app.infrastructure.store_chat_jobs import ChatJobStore
 from app.queue.credits import close_each
+from app.queue.dispatcher import PgJobs
 from tests.permits import PERMIT
 from tests.test_credits_settle_pg import NOW, available, grant, job, pg, settle, write_offs  # noqa: F401 (pg: fixture)
 from tests.test_turn_charge_pg import (  # noqa: F401
@@ -181,8 +184,8 @@ async def test_a_row_reserved_twice_is_still_written_by_the_next_try(pg):  # noq
     assert await _booked(pool, user) == (500, 50, _charge((500, 50)))
 
 
-@pytest.mark.parametrize("status", ["QUEUED", "RUNNING", "DONE", "FAILED"])
-async def test_a_cut_call_left_over_is_free_unless_the_person_stopped(pg, status):  # noqa: F811
+@pytest.mark.parametrize("status", ["QUEUED", "RETRY", "RUNNING"])
+async def test_a_cut_call_left_over_is_free_while_the_job_runs_or_waits(pg, status):  # noqa: F811
     pool, user = await _new(pg)
     record = {"total_cost": 0.000186, "native_tokens_prompt": 8, "native_tokens_completion": 153}
     gate, model, jid = await _turn(pool, user, None, books=_Books(record))
@@ -262,3 +265,118 @@ async def test_a_retry_the_person_asked_for_writes_over_the_failed_try(pg):  # n
     gate, model, _ = await _second_try(pool, user, jid)
     await _say(model)
     assert await _booked(pool, user) == (500, 50, _charge((500, 50)))
+
+
+async def _requeue(pool, jid):
+    await ChatJobStore(DB(pool)).worker_release(jid, NOW)
+
+
+async def _lost_try(pg):
+    """A try that booked one call and was requeued by us."""
+    pool, user = await _new(pg)
+    gate, model, jid = await _turn(pool, user, FIRST)
+    await _say(model)
+    await _status(pool, jid, "RUNNING")
+    await _requeue(pool, jid)
+    return pool, user, gate, model, jid
+
+
+async def _late(gate, model, jid, request_id):
+    await gate._charge_late(
+        model.user_id, jid, request_id, DEEPSEEK, {"input_tokens": 1_000, "output_tokens": 100},
+        usage_id=model.turn["usage_id"], generation=model.turn["usage_generation"])
+
+
+ONE = (500, 50, _charge((500, 50)))
+
+
+@pytest.mark.parametrize("next_try", [False, True])
+async def test_a_lost_try_is_free_when_stopped_before_anything_more_is_booked(pg, next_try):  # noqa: F811
+    pool, user, _, _, jid = await _lost_try(pg)
+    if next_try:
+        await _second_try(pool, user, jid)
+    await _status(pool, jid, "CANCELLED")
+    await _close(pool, jid)
+    assert await _booked(pool, user) == (0, 0, 0)
+    assert await available(pool, user) == GRANT
+
+
+async def test_after_a_lost_try_only_the_try_that_finishes_is_booked(pg):  # noqa: F811
+    pool, user, _, _, jid = await _lost_try(pg)
+    gate, model, _ = await _second_try(pool, user, jid)
+    await _say(model)
+    await _end(gate, model, ok=True)
+    await _status(pool, jid, "DONE")
+    await settle(pool, jid)
+    assert await _booked(pool, user) == ONE
+
+
+@pytest.mark.parametrize("status", ["DONE", "CANCELLED"])
+async def test_a_late_call_of_a_lost_try_is_not_charged(pg, status):  # noqa: F811
+    pool, user, old_gate, old, jid = await _lost_try(pg)
+    _gate, model, _ = await _second_try(pool, user, jid)
+    await _say(model)
+    await _status(pool, jid, status)
+    await _late(old_gate, old, jid, f"lost-{jid}")
+    assert await _booked(pool, user) == ONE
+
+
+async def test_a_cut_call_of_a_done_turn_is_charged_once(pg):  # noqa: F811
+    pool, user = await _new(pg)
+    gate, model, jid = await _turn(pool, user, FIRST)
+    await _say(model)
+    await _end(gate, model, ok=True)
+    await _status(pool, jid, "DONE")
+    await settle(pool, jid)
+    await _late(gate, model, jid, f"cut-{jid}")
+    await _late(gate, model, jid, f"cut-{jid}")
+    assert await _booked(pool, user) == (2_000, 200, 2 * _charge((1_000, 100)))
+
+
+async def test_a_job_whose_worker_is_lost_for_the_last_time_is_free(pg):  # noqa: F811
+    pool, user = await _new(pg)
+    _gate, model, jid = await _turn(pool, user, FIRST)
+    await _say(model)
+    await pool.execute("UPDATE ai_jobs SET status = 'RUNNING', attempts = max_attempts - 1 WHERE id = $1", jid)
+    async with pool.acquire() as conn:
+        moved = await PgJobs(conn).mark_retry([jid], NOW)
+    assert [row["status"] for row in moved] == ["DEAD"]
+    assert await _booked(pool, user) == (0, 0, 0)
+    assert await available(pool, user) == GRANT
+
+
+async def test_a_late_call_after_a_blank_answer_is_not_charged(pg):  # noqa: F811
+    pool, user = await _new(pg)
+    gate, model, jid = await _turn(pool, user, FIRST)
+    await _say(model)
+    await _end(gate, model)
+    await pool.execute("UPDATE ai_jobs SET status = 'FAILED', error = $2 WHERE id = $1",
+                       jid, json.dumps({"details": {"cause": "EMPTY_REPLY"}}))
+    await _close(pool, jid, "FAILED")
+    await _late(gate, model, jid, f"blank-{jid}")
+    assert await available(pool, user) == GRANT
+
+
+@pytest.mark.parametrize("way", ["hold", "forward", "fail"])
+async def test_every_other_way_back_to_the_queue_empties_the_row(pg, way):  # noqa: F811
+    pool, user = await _new(pg)
+    _gate, model, jid = await _turn(pool, user, FIRST)
+    await _say(model)
+    await _status(pool, jid, "RUNNING")
+    store = ChatJobStore(DB(pool))
+    if way == "hold":
+        await store.worker_hold(jid, NOW, NOW)
+    elif way == "forward":
+        await store.worker_forward(jid, "q:chat", NOW)
+    else:
+        assert (await store.worker_fail(jid, json.dumps({"message": "x"}), NOW))["status"] == "RETRY"
+    assert await _booked(pool, user) == (0, 0, 0)
+
+
+async def test_a_job_that_dies_of_its_own_error_keeps_its_booking(pg):  # noqa: F811
+    pool, user = await _new(pg)
+    _gate, model, jid = await _turn(pool, user, FIRST)
+    await _say(model)
+    await pool.execute("UPDATE ai_jobs SET status = 'RUNNING', attempts = max_attempts - 1 WHERE id = $1", jid)
+    assert (await ChatJobStore(DB(pool)).worker_fail(jid, json.dumps({"message": "x"}), NOW))["status"] == "DEAD"
+    assert await _booked(pool, user) == (1_000, 100, _charge((1_000, 100)))
