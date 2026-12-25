@@ -10,7 +10,7 @@ import httpx
 import pytest
 from httpcore._backends.auto import AutoBackend
 
-from app.ingest import web_page
+from app.ingest import web_address, web_browser, web_page
 
 
 def _answers(monkeypatch, *rounds: list[str]) -> list[str]:
@@ -67,7 +67,7 @@ def _answers(monkeypatch, *rounds: list[str]) -> list[str]:
 def test_net_private_and_encoded_hosts_are_refused(monkeypatch, url):
     _answers(monkeypatch, ["127.0.0.1"])
     with pytest.raises(ValueError):
-        web_page._assert_public_sync(url)
+        web_address._assert_public_sync(url)
 
 
 @pytest.mark.parametrize(
@@ -82,13 +82,13 @@ def test_net_private_and_encoded_hosts_are_refused(monkeypatch, url):
 )
 def test_net_non_http_schemes_and_credentials_are_refused(url):
     with pytest.raises(ValueError):
-        web_page._assert_public_sync(url)
+        web_address._assert_public_sync(url)
 
 
 def test_net_a_name_with_one_private_record_is_refused(monkeypatch):
     _answers(monkeypatch, ["93.184.216.34", "10.0.0.5"])
     with pytest.raises(ValueError):
-        web_page._assert_public_sync("https://mixed.example/")
+        web_address._assert_public_sync("https://mixed.example/")
 
 
 @pytest.mark.parametrize(
@@ -104,7 +104,7 @@ def test_net_a_name_with_one_private_record_is_refused(monkeypatch):
 def test_net_ports_other_than_web_are_refused(url):
     # The VPS's own public IP passes the private-range check; its other ports are internal services.
     with pytest.raises(ValueError, match="port"):
-        web_page._assert_public_sync(url)
+        web_address._assert_public_sync(url)
 
 
 @pytest.mark.parametrize(
@@ -117,7 +117,7 @@ def test_net_ports_other_than_web_are_refused(url):
     ],
 )
 def test_net_web_ports_stay_allowed(url):
-    assert web_page._assert_public_sync(url) == ["93.184.216.34"]
+    assert web_address._assert_public_sync(url) == ["93.184.216.34"]
 
 
 async def test_net_dns_rebinding_dials_the_address_that_was_checked(monkeypatch):
@@ -170,7 +170,7 @@ async def test_net_browser_proxy_refuses_internal_targets_and_ports(monkeypatch,
         raise OSError("no network in tests")
 
     monkeypatch.setattr(asyncio, "open_connection", refuse)
-    server, port = await web_page._start_egress_proxy()
+    server, port = await web_browser._start_egress_proxy()
     try:
         assert b"403" in await _connect_line(port, target)
         assert dialed == []

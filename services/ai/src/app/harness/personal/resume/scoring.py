@@ -42,22 +42,18 @@ from app.harness.personal.resume.posting_input import (
     _posting,
     posting_unreadable,
 )
-from app.harness.personal.resume.progress import (
+from app.harness.personal.resume.progress import analyze_steps, think_event, todo_event
+from app.harness.personal.resume.progress_fit import (
     added_keywords,
-    analyze_steps,
     boost_fit,
     boost_line,
     boost_rounds,
-    company_line,
     fit_card,
     fit_failed_line,
     fit_line,
-    github_line,
-    posting_line,
-    resume_line,
-    think_event,
-    todo_event,
 )
+from app.harness.personal.resume.progress_posting import company_line, posting_line
+from app.harness.personal.resume.progress_resume import github_line, resume_line
 from app.harness.personal.resume.run import (
     ResumeRun,
 )

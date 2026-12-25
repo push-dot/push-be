@@ -6,80 +6,14 @@
  */
 
 import { CoreClient } from "./core.ts";
-import type { BrowserActionInput, BrowserUsageInput } from "./core.ts";
+import type { BrowserActionInput } from "./core.ts";
 import { CloudflareBrowserDriver, DriverError } from "./driver.ts";
 import type { BrowserDriver, DriverSnapshot, FieldFill } from "./driver.ts";
 import { errorForLog } from "./error-log.ts";
-import {
-  allowedDomainsFor,
-  detectBlocker,
-  filterStorageState,
-  forbiddenAction,
-  formHash,
-  isRecord,
-  normalizeDomain,
-  sanitizeForm,
-} from "./policy.ts";
-import type { ActionResult, BrowserEnv, Snapshot, StorageState } from "./types.ts";
-
-export interface DoStorage {
-  get(key: string): Promise<StoredValue>;
-  put(key: string, value: unknown): Promise<void>;
-  delete(key: string): Promise<void>;
-  setAlarm(time: number): Promise<void>;
-  getAlarm(): Promise<number | null>;
-}
-
-export interface DoState {
-  storage: DoStorage;
-  waitUntil(promise: Promise<unknown>): void;
-}
-
-type StoredSession = {
-  domain: string;
-  sessionId: string | null;
-  snapshotId: string | null;
-  /** Whose browser it is and since when it is open: an object that restarted still closes and charges it. */
-  userId: string;
-  chargeId: string;
-  openedAt: number;
-  lastUsed: number;
-};
-
-/** Time that could not be reported to core yet. */
-type Unpaid = BrowserUsageInput & { userId: string };
-
-export type StoredValue = StoredSession | Array<Unpaid> | number | null;
-
-export interface CoreLike {
-  loadStorage(domain: string): Promise<StorageState>;
-  saveStorage(domain: string, state: StorageState): Promise<void>;
-  recordAction(input: BrowserActionInput): Promise<void>;
-  recordUsage(input: BrowserUsageInput): Promise<boolean>;
-}
-
-type SessionOptions = {
-  driverFactory?: (env: BrowserEnv) => BrowserDriver;
-  now?: () => number;
-  coreFactory?: (env: BrowserEnv, userId: string) => CoreLike;
-};
-
-const DEFAULT_KEEP_ALIVE_MS = 600_000;
-const DEFAULT_IDLE_MS = 300_000;
-const ALARM_MS = 60_000;
-const MAX_FIELD_VALUE = 2000;
-const HANDOVER_MS = 10 * 60_000;
-
-const json = (body: unknown, status = 200): Response => Response.json(body, { status });
-
-type FieldValue = string | number | boolean | object | null | undefined;
-
-const field = (body: unknown, key: string): FieldValue => {
-  const value = isRecord(body) ? body[key] : undefined;
-  if (value === null || value === undefined) {return value;}
-  return typeof value === "object" || typeof value === "string" || typeof value === "number"
-    || typeof value === "boolean" ? value : undefined;
-};
+import { allowedDomainsFor, detectBlocker, filterStorageState, forbiddenAction, formHash, isRecord, normalizeDomain, sanitizeForm } from "./policy.ts";
+import type { ActionResult, BrowserEnv, Snapshot } from "./types.ts";
+import { DEFAULT_KEEP_ALIVE_MS, DEFAULT_IDLE_MS, ALARM_MS, json, field, MAX_FIELD_VALUE, HANDOVER_MS } from "./session-parts.ts";
+import type { DoState, CoreLike, SessionOptions, StoredSession, Unpaid } from "./session-parts.ts";
 
 export class BrowserSession {
   private readonly state: DoState;

@@ -4,7 +4,7 @@ import { test } from "node:test";
 
 import { putRunSecret } from "../src/github-secrets.ts";
 import { LIMIT_MS } from "../src/outside.ts";
-import { installationToken } from "../src/routes/github.ts";
+import { installationToken } from "../src/routes/github-app.ts";
 import { ctxWith } from "../test-support/ctx.ts";
 import { faulty } from "../test-support/faulty.ts";
 import type { Fault } from "../test-support/faulty.ts";

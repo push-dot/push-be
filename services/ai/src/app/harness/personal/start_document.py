@@ -45,7 +45,7 @@ def _resume_saved(row) -> dict:
 def _draft_offer(saved: dict) -> list[str]:
     """The link opens the draft's document, saved when craft ran."""
     from app.harness.personal.resume.drafts import draft_text
-    from app.harness.personal.resume.progress import draft_link, paper_event
+    from app.harness.personal.resume.progress_closing import draft_link, paper_event
 
     text = draft_text(saved.get("drafts"))
     doc_id = str(saved.get("profile_document_id") or "")

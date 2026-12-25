@@ -3,7 +3,7 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from app.ingest import web_page
+from app.ingest import web_browser, web_http, web_page, web_robots
 from tests.test_cov_ingest_web_page import _dns, _pinned
 
 
@@ -19,8 +19,8 @@ async def test_page_and_robots_requests_use_the_pushbot_user_agent(monkeypatch):
 
     _pinned(monkeypatch, handler)
     assert await web_page.fetch_page_text("https://jobs.example/job") == "ok"
-    assert seen == [("/robots.txt", web_page._UA), ("/job", web_page._UA)]
-    assert web_page._UA == "PushBot/1.0 (+https://push.devcyjoon.tech/bot)"
+    assert seen == [("/robots.txt", web_robots._UA), ("/job", web_robots._UA)]
+    assert web_robots._UA == "PushBot/1.0 (+https://push.devcyjoon.tech/bot)"
 
 
 async def test_robots_disallow_returns_the_reason_and_never_fetches_the_page(monkeypatch):
@@ -36,10 +36,10 @@ async def test_robots_disallow_returns_the_reason_and_never_fetches_the_page(mon
     _pinned(monkeypatch, handler)
     page = await web_page.fetch_page("https://jobs.example/private/job")
     assert page.text == ""
-    assert page.reason == web_page.ROBOTS_REASON
+    assert page.reason == web_robots.ROBOTS_REASON
     assert await web_page.fetch_page_text(
         "https://jobs.example/private/job"
-    ) == web_page.ROBOTS_REASON
+    ) == web_robots.ROBOTS_REASON
     assert seen == ["/robots.txt"]
 
 
@@ -85,7 +85,7 @@ async def test_robots_is_cached_per_host(monkeypatch):
     async def no_pause(_host):
         return None
 
-    monkeypatch.setattr(web_page, "_pause_site", no_pause)
+    monkeypatch.setattr(web_http, "_pause_site", no_pause)
     assert await web_page.fetch_page_text("https://jobs.example/a") == "ok"
     assert await web_page.fetch_page_text("https://jobs.example/b") == "ok"
     assert seen.count("/robots.txt") == 1
@@ -111,7 +111,7 @@ async def test_redirect_hop_host_robots_is_checked(monkeypatch):
     _pinned(monkeypatch, handler)
     page = await web_page.fetch_page("https://a.example/start")
     assert page.text == ""
-    assert page.reason == web_page.ROBOTS_REASON
+    assert page.reason == web_robots.ROBOTS_REASON
     assert ("b.example", "/final") not in seen
 
 
@@ -179,7 +179,7 @@ async def test_robots_disallow_never_reaches_the_browser_worker(monkeypatch):
     _short_page(monkeypatch, "User-agent: *\nDisallow: /\n")
     calls = _browser_worker(monkeypatch, [])
     page = await web_page.fetch_page("https://jobs.example/job")
-    assert (page.text, page.reason, calls) == ("", web_page.ROBOTS_REASON, [])
+    assert (page.text, page.reason, calls) == ("", web_robots.ROBOTS_REASON, [])
 
 
 async def test_a_script_move_to_a_disallowed_path_is_dropped(monkeypatch):
@@ -202,7 +202,7 @@ async def test_a_used_up_month_is_told_and_a_busy_browser_is_waited_for(monkeypa
         (429, {"error": {"code": "BROWSER_BUSY"}}),
         (429, {"error": {"code": "BROWSER_MONTH_LIMIT"}})])
     page = await web_page.fetch_page("https://jobs.example/job")
-    assert (page.text, page.reason) == ("shell", web_page.RENDER_LIMIT_REASON)
+    assert (page.text, page.reason) == ("shell", web_browser.RENDER_LIMIT_REASON)
     assert 3 in waits
 
 

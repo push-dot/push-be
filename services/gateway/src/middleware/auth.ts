@@ -8,10 +8,9 @@ import { clampTtl } from "./cache.ts";
 import type { Deps, FrontEnv } from "../types.ts";
 import type { User } from "../types.ts";
 import { asBool, codedError, errorResponse, rateLimited, rememberLocale, secretEquals, sha256Hex } from "../http.ts";
-import {
-  acceptGrant, allow, allowShared, AUTH_RATE_SQL, AUTH_SQL, isolate, leases,
-  nextBatch, queryToleratingCompany, rateParams, readCap, releaseExpired, remoteHits, spendLease, tsText, windowOf,
-} from "./ratelimit.ts";
+import { acceptGrant, allow, allowShared, isolate, rateParams, readCap, windowOf } from "./ratelimit.ts";
+import { leases, nextBatch, releaseExpired, remoteHits, spendLease } from "./ratelimit-leases.ts";
+import { AUTH_RATE_SQL, AUTH_SQL, queryToleratingCompany, tsText } from "./ratelimit-sql.ts";
 
 function authTtlMs(env: FrontEnv): number {
   // Cross-isolate revocation is bounded by this TTL. Logout on the isolate

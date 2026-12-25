@@ -63,9 +63,7 @@ from app.harness.personal.resume.posting_input import (
 from app.harness.personal.resume.profile_document import (
     profile_card_names,
 )
-from app.harness.personal.resume.progress import (
-    paper_event,
-)
+from app.harness.personal.resume.progress_closing import paper_event
 from app.harness.personal.resume.run import (
     ResumeRun,
 )

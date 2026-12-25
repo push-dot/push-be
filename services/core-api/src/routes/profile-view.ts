@@ -5,7 +5,7 @@ import { asBool, fieldError, jsonList } from "../http.ts";
 import { ts } from "../page.ts";
 import type { Ctx } from "../types.ts";
 import { VERIFIED_COMPANY_NAME, liveVerificationJoin } from "./company-verification.ts";
-import { textOf, dateOf, imageUrl, NOT_DELETING } from "./recruiting-shared.ts";
+import { textOf, dateOf, imageUrl, NOT_DELETING, senderActs } from "./recruiting-shared.ts";
 
 export type Row = NonNullable<Awaited<ReturnType<typeof one>>>;
 
@@ -113,7 +113,7 @@ export function profileSelect(extra: string): string {
     (SELECT count(*)::int FROM posts po WHERE po.user_id = p.user_id AND (po.user_id = $1 OR NOT ${hiddenNow("po")})) AS post_count,
     COALESCE(s.contact_visibility, 'accepted') AS contact_visibility,
     to_jsonb(p) ->> 'contact' AS contact,
-    EXISTS (SELECT 1 FROM offers o WHERE o.status = 'ACCEPTED' AND ((o.sender_id = $1 AND o.profile_user_id = p.user_id) OR (o.profile_user_id = $1 AND o.sender_id = p.user_id))) AS offer_accepted
+    EXISTS (SELECT 1 FROM offers o WHERE o.status = 'ACCEPTED' AND ((o.sender_id = $1 AND o.profile_user_id = p.user_id AND ${senderActs("o")}) OR (o.profile_user_id = $1 AND o.sender_id = p.user_id))) AS offer_accepted
     ${extra}
     FROM profiles p
     JOIN users u ON u.id = p.user_id AND ${NOT_DELETING}
@@ -148,7 +148,7 @@ const sameCompanyHidden = (row: Row, viewerId: string, viewer: ViewerCompany): b
 
 export async function loadProfile(ctx: Ctx, userId: string): Promise<Row | null> {
   return one(ctx.deps.query,
-    profileSelect(", EXISTS (SELECT 1 FROM offers o WHERE o.sender_id = $1 AND o.profile_user_id = p.user_id) AS offered")
+    profileSelect(`, EXISTS (SELECT 1 FROM offers o WHERE o.sender_id = $1 AND o.profile_user_id = p.user_id AND ${senderActs("o")}) AS offered`)
       + " WHERE p.user_id = $2",
     [ctx.user.id, userId]);
 }

@@ -20,10 +20,7 @@ from app.harness.personal.resume.phase_instructions import (
 from app.harness.personal.resume.phase_model import (
     _parsed,
 )
-from app.harness.personal.resume.progress import (
-    blueprints_plan,
-    titled_projects,
-)
+from app.harness.personal.resume.progress_closing import blueprints_plan, titled_projects
 from app.harness.personal.resume.prompts import (
     phase_prompt_for_harness,
 )

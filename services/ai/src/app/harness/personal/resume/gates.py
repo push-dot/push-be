@@ -30,9 +30,7 @@ from app.harness.evidence_loop.subagent import (
 from app.harness.personal.resume.file_names import (
     resume_source,
 )
-from app.harness.personal.resume.progress import (
-    intake_panel,
-)
+from app.harness.personal.resume.progress_resume import intake_panel
 from app.harness.status import (
     waiting,
 )

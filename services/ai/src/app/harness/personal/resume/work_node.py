@@ -43,15 +43,13 @@ from app.harness.personal.resume.profile_document import (
     save_edited_file,
     save_profile_document,
 )
-from app.harness.personal.resume.progress import (
-    analyze_steps,
+from app.harness.personal.resume.progress import analyze_steps, think_event, todo_event
+from app.harness.personal.resume.progress_closing import (
     blueprints_text,
     craft_text,
     paper_kind,
     strategy_line,
     strategy_plan,
-    think_event,
-    todo_event,
     verify_text,
 )
 from app.harness.personal.resume.run import (

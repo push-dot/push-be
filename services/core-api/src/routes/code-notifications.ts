@@ -10,7 +10,7 @@ import type { JsonObject } from "../json.ts";
 import { sendNotification } from "../push/notify.ts";
 import type { Notice } from "../push/notify.ts";
 import type { Ctx } from "../types.ts";
-import { CLAIM, claimedSend } from "./notification-jobs.ts";
+import { CLAIM, claimedSend } from "./notification-briefing.ts";
 import { readObject } from "./recruiting-shared.ts";
 
 export const CODE_NOTIFICATION = "/api/v1/internal/notifications/code";

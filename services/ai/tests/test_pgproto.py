@@ -14,10 +14,10 @@ from uuid import uuid4
 
 import pytest
 
-from app.pgproto import (
-    PgPool, UniqueViolationError, begin_request_scope, open_tcp_stream,
-    parse_dsn, scram_client_proof, websocket_url,
-)
+from app.pg_signin import parse_dsn, scram_client_proof
+from app.pg_stream import open_tcp_stream, websocket_url
+from app.pg_values import UniqueViolationError
+from app.pgproto import PgPool, begin_request_scope
 
 
 def test_scram_rfc7677_vector():

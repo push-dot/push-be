@@ -8,7 +8,8 @@ import { neon } from "@neondatabase/serverless";
 
 import { ANSWER_PATH, BLOCKED_PATH } from "./egress.ts";
 import { data, errorResponse, isJsonObject, requestIdOf } from "./http.ts";
-import { postgresStore, rowsOf } from "./postgres.ts";
+import { postgresStore } from "./postgres.ts";
+import { rowsOf } from "./postgres-rows.ts";
 import type { Sql } from "./postgres.ts";
 import { ContainerRunner } from "./agent.ts";
 import { STOP_PATH } from "./own-key.ts";

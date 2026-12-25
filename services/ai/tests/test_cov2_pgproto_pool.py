@@ -10,11 +10,10 @@ from types import SimpleNamespace
 import pytest
 from websockets.exceptions import ConnectionClosedError
 
-from app import pgproto
-from app.pgproto import (
-    BufferedStream, ByteStream, PgError, PgPool, _request_state,
-    begin_request_scope,
-)
+from app import pg_connection, pg_stream, pgproto
+from app.pg_stream import BufferedStream, ByteStream
+from app.pg_values import PgError
+from app.pgproto import PgPool, _request_state, begin_request_scope
 from tests.test_cov2_pgproto_wire import READY, FakeStream, auth, err
 
 
@@ -276,14 +275,14 @@ async def test_pool_close_drops_local_and_request_connections(monkeypatch):
 async def test_close_of_a_dead_connection_still_closes_the_stream(caplog, error):
     closed = []
 
-    class Dead(pgproto.ByteStream):
+    class Dead(pg_stream.ByteStream):
         async def write(self, data: bytes) -> None:
             raise error
 
         async def close(self) -> None:
             closed.append(True)
 
-    with caplog.at_level(logging.DEBUG, logger=pgproto.__name__):
-        await pgproto.PgConnection(Dead(), "u", "p", "d").close()
+    with caplog.at_level(logging.DEBUG, logger=pg_connection.__name__):
+        await pg_connection.PgConnection(Dead(), "u", "p", "d").close()
     assert closed == [True]
     assert caplog.messages == [f"database connection not said goodbye: {type(error).__name__}"]

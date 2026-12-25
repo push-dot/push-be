@@ -173,7 +173,7 @@ async def test_push_bot_forwards_an_employer_turn_to_the_agent_stream(landed, ho
     assert await queue.live_job_ids(landed, "ai") == set()
 
     agent_worker = worker(redis, db, {"employer_ai": handler}, queues=AGENT_QUEUES)
-    agent_worker.group = "agent"
+    agent_worker.group = agent_worker.ends.group = "agent"
     (msg,) = await agent_worker.next_messages()
     assert msg.queue == home
     assert await agent_worker.process(msg) == "done"
@@ -188,7 +188,7 @@ async def test_push_agent_forwards_a_personal_turn_back_to_the_bot_stream():
     db.jobs[FIRST] = queued(FIRST, "q:agent")
     await queue.add("q:agent", FIRST)
     agent_worker = worker(redis, db, {"employer_ai": handler}, queues=AGENT_QUEUES)
-    agent_worker.group = "agent"
+    agent_worker.group = agent_worker.ends.group = "agent"
     (msg,) = await agent_worker.next_messages()
     assert await agent_worker.process(msg) == "forwarded"
     assert (db.jobs[FIRST]["status"], db.jobs[FIRST]["queue"]) == ("QUEUED", "q:chat")
@@ -203,7 +203,7 @@ async def test_a_worker_that_reads_the_home_stream_does_not_forward_to_itself():
     db.jobs[FIRST] = _employer(FIRST, "q:agent")
     await queue.add("q:agent", FIRST)
     lone = worker(redis, db, {"fit": handler}, queues=AGENT_QUEUES)
-    lone.group = "agent"
+    lone.group = lone.ends.group = "agent"
     (msg,) = await lone.next_messages()
     assert await lone.process(msg) == "failed"
     assert db.jobs[FIRST]["queue"] == "q:agent"

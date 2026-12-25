@@ -60,7 +60,7 @@ const authed = (seen: Array<Call>, employer: boolean, extra: Deps["query"], plan
     return { rows: [{ id: "11111111-1111-4111-8111-111111111111" }], rowCount: 1 };
   }
   if (sql.includes("idempotency_keys")) {return { rows: [], rowCount: 0 };}
-  if (sql.includes("is_employer") && sql.includes("FROM users") && !sql.includes("access_tokens")) {
+  if (sql.includes("is_employer") && sql.includes("FROM users") && !sql.includes("access_tokens") && !sql.includes("ou.is_employer")) {
     return { rows: [{ is_employer: employer, display_name: "Ada" }], rowCount: 1 };
   }
   if (sql.includes("INSERT INTO ai_jobs")) {return { rows: [{ id: String(params[0]), queue: String(params[2]) }], rowCount: 1 };}

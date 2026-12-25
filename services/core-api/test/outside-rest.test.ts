@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 
 import { LIMIT_MS } from "../src/outside.ts";
 import { deliverPush } from "../src/push/notifier.ts";
@@ -12,6 +14,9 @@ import type { Fault } from "../test-support/faulty.ts";
 LIMIT_MS.nts = 200;
 LIMIT_MS.expo = 200;
 LIMIT_MS.codeSession = 200;
+
+setFlagsFromString("--expose-gc");
+const gc: () => void = runInNewContext("gc");
 
 for (const fault of ["hang", "429", "503", "cut", "cut-body"] satisfies Array<Fault>) {
   test(`the tax service, Expo and code-api end when they do this: ${fault}`, { timeout: 5000 }, async (t) => {
@@ -31,3 +36,17 @@ for (const fault of ["hang", "429", "503", "cut", "cut-body"] satisfies Array<Fa
     }
   });
 }
+
+test("the time limit of a call to code-api holds when memory is cleaned up", { timeout: 5000 }, async (t) => {
+  const server = await faulty("hang");
+  t.after(server.close);
+  const ctx = ctxWith({ CODE_HMAC_SECRET: "x".repeat(32), CODE_ORIGIN: "https://code.test" }, { fetch: server.fetch });
+  ctx.user.plan = "PRO";
+  const stopped = assert.rejects(() => stopCodeSession(ctx, "00000000-0000-0000-0000-000000000000"), { status: 502, code: "PROVIDER_ERROR" });
+  for (let i = 0; i < 4; i++) {
+    await new Promise((resolve) => { setTimeout(resolve, 20); });
+    gc();
+  }
+  await stopped;
+  assert.equal(server.calls.length, 1);
+});

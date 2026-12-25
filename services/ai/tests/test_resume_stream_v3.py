@@ -213,7 +213,7 @@ async def test_blueprints_all_dropped_by_the_check_count_as_a_failed_check():
 
 
 async def test_a_verdict_never_lands_on_a_project_without_an_id():
-    from app.harness.personal.resume.progress import blueprints_plan
+    from app.harness.personal.resume.progress_closing import blueprints_plan
 
     kept, plan = blueprints_plan(
         [{"title": "재시도 큐"}, {"title": "아웃박스"}],

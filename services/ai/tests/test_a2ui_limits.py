@@ -15,7 +15,7 @@ from app.domain.chat_turns import turn_events
 from app.domain.services.conversation import _live_event
 from app.harness.approval import CARDS, tool_action_event
 from app.harness.personal import document_tools
-from app.harness.personal.resume import gates, progress
+from app.harness.personal.resume import gates, progress, progress_closing, progress_fit
 from tests.test_a2ui import VALIDATORS
 
 KO = "가"
@@ -224,11 +224,11 @@ def _largest_real() -> list[tuple[str, dict]]:
         ("approval", document_tools._document_event("job", "call", "doc", line)),
         ("approval", _approval(_rows(30, KO * 2_000))),
         ("choice", gates._choice(projects, "projects", auto=False)),
-        ("plan", progress.strategy_plan({"sections": sections})),
-        ("paper", progress.paper_event("resume", 3, markdown)),
+        ("plan", progress_closing.strategy_plan({"sections": sections})),
+        ("paper", progress_closing.paper_event("resume", 3, markdown)),
         ("todo", progress.todo_event("analyze", steps, 1, added)),
-        ("diff", progress.quality_diff([fix] * 100)),
-        ("fit", progress.fit_card(view, [KO * 30] * 9, "", [KO * 200] * 3)),
+        ("diff", progress_closing.quality_diff([fix] * 100)),
+        ("fit", progress_fit.fit_card(view, [KO * 30] * 9, "", [KO * 200] * 3)),
         ("result", {"source": "briefing", "title": KO * 100, "bullets": [KO * 200] * 30}),
     ]
 
