@@ -1,7 +1,7 @@
 """A turn that goes on without a part of what it knows is logged, with the error type only."""
 from types import SimpleNamespace
 
-from app.harness import graph
+from app.harness import prompt_messages
 from app.harness.personal import open_questions, upcoming
 
 
@@ -19,7 +19,7 @@ async def test_context_left_out_of_a_turn_is_logged(caplog):
     async def read():
         raise ConnectionError("secret words")
 
-    assert await graph._or_nothing(read()) == []
+    assert await prompt_messages._or_nothing(read()) == []
     await open_questions.open_questions(_Down(), "c")
     assert await upcoming._rows(_Down(), "SELECT 1") == []
     for line in ("prompt read failed", "open cards not read", "upcoming rows not read"):
