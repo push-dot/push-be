@@ -178,6 +178,9 @@ class Provider:
             if "pause" in part:
                 await asyncio.sleep(part["pause"])
                 continue
+            if "until" in part:
+                await part["until"]()
+                continue
             await send(delta(part))
         await send(delta({}, finish, usage))
         await send("[DONE]")

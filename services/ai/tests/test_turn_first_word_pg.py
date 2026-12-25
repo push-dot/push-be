@@ -12,7 +12,8 @@ import pytest
 
 asyncpg = pytest.importorskip("asyncpg")
 
-from app.framework import turn_times  # noqa: E402
+from app.framework import models, turn_times  # noqa: E402
+from app.harness import graph, jobs, model  # noqa: E402
 from app.harness.personal import conversation_memory  # noqa: E402
 from tests.provider_turn import ANSWER, USAGE, Provider, answer, chat, shorten, tool_call  # noqa: E402
 
@@ -53,6 +54,10 @@ ONE_TOOL = [
 @pytest.fixture(autouse=True)
 def _short_waits(monkeypatch, caplog):
     shorten(monkeypatch)
+    # No test here is about a provider that is late: the first call of a process imports for longer than 1 s.
+    for owner, name in ((models, "_TIMEOUT_SECONDS"), (graph, "FIRST_CHUNK_TIMEOUT_S"), (graph, "CHUNK_IDLE_TIMEOUT_S")):
+        monkeypatch.setattr(owner, name, 30.0)
+    monkeypatch.setattr(model, "_CALL_TIMEOUT_SECONDS", 60)
     caplog.set_level(logging.INFO, logger="app.framework.turn_times")
 
 
@@ -156,8 +161,24 @@ async def test_the_search_for_past_talk_marks_the_embedding_on_its_own(pool, cap
     assert steps[steps.index("graph_started") + 1 :][:2] == ["embedded", "prompt_reads"]
 
 
-async def test_the_first_piece_is_written_at_once_and_the_rest_together(pool, caplog):
-    pieces = [{"content": "하나 "}, {"pause": 0.4}, {"content": "둘 "}, {"content": "셋"}]
+async def test_the_first_piece_is_written_at_once_and_the_rest_together(pool, caplog, monkeypatch):
+    # No batch closes on time, so only the rule for the first piece writes while the model is quiet.
+    monkeypatch.setattr(jobs, "_TOKEN_FLUSH_SECONDS", 60)
+    written_before_the_rest = []
+
+    async def first_is_written():
+        for _ in range(500):
+            if await pool.fetchval(
+                "SELECT 1 FROM chat_events e JOIN ai_jobs j ON j.id = e.job_id WHERE j.user_id = $1 AND e.type = 'token'",
+                person.user,
+            ):
+                break
+            await asyncio.sleep(0.02)
+        written_before_the_rest.append(bool(await pool.fetchval(
+            "SELECT 1 FROM chat_events e JOIN ai_jobs j ON j.id = e.job_id WHERE j.user_id = $1 AND e.type = 'token'",
+            person.user)))
+
+    pieces = [{"content": "하나 "}, {"until": first_is_written}, {"content": "둘 "}, {"content": "셋"}]
     async with Provider(("stream", pieces, "stop", USAGE)) as provider:
         person = await chat(pool, provider.url)
         line = await _turn(person, caplog)
@@ -167,5 +188,4 @@ async def test_the_first_piece_is_written_at_once_and_the_rest_together(pool, ca
         UUID(line["jobId"]),
     )
     assert [row["text"] for row in written] == ["하나 ", "둘 셋"]
-    # Batching would hold the first piece for 0.1 s or more while the model pauses.
-    assert line["stepsMs"]["first_word"] < 60
+    assert written_before_the_rest == [True]

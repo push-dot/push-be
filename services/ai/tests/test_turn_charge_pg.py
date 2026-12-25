@@ -41,10 +41,12 @@ class _Real(AIGate):
 
     def __init__(self, pool, books):
         super().__init__(DB(pool), "k", None)
-        self.books, self.late = books, None
+        self.books, self.late, self.closed = books, None, None
 
     async def charge_unreported(self, turn, transport=None, known=None):
         self.late = asyncio.current_task()
+        if self.closed:
+            await self.closed.wait()
         await super().charge_unreported(turn, httpx.MockTransport(self.books), known)
 
 
@@ -72,9 +74,12 @@ async def _answered(pool, user, *script, books=None, hold=10_000):
 
 
 async def _end(pool, gate, turn, jid):
+    # The late charge gives up on a job that stays open, so it starts once the job is closed, as its delays have it.
+    gate.closed = asyncio.Event()
     await settle_turn(gate, turn, True)
     await pool.execute("UPDATE ai_jobs SET status = 'DONE' WHERE id = $1", jid)
     await settle(pool, jid)
+    gate.closed.set()
     await asyncio.sleep(0)
     if gate.late:
         await gate.late
