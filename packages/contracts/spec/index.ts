@@ -1,4 +1,7 @@
 import { routes as accountRoutes, schemas as accountSchemas } from "./account.ts";
+import { routes as signInRoutes, schemas as signInSchemas } from "./sign-in.ts";
+import { routes as companiesRoutes, schemas as companiesSchemas } from "./companies.ts";
+import { routes as billingRoutes, schemas as billingSchemas } from "./billing.ts";
 import { routes as agendaRoutes, schemas as agendaSchemas } from "./agenda.ts";
 import { routes as careerRoutes, schemas as careerSchemas } from "./career.ts";
 import { routes as projectsRoutes, schemas as projectsSchemas } from "./projects.ts";
@@ -21,6 +24,9 @@ import { routes as vaultRoutes, schemas as vaultSchemas } from "./vault.ts";
 
 const areas = [
   { routes: accountRoutes, schemas: accountSchemas },
+  { routes: signInRoutes, schemas: signInSchemas },
+  { routes: companiesRoutes, schemas: companiesSchemas },
+  { routes: billingRoutes, schemas: billingSchemas },
   { routes: agendaRoutes, schemas: agendaSchemas },
   { routes: botsRoutes, schemas: botsSchemas },
   { routes: botApprovalsRoutes, schemas: botApprovalsSchemas },
