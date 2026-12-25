@@ -189,7 +189,12 @@ _NAMES = {
         "제안",
         "SELECT concat_ws(' · ', u.display_name, left(o.message, 200)) AS name "
         "FROM offers o JOIN users u ON u.id = o.sender_id "
-        "WHERE o.id = $1 AND $2::uuid IN (o.profile_user_id, o.sender_id)",
+        # The sender reads it under the same rule as core-api (senderActs).
+        "WHERE o.id = $1 AND (o.profile_user_id = $2::uuid OR (o.sender_id = $2::uuid AND CASE "
+        "WHEN o.company_id IS NOT NULL THEN EXISTS (SELECT 1 FROM company_members om "
+        "WHERE om.user_id = o.sender_id AND om.company_id = o.company_id) "
+        "ELSE NOT EXISTS (SELECT 1 FROM users ou "
+        "WHERE ou.id = o.sender_id AND ou.is_employer) END))",
     ),
     "profile_id": (
         "받는 사람",
