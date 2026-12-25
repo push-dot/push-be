@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Any, cast
 from uuid import UUID, uuid4
 
 from app.audit import AuditActor, record_audit_event
@@ -302,8 +302,8 @@ async def upsert_task(
         return {"task": task}
 
     if hasattr(db, "do"):
-        return to_jsonable(await db.do(work))  # type: ignore[no-untyped-call, no-any-return]
-    return to_jsonable(await work())  # type: ignore[no-untyped-call, no-any-return]
+        return cast(dict[str, Any], to_jsonable(await db.do(work)))
+    return cast(dict[str, Any], to_jsonable(await work()))
 
 
 async def set_task_status(

@@ -121,7 +121,7 @@ async def test_the_turn_after_a_finished_document_knows_its_posting(monkeypatch,
     assert len(notes) == 1 and f"posting_id {POSTING}" in notes[0] and "원티드" in notes[0]
     # Nothing the person reads holds it: no token, no reply, no message of the thread.
     assert POSTING not in str(events)
-    kept = (await graph.aget_state(_config())).values["messages"]  # type: ignore[arg-type]
+    kept = (await graph.aget_state(_config())).values["messages"]
     assert all(POSTING not in str(m.content) for m in kept if isinstance(m, AIMessage))
 
 
