@@ -926,3 +926,16 @@ async def test_the_worker_counts_its_running_job_and_ends_the_load_loop(
     assert _load_lines(caplog)[0]["jobs"] == 1
     assert box._running == 0
     assert not [t for t in asyncio.all_tasks() if t.get_name() == "worker.load"]
+
+
+async def test_a_stopped_consumer_leaves_its_entry_unless_a_message_is_still_pending():
+    redis = FakeRedis(decode_responses=True)
+    stream = StreamQueue(redis)
+    await stream.add("q:chat", uuid4())
+    await stream.read("ai", "busy", ["q:chat"], 1, 0)
+    await redis.xgroup_createconsumer("q:chat", "ai", "idle")
+    for name in ("busy", "idle"):
+        await stream.leave("ai", name, ["q:chat"])
+    assert [c["name"] for c in await redis.xinfo_consumers("q:chat", "ai")] == ["busy"]
+    # The kept message is taken back by another consumer as before.
+    assert len(await stream.claim_stale("q:chat", "ai", "next", 0)) == 1

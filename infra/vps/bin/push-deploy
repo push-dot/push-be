@@ -4,7 +4,8 @@
 # (restrict,command="..."), so that key gets no shell, only these verbs:
 #   release <sha>   tar of the repo on stdin -> /opt/push-be/releases/<sha>
 #   env             KEY='value' lines on stdin -> /opt/push-be/.env (0600)
-#   up <sha>        check the rendered compose, then build and start it
+#   up <sha>        check the rendered compose, then build and start it; a changed push-bot or push-agent
+#                   runs beside the old one until it is healthy
 #   ps | logs       current release status, last 200 log lines
 #   away <part> <seconds>   "staging" only: take one part of the test server away for 5 to 60 seconds
 # Prefix any verb with "staging" to act on the test server instead:
@@ -15,6 +16,10 @@ ROOT=/opt/push-be
 PROJECT=push-ai
 COMPOSE_FILE=infra/vps/compose.yaml
 CHECK=/usr/local/lib/push/check-compose
+MEMINFO=/proc/meminfo
+# What must stay free beside a second container, and how long it gets to become healthy.
+SPARE_BYTES=$((512 * 1024 * 1024))
+HEALTHY_CHECKS=45
 KEEP_RELEASES=3
 
 read -r -a argv <<<"${SSH_ORIGINAL_COMMAND:-${*:-}}"
@@ -53,6 +58,90 @@ if [ "$verb" = away ]; then
   esac
   [[ "$seconds" =~ ^([5-9]|[1-5][0-9]|60)$ ]] || die "seconds is 5 to 60"
 fi
+
+state_of() {
+  docker inspect -f '{{.State.Running}} {{if .State.Health}}{{.State.Health.Status}}{{end}}' "$1" 2>/dev/null || true
+}
+remove_container() {
+  docker stop "$1" >/dev/null
+  docker rm "$1" >/dev/null
+}
+containers_of() {
+  compose "$dir" ps -a -q "$1"
+}
+# Whether the container is what this release would create: the same settings and the same image.
+is_current() {
+  local want have image
+  want="$(compose "$dir" config --hash "$1" | awk '{print $2}')"
+  have="$(docker inspect -f '{{index .Config.Labels "com.docker.compose.config-hash"}}' "$2")"
+  image="$(docker inspect -f '{{.Config.Image}}' "$2")"
+  [ "$want" = "$have" ] && [ "$(docker image inspect -f '{{.Id}}' "$image")" = "$(docker inspect -f '{{.Image}}' "$2")" ]
+}
+# A run that stopped in the middle can leave two. The healthy one of this release stays, else a healthy one.
+keep_one() {
+  local service="$1" id keep="" healthy=""
+  shift
+  for id in "$@"; do
+    [ "$(state_of "$id")" = "true healthy" ] || continue
+    healthy="${healthy:-$id}"
+    if is_current "$service" "$id"; then
+      keep="$id"
+      break
+    fi
+  done
+  keep="${keep:-${healthy:-$1}}"
+  for id in "$@"; do
+    [ "$id" = "$keep" ] || remove_container "$id"
+  done
+  echo "push-deploy: removed what an earlier run left of $service" >&2
+  echo "$keep"
+}
+# Starts the new container beside the old one and stops the old one once the new one is healthy. Where that
+# cannot be done it does nothing, and the `up` that follows stops the old one first.
+exchanged=()
+exchange() {
+  local service="$1" ids=() id old new="" backend limit free i
+  while read -r id; do [ -z "$id" ] || ids+=("$id"); done < <(containers_of "$service")
+  [ "${#ids[@]}" -gt 0 ] || return 0
+  old="${ids[0]}"
+  [ "${#ids[@]}" = 1 ] || old="$(keep_one "$service" "${ids[@]}")"
+  [[ "$(state_of "$old")" == true* ]] || return 0
+  ! is_current "$service" "$old" || return 0
+
+  backend="$(jq -r --arg s "$service" '.services[$s].environment.QUEUE_BACKEND // "redis"' <<<"$config")"
+  if [ "$backend" != redis ]; then
+    echo "push-deploy: $service is stopped before the new one starts: QUEUE_BACKEND=$backend cannot run two at once"
+    return 0
+  fi
+  limit="$(jq -r --arg s "$service" '.services[$s].mem_limit // 0 | tonumber' <<<"$config")"
+  free="$(awk '/^MemAvailable:/ {print $2}' "$MEMINFO")"
+  free=$((${free:-0} * 1024))
+  if [ "$free" -lt $((limit + SPARE_BYTES)) ]; then
+    echo "push-deploy: $service is stopped before the new one starts: $((free / 1048576)) MB free is too little for two"
+    return 0
+  fi
+
+  echo "push-deploy: starting a second $service"
+  local started=1
+  compose "$dir" up -d --no-deps --no-recreate --scale "$service=2" "$service" || started=0
+  while read -r id; do [ -z "$id" ] || [ "$id" = "$old" ] || new="$id"; done < <(containers_of "$service")
+  if [ "$started" = 1 ] && [ -n "$new" ]; then
+    for ((i = 0; i < HEALTHY_CHECKS; i++)); do
+      [ "$(state_of "$new")" != "true healthy" ] || break
+      sleep 2
+    done
+  fi
+  if [ -z "$new" ] || [ "$(state_of "$new")" != "true healthy" ]; then
+    if [ -n "$new" ]; then
+      docker logs --tail 40 "$new" >&2 || true
+      remove_container "$new"
+    fi
+    die "the new $service did not become healthy; the old one keeps running"
+  fi
+  remove_container "$old"
+  exchanged+=("$service $new")
+  echo "push-deploy: $service exchanged"
+}
 
 EMBED_NET=push-ai_embed-shared
 ids=()
@@ -124,8 +213,17 @@ case "$verb" in
     dir="$(release_dir)"
     [ -d "$dir" ] || die "release $release is not unpacked"
     [ -f "$ROOT/.env" ] || die "$ROOT/.env is missing; send it with 'env' first"
-    compose "$dir" config --format json | "$CHECK"
+    config="$(compose "$dir" config --format json)"
+    "$CHECK" <<<"$config"
+    compose "$dir" build
+    prefix=""
+    [ "$PROJECT" = push-ai ] || prefix=staging-
+    exchange "${prefix}push-bot"
+    exchange "${prefix}push-agent"
     compose "$dir" up -d --build --remove-orphans
+    for pair in ${exchanged[@]+"${exchanged[@]}"}; do
+      [ "$(containers_of "${pair% *}")" = "${pair#* }" ] || die "the last up did not keep the one new ${pair% *}"
+    done
     ln -sfn "$dir" "$ROOT/current"
     # Keep the newest releases and the one now running.
     find "$ROOT/releases" -mindepth 1 -maxdepth 1 -type d ! -name '*.tmp' -printf '%T@ %p\n' \

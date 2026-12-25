@@ -1,7 +1,9 @@
 """The queue worker both services run: each passes the streams it reads and the job types it handles."""
 
 import asyncio
+import contextlib
 import os
+import socket
 
 
 async def build_chat(svc) -> None:
@@ -71,11 +73,13 @@ async def run(app, *, queues, handlers, group, consumer, fair_queue=None, beside
         async with pool.acquire() as conn:
             await release_job(conn, job_id, utcnow())
 
+    stream = StreamQueue(redis)
     worker = Worker(
-        StreamQueue(redis),
+        stream,
         QueueJobs(svc.jobs),
         os.environ.get("QUEUE_GROUP", group),
-        os.environ.get("QUEUE_CONSUMER", consumer),
+        # A deploy runs two containers at once: the host name keeps their names apart.
+        f"{os.environ.get('QUEUE_CONSUMER', consumer)}-{socket.gethostname()}",
         queues,
         handlers(app.state.deps, app.state.db.q),
         int(os.environ.get("QUEUE_CONCURRENCY", "4")),
@@ -96,5 +100,7 @@ async def run(app, *, queues, handlers, group, consumer, fair_queue=None, beside
         worker.stop()
         if side is not None:
             side.cancel()
+        with contextlib.suppress(Exception):
+            await stream.leave(worker.group, worker.consumer, worker.queues)
         await _shutdown(app)
         await redis.aclose()
