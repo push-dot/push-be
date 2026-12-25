@@ -28,7 +28,12 @@ concurrency:
 jobs:
   changes:
     runs-on: ubuntu-latest
+    # actions: read lets green-tree.sh ask how the develop run of the same content ended.
+    permissions:
+      contents: read
+      actions: read
     outputs:
+      reuse: ${{ steps.filter.outputs.reuse }}
       ai: ${{ steps.filter.outputs.ai }}
       gateway: ${{ steps.filter.outputs.gateway }}
       core: ${{ steps.filter.outputs.core }}
@@ -51,6 +56,9 @@ jobs:
           REF_NAME: ${{ github.ref_name }}
           DEPLOY_BRANCH: ${{ vars.DEPLOY_BRANCH || 'main' }}
           STAGING_PREVIEW_REF: ${{ vars.STAGING_PREVIEW_REF }}
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
           if [ "$EVENT_NAME" = "pull_request" ]; then
@@ -91,6 +99,8 @@ jobs:
             db=true
             sms_api=true
             code=true
+            # A release reuses the develop run only when every job of it ran, the VPS ones too.
+            if [ "$stage" = staging ]; then vps=true; fi
           elif [ "$EVENT_NAME" = "push" ]; then
             # A branch push that does not deploy runs no service jobs, as when
             # only develop and main were under on.push.branches. PRs test it.
@@ -102,7 +112,19 @@ jobs:
             sms_api=false
             code=false
           fi
-          printf '%s\n' "ai=$ai" "gateway=$gateway" "core=$core" "db=$db" \
+          # develop was green with exactly this content: the tests do not run again. deploy and stage stay.
+          reuse=false
+          if [ "$(bash "$GITHUB_WORKSPACE/.github/scripts/green-tree.sh")" = reuse=true ]; then
+            reuse=true
+            ai=false
+            gateway=false
+            core=false
+            db=false
+            vps=false
+            sms_api=false
+            code=false
+          fi
+          printf '%s\n' "reuse=$reuse" "ai=$ai" "gateway=$gateway" "core=$core" "db=$db" \
             "deploy=$deploy" "stage=$stage" "vps=$vps" "sms_api=$sms_api" "code=$code" >> "$GITHUB_OUTPUT"
 
   # 3.12 is the floor (requires-python, Workers); 3.15 is the VPS image (services/ai/Dockerfile).
@@ -187,6 +209,9 @@ jobs:
 
   # oxlint covers every TS/JS workspace in one pass, so it skips the path filter.
   lint-ts:
+    needs: changes
+    # Also runs when changes failed: only a sure reuse skips it.
+    if: ${{ !cancelled() && needs.changes.outputs.reuse != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -210,6 +235,7 @@ jobs:
           node .github/scripts/check-pins.mjs
           node --test .github/scripts/check-pins.test.mjs
           node --test .github/scripts/check-config.test.mjs
+          node --test .github/scripts/green-tree.test.mjs
           shellcheck scripts/db-restore-rehearsal.sh scripts/db-backup.sh scripts/neon-backup-branch.sh
       - name: contracts are generated
         run: |
@@ -531,7 +557,7 @@ jobs:
   # bin/check-compose (no docker.sock, privileged, host namespaces or Dokploy).
   test-vps:
     needs: changes
-    if: needs.changes.outputs.vps == 'true' || needs.changes.outputs.deploy == 'true'
+    if: needs.changes.outputs.reuse != 'true' && (needs.changes.outputs.vps == 'true' || needs.changes.outputs.deploy == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
