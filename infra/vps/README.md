@@ -87,7 +87,7 @@ CI가 하는 일:
 1. 새 마이그레이션이 있으면 머지 전에 Migrate 워크플로를 운영과 staging 모두에 돌린다(`gh workflow run migrate.yml -f transport=tcp -f environment=staging`, 그다음 `-f environment=production`). 코드가 새 컬럼을 먼저 읽으면 배포 직후 500이 난다.
 2. 게이트웨이, core, VPS는 같은 CI 실행으로 함께 나간다. act-as 서명 형식이 바뀌면 한쪽만 새 버전일 때 AI의 core 호출이 모두 401이 된다. 배포 잡 하나가 셋을 차례로 올리므로 잡을 나누거나 일부만 다시 돌리지 않는다.
 3. `INTERNAL_ALLOWED_IPS`(게이트웨이)는 선택이다. 비우면 IP는 보지 않고 서명만 확인한다. 넣을 때는 VPS 출구 IP를 쉼표로 나열한다.
-4. VPS 배포는 `push-bot`과 `push-agent`를 새 컨테이너가 healthy가 된 다음에 바꾼다(최대 90초). 그 1분 동안 서비스마다 컨테이너가 둘이다. 남은 메모리가 그 서비스 한도 + 512 MB보다 적거나 `QUEUE_BACKEND=postgres`면 예전처럼 먼저 멈추고 새로 띄우며, 로그에 한 줄로 알려요. 새 컨테이너가 healthy가 되지 않으면 배포는 실패하고 예전 컨테이너가 계속 답해요.
+4. VPS 배포는 `push-bot`, `push-agent`, `dispatcher`를 새 컨테이너가 healthy가 된 다음에 바꾼다(최대 90초). 그 1분 동안 서비스마다 컨테이너가 둘이다. 남은 메모리가 그 서비스 한도 + 512 MB보다 적거나 `QUEUE_BACKEND=postgres`면 예전처럼 먼저 멈추고 새로 띄우며, 로그에 한 줄로 알려요. 새 컨테이너가 healthy가 되지 않으면 배포는 실패하고 예전 컨테이너가 계속 답해요.
    처음 한 번은 root가 `harden.sh`를 다시 돌려 `push-deploy`와 `push-watchdog`을 설치하세요. 로그 읽기 키를 쓰고 있으면 `install-push-logs.sh`도 다시 돌리세요(컨테이너 번호가 배포마다 늘어요).
 
 ## Neon 연결과 DB 풀
@@ -230,7 +230,7 @@ KVM 2는 8,192 MB다. 관리 패널이 없어서 이 compose의 한도 합계 5,
 | `push-bot` | 앱의 봇과 개인 채팅. `q:chat:priority` → `q:chat` → `q:document` 순서로 읽는다. 채팅, 서류 생성, 공고 적합도를 처리한다. `SERVE_API=1`이라 core로 아직 옮기지 않은 Python 경로(임시 `ai-api`)도 같은 프로세스에서 받는다. 하네스 산출물은 `ai-data` 볼륨의 `/data/resume`에 남는다. 이미지 타깃은 `push-bot`이고 Chromium이 들어 있다 | 1,280 MB |
 | `push-agent` | 웹의 기업 에이전트. `q:agent:priority` → `q:agent` 순서로 읽고 기업 턴(`employer_ai`)만 처리한다. `SERVE_API=1`로 회사 대화의 읽기 경로(`turns`, `artifacts`, `share`)와 `/healthz`를 받는다. 이미지 타깃은 `push-agent`이고 Chromium과 개인 봇 코드가 없다. `ai-data` 볼륨은 읽기 전용이다 | 384 MB |
 | `ingest-worker` | `q:ingest`. 업로드, 링크, GitHub, 공고를 잘라 `rag_nodes`에 색인한다 | 512 MB |
-| `dispatcher` | outbox를 Redis Streams로 넘기고, 지연 큐를 승격하고, 멈춘 작업을 되돌린다. `/internal/kick`, `/admin/*`, 경보를 맡는다. 유지보수 루프가 만료된 `rate_limits`와 삭제 요청 후 30일이 지난 계정을 지운다 | 256 MB |
+| `dispatcher` | outbox를 Redis Streams로 넘기고, 지연 큐를 승격하고, 멈춘 작업을 되돌린다. `/internal/kick`, `/internal/followup`, `/admin/*`, 경보를 맡는다. 유지보수 루프가 만료된 `rate_limits`와 삭제 요청 후 30일이 지난 계정을 지운다 | 256 MB |
 | `notify-worker` | `q:notify`. 알림 행을 쓰고 Expo 푸시를 보낸다 | 256 MB |
 | `sms-api` | core가 보낸 인증 문자를 네이버 클라우드 SENS로 보낸다(`services/sms-api`, 표준 라이브러리만 쓴다). SENS 키는 이 컨테이너에만 있다. NCP 서브 계정 키를 이 VPS IP에서만 쓰도록 묶었기 때문이다. `x-push-sms-api-secret`이 `DISPATCH_SECRET`과 다르면 401이다. SENS가 202 외를 주면 502, 5초 안에 답이 없으면 504를 돌려주고, 로그에는 번호를 가려 남긴다. NCP는 VPS의 IPv4 하나만 허용하므로 SENS에는 IPv4로만 연결한다(`sens.py`의 `ipv4_connection`) | 64 MB |
 | `redis` | 큐, 속도 제한, 락, 임베딩 캐시. 외부 포트가 없고 `push-internal` 네트워크에서만 열린다. AOF `everysec`과 RDB 스냅샷을 쓴다. `maxmemory 128mb`, `volatile-lru`라서 TTL이 있는 임베딩 캐시만 밀려나고 큐 데이터는 남는다 | 192 MB |
@@ -372,3 +372,5 @@ Worker 시크릿은 CI가 GitHub에서 쓴다(위 [GitHub Actions 시크릿과 �
 Google OAuth 클라이언트의 승인된 리디렉션 URI에 `https://<게이트웨이 호스트>/api/v1/integrations/google/callback`을 추가한다. 이 경로는 이제 core가 받고, 요청이 들어온 게이트웨이 호스트로 콜백 주소를 만든다.
 
 core는 작업을 넣고 커밋한 뒤 `DISPATCH_ORIGIN/internal/kick`을 부른다. 이 호출이 실패해도 작업은 `outbox`에 남고, 다음 1시간 스윕에서 처리된다. 디스패처가 다시 뜨면 첫 틱에서 바로 처리한다.
+
+Bot의 예약 확인(follow-up)을 저장한 core는 `DISPATCH_ORIGIN/internal/followup`으로 id와 시각을 알린다. 디스패처는 Redis에 담아 두고, 시각이 되면 core의 `/api/v1/internal/notifications/followups-due`를 부른다. 정상일 때 예약 시각보다 20초 안에 시작한다. core가 답하지 않으면 1분 뒤에 다시 부르고, 10번까지 시도한다. Redis에서 사라진 예약과 이 기능이 배포되기 전의 예약은 core의 1시간 작업이 처리한다.

@@ -66,6 +66,8 @@
     "IAP_BOT_PRODUCT_ULTRA": "push.bot.ultra.monthly",
     "IAP_BOT_PRODUCT_TOPUP": "push.bot.credits.topup",
     "GOOGLE_CALENDAR_ENABLED": "true",
+    // Notice of changes in Google Calendar: on for staging only.
+    "GOOGLE_CALENDAR_WATCH_ENABLED": "false",
     "GOOGLE_PLAY_PACKAGE": "app.push.mobile",
     "GOOGLE_DRIVE_ENABLED": "true",
     // Observability defaults. Secrets SENTRY_DSN and DD_API_KEY come from wrangler secret bulk.
@@ -109,6 +111,7 @@
         // Gmail stays off (legal decision 2026-12-22). Calendar is on for staging; production vars above stay untouched.
         "GOOGLE_GMAIL_BETA_ENABLED": "false",
         "GOOGLE_CALENDAR_ENABLED": "true",
+        "GOOGLE_CALENDAR_WATCH_ENABLED": "true",
         "NOTION_ENABLED": "true",
         "GOOGLE_DRIVE_ENABLED": "true",
         "GITHUB_READ_ENABLED": "true",

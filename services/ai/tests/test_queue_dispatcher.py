@@ -1,13 +1,16 @@
 import asyncio
+import signal
 from datetime import datetime, timedelta, timezone
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from fakeredis.aioredis import FakeRedis
 from fastapi.testclient import TestClient
 
 from app.queue.backoff import backoff_seconds
-from app.queue.config import IDLE_OUTBOX_S, PROMOTE_S, RELEASE_S, SWEEP_S, heartbeat_limits, visibility_limits
+from app.queue.config import (
+    FOLLOWUP_KEY, FOLLOWUP_SLACK_S, IDLE_OUTBOX_S, PROMOTE_S, RELEASE_S, SWEEP_S, heartbeat_limits, visibility_limits,
+)
 from app.queue.dispatcher import Dispatcher, kick_app
 from app.queue.streams import StreamQueue
 
@@ -605,6 +608,8 @@ async def test_a_parked_job_starts_within_a_second_of_its_time_without_the_datab
     await queue.delay("q:chat", CHAT, due)
     clock, holder = [NOW], {"live": 0, "opened": 0}
     box = Dispatcher(queue, opener(holder, [], []), SECRET, now=lambda: clock[0])
+    # As after an earlier tick: the tick at start has nothing to read.
+    box._busy, box._outbox_read_at = False, NOW
     stop = asyncio.Event()
     tasks = box.start_periodic(stop)
     try:
@@ -809,3 +814,112 @@ async def test_restarts_every_half_period_do_not_put_off_the_hourly_pass(monkeyp
         await asyncio.sleep(0.21)
     assert started == [1, 0, 1, 0, 1, 0]
     assert ran == [True] * 3
+
+
+class Core:
+    """Core's follow-up route: fails as many calls as it is told to."""
+
+    def __init__(self, failures: int = 0):
+        self.failures, self.calls = failures, []
+
+    async def call(self, method, path, *, user_id):
+        self.calls.append((method, path, user_id))
+        if len(self.calls) <= self.failures:
+            raise RuntimeError("down")
+        return {}
+
+
+def book(client, followup_id, at, secret=SECRET):
+    return client.post("/internal/followup", json={"id": str(followup_id), "at": at.isoformat().replace("+00:00", "Z")},
+                       headers={"x-push-dispatch-secret": secret})
+
+
+def test_a_booked_followup_calls_core_at_its_time_and_not_before():
+    redis = FakeRedis(decode_responses=True)
+    core = Core()
+    box = Dispatcher(StreamQueue(redis), opener({"live": 0, "opened": 0}, [], []), SECRET, core=core)
+    due = NOW + timedelta(minutes=5)
+    client = TestClient(kick_app(box))
+    assert book(client, CHAT, due, secret="x" * len(SECRET)).status_code == 401
+    assert client.post("/internal/followup", json={"id": "no"}, headers={"x-push-dispatch-secret": SECRET}).status_code == 400
+    assert book(client, CHAT, due).status_code == 200
+    assert book(client, uuid4(), due).status_code == 200
+
+    async def scenario():
+        for early in (NOW, due):
+            await box.run_followups(early)
+        assert core.calls == []
+        await box.run_followups(due + timedelta(seconds=FOLLOWUP_SLACK_S))
+        await box.run_followups(due + timedelta(hours=1))
+        return await redis.zcard(FOLLOWUP_KEY)
+
+    # Two at the same minute are one call: core starts every follow-up that is due.
+    assert asyncio.run(scenario()) == 0
+    assert core.calls == [("POST", "/api/v1/internal/notifications/followups-due", "")]
+
+
+@pytest.mark.asyncio
+async def test_a_followup_comes_back_a_minute_later_when_core_does_not_answer():
+    redis = FakeRedis(decode_responses=True)
+    queue = StreamQueue(redis)
+    core = Core(failures=1)
+    box = Dispatcher(queue, opener({"live": 0, "opened": 0}, [], []), SECRET, core=core)
+    await queue.book_followup(str(CHAT), NOW.timestamp())
+    await box.run_followups(NOW)
+    await box.run_followups(NOW + timedelta(seconds=59))
+    assert len(core.calls) == 1
+    await box.run_followups(NOW + timedelta(seconds=60))
+    assert len(core.calls) == 2 and await redis.zcard(FOLLOWUP_KEY) == 0
+
+
+@pytest.mark.asyncio
+async def test_a_followup_is_given_up_after_ten_retries():
+    redis = FakeRedis(decode_responses=True)
+    queue = StreamQueue(redis)
+    core = Core(failures=100)
+    box = Dispatcher(queue, opener({"live": 0, "opened": 0}, [], []), SECRET, core=core)
+    await queue.book_followup(str(CHAT), NOW.timestamp())
+    for minute in range(20):
+        await box.run_followups(NOW + timedelta(minutes=minute))
+    assert len(core.calls) == 11 and await redis.zcard(FOLLOWUP_KEY) == 0
+
+
+@pytest.mark.asyncio
+async def test_without_core_settings_followups_are_left_to_the_hourly_run(caplog):
+    redis = FakeRedis(decode_responses=True)
+    queue = StreamQueue(redis)
+    box = Dispatcher(queue, opener({"live": 0, "opened": 0}, [], []), SECRET)
+    await queue.book_followup(str(CHAT), NOW.timestamp())
+    await box.run_followups(NOW - timedelta(seconds=1))
+    assert "follow-up is due" not in caplog.text
+    await box.run_followups(NOW)
+    await box.run_followups(NOW + timedelta(minutes=1))
+    assert caplog.text.count("follow-up is due") == 1
+    assert await redis.zcard(FOLLOWUP_KEY) == 1
+
+
+@pytest.mark.asyncio
+async def test_sigterm_lets_the_running_step_finish(monkeypatch):
+    pytest.importorskip("uvicorn")
+    monkeypatch.setenv("DISPATCH_PORT", "0")
+    queue = StreamQueue(FakeRedis(decode_responses=True))
+    box = Dispatcher(queue, opener({"live": 0, "opened": 0}, [], []), SECRET)
+    began, finished = asyncio.Event(), []
+
+    async def tick(now):
+        began.set()
+        await asyncio.sleep(0.5)
+        finished.append(True)
+
+    box.tick = tick
+    running = asyncio.create_task(box.run_forever())
+    loop = asyncio.get_running_loop()
+    try:
+        await asyncio.wait_for(began.wait(), 5)
+        await asyncio.sleep(0.1)
+        signal.raise_signal(signal.SIGTERM)
+        await asyncio.wait_for(running, 10)
+        assert finished == [True]
+    finally:
+        loop.remove_signal_handler(signal.SIGTERM)
+        loop.remove_signal_handler(signal.SIGINT)

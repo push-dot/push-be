@@ -6,7 +6,7 @@ import { sweepOrphans } from "../src/files.ts";
 import { MemoryBucket } from "../test-support/memory-bucket.ts";
 
 const NOW = new Date("2026-12-16T03:45:00Z");
-const OLD = new Date("2026-12-14T00:00:00Z");
+const OLD = new Date("2026-12-01T00:00:00Z");
 
 /** Saves the sweep position like storage_sweeps and records the keys offered to file_purges; no row references any key. */
 const fakeDb = () => {

@@ -6,7 +6,7 @@ import logging
 import os
 import time
 from dataclasses import dataclass, replace
-from datetime import timedelta
+from datetime import datetime, timedelta
 from uuid import UUID
 
 from fastapi import FastAPI, Request
@@ -18,6 +18,7 @@ from app.db import POOL_IDLE_S
 from app.framework.tasks import spawn
 from app.queue.admin import AdminJobs
 from app.queue.credits import close_each
+from app.queue.locks import LockBusy, job_lock
 from app.ratelimit import sweep
 from app.queue.alerts import (
     db_conditions,
@@ -30,6 +31,9 @@ from app.queue.alerts import (
 from app.queue.config import (
     ALERT_S,
     BALANCE_S,
+    FOLLOWUP_RETRIES,
+    FOLLOWUP_RETRY_S,
+    FOLLOWUP_SLACK_S,
     IDLE_OUTBOX_S,
     KICK_DB_TIMEOUT_S,
     PROMOTE_S,
@@ -42,6 +46,7 @@ from app.queue.config import (
 from app.queue.requeue import emptying_usage_rows
 from app.queue.notices import send_due_notices as send_due_notice_rows
 from app.queue.streams import StreamQueue
+from app.workers.shutdown import stop_on_signals
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +57,11 @@ SWEEP_KEY = "dispatcher:sweep"
 SWEEP_CHECK_S = 60
 # A finished job whose reservation is still RESERVED this long after is reconciled.
 RECONCILE_AFTER_S = 300
+# A deploy runs two dispatchers for a moment: one of them judges and sends the alerts at a time.
+ALERT_LOCK_KEY = "dispatcher:alerts"
+ALERT_LOCK_S = 120
+# How long a stopping dispatcher lets a step finish: inside the 30 s stop grace of compose.
+STOP_WAIT_S = 20
 
 
 @dataclass(frozen=True)
@@ -64,11 +74,16 @@ class DispatchStats:
 
 class PgJobs(AdminJobs):
 
+    def transaction(self):
+        return self.conn.transaction()
+
     async def pending_outbox(self):
+        """The rows stay locked until the transaction ends, so a second dispatcher skips them."""
         rows = await self.conn.fetch(
             "SELECT o.id, o.job_id, o.queue, j.run_after FROM outbox o "
             "JOIN ai_jobs j ON j.id = o.job_id "
-            "WHERE o.dispatched_at IS NULL ORDER BY o.id LIMIT $1", BATCH)
+            "WHERE o.dispatched_at IS NULL ORDER BY o.id LIMIT $1 "
+            "FOR UPDATE OF o SKIP LOCKED", BATCH)
         return [_row(row, "id", "job_id", "queue", "run_after") for row in rows]
 
     async def mark_dispatched(self, ids, at) -> None:
@@ -135,7 +150,10 @@ def _row(row, *keys):
 class Dispatcher:
     def __init__(self, queue: StreamQueue, open_db, secret: str, *,
                  admin_token: str = "", admin_tokens: dict | None = None,
-                 now=utcnow, alerts=None, push=None, mail=None, client=None):
+                 now=utcnow, alerts=None, push=None, mail=None, client=None, core=None):
+        # Core's client (worker.core_from_env), for due follow-ups. None: the hourly run of core alone does them.
+        self.core = core
+        self._warned_no_core = False
         self.queue = queue
         self.push = push
         self.mail = mail
@@ -149,7 +167,6 @@ class Dispatcher:
         self.now = now
         self.alerts = alerts
         self.db_conditions: dict = {}
-        self.report_conditions: dict = {}
         self.provider_conditions: dict = {}
         # Requeues since the last maintenance pass: the light pass does most of them, and the alert reads the sum.
         self._requeued = 0
@@ -234,7 +251,9 @@ class Dispatcher:
         """Read whenever the database is read anyway, so it is never woken for this."""
         read = getattr(db, "new_reports", None)
         if read is not None and self.alerts is not None:
-            self.report_conditions = report_conditions(await read())
+            conditions = report_conditions(await read())
+            # Sent at once, with what is open now, and beside the pass: a slow channel holds no database work.
+            spawn(self.alerts.announce(conditions, self.now(), redis=self.queue.redis), name="dispatcher.reports")
 
     async def _send_due(self, db, now) -> list[dict]:
         send = getattr(db, "send_due_notices", None)
@@ -313,11 +332,16 @@ class Dispatcher:
     async def check_alerts(self, now) -> None:
         if self.alerts is None:
             return
-        await self.alerts.evaluate(
+        try:
+            async with job_lock(self.queue.redis, ALERT_LOCK_KEY, ALERT_LOCK_S):
+                await self._send_alerts(self.alerts, now)
+        except LockBusy:
+            return
+
+    async def _send_alerts(self, alerts, now) -> None:
+        await alerts.evaluate(
             {**await redis_conditions(self.queue, now), **self.db_conditions, **self.provider_conditions},
             now, redis=self.queue.redis)
-        if self.report_conditions:
-            await self.alerts.announce(self.report_conditions, now, redis=self.queue.redis)
 
     async def check_provider(self, _now) -> None:
         key = os.environ.get("OPENROUTER_API_KEY", "").strip()
@@ -325,6 +349,25 @@ class Dispatcher:
             return
         base = os.environ.get("AI_BASE_URL", "").strip() or "https://openrouter.ai/api/v1"
         self.provider_conditions |= await provider_conditions(self.client, key, base)
+
+    async def run_followups(self, now) -> None:
+        """Due follow-ups: one call to core, which starts all that are due. Postgres is not read here."""
+        if self.core is None:
+            if not self._warned_no_core and await self.queue.followup_due(now):
+                self._warned_no_core = True
+                logger.warning("a follow-up is due but core cannot be called; "
+                               "set CORE_ORIGIN, INTERNAL_API_SECRET and INTERNAL_JOB_TOKEN")
+            return
+        due = await self.queue.take_followups(now)
+        if not due:
+            return
+        try:
+            await self.core.call("POST", "/api/v1/internal/notifications/followups-due", user_id="")
+        except Exception as err:
+            logger.warning("core did not run the due follow-ups: %s", type(err).__name__)
+            for followup_id, attempts in due:
+                if attempts < FOLLOWUP_RETRIES:
+                    await self.queue.book_followup(followup_id, now.timestamp() + FOLLOWUP_RETRY_S, attempts + 1)
 
     async def run_forever(self) -> None:
         import uvicorn
@@ -334,22 +377,32 @@ class Dispatcher:
         stop = asyncio.Event()
 
         tasks = self.start_periodic(stop)
+        # uvicorn raises the signal again after it closed. Unhandled, that kills the process here,
+        # in the middle of a send or between taking a follow-up and telling core.
+        stop_on_signals(lambda: None)
         try:
             await server.serve()
         finally:
             stop.set()
-            for task in tasks:
-                task.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await task
+            await self.stop_periodic(tasks)
             await self.close_kick_db()
 
+    async def stop_periodic(self, tasks) -> None:
+        """Each step that is running finishes; one still running after STOP_WAIT_S is cancelled."""
+        _, late = await asyncio.wait(tasks, timeout=STOP_WAIT_S)
+        for task in late:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+
     def start_periodic(self, stop: asyncio.Event) -> list[asyncio.Task]:
-        async def every(seconds: float, fn) -> None:
+        async def every(seconds: float, fn, *, at_once: bool = False) -> None:
+            wait = 0 if at_once else seconds
             while not stop.is_set():
                 try:
-                    await asyncio.wait_for(stop.wait(), seconds)
+                    await asyncio.wait_for(stop.wait(), wait)
                 except TimeoutError:
+                    wait = seconds
                     try:
                         await fn(self.now())
                     except Exception:
@@ -359,8 +412,10 @@ class Dispatcher:
             spawn(every(SWEEP_CHECK_S, self.sweep_if_due), name="dispatcher.sweep"),
             spawn(every(ALERT_S, self.check_alerts), name="dispatcher.alerts"),
             spawn(every(BALANCE_S, self.check_provider), name="dispatcher.provider"),
-            spawn(every(PROMOTE_S, self.tick), name="dispatcher.promote"),
+            # At once: a kick sent while no dispatcher listened waits in the outbox for this tick.
+            spawn(every(PROMOTE_S, self.tick, at_once=True), name="dispatcher.promote"),
             spawn(every(RELEASE_S, self.release_due), name="dispatcher.release"),
+            spawn(every(PROMOTE_S, self.run_followups), name="dispatcher.followups"),
         ]
 
     async def _requeue_stale(self, db, running, now) -> int:
@@ -391,6 +446,10 @@ class Dispatcher:
             return await self._move_outbox(db, now)
 
     async def _move_outbox(self, db, now) -> int:
+        async with getattr(db, "transaction", contextlib.nullcontext)():
+            return await self._move_rows(db, now)
+
+    async def _move_rows(self, db, now) -> int:
         rows = await db.pending_outbox()
         for row in rows:
             job_id = UUID(str(row["job_id"]))
@@ -446,6 +505,20 @@ def kick_app(dispatcher: Dispatcher) -> FastAPI:
         if not _secret_ok(header, dispatcher.secret):
             return JSONResponse(status_code=401, content={"error": {"code": "UNAUTHORIZED"}})
         await dispatcher.kick()
+        return JSONResponse(status_code=200, content={"data": {"ok": True}})
+
+    @app.post("/internal/followup")
+    async def followup(request: Request):
+        header = request.headers.get("x-push-dispatch-secret") or ""
+        if not _secret_ok(header, dispatcher.secret):
+            return JSONResponse(status_code=401, content={"error": {"code": "UNAUTHORIZED"}})
+        try:
+            body = await request.json()
+            followup_id = str(UUID(str(body["id"])))
+            run_at = datetime.fromisoformat(str(body["at"]))
+        except (ValueError, KeyError, TypeError):
+            return JSONResponse(status_code=400, content={"error": {"code": "VALIDATION_ERROR"}})
+        await dispatcher.queue.book_followup(followup_id, run_at.timestamp() + FOLLOWUP_SLACK_S)
         return JSONResponse(status_code=200, content={"data": {"ok": True}})
 
     @app.post("/internal/server-error")

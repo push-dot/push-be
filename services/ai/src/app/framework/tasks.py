@@ -27,8 +27,8 @@ def running(name: str) -> list[asyncio.Task]:
     return [task for task in _BACKGROUND if task.get_name() == name]
 
 
-def spawn(coro, *, name: str) -> asyncio.Task:
-    task = asyncio.get_running_loop().create_task(coro, name=name)
+def spawn(coro, *, name: str, context=None) -> asyncio.Task:
+    task = asyncio.get_running_loop().create_task(coro, name=name, context=context)
     _BACKGROUND.add(task)
     task.add_done_callback(_done)
     return task

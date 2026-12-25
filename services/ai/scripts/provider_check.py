@@ -7,7 +7,8 @@
 The daily run sets PROVIDER_CHECK_AI_ORIGIN and AI_SHARED_SECRET: embedding and rerank
 then run on that server, because the embedding server is not reachable from outside.
 
-One JSON line per scenario, exit 1 when any scenario fails. Alerting lives in
+One JSON line per scenario and try. A scenario that fails is tried once more after all of them ran and a pause
+of RETRY_WAIT_S; exit 1 when one fails again. Alerting lives in
 .github/workflows/provider-check.yml; no CI or deploy job depends on this script.
 """
 
@@ -37,6 +38,8 @@ log = logging.getLogger("provider_check")
 EMBED_LIMIT_S = 10.0
 RERANK_LIMIT_S = 10.0
 COMPLETION_LIMIT_S = 30.0
+# A part that failed is tried once more after this pause: a short outage passes, a broken part does not.
+RETRY_WAIT_S = 60.0
 # Room for a reasoning model to think first; 64 tokens came back with no text at all.
 MAX_TOKENS = 1024
 
@@ -134,12 +137,11 @@ async def _attempt(limit_s: float, call) -> tuple[str | None, int]:
     return None, elapsed
 
 
-async def _scenario(name: str, limit_s: float, call) -> dict:
+async def _scenario(name: str, limit_s: float, call, attempt: int) -> dict:
     error, ms = await _attempt(limit_s, call)
-    if error is not None:
-        error, ms = await _attempt(limit_s, call)
     row = {
         "scenario": name,
+        "try": attempt,
         "status": "fail" if error is not None else "ok",
         "ms": ms,
         "error": error,
@@ -170,7 +172,11 @@ async def run(transport: httpx.AsyncBaseTransport | None = None) -> int:
                 lambda: _completion(client, cfg, document_model, DOCUMENT_SYSTEM, DOCUMENT_USER),
             ),
         )
-        rows = [await _scenario(name, limit_s, call) for name, limit_s, call in scenarios]
+        rows = [await _scenario(name, limit_s, call, 1) for name, limit_s, call in scenarios]
+        failed = [part for part, row in zip(scenarios, rows) if row["status"] == "fail"]
+        if failed:
+            await asyncio.sleep(RETRY_WAIT_S)
+            rows = [await _scenario(name, limit_s, call, 2) for name, limit_s, call in failed]
     return 1 if any(row["status"] == "fail" for row in rows) else 0
 
 

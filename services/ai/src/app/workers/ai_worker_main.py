@@ -53,10 +53,12 @@ async def run(app, *, queues, handlers, group, consumer, fair_queue=None, beside
     from app.queue.streams import StreamQueue
     from app.queue.worker import REDIS_SOCKET_TIMEOUT_S, Worker
     from app.workers.shutdown import stop_on_signals
+    from app.workers.warm_start import warm_start
 
     await ensure_ready(app)
     svc = app.state.deps.conversations
     await build_chat(svc)
+    await warm_start(svc)
     redis = Redis.from_url(
         os.environ["REDIS_URL"],
         decode_responses=True,

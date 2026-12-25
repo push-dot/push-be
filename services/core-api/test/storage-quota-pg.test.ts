@@ -121,14 +121,14 @@ test("a company's pool counts its attachments once per object, and the plan sets
   assert.equal((await storageUsage(pg.query, boss.id)).usedBytes, 0, "the uploader's own quota is untouched");
 });
 
-test("the sweep queues an unreferenced object older than a day and leaves the rest", { skip: URL_ ? false : SKIP }, async (t) => {
+test("the sweep queues an unreferenced object older than 7 days and leaves the rest", { skip: URL_ ? false : SKIP }, async (t) => {
   if (!db) {throw new Error(SKIP);}
   const { pg } = db;
   const user = await db.person("FREE");
   await pg.query("DELETE FROM storage_sweeps");
   const files = new MemoryBucket();
   const now = new Date();
-  const old = new Date(now.getTime() - 25 * 60 * 60 * 1000);
+  const old = new Date(now.getTime() - 8 * 24 * 60 * 60 * 1000);
   const orphan = `sources/${user.id}/${crypto.randomUUID()}`;
   const used = `sources/${user.id}/${crypto.randomUUID()}`;
   const fresh = `sources/${user.id}/${crypto.randomUUID()}`;
@@ -148,4 +148,46 @@ test("the sweep queues an unreferenced object older than a day and leaves the re
   const queued = await pg.query("SELECT object_key FROM file_purges WHERE object_key = ANY($1::text[])", [[used, fresh, foreign]]);
   assert.equal(queued.rows.length, 0);
   assert.equal((await pg.query("SELECT after_key FROM storage_sweeps WHERE bucket = 'files'")).rows[0]?.after_key, "", "the whole bucket fit in one run");
+});
+
+test("6 days without a row stays, 8 days goes, and 8 days with a row in any of the tables stays", { skip: URL_ ? false : SKIP }, async (t) => {
+  if (!db) {throw new Error(SKIP);}
+  const { pg } = db;
+  const user = await db.person("FREE");
+  await pg.query("DELETE FROM storage_sweeps");
+  const files = new MemoryBucket();
+  const images = new MemoryBucket();
+  const now = new Date();
+  const put = (bucket: MemoryBucket, key: string, days: number): string => {
+    bucket.objects.set(key, { bytes: new Uint8Array([1]), contentType: "", uploaded: new Date(now.getTime() - days * 24 * 60 * 60 * 1000) });
+    return key;
+  };
+  const young = put(files, `sources/${user.id}/young`, 6);
+  const lost = put(files, `sources/${user.id}/lost`, 8);
+  const held = (name: string): string => put(files, `sources/${user.id}/${name}`, 8);
+  const source = held("source");
+  const applied = held("applied");
+  const attached = held("attached");
+  const made = held("made");
+  const binned = held("binned");
+  const image = put(images, `images/${user.id}.png`, 8);
+  const conversation = crypto.randomUUID();
+  const job = crypto.randomUUID();
+  await pg.query("INSERT INTO jobs (id, user_id, company, title, source_kind, source_text) VALUES ($1, $2, 'Sweep Co', 'Engineer', 'TEXT', 's')", [job, user.id]);
+  const application = crypto.randomUUID();
+  await pg.query("INSERT INTO sources (id, user_id, file_name, mime_type, size, sha256, path, object_key) VALUES (gen_random_uuid(), $1, 'a', 'application/pdf', 1, 'x', 'p', $2)", [user.id, source]);
+  await pg.query("INSERT INTO applications (id, user_id, job_id, company, title, stage) VALUES ($1, $2, $3, 'Sweep Co', 'Engineer', 'PREPARING')", [application, user.id, job]);
+  await pg.query("INSERT INTO application_files (id, application_id, file_name, mime_type, size, storage_key, object_key) VALUES (gen_random_uuid(), $1, 'a', 'application/pdf', 1, 'db://sources/x', $2)", [application, applied]);
+  await pg.query("INSERT INTO conversations (id, user_id, title) VALUES ($1, $2, 't')", [conversation, user.id]);
+  const company = crypto.randomUUID();
+  await pg.query("INSERT INTO companies (id, name) VALUES ($1, 'Sweep Co')", [company]);
+  await pg.query("INSERT INTO conversation_attachments (id, conversation_id, company_id, file_name, mime_type, size, object_key) VALUES (gen_random_uuid(), $1, $2, 'a', 'application/pdf', 1, $3)", [conversation, company, attached]);
+  await pg.query("INSERT INTO workspace_files (conversation_id, name, object_key) VALUES ($1, 'a.pdf', $2)", [conversation, made]);
+  await pg.query("INSERT INTO material_bin (id, user_id, kind, deleted_at, snapshot) VALUES (gen_random_uuid(), $1, 'file', now(), jsonb_build_object('object_key', $2::text))", [user.id, binned]);
+  await pg.query("INSERT INTO upload_images (key, user_id, mime_type, created_at, object_key, size) VALUES ($1, $2, 'image/png', now(), $3, 1)", [crypto.randomUUID(), user.id, image]);
+  const log = t.mock.method(console, "info", () => undefined);
+  assert.equal(await sweepOrphans(pg.query, { files, images }, now), 1);
+  const said = String(log.mock.calls[0]?.arguments[0]);
+  log.mock.restore();
+  assert.ok(said.includes(lost) && !said.includes(young), said);
 });

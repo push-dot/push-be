@@ -59,7 +59,8 @@ class Clean(unittest.TestCase):
         self.assertEqual(logs.clean(json.dumps(load)), load)
         first = {"event": "turn.first_word", "jobId": JOB, "botKind": "push", "queuedMs": 6,
                  "stepsMs": {"claimed": 1, "prompt_reads": 4, "first_piece_2": 5}, "totalMs": 155,
-                 "dbQueriesBeforeModel": 44, "toolCalls": 1}
+                 "dbQueriesBeforeModel": 44, "toolCalls": 1,
+                 "modelConnection": "open"}
         self.assertEqual(logs.clean(json.dumps(first)), first)
         out = logs.clean(json.dumps({**first, "botKind": NAME, "memoryLimitMb": None}, ensure_ascii=False))
         self.assertEqual(out, {**{key: first[key] for key in first if key != "botKind"}, "hidden": ["botKind"]})
@@ -80,6 +81,22 @@ class Clean(unittest.TestCase):
         marked = {name for path in app.rglob("*.py") for name in re.findall(r"\bmark\(\"([a-z_]+)\"\)", path.read_text())}
         self.assertTrue(marked)
         self.assertLessEqual(marked, logs.STEPS)
+
+    def test_an_operator_notice(self):
+        line = {"event": "alert.sent", "alert": "db_size", "recovered": False, "discord": "failed", "mail": "off",
+                "discordStatus": 429}
+        self.assertEqual(logs.clean(json.dumps(line)), line)
+        unanswered = {**line, "discordStatus": None}
+        self.assertEqual(logs.clean(json.dumps(unanswered)), {k: v for k, v in line.items() if k != "discordStatus"})
+        out = logs.clean(json.dumps({**line, "alert": MAIL, "discord": PHONE}))
+        self.assertEqual(out["hidden"], ["alert", "discord"])
+
+    def test_every_condition_of_the_alerts_is_listed(self):
+        code = (HERE.parents[2] / "services" / "ai" / "src" / "app" / "queue" / "alerts.py").read_text()
+        names = set(re.findall(r'"([a-z]+(?:_[a-z]+)+)"(?:\]? =|:) \(', code))
+        names |= {f"ai_balance_{usd}" for usd in re.search(r"BALANCE_LIMITS_USD = \(([0-9, ]+)\)", code)[1].split(", ")}
+        names |= {"alert_test", "alert_discord_failed", "alert_mail_failed"}
+        self.assertEqual(names, logs.ALERTS)
 
     def test_private_values_in_every_field(self):
         values = [PHONE, "01012345678", PHONE_INT, INTL, float(PHONE_INT), -PHONE_INT, RRN, 9001011234567, MAIL, NAME,

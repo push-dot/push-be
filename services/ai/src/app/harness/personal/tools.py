@@ -794,7 +794,7 @@ async def _find_free_slots(ctx: ToolContext, args: FreeSlotsArgs) -> dict[str, A
 
 
 async def _watch_calendar(ctx: ToolContext, _args: EmptyArgs) -> dict[str, Any]:
-    if not _flag_on("GOOGLE_CALENDAR_ENABLED"):
+    if not _flag_on("GOOGLE_CALENDAR_ENABLED") or not _flag_on("GOOGLE_CALENDAR_WATCH_ENABLED"):
         return {"error": "FEATURE_DISABLED"}
     try:
         return await ctx.core.call(
@@ -2204,7 +2204,7 @@ FLAG_TOOL_ENV = {
     "search_calendar_events": "GOOGLE_CALENDAR_ENABLED",
     "find_free_slots": "GOOGLE_CALENDAR_ENABLED",
     "create_google_event": "GOOGLE_CALENDAR_ENABLED",
-    "watch_calendar": "GOOGLE_CALENDAR_ENABLED",
+    "watch_calendar": "GOOGLE_CALENDAR_WATCH_ENABLED",
     "drive_list_files": "GOOGLE_DRIVE_ENABLED",
     "drive_import_file": "GOOGLE_DRIVE_ENABLED",
     "notion_list_pages": "NOTION_ENABLED",

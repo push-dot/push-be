@@ -1,6 +1,9 @@
 import re
 from pathlib import Path
 
+import pytest
+import yaml
+
 VPS = Path(__file__).resolve().parents[3] / "infra/vps"
 
 
@@ -71,3 +74,27 @@ def test_the_proxy_routes_each_service_by_its_own_host():
     proxy = _block(_compose_text(), "proxy", "dispatcher")
     for name in ("AI_HOST", "AGENT_HOST", "STAGING_AI_HOST", "STAGING_AGENT_HOST"):
         assert f"      {name}: " in proxy
+
+
+CORE_SETTINGS = {"CORE_ORIGIN", "INTERNAL_API_SECRET", "INTERNAL_JOB_TOKEN"}
+CALLS_CORE = {
+    "app.workers.dispatcher_main", "app.workers.ingest_worker_main",
+    "push_bot.worker", "push_agent.worker",
+}
+# Takes only q:notify jobs, and nothing is told to core about those.
+NEVER_CALLS_CORE = {"app.workers.notify_worker_main"}
+
+
+@pytest.mark.parametrize("name", ["compose.yaml", "compose.staging.yaml"])
+def test_every_service_that_calls_core_has_its_settings(name):
+    modules = {}
+    for service, config in yaml.safe_load(_compose_text(name))["services"].items():
+        command = config.get("command") or []
+        if command[:2] != ["python", "-m"]:
+            continue
+        modules[command[2]] = service
+        if command[2] not in NEVER_CALLS_CORE:
+            missing = CORE_SETTINGS - set(config["environment"])
+            assert not missing, f"{name}: {service} lacks {sorted(missing)}"
+    # A new Python service has to be put on one of the two lists.
+    assert set(modules) == CALLS_CORE | NEVER_CALLS_CORE

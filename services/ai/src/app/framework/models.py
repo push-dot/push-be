@@ -5,10 +5,11 @@ from typing import Final
 
 from app.domain import entities as ent
 from app.domain.plan_levers import openrouter_route
+from app.framework import model_http
 from app.framework.flag import use_langchain
 from app.framework.permit import AiPermit
 from app.framework.prompts import render_messages
-from app.framework.turn_times import mark
+from app.framework.turn_times import mark, model_connection
 
 
 def openai_compatible(chat) -> bool:
@@ -67,10 +68,12 @@ def _asking_model():
 
         async def _agenerate(self, *args, **kwargs):
             await self._permit.check()
+            model_connection(model_http.connection_open())
             return await super()._agenerate(*args, **kwargs)
 
         async def _astream(self, *args, **kwargs):
             await self._permit.check()
+            model_connection(model_http.connection_open())
             mark("model_request")
             async for chunk in super()._astream(*args, **kwargs):
                 yield chunk
@@ -118,6 +121,8 @@ def chat_model(*, permit: AiPermit, api_key: str, model: str, base_url: str,
     kwargs["extra_body"] = extra_body
     if headers:
         kwargs["default_headers"] = headers
+    if http_async_client is None and asking:
+        http_async_client = model_http.shared_client(_TIMEOUT_SECONDS)
     if http_async_client is not None:
         kwargs["http_async_client"] = http_async_client
     chat = cls(**kwargs)

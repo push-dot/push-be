@@ -236,7 +236,8 @@ jobs:
           node --test .github/scripts/check-pins.test.mjs
           node --test .github/scripts/check-config.test.mjs
           node --test .github/scripts/green-tree.test.mjs
-          shellcheck scripts/db-restore-rehearsal.sh scripts/db-backup.sh scripts/neon-backup-branch.sh
+          node --test .github/scripts/alert-operators.test.mjs
+          shellcheck scripts/db-restore-rehearsal.sh scripts/db-backup.sh scripts/neon-backup-branch.sh scripts/alert-operators.sh
       - name: contracts are generated
         run: |
           npm run contracts

@@ -35,7 +35,8 @@ CONTAINER = {
 EVENTS = {"http_request", "stream_expiry", "ai_balance", "expo.push", "turn.done", "tool.held", "tool.retried",
           "approval.consumed", "memory.saved", "stream.stalled", "model.refused", "turn.empty_reply", "audit.recorded",
           "task.failed", "ai.cost_missing", "push.refused", "push.undelivered", "error", "worker.load",
-          "turn.first_word"}
+          "turn.first_word",
+          "alert.sent"}
 ERRORS = {
     "ArithmeticError", "AssertionError", "AttributeError", "BaseException", "BrokenPipeError", "CancelledError",
     "ConnectionError", "ConnectionRefusedError", "ConnectionResetError", "Exception", "ExceptionGroup",
@@ -66,9 +67,16 @@ PUSH_CODES = {"DeviceNotRegistered", "MessageTooBig", "MessageRateExceeded", "Mi
               "http_401", "http_403", "http_404", "http_413"}
 JOB_TYPES = {"chat", "employer_ai", "document", "fit", "ingest", "notify"}
 QUEUES = {f"q:{name}{tail}" for name in ("chat", "agent", "document", "ingest", "notify") for tail in ("", ":priority")}
+# The conditions an operator notice is about (services/ai queue/alerts.py).
+ALERTS = {"queue_wait", "dead_recent", "provider_refused", "server_errors", "ai_balance_10", "ai_balance_5",
+          "ai_balance_unread", "ai_key_limit", "ai_key_unread", "heartbeat_lost", "db_size", "billing_alert",
+          "new_reports", "alert_test", "alert_discord_failed", "alert_mail_failed"}
 # Text fields: the only words that come out.
 WORDS = {
     "level": {"info", "warning", "error", "critical"},
+    "alert": ALERTS,
+    "discord": {"sent", "failed", "off"},
+    "mail": {"sent", "failed", "off"},
     "method": {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"},
     "type": JOB_TYPES,
     "step": {"done", "failed", "delayed", "cancelled", "lost", "skip", "forwarded"},
@@ -76,6 +84,7 @@ WORDS = {
     "bot": {"push", "company"},
     # A bot of a kind, or the harness of a conversation without one.
     "botKind": {"push", "company", "personal", "employer"},
+    "modelConnection": {"open", "new"},
     "phase": {"first_chunk", "mid_stream"},
     "tier": {"READ", "WRITE", "EXTERNAL", "read", "write", "external"},
     "reason": {"content_filter", "TOOL_FAILED"},
@@ -84,6 +93,7 @@ WORDS = {
     "code": CODES | PUSH_CODES,
     "app": {"push", "push-bot", "unknown"},
     "task": {"dispatcher.sweep", "dispatcher.alerts", "dispatcher.provider", "dispatcher.promote", "worker.loop",
+             "dispatcher.reports",
              "worker.heartbeat", "jobs.token_flush", "ai.charge_unreported"},
     "model": {"deepseek/deepseek-v4.1-flash", "deepseek/deepseek-v4.1-flash-1017", "deepseek/deepseek-v4.1-flash-1214",
               "anthropic/claude-haiku-5-5", "anthropic/claude-sonnet-5-5", "anthropic/claude-opus-5-5",
@@ -91,8 +101,8 @@ WORDS = {
 }
 NUMBERS = {"statusCode", "durationMs", "latencyMs", "ms", "model_calls", "stages", "attempt", "count", "emitted_chars",
            "ungrounded", "deleted", "messages", "usd", "tokensIn", "tokensOut", "jobs", "cpuSeconds", "seconds", "memoryMb",
-           "memoryLimitMb", "queuedMs", "totalMs", "dbQueriesBeforeModel", "toolCalls"}
-FLAGS = {"ok", "capped", "dropped_tool_call"}
+           "memoryLimitMb", "queuedMs", "totalMs", "dbQueriesBeforeModel", "toolCalls", "discordStatus", "mailStatus"}
+FLAGS = {"ok", "capped", "dropped_tool_call", "recovered"}
 JOBS = {"jobId", "job_id"}
 TRACES = {"trace_id", "requestId"}
 # The keys stepsMs of turn.first_word may show (services/ai framework/turn_times.py). _2 is the step a second time.

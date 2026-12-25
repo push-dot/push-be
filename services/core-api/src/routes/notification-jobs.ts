@@ -555,10 +555,18 @@ export const runNotificationJobs = async (ctx: Ctx): Promise<Response> => {
   return data(200, counts, ctx.rid);
 };
 
+/** The dispatcher's call when a follow-up's time has come; the hourly run stays for one it lost. */
+const runDueFollowups = async (ctx: Ctx): Promise<Response> => {
+  await requireJob(ctx);
+  const followups = switchedOff(ctx.env, "BOT_CHECKS_ENABLED") ? 0 : await runProposedFollowups(ctx);
+  return data(200, { followups }, ctx.rid);
+};
+
 export const dispatchNotificationJobs = async (ctx: Ctx, path: string): Promise<Response | null> => {
   if (ctx.request.method !== "POST") {return null;}
   if (path === "/api/v1/internal/notifications/ai-done") {return recordAiDone(ctx);}
   if (path === "/api/v1/internal/notifications/doc-done") {return recordDocDone(ctx);}
   if (path === "/api/v1/internal/notifications/run") {return runNotificationJobs(ctx);}
+  if (path === "/api/v1/internal/notifications/followups-due") {return runDueFollowups(ctx);}
   return null;
 };
