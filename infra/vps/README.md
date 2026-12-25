@@ -69,11 +69,11 @@ ls /etc/cron.daily/push-lastlog-clear                   # 있다
 | `GOOGLE_CLIENT_SECRET` | `push-be-core` |
 | `GH_OAUTH_CLIENT_SECRET` | `push-be-core` (`GITHUB_CLIENT_SECRET`으로 들어간다) |
 
-선택 시크릿(비어 있으면 건너뛴다): `RESEND_API_KEY`(VPS, `push-be-core`), `DISCORD_ALERT_WEBHOOK_URL`, `EXPO_ACCESS_TOKEN`, `SENS_ACCESS_KEY`·`SENS_SECRET_KEY`(VPS `sms-api`만. NCP가 VPS IP에서만 받는다. Worker에는 넣지 않는다). 관측성은 `SENTRY_DSN`(VPS와 두 Worker), `DD_API_KEY`(VPS와 두 Worker), `SENTRY_AUTH_TOKEN`(Worker 소스맵을 올릴 때만)을 넣으면 켜진다. 비우면 Sentry와 Datadog를 끄고 배포는 그대로 진행한다.
+선택 시크릿(비어 있으면 건너뛴다): `RESEND_API_KEY`(VPS, `push-be-core`), `DISCORD_ALERT_WEBHOOK_URL`, `ALERT_EMAIL_TO`(운영 경보 메일을 받는 주소. VPS와 `push-be-core`), `EXPO_ACCESS_TOKEN`, `SENS_ACCESS_KEY`·`SENS_SECRET_KEY`(VPS `sms-api`만. NCP가 VPS IP에서만 받는다. Worker에는 넣지 않는다). 관측성은 `SENTRY_DSN`(VPS와 두 Worker), `DD_API_KEY`(VPS와 두 Worker), `SENTRY_AUTH_TOKEN`(Worker 소스맵을 올릴 때만)을 넣으면 켜진다. 비우면 Sentry와 Datadog를 끄고 배포는 그대로 진행한다.
 
 필수 변수: `AI_HOST`, `DISPATCH_HOST`, `CORE_ORIGIN`(AI 서비스가 부르는 core 주소. 운영 AI는 이것과 `INTERNAL_JOB_TOKEN`, `INTERNAL_API_SECRET` 없이 뜨지 않고 compose가 먼저 실패한다), `GOOGLE_CLIENT_ID`, `GH_OAUTH_CLIENT_ID`(`GITHUB_CLIENT_ID`로 들어간다), `VPS_SSH_HOST_KEY`(`harden.sh`가 출력한 `ssh-ed25519 AAAA…`. CI는 이 키만 믿는다. 처음 본 키를 믿지 않는다).
 
-선택 변수: `AGENT_HOST`(push-agent의 공개 호스트. 비우면 push-agent는 큐로만 일하고 공개 경로가 없다), `QUEUE_BACKEND`, `EMBEDDING_PROVIDER`, `RERANK_PROVIDER`, `AI_BASE_URL`, `NEON_STORAGE_LIMIT_BYTES`, `ALERT_EMAIL_TO`, `ALERT_EMAIL_FROM`, `MAIL_FROM`(디스패처 운영 공지 메일의 보내는 주소. core와 같은 값), `AI_WORKER_CONCURRENCY`, `AGENT_WORKER_CONCURRENCY`, `INGEST_WORKER_CONCURRENCY`, `DEPLOY_BRANCH`, `SENS_SERVICE_ID`·`SMS_FROM`(VPS `sms-api`만), `SENTRY_ENVIRONMENT`, `DD_TRACES_SAMPLE_RATE`, `DD_SITE`(기본 `datadoghq.com`), `DD_ENV`, `OTEL_EXPORTER_OTLP_ENDPOINT`, `SENTRY_ORG`·`SENTRY_PROJECT`(Worker 소스맵 업로드).
+선택 변수: `AGENT_HOST`(push-agent의 공개 호스트. 비우면 push-agent는 큐로만 일하고 공개 경로가 없다), `QUEUE_BACKEND`, `EMBEDDING_PROVIDER`, `RERANK_PROVIDER`, `AI_BASE_URL`, `NEON_STORAGE_LIMIT_BYTES`, `ALERT_EMAIL_FROM`, `MAIL_FROM`(디스패처 운영 공지 메일의 보내는 주소. core와 같은 값), `AI_WORKER_CONCURRENCY`, `AGENT_WORKER_CONCURRENCY`, `INGEST_WORKER_CONCURRENCY`, `DEPLOY_BRANCH`, `SENS_SERVICE_ID`·`SMS_FROM`(VPS `sms-api`만), `SENTRY_ENVIRONMENT`, `DD_TRACES_SAMPLE_RATE`, `DD_SITE`(기본 `datadoghq.com`), `DD_ENV`, `OTEL_EXPORTER_OTLP_ENDPOINT`, `SENTRY_ORG`·`SENTRY_PROJECT`(Worker 소스맵 업로드).
 
 CI가 하는 일:
 

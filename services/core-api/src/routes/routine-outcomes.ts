@@ -36,14 +36,17 @@ export const recordOpsAlert = async (
   }
   const to = (ctx.env.ALERT_EMAIL_TO || "").trim();
   if (!to) {return;}
+  // Both environments share one mail account: the subject says which server, and staging's keys are its own.
+  const staging = (ctx.env.SENTRY_ENVIRONMENT ?? "").trim() === "staging";
+  const key = (written ? mail?.key : mail?.keyIfUnwritten) ?? `ops:${kind}:${ctx.now.toISOString().slice(0, 13)}`;
   try {
     const { createMailer } = await import("../mail/mailer.ts");
     await createMailer(ctx.env, ctx.deps.fetch).send({
       to,
-      subject: mail?.subject ?? `[push-be] ${kind}`,
+      subject: `[${staging ? "push-be staging" : "push-be"}] ${mail?.subject ?? kind}`,
       text: detail.slice(0, 2000),
       html: `<pre>${escapeHtml(detail.slice(0, 2000))}</pre>`,
-      idempotencyKey: (written ? mail?.key : mail?.keyIfUnwritten) ?? `ops:${kind}:${ctx.now.toISOString().slice(0, 13)}`,
+      idempotencyKey: staging ? `staging:${key}` : key,
     });
   } catch {
     console.error(JSON.stringify({ opsAlertMailFailed: kind }));

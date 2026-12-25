@@ -95,7 +95,7 @@ export const watchServers = async (watch: Watch, wait: Wait = sleep): Promise<vo
     if (!last?.down) {return;}
     await recordOpsAlert(watch, "server_back",
       `AI 서버가 다시 응답해요.\n${kst(last.since)}(KST)부터 응답이 없었어요.`, null,
-      mailOf("server_back", "[push-be] AI 서버가 다시 응답해요", watch.now));
+      mailOf("server_back", "AI 서버가 다시 응답해요", watch.now));
     return;
   }
   if (last?.down && watch.now.getTime() - last.at.getTime() < REMIND_AFTER_MS) {return;}
@@ -104,5 +104,5 @@ export const watchServers = async (watch: Watch, wait: Wait = sleep): Promise<vo
     ? `${kst(watch.now).slice(0, 13)}시(KST)에 확인했어요. 데이터베이스에도 연결되지 않아 언제부터인지는 몰라요.`
     : `${kst(last?.down ? last.since : watch.now)}(KST)부터예요.`;
   await recordOpsAlert(watch, "server_down", downText(silent, when), null,
-    mailOf("server_down", "[push-be] AI 서버가 응답하지 않아요", watch.now));
+    mailOf("server_down", "AI 서버가 응답하지 않아요", watch.now));
 };

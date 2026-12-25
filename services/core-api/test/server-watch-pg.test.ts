@@ -101,6 +101,19 @@ test("the mail names only the server that does not answer", { skip: SKIP }, asyn
   }
 });
 
+test("a production mail is [push-be]", { skip: SKIP }, async () => {
+  const { mails } = await run(0, { down: [AI], env: { ...ENV, SENTRY_ENVIRONMENT: "production" } });
+  assert.equal(mails[0]?.subject, "[push-be] AI 서버가 응답하지 않아요");
+});
+
+test("a staging mail is [push-be staging], under a key production does not use", { skip: SKIP }, async () => {
+  const production = await run(0, { down: [AI] });
+  await pg!.query(CLEAR);
+  const staging = await run(0, { down: [AI], env: { ...ENV, APP_ENV: "development", SENTRY_ENVIRONMENT: "staging" } });
+  assert.equal(staging.mails[0]?.subject, "[push-be staging] AI 서버가 응답하지 않아요");
+  assert.notEqual(staging.mails[0]?.key, production.mails[0]?.key);
+});
+
 test("without ALERT_EMAIL_TO the row is written and no mail goes out", { skip: SKIP }, async () => {
   const { mails } = await run(0, { down: [AI], env: { ...ENV, ALERT_EMAIL_TO: "" } });
   assert.deepEqual(mails, []);

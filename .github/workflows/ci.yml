@@ -734,7 +734,7 @@ jobs:
           MEMORY_CONSENT_2_REQUIRED: ${{ vars.MEMORY_CONSENT_2_REQUIRED }}
           # The day terms 1.4 is published (YYYY-MM-DD), for the AI services here and for core and code-api below.
           TERMS_1_4_PUBLISHED_ON: ${{ vars.TERMS_1_4_PUBLISHED_ON }}
-          ALERT_EMAIL_TO: ${{ vars.ALERT_EMAIL_TO }}
+          ALERT_EMAIL_TO: ${{ secrets.ALERT_EMAIL_TO }}
           ALERT_EMAIL_FROM: ${{ vars.ALERT_EMAIL_FROM }}
           # The sender of the dispatcher's operator notice mail, the same address core mails from.
           MAIL_FROM: ${{ vars.MAIL_FROM }}
@@ -996,7 +996,7 @@ jobs:
           NTS_SERVICE_KEY: ${{ secrets.NTS_SERVICE_KEY }}
           MAIL_FROM: ${{ vars.MAIL_FROM }}
           # Where core's operator alerts go (a failing provider, an AI server that does not answer).
-          ALERT_EMAIL_TO: ${{ vars.ALERT_EMAIL_TO }}
+          ALERT_EMAIL_TO: ${{ secrets.ALERT_EMAIL_TO }}
           BOT_STAFF_PHONES: ${{ secrets.BOT_STAFF_PHONES }}
           BOT_REVIEW_PHONE: ${{ secrets.BOT_REVIEW_PHONE }}
           BOT_REVIEW_CODE: ${{ secrets.BOT_REVIEW_CODE }}
