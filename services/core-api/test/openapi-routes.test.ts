@@ -3,11 +3,11 @@ import { readdirSync } from "node:fs";
 import { test } from "node:test";
 
 import { candidatePaths, isInternal, METHODS, specRouteFor, specRoutes } from "../../../packages/contracts/drift.ts";
-import { dispatch } from "../src/handler.ts";
+import { dispatch } from "../src/dispatch.ts";
 import type { Ctx, UserRow } from "../src/types.ts";
 
 const SRC = new URL("../src/", import.meta.url).pathname;
-const FILES = [`${SRC}handler.ts`, ...readdirSync(`${SRC}routes`).map((name) => `${SRC}routes/${name}`)];
+const FILES = [`${SRC}handler.ts`, `${SRC}dispatch.ts`, ...readdirSync(`${SRC}routes`).map((name) => `${SRC}routes/${name}`)];
 
 const USER: UserRow = {
   id: "12345678-1234-5678-1234-567812345678", displayName: "probe", locale: "ko", email: "probe@example.com",

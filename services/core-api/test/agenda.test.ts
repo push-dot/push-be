@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import type { Row } from "../src/db.ts";
-import { dispatch } from "../src/handler.ts";
+import { dispatch } from "../src/dispatch.ts";
 import { HttpError } from "../src/http.ts";
 import { kstDayBounds, langOf, OPERATION_TITLES, operationTitle } from "../src/routes/agenda.ts";
 import type { Ctx, UserRow } from "../src/types.ts";

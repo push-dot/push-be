@@ -5,7 +5,7 @@ import { after, before, test } from "node:test";
 
 import { agreedTerms } from "../../code-api/src/terms.ts";
 import { SECRET as CODE_SECRET, signedRequest } from "../../code-api/test/sign.ts";
-import { dispatch } from "../src/handler.ts";
+import { dispatch } from "../src/dispatch.ts";
 import type { CoreEnv } from "../src/handler.ts";
 import { HttpError, sha256Hex, uuid5Url } from "../src/http.ts";
 import { userForActAs } from "../src/internal-auth.ts";
