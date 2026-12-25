@@ -100,6 +100,7 @@ async def test_a_plain_turn_logs_its_steps_once(pool, caplog, kind):
         "totalMs",
         "dbQueriesBeforeModel",
         "toolCalls",
+        "modelConnection",
     }
     written = json.dumps(line, ensure_ascii=False)
     assert "부산" not in written and ANSWER not in written and str(person.user) not in written

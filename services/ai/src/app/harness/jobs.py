@@ -25,6 +25,8 @@ from app.framework.provider_failure import (
     provider_error_should_not_retry,
     provider_failure,
 )
+from app.framework import model_http
+from app.framework.permit import AiPermit
 from app.framework.tasks import spawn
 from app.framework.turn_times import log_first_word, mark
 from app.harness.reply_lang import resolve_lang
@@ -48,6 +50,9 @@ async def run_queue_turn(svc, ctx, cancelled) -> dict:
     from app.queue.worker import JobCancelled, JobFailed
 
     job = ctx.job
+    config = getattr(getattr(svc, "ai", None), "config", None)
+    if key := getattr(config, "managed_ai_key", ""):
+        model_http.warm_soon(AiPermit(svc.db.q, job["user_id"]), key, config.ai_base_url)
     payload = dict(job.get("payload") or {})
     source = svc.graph
     final = (
