@@ -45,7 +45,7 @@ def sign_code_request(
 
 
 class CodeClient:
-    def __init__(self, origin: str, secret: str, transport: httpx.BaseTransport | None = None):
+    def __init__(self, origin: str, secret: str, transport: httpx.AsyncBaseTransport | None = None):
         self.origin = origin.rstrip("/")
         self.secret = secret
         self._transport = transport

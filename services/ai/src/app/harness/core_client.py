@@ -45,7 +45,7 @@ def idempotency_key(job_id: str, tool_call_id: str) -> str:
 
 
 class CoreClient:
-    def __init__(self, origin: str, secret: str, transport: httpx.BaseTransport | None = None, job_token: str | None = None):
+    def __init__(self, origin: str, secret: str, transport: httpx.AsyncBaseTransport | None = None, job_token: str | None = None):
         self.origin = origin.rstrip("/")
         self.secret = secret
         self._transport = transport

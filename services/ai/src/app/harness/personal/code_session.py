@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import os
 import re
+from collections.abc import Mapping
+from typing import Any
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 from pydantic import BaseModel, Field
@@ -211,7 +213,7 @@ def tap_failure(error: str) -> str:
     return _TAP_FAILED.get(error, _TAP_FAILED[""])
 
 
-async def ask_open_code(db, state: dict, plan: str) -> None:
+async def ask_open_code(db, state: Mapping[str, Any], plan: str) -> None:
     """Shows the Code-or-close card under the plan. It is asked in every access mode: no graph
     gate answers it, so the user's tap is the only way a Code session opens. No card while Code
     is off for the user."""

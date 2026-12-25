@@ -147,7 +147,7 @@ async def _audit_intent(db: Any, state: HarnessState, tool_name: str, args: Any)
     )
 
 
-def _exposure(state: dict, tools_by_name: dict) -> Exposure:
+def _exposure(state: Mapping[str, Any], tools_by_name: dict) -> Exposure:
     """Where untrusted text sits in what the model sees: a result of a read that is not in
     TRUSTED_READS, the thread summary, which folds such results, or other users' templates in the
     system prompt."""
@@ -176,7 +176,7 @@ def _exposure(state: dict, tools_by_name: dict) -> Exposure:
     return found
 
 
-def _seen_text(state: dict) -> str:
+def _seen_text(state: Mapping[str, Any]) -> str:
     """What the user typed. Tool results and model output are untrusted: a URL on an external page
     must not count as one the user dictated."""
     return "\n".join(

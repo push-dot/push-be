@@ -223,7 +223,7 @@ def _heal(spec, payload: dict[str, Any], conversation: dict[str, Any], snapshot,
 async def _seed_flow(runtime, payload: dict[str, Any], conversation: dict[str, Any], text: str, state: dict[str, Any]) -> None:
     """The context of a turn outside a flow, and the flow a saved state or a quick start opens."""
     saved = _saved_resume(conversation.get("resume_state"))
-    context = payload.get("context") if isinstance(payload.get("context"), dict) else {}
+    context: Any = payload.get("context") if isinstance(payload.get("context"), dict) else {}
     evidence_ids = [str(item) for item in context.get("evidenceIds") or []]
     if evidence_ids:
         state["context"] = {

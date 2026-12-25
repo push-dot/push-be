@@ -1,6 +1,7 @@
 """Open tool calls, safe results, the events of tools and their chunks."""
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
@@ -31,7 +32,7 @@ def _tool_command(state: HarnessState, messages: list, answered: set[str], **upd
     return Command(update=payload, goto=_goto_after_tools(state, answered))
 
 
-def _open_calls(state: HarnessState) -> list:
+def _open_calls(state: Mapping[str, Any]) -> list:
     messages = state.get("messages") or []
     last_ai = None
     last_with_calls = None
@@ -76,7 +77,7 @@ def _tool_event(name: str, state: str, summary: str, tier: str, result: dict | N
                 label: str | None = None, declined: bool = False) -> dict:
     now = _utc_now()
     text = finished_summary(summary) if state == "ok" else summary
-    event = {
+    event: dict[str, Any] = {
         "type": "tool",
         "name": name,
         "state": state,

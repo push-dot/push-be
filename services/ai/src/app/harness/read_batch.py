@@ -3,7 +3,8 @@ from __future__ import annotations
 
 import asyncio
 import json
-from typing import Any
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Any
 
 from langchain_core.messages import ToolMessage
 from langgraph.types import Command
@@ -29,8 +30,11 @@ from app.harness.write_gate import (
     write_needs_approval,
 )
 
+if TYPE_CHECKING:
+    from app.harness.graph import HarnessState
 
-def _callable(deps: GraphDeps, state: dict[str, Any], name: str):
+
+def _callable(deps: GraphDeps, state: Mapping[str, Any], name: str):
     """The tool a call may run: the bundle the server bound for this intent, nothing else."""
     if name not in tool_bundle(state, deps.tools_by_name):
         return None
@@ -38,7 +42,7 @@ def _callable(deps: GraphDeps, state: dict[str, Any], name: str):
 
 
 def _read_batch(
-    deps: GraphDeps, state: dict[str, Any], pending: list[Any], room: int, mode: AccessMode
+    deps: GraphDeps, state: Mapping[str, Any], pending: list[Any], room: int, mode: AccessMode
 ) -> list[Any]:
     """The leading run of pending calls that only read inside Push and never ask: they can run
     together. An outside read, a write, an unknown tool or bad args ends the run."""
@@ -66,7 +70,7 @@ def _read_batch(
 
 
 async def _run_reads(
-    deps: GraphDeps, state: dict[str, Any], batch: list[Any], used: int, mode: AccessMode
+    deps: GraphDeps, state: HarnessState, batch: list[Any], used: int, mode: AccessMode
 ) -> Command[Any]:
     # None of the batch's results existed when the model made these calls, so one exposure holds.
     exposure = _exposure(state, deps.tools_by_name)
@@ -110,7 +114,7 @@ async def _run_reads(
         messages.append(ToolMessage(content=json.dumps(answer), tool_call_id=call_id))
     answered = {call_id for _tool, _args, call_id in batch}
     seen = dict(state.get("tool_seen") or {})
-    cache = dict(state.get("tool_cache") or {})
+    cache: dict[str, Any] = dict(state.get("tool_cache") or {})
     for (tool, args, _call_id), result in zip(batch, results, strict=True):
         if tool.tier is not Tier.READ:
             continue

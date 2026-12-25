@@ -5,7 +5,7 @@ import contextlib
 import logging
 from contextlib import aclosing
 from time import monotonic
-from typing import Any, Final, NoReturn
+from typing import Any, Final, NoReturn, cast
 
 from app.domain.errors import (
     CUT_REPLY,
@@ -162,6 +162,7 @@ async def _end_failed(
     await reply.flush()
     # A provider failure names its cause; any other error after some text has its own words already.
     cut = reply.streamed and (err.details or {}).get("cause") in PROVIDER_CAUSES
+    fresh: str | None
     if cut:
         said = english_text(CUT_REPLY) if english else CUT_REPLY
         error.update(code=TURN_INTERRUPTED, message=said)
@@ -184,7 +185,7 @@ async def run_queue_turn(svc, ctx, cancelled) -> dict:
     job = ctx.job
     config = getattr(getattr(svc, "ai", None), "config", None)
     if key := getattr(config, "managed_ai_key", ""):
-        model_http.warm_soon(AiPermit(svc.db.q, job["user_id"]), key, config.ai_base_url)
+        model_http.warm_soon(AiPermit(svc.db.q, job["user_id"]), key, cast("Any", config).ai_base_url)
     payload = dict(job.get("payload") or {})
     source = svc.graph
     state = _turn_state(job, payload)

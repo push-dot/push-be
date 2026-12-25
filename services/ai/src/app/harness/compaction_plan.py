@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from langchain_core.messages import (
     AIMessage,
     BaseMessage,
@@ -60,7 +62,7 @@ def drop_unanswered_calls(messages: list) -> list:
     for message in messages:
         if isinstance(message, AIMessage) and ids.intersection(_call_ids(message)):
             calls = [c for c in message.tool_calls if c["id"] not in ids]
-            update = {"tool_calls": calls}
+            update: dict[str, Any] = {"tool_calls": calls}
             extra = getattr(message, "additional_kwargs", None) or {}
             raw = extra.get("tool_calls")
             if raw:
