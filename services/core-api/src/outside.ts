@@ -19,6 +19,9 @@ export const LIMIT_MS = {
   // Apple and the other sign-in providers.
   signIn: 10_000,
   modelKey: 10_000,
+  // GitHub and Notion give a new refresh token and end the old one: giving up on an exchange they
+  // finished loses the connection.
+  tokenChange: 30_000,
   // A file's content: a run's usage file or a Drive file.
   download: 30_000,
 };

@@ -181,7 +181,7 @@ export const notionFetch = async (
   const basic = bytesToBase64(new TextEncoder().encode(`${ctx.env.NOTION_CLIENT_ID}:${ctx.env.NOTION_CLIENT_SECRET}`));
   let refreshed: Response;
   try {
-    refreshed = await outside(ctx.deps.fetch ?? fetch, "notion")(TOKEN_URL, {
+    refreshed = await outside(ctx.deps.fetch ?? fetch, "tokenChange")(TOKEN_URL, {
       method: "POST",
       headers: {
         authorization: "Basic " + basic,
@@ -281,7 +281,7 @@ export const notionCallback = async (ctx: Ctx): Promise<Response> => {
   const basic = bytesToBase64(new TextEncoder().encode(`${ctx.env.NOTION_CLIENT_ID}:${ctx.env.NOTION_CLIENT_SECRET}`));
   let tokenRes: Response;
   try {
-    tokenRes = await outside(ctx.deps.fetch ?? fetch, "notion")(TOKEN_URL, {
+    tokenRes = await outside(ctx.deps.fetch ?? fetch, "tokenChange")(TOKEN_URL, {
       method: "POST",
       headers: {
         authorization: "Basic " + basic,

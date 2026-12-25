@@ -4,7 +4,7 @@
  * the push-token and pull-request internal routes code-api calls for one approved publish.
  */
 
-import { github } from "./outside.ts";
+import { github, outside } from "./outside.ts";
 import { base64ToBytes, bytesToBase64, decryptAes, encryptAes, masterKey } from "./crypto.ts";
 import { one, query } from "./db.ts";
 import type { Row } from "./db.ts";
@@ -85,7 +85,7 @@ const open = (key: CryptoKey, ct: unknown, nonce: unknown, userId: string): Prom
  * with `error`, e.g. bad_verification_code or bad_refresh_token); throws on any other failure.
  */
 const tokenRequest = async (ctx: Api, params: Readonly<Record<string, string>>): Promise<UserGrant | null> => {
-  const res = await github(ctx)("https://github.com/login/oauth/access_token", {
+  const res = await outside(ctx.deps.fetch ?? fetch, "tokenChange", "GITHUB_API_ERROR")("https://github.com/login/oauth/access_token", {
     method: "POST",
     headers: { accept: "application/json", "content-type": "application/json", "user-agent": "push-core" },
     body: JSON.stringify({
