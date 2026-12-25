@@ -348,7 +348,7 @@ async def open_code_session(
         return {"error": err.code, "message": err.message}
     status = _event_status(str(session.get("status") or "idle"))
     created_at = str(session.get("createdAt") or session.get("updatedAt") or "") or utcnow().isoformat()
-    event = {
+    event: dict[str, Any] = {
         "type": "codeSession",
         "sessionId": str(session["id"]),
         "title": str(session.get("title") or title),

@@ -74,9 +74,9 @@ async def _card_file_name(db: Any, value: str) -> str | None:
     return name or None
 
 
-async def _site_submit_rows(args: SiteSubmitArgs, _db: Any) -> list[dict[str, str]]:
+async def _site_submit_rows(args: SiteSubmitArgs, _db: Any) -> list[dict[str, Any]]:
     """The approval card: which page, which button, and everything the form will send."""
-    rows = [
+    rows: list[dict[str, Any]] = [
         {"label": "사이트", "value": args.url},
         {"label": "누를 버튼", "value": args.label},
     ]
@@ -172,10 +172,10 @@ async def _card_session(db: Any) -> SiteSession | None:
     return site_page.BROWSER.session_of(str(row["user_id"]))
 
 
-async def _submit_form_rows(args: SubmitFormArgs, db: Any) -> list[dict[str, str]]:
+async def _submit_form_rows(args: SubmitFormArgs, db: Any) -> list[dict[str, Any]]:
     """The approval card: page, button, and every field with secrets masked."""
     session = await _card_session(db)
-    rows = [
+    rows: list[dict[str, Any]] = [
         {"label": "누를 버튼", "value": args.label},
         {"label": "폼 해시", "value": args.form_hash[:12] + "…"},
     ]

@@ -174,7 +174,7 @@ def _spec(
     name: str,
     tier: Tier,
     model: type[BaseModel],
-    run: Callable[..., Awaitable[dict[str, Any]]],
+    run: Callable[..., Awaitable[Any]],
     summary: str,
     approval_kind: str = "TOOL_ACTION",
 ) -> ToolSpec:

@@ -43,8 +43,8 @@ def _library_item(row) -> dict:
 def _markdown_library_item(item) -> bool:
     if not isinstance(item, dict):
         return False
-    name = item.get("fileName") if isinstance(item.get("fileName"), str) else item.get("title")
-    mime = item.get("mimeType") if isinstance(item.get("mimeType"), str) else ""
+    name: Any = item.get("fileName") if isinstance(item.get("fileName"), str) else item.get("title")
+    mime: Any = item.get("mimeType") if isinstance(item.get("mimeType"), str) else ""
     if not isinstance(name, str):
         name = ""
     return name.lower().endswith(".md") or mime.lower() == "text/markdown"
