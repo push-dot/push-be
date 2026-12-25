@@ -10,7 +10,7 @@ import pytest
 
 from app.browser.site_session import SiteBrowser, SiteSession
 from app.harness.approval import approval_conversation_id
-from app.harness.personal import site_page, site_tools
+from app.harness.personal import site_page, site_submit, site_tools
 from app.harness.personal.fill_secret import _PROPS
 from app.harness.personal.site_tools import (
     SiteClickArgs,
@@ -76,7 +76,7 @@ class FakeLocator:
     async def evaluate(self, script, *args):
         if script == _PROPS:
             return self.props
-        if script == site_tools._CLASSIFY:
+        if script == site_page._CLASSIFY:
             return {
                 "tag": self.tag,
                 "type": self.type,
@@ -730,7 +730,7 @@ async def test_site_submit_checks_label_and_url_then_clicks(site_browser, page, 
     assert changed == {
         "status": "changed",
         "submitted": False,
-        "note": site_tools._SUBMIT_NOTES["changed"],
+        "note": site_submit._SUBMIT_NOTES["changed"],
         "filled": [],
     }
     changed = await site_tools.site_submit(

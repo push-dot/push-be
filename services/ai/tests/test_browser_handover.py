@@ -6,7 +6,7 @@ from uuid import uuid4
 
 from app.domain import entities as ent
 from app.domain.services.operation import OperationService
-from app.harness.personal import site_page, site_tools
+from app.harness.personal import site_page, site_submit
 from app.harness.personal.site_tools import LiveViewArgs, request_live_view
 from app.queue.admin import AdminJobs
 from tests import test_cov_svc_fakes as f
@@ -52,7 +52,7 @@ async def test_request_live_view_stores_handover_operation(monkeypatch):
     db = FakeDB()
     monkeypatch.setattr(site_page, "BROWSER", _NoBrowser())
     monkeypatch.setattr(
-        site_tools, "gateway_for",
+        site_submit, "gateway_for",
         lambda browser: _LiveGateway(
             {"status": "live_view", "url": "https://viewer.example/t", "expires_in": 60}))
 
