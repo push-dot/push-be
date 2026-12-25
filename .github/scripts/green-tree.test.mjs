@@ -129,4 +129,7 @@ void test("only a pull request to main compares the content with staging, withou
   assert.match(job, /fetch-depth: 0/);
   assert.match(job, /--only-content --expect-tree "\$\(git rev-parse 'HEAD\^\{tree\}'\)"/);
   assert.doesNotMatch(job, /secrets\.|environment:|needs:/);
+  // No environment here: a repository variable would be the production address.
+  assert.match(job, /STAGING_GATEWAY_ORIGIN: https:\/\/push-be-staging\.youngjoon568\.workers\.dev\n/);
+  assert.doesNotMatch(job, /vars\./);
 });

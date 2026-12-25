@@ -689,7 +689,7 @@ jobs:
       - run: npm ci
       - name: Compare with the content staging runs
         env:
-          STAGING_GATEWAY_ORIGIN: ${{ vars.CORE_ORIGIN || 'https://push-be-staging.youngjoon568.workers.dev' }}
+          STAGING_GATEWAY_ORIGIN: https://push-be-staging.youngjoon568.workers.dev
         run: node --experimental-strip-types services/gateway/scripts/staging-path-test.ts --only-content --expect-tree "$(git rev-parse 'HEAD^{tree}')"
 
   # Before production: the released app's paths on staging, which must run the same content as this commit.
