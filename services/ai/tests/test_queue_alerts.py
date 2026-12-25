@@ -1,6 +1,10 @@
 """Operator alerts that must work without Datadog: refused provider calls, 5xx answers, money left at OpenRouter."""
 from datetime import UTC, datetime, timedelta
 
+import asyncio
+import json
+import logging
+
 import httpx
 import pytest
 from fakeredis.aioredis import FakeRedis
@@ -17,6 +21,7 @@ from app.queue.alerts import (
     report_conditions,
     redis_conditions,
 )
+from app.framework.tasks import running
 from app.queue.circuit import ProviderCircuit
 from app.queue.dispatcher import Dispatcher, kick_app
 from app.queue.streams import StreamQueue
@@ -219,3 +224,93 @@ async def test_a_report_no_channel_took_is_told_on_a_later_pass_once(stored):
         await alerts.announce(reports, NOW, redis=redis)
         await alerts.announce(reports, NOW, redis=redis)
     assert len(taken) == 1
+
+
+@pytest.mark.parametrize(("status", "word"), [(204, "sent"), (429, "failed"), (None, "failed")])
+async def test_each_notice_leaves_one_line_without_its_text_or_an_address(caplog, status, word):
+    def answer(request):
+        if status is None:
+            raise httpx.ConnectError("secret answer")
+        return httpx.Response(status, text="secret answer")
+
+    async with _client(answer) as client:
+        alerts = Alerts(client, discord_url="https://discord.test/hook", resend_key="", email_from="", email_to="")
+        with caplog.at_level(logging.INFO, logger="app.queue.alerts"):
+            await alerts.send("db_size", "secret detail", NOW, recovered=True)
+    [line] = [json.loads(r.message) for r in caplog.records if r.message.startswith("{")]
+    assert line == {"event": "alert.sent", "alert": "db_size", "recovered": True, "discord": word, "mail": "off",
+                    **({"discordStatus": status} if word == "failed" else {})}
+
+
+class _Reports:
+    def __init__(self):
+        self.open: list = []
+
+    async def new_reports(self):
+        return list(self.open)
+
+
+async def _sent():
+    await asyncio.gather(*running("dispatcher.reports"))
+
+
+def _telling(client) -> Dispatcher:
+    alerts = Alerts(client, discord_url="https://discord.test/hook", resend_key="k", email_from="a@test",
+                    email_to="b@test")
+    return Dispatcher(StreamQueue(FakeRedis(decode_responses=True)), None, SECRET, alerts=alerts, now=lambda: NOW)
+
+
+async def test_a_read_tells_what_is_open_at_that_moment_and_only_once():
+    taken, down = [], [True]
+
+    def answer(request):
+        if down[0]:
+            return httpx.Response(500)
+        taken.append(request.url.host)
+        return httpx.Response(204)
+
+    db = _Reports()
+    async with _client(answer) as client:
+        dispatcher = _telling(client)
+        # Both channels down, the report is handled before the next read: it is never told.
+        db.open = [("post", "a")]
+        await dispatcher._read_reports(db)
+        await _sent()
+        down[0] = False
+        db.open = []
+        await dispatcher._read_reports(db)
+        await _sent()
+        assert taken == []
+        # Down at the first read, up at the next: told once, however often it is read.
+        down[0] = True
+        db.open = [("post", "b")]
+        await dispatcher._read_reports(db)
+        await _sent()
+        down[0] = False
+        for _ in range(3):
+            await dispatcher._read_reports(db)
+            await _sent()
+        assert sorted(taken) == ["api.resend.com", "discord.test"]
+        # Two reads at the same moment.
+        taken.clear()
+        db.open = [("post", "c")]
+        await asyncio.gather(dispatcher._read_reports(db), dispatcher._read_reports(db))
+        await _sent()
+        assert sorted(taken) == ["api.resend.com", "discord.test"]
+
+
+async def test_a_channel_that_does_not_answer_does_not_hold_the_read():
+    release = asyncio.Event()
+
+    async def answer(request):
+        await release.wait()
+        return httpx.Response(204)
+
+    db = _Reports()
+    db.open = [("post", "a")]
+    async with _client(answer) as client:
+        dispatcher = _telling(client)
+        await asyncio.wait_for(dispatcher._read_reports(db), 1)
+        assert running("dispatcher.reports")
+        release.set()
+        await _sent()

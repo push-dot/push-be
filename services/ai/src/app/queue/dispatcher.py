@@ -155,7 +155,6 @@ class Dispatcher:
         self.now = now
         self.alerts = alerts
         self.db_conditions: dict = {}
-        self.report_conditions: dict = {}
         self.provider_conditions: dict = {}
         # Requeues since the last maintenance pass: the light pass does most of them, and the alert reads the sum.
         self._requeued = 0
@@ -240,7 +239,9 @@ class Dispatcher:
         """Read whenever the database is read anyway, so it is never woken for this."""
         read = getattr(db, "new_reports", None)
         if read is not None and self.alerts is not None:
-            self.report_conditions = report_conditions(await read())
+            conditions = report_conditions(await read())
+            # Sent at once, with what is open now, and beside the pass: a slow channel holds no database work.
+            spawn(self.alerts.announce(conditions, self.now(), redis=self.queue.redis), name="dispatcher.reports")
 
     async def _send_due(self, db, now) -> list[dict]:
         send = getattr(db, "send_due_notices", None)
@@ -322,8 +323,6 @@ class Dispatcher:
         await self.alerts.evaluate(
             {**await redis_conditions(self.queue, now), **self.db_conditions, **self.provider_conditions},
             now, redis=self.queue.redis)
-        if self.report_conditions:
-            await self.alerts.announce(self.report_conditions, now, redis=self.queue.redis)
 
     async def check_provider(self, _now) -> None:
         key = os.environ.get("OPENROUTER_API_KEY", "").strip()
