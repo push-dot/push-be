@@ -11,6 +11,7 @@ import os
 from uuid import UUID, uuid4
 
 from app.framework.log_event import MEMORY_SAVED, log_event
+from app.framework.turn_times import mark
 from app.harness.memory import estimate_tokens
 from app.harness.personal.memory_consent import is_on, switch_on
 from app.rag.fusion import reciprocal_rank_fusion
@@ -140,6 +141,7 @@ async def recall(
     if not await consented(db, uid):
         return []
     [vector] = await embedder.embed([query])
+    mark("embedded")
     mode = "project" if project else None
     args = (uid, cid, embedder.model, mode)
 

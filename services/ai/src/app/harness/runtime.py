@@ -22,6 +22,7 @@ from app.domain.ui_text import english, english_text
 from app.framework.log_event import TURN_DONE, log_event
 from app.framework.models import _content
 from app.framework.tasks import spawn
+from app.framework.turn_times import mark, note
 from app.framework.untrusted import as_data, strip_exfil
 from app.harness.document_edits import env_core
 from app.harness.consent import require_consent
@@ -602,6 +603,9 @@ class HarnessRuntime:
 
     async def astream(self, payload, config=None, stream_mode=None, **kwargs):
         conversation, spec, graph, plan = await self._open(payload)
+        mark("opened")
+        bot = conversation.get("bot")
+        note(bot=str(bot.get("kind") or "") if isinstance(bot, dict) else spec.id)
         if spec.id == "personal":
             await require_consent(self.svc.db, payload.get("user_id"))
         from app.domain.employer_chat import bind_employer_plan, reset_employer_plan
@@ -612,6 +616,7 @@ class HarnessRuntime:
                   announce=conversation.get("bot") is not None,
                   user_id=str(payload.get("user_id") or ""))
         lang = await lang_of_turn(self.svc.db, payload) if spec.id == "personal" else "ko"
+        mark("consent_lang")
         tokens = [
             (bound_services, bound_services.set(self.svc)),
             (turn_model, turn_model.set(self._model(payload, ai, turn))),
@@ -662,6 +667,7 @@ class HarnessRuntime:
 
     async def _chat_turn(self, graph, payload, conversation, config, stream_mode, ai, turn, spec):
         snapshot = await graph.aget_state(config)
+        mark("state_read")
         waiting = _pending(snapshot)
         resume = dict(payload.get("resume") or {})
         # A card tap copies the origin of the run that showed the card, but the user is waiting for it.
@@ -756,8 +762,10 @@ class HarnessRuntime:
             state = _state(payload, conversation)
             if spec.id == "personal":
                 state["unconnected"] = await unconnected(self.svc.db, payload.get("user_id"))
+                mark("connections")
                 state["memory_on"] = await switch_state(self.svc.db, payload.get("user_id"))
                 state["terms_new"] = await terms_apply(self.svc.db, payload.get("user_id"))
+                mark("memory_switch")
             if (spec.id == "personal" and state["messages"]
                         and str(state.get("origin") or "user_turn") == "user_turn"):
                 upcoming = await upcoming_context(
@@ -766,6 +774,7 @@ class HarnessRuntime:
                     payload.get("conversation_id"),
                     conversation,
                 )
+                mark("upcoming")
                 if upcoming:
                     state["messages"] = [
                         state["messages"][0],
@@ -872,6 +881,7 @@ class HarnessRuntime:
                 elif quick_start_seed(payload.get("intent"), text, context) is not None:
                     state["intent"] = payload.get("intent")
         config = {**(config or {}), "recursion_limit": RECURSION_LIMIT}
+        mark("turn_ready")
         interrupted = False
         done = None
         card_sent = False

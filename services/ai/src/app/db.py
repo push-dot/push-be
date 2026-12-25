@@ -9,6 +9,8 @@ import socket
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
+from app.framework.turn_times import count_query
+
 logger = logging.getLogger(__name__)
 
 _tx: contextvars.ContextVar[Any | None] = contextvars.ContextVar("tx", default=None)
@@ -88,6 +90,10 @@ async def _init_conn(conn) -> None:
     for t in ("json", "jsonb"):
         await conn.set_type_codec(
             t, encoder=json.dumps, decoder=json.loads, schema="pg_catalog")
+    # Counts the round trips of a turn for its turn.first_word line.
+    add_logger = getattr(conn, "add_query_logger", None)
+    if add_logger is not None:
+        add_logger(count_query)
     transport = getattr(conn, "_transport", None)
     get_extra = getattr(transport, "get_extra_info", None)
     sock = get_extra("socket") if get_extra is not None else None

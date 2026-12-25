@@ -27,6 +27,8 @@ from app.framework.provider_failure import (
 )
 from app.framework.tasks import spawn
 from app.framework.trace import bind_trace_id, current_trace_id
+from app.framework.turn_times import begin as begin_turn_times
+from app.framework.turn_times import mark
 from app.harness.core_client import CoreError, idempotency_key
 from app.observability import get_datadog_trace_context, trace_span
 from app.queue.backoff import backoff_seconds, retry_delay
@@ -437,7 +439,9 @@ class Worker:
 
     async def process(self, msg: Message) -> str:
         now = self.now()
+        begin_turn_times()
         job = await self.db.claim(msg.job_id, now)
+        mark("claimed")
         if job is None:
             await self._release_cancelled(msg.job_id)
             await self.queue.ack(msg.queue, self.group, msg.id)
@@ -519,6 +523,7 @@ class Worker:
                         delay_s=random.uniform(LOCK_BUSY_MIN_S, LOCK_BUSY_MAX_S))
                     return "delayed"
                 slots.append(scope)
+            mark("locked")
 
             async def heartbeat():
                 await self.db.touch(job["id"], self.now())

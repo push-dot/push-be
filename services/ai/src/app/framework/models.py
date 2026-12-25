@@ -8,6 +8,7 @@ from app.domain.plan_levers import openrouter_route
 from app.framework.flag import use_langchain
 from app.framework.permit import AiPermit
 from app.framework.prompts import render_messages
+from app.framework.turn_times import mark
 
 
 def openai_compatible(chat) -> bool:
@@ -67,6 +68,7 @@ def _asking_model():
 
         async def _astream(self, *args, **kwargs):
             await self._permit.check()
+            mark("model_request")
             async for chunk in super()._astream(*args, **kwargs):
                 yield chunk
 

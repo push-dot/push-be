@@ -33,6 +33,7 @@ from app.framework.log_event import (
 )
 from app.framework.models import _content
 from app.framework.provider_failure import is_context_overflow
+from app.framework.turn_times import mark, ran_tools
 from app.framework.untrusted import as_data, ungrounded_mentions
 from app.harness import rejection
 from app.harness.answer_text import AnswerPart
@@ -1159,6 +1160,14 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
         from app.harness.personal.tools import now_note
 
         messages = list(state.get("messages") or [])
+        answered = 0
+        while answered < len(messages) and isinstance(messages[-1 - answered], ToolMessage):
+            answered += 1
+        if answered:
+            mark("tool_done")
+            ran_tools(answered)
+        else:
+            mark("graph_started")
         # O-143: a routine/check/briefing run sees only its own SQL candidates and
         # recent decisions, not the user's memories, open questions or active work.
         background = _origin(state) is not Origin.USER_TURN
@@ -1213,7 +1222,9 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
                 topics_block = SystemMessage(content=as_data(listed, "memory_topics", None))
             from app.harness.personal.conversation_memory import PAST_NOTE, recall_lines
 
+            mark("memories")
             recalled = await recall_lines(db, state)
+            mark("recall")
             if recalled:
                 # Only on a hit, so a user without the consent pays no prompt tokens for it.
                 past_block = SystemMessage(
@@ -1337,6 +1348,7 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
         messages = drop_unanswered_calls(messages)
         target = chat if over else chat.bind_tools(offered)
         thinking()
+        mark("context_ready")
 
         async def call(run_messages: list[Any]) -> Any:
             return await _complete(
@@ -1415,6 +1427,8 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
             {"others_in_prompt": bool(lines), "code_request": False}
             if spec.id == "personal" else {}
         )
+        if getattr(reply, "tool_calls", None):
+            mark("tool_call_known")
         # Shortened copies go back under their ids, so later calls see the same text.
         stored = [*shortened, reply] if reply is not None else list(shortened)
         return {"messages": stored, **update} if stored else update
