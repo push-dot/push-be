@@ -16,8 +16,8 @@ import { stepTimer } from "../send-steps.ts";
 import { CANONICAL_ACCESS, PERSONAL_INTENTS, SAVED_ACCESS_MODE, aiDto, allowChat, effortFor, enqueueChatMessage } from "./conversation-messages.ts";
 import { resolveApproval } from "./conversation-approvals.ts";
 import { forbidExtra } from "./conversation-shared.ts";
-import { langOf } from "./agenda.ts";
 import { readObject, textOf } from "./recruiting-shared.ts";
+import { langOf } from "../reply-lang.ts";
 
 const MATERIAL_KINDS = ["file", "document", "posting", "link"] as const;
 type MaterialKind = (typeof MATERIAL_KINDS)[number];

@@ -13,10 +13,10 @@ import { stepTimer } from "../send-steps.ts";
 import type { JsonObject } from "../json.ts";
 import { ts } from "../page.ts";
 import type { Ctx } from "../types.ts";
-import { langOf } from "./agenda.ts";
 import { rejectArchived } from "./document-rows.ts";
 import { readObject } from "./recruiting-shared.ts";
 import { isJsonObject, forbidExtra, memberOfCaller, optionalUuid } from "./conversation-shared.ts";
+import { langOf } from "../reply-lang.ts";
 
 const AI_PROVIDERS = new Set(["OPENAI", "OPENROUTER", "CLAUDE", "GEMINI", "GROK"]);
 const EFFORTS = new Set(["LOW", "MEDIUM", "HIGH", "MAX"]);
