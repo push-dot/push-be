@@ -97,6 +97,8 @@
       ],
       "vars": {
         "APP_ENV": "development",
+        // Mails to push-test.invalid stay in test_mails (tools: test-mail.py). Core answers nothing with this outside development.
+        "TEST_MAIL_KEEP": "true",
         // Providers return here after sign-in and connect. The host is a custom domain of the gateway, set in Cloudflare. Every address must be entered at the provider first.
         "OAUTH_CALLBACK_ORIGIN": "https://api-staging.push.devcyjoon.tech",
         // Which services return to that host: google, notion, github_app, github_login, apple. The others stay on the host of the request.
