@@ -163,8 +163,9 @@ async def test_a_cost_known_while_the_job_is_still_closing_is_charged_at_the_nex
     assert await available(pool, user) == GRANT - 2_500 - 465
 
 
-async def test_a_usage_after_a_cut_stream_is_charged_once_the_job_has_closed(pg, monkeypatch):  # noqa: F811
-    pool, new_user, _ = pg
+async def test_a_usage_after_a_cut_stream_is_charged_once_the_job_has_closed(
+        credit_db, monkeypatch):
+    pool, new_user, _ = credit_db
     user, books = await new_user(), _Books(RECORD)
     gate, turn, jid = await _cut(pool, user, books)
 

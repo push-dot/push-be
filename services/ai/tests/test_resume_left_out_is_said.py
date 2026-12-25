@@ -1,6 +1,8 @@
 """A résumé written without the attached file or without the evidence says so."""
 from types import SimpleNamespace
 
+import pytest
+
 from app.domain.ui_text import english_text
 from app.harness.personal.resume import graph
 from tests.test_harness_resume import (
@@ -8,10 +10,11 @@ from tests.test_harness_resume import (
     _base,
     _config,
     _drive,
-    _flat_fit,  # noqa: F401 (autouse fixture)
     _graph,
     _PhaseModel,
 )
+
+pytestmark = pytest.mark.usefixtures("flat_fit")
 
 _FILE = "첨부 파일을 읽지 못해 빼고 썼는데, 다시 첨부하면 넣을 수 있어요."
 _EVIDENCE = "근거 자료를 불러오지 못해 빼고 썼는데, 자료를 다시 첨부하면 넣을 수 있어요."
