@@ -1,4 +1,4 @@
-import { blockedBetween, isBlockedBetween, notBlockedBy } from "../blocks.ts";
+import { hasBlocked, isBlockedBetween, noBlockBetween } from "../blocks.ts";
 import { isUndefinedColumn, one, query } from "../db.ts";
 import type { QueryResult } from "../db.ts";
 import { HttpError, data, fieldError, noContent, pageBody, requireUuid } from "../http.ts";
@@ -9,10 +9,10 @@ import { notFound, readObject, textOf, countWhere, person, offerDto, OFFER_COLS,
 type Row = QueryResult["rows"][number];
 type Body = Awaited<ReturnType<typeof readObject>>;
 
-// Mirrors the block check of POST /me/offers/{id}/messages: it decides canSend, and no answer names it.
-const offerSelect = (user: string): string => "SELECT oa.archived_at, " + OFFER_COLS
-  + `, ${blockedBetween(user, `CASE WHEN o.sender_id = ${user} THEN o.profile_user_id ELSE o.sender_id END`)} AS blocked_me`
-  + OFFER_FROM;
+// Across a block an offer is gone for both, as a deleted one. The row stays, so an unblock brings it back.
+const BOTH_SIDES = noBlockBetween("o.sender_id", "o.profile_user_id");
+
+const OFFER_SELECT = "SELECT oa.archived_at, " + OFFER_COLS + OFFER_FROM;
 
 const withArchive = (user: string): string => " LEFT JOIN offer_archives oa ON oa.offer_id = o.id AND oa.user_id = " + user;
 
@@ -24,9 +24,7 @@ async function listOffers(ctx: Ctx): Promise<Response> {
   const page = pageOf(ctx.url);
   const params: Array<unknown> = [ctx.user.id];
   const mine = box === "received" ? "o.profile_user_id" : "o.sender_id";
-  const other = box === "received" ? "o.sender_id" : "o.profile_user_id";
-  let sql = offerSelect("$1") + withArchive("$1") + ` WHERE ${mine} = $1 AND oa.offer_id IS ${archived === "1" ? "NOT NULL" : "NULL"}`
-    + ` AND ${notBlockedBy("$1", other)}`;
+  let sql = OFFER_SELECT + withArchive("$1") + ` WHERE ${mine} = $1 AND oa.offer_id IS ${archived === "1" ? "NOT NULL" : "NULL"} AND ${BOTH_SIDES}`;
   const total = await countWhere(ctx, sql, " FROM offers o", params.slice());
   if (page.cursor) {
     params.push(page.cursor.createdAt, page.cursor.id);
@@ -40,9 +38,11 @@ async function listOffers(ctx: Ctx): Promise<Response> {
   return pageBody(paged.items.map((row) => row.item), paged.nextCursor, paged.hasMore, ctx.rid, total);
 }
 
-async function offerFor(ctx: Ctx, idRaw: string): Promise<Row> {
+const OWN_OFFER = " WHERE o.id = $1 AND (o.sender_id = $2 OR o.profile_user_id = $2)";
+
+async function offerFor(ctx: Ctx, idRaw: string, visible = ` AND ${BOTH_SIDES}`): Promise<Row> {
   const id = requireUuid(idRaw, "id");
-  const row = await one(ctx.deps.query, offerSelect("$2") + withArchive("$2") + " WHERE o.id = $1 AND (o.sender_id = $2 OR o.profile_user_id = $2)", [id, ctx.user.id]);
+  const row = await one(ctx.deps.query, OFFER_SELECT + withArchive("$2") + OWN_OFFER + visible, [id, ctx.user.id]);
   if (!row) {throw notFound();}
   return row;
 }
@@ -105,13 +105,15 @@ async function archiveOffer(ctx: Ctx, idRaw: string, archive: boolean): Promise<
 }
 
 async function reportOffer(ctx: Ctx, idRaw: string): Promise<Response> {
-  const offer = await offerFor(ctx, idRaw);
+  // The one who blocked may still report; for the one who was only blocked the offer is gone.
+  const offer = await offerFor(ctx, idRaw, "");
+  const reported = String(offer.sender_id) === ctx.user.id ? String(offer.profile_user_id) : String(offer.sender_id);
+  if (await isBlockedBetween(ctx.deps.query, ctx.user.id, reported) && !await hasBlocked(ctx.deps.query, ctx.user.id, reported)) {throw notFound();}
   const body: Body = await readObject(ctx.request).catch((error: unknown) => {
     if (error instanceof HttpError && error.message === "request body required") {return {};}
     throw error;
   });
   const reason = (body.reason === null || body.reason === undefined) ? null : textOf(body.reason, "reason", 1, 500);
-  const reported = String(offer.sender_id) === ctx.user.id ? offer.profile_user_id : offer.sender_id;
   await query(ctx.deps.query,
     "INSERT INTO offer_reports (id, reporter_id, reported_user_id, offer_id, reason, created_at) VALUES ($1,$2,$3,$4,$5,$6)",
     [crypto.randomUUID(), ctx.user.id, reported, offer.id, reason, ctx.now.toISOString()]);
@@ -150,7 +152,6 @@ async function postOfferMessage(ctx: Ctx, idRaw: string): Promise<Response> {
   const offer = await offerFor(ctx, idRaw);
   if (String(offer.status) !== "ACCEPTED") {throw new HttpError(409, "CONFLICT", "offer is not accepted");}
   const other = String(offer.sender_id) === ctx.user.id ? String(offer.profile_user_id) : String(offer.sender_id);
-  if (await isBlockedBetween(ctx.deps.query, ctx.user.id, other)) {throw new HttpError(403, "FORBIDDEN", "messages cannot be sent on this offer");}
   const body = await readObject(ctx.request);
   const text = textOf(body.body, "body", 1, 2000);
   const id = crypto.randomUUID();

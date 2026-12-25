@@ -98,8 +98,8 @@ test("archive and unarchive are 404 for a non-party and write nothing", async ()
 });
 
 
-test("offer lists hide archived and blocked offers by default and show only archived ones with archived=1", async () => {
-  for (const [box, mine, other] of [["received", "o.profile_user_id", "o.sender_id"], ["sent", "o.sender_id", "o.profile_user_id"]]) {
+test("offer lists hide archived offers and offers behind a block by default and show only archived ones with archived=1", async () => {
+  for (const [box, mine] of [["received", "o.profile_user_id"], ["sent", "o.sender_id"]]) {
     for (const [query, archived] of [["", "NULL"], ["&archived=0", "NULL"], ["&archived=1", "NOT NULL"]]) {
       const w = world((sql) => (sql.startsWith("SELECT oa.archived_at, o.id") ? [offerRow({ archived_at: archived === "NULL" ? null : "2026-10-01T00:00:00Z" })] : undefined));
       const res = await w.call("GET", `/api/v1/me/offers?box=${box}${query}`);
@@ -107,7 +107,7 @@ test("offer lists hide archived and blocked offers by default and show only arch
       assert.equal(res.body.data[0].archivedAt, archived === "NULL" ? null : "2026-10-01T00:00:00Z");
       const list = w.seen.find((c) => c.sql.startsWith("SELECT oa.archived_at, o.id"))!;
       assert.ok(list.sql.includes(`LEFT JOIN offer_archives oa ON oa.offer_id = o.id AND oa.user_id = $1 WHERE ${mine} = $1 AND oa.offer_id IS ${archived}`), list.sql);
-      assert.ok(list.sql.includes(`NOT EXISTS (SELECT 1 FROM user_blocks b WHERE b.blocker_id = $1 AND b.blocked_id = ${other})`), list.sql);
+      assert.match(list.sql, /ub\.blocker_id = o\.sender_id AND ub\.blocked_id = o\.profile_user_id/);
       const count = w.seen.find((c) => c.sql.startsWith("SELECT count(*)"))!;
       assert.ok(count.sql.includes(`oa.offer_id IS ${archived}`) && count.sql.includes("user_blocks"), count.sql);
       assert.deepEqual(count.params, [ME]);
@@ -221,46 +221,41 @@ test("sending an offer across a block is the 404 of an unknown profile and inser
   assert.equal(w.seen.some((c) => c.sql.startsWith("INSERT INTO offers")), false);
 });
 
-const messageWorld = (blocked: boolean) => world((sql) => {
-  if (sql.startsWith("SELECT oa.archived_at, o.id")) {return [offerRow({ status: "ACCEPTED" })];}
-  if (sql.startsWith("SELECT 1 AS blocked")) {return blocked ? [{ blocked: 1 }] : [];}
-  return undefined;
+test("messaging an accepted offer works", async () => {
+  const w = world((sql) => (sql.startsWith("SELECT oa.archived_at, o.id") ? [offerRow({ status: "ACCEPTED" })] : undefined));
+  assert.equal((await w.call("POST", `/api/v1/me/offers/${OFFER}/messages`, { body: "hi" })).status, 201);
 });
 
-test("messaging across a block is 403 FORBIDDEN, names no block and inserts nothing", async () => {
-  const w = messageWorld(true);
-  const res = await w.call("POST", `/api/v1/me/offers/${OFFER}/messages`, { body: "hi" });
-  assert.equal(res.status, 403);
-  assert.deepEqual([res.body.error?.code, res.body.error?.message], ["FORBIDDEN", "messages cannot be sent on this offer"]);
-  assert.equal(w.seen.some((c) => c.sql.startsWith("INSERT INTO offer_messages")), false);
+test("an offer behind a block is 404 to read, answer, write in and archive, and writes nothing", async () => {
+  // The fake finds the offer only for a statement that does not filter by the block.
+  const w = world((sql) => (sql.startsWith("SELECT oa.archived_at, o.id") && !sql.includes("user_blocks") ? [offerRow({ status: "ACCEPTED" })] : undefined));
+  for (const [method, tail] of [["GET", ""], ["GET", "/messages"], ["POST", "/messages"], ["POST", "/accept"], ["POST", "/decline"], ["POST", "/archive"]] as const) {
+    resetLimits();
+    assert.equal((await w.call(method, `/api/v1/me/offers/${OFFER}${tail}`, method === "POST" ? { body: "hi" } : undefined)).status, 404, method + tail);
+  }
+  assert.equal(w.seen.some((c) => /^(?:INSERT INTO offer|UPDATE offers)/.test(c.sql)), false);
 });
 
-test("messaging works without a block", async () => {
-  const res = await messageWorld(false).call("POST", `/api/v1/me/offers/${OFFER}/messages`, { body: "hi" });
-  assert.equal(res.status, 201);
-});
-
-test("listing messages and deciding an offer ignore blocks", async () => {
-  const w = world((sql) => {
-    if (sql.startsWith("SELECT oa.archived_at, o.id")) {return [offerRow()];}
-    if (sql.includes("FROM user_blocks")) {return [{ blocked: 1 }];}
-    if (sql.startsWith("UPDATE offers SET status = $2")) {return [{ id: OFFER }];}
-    return undefined;
-  });
-  assert.equal((await w.call("GET", `/api/v1/me/offers/${OFFER}/messages`)).status, 200);
-  resetLimits();
-  assert.equal((await w.call("POST", `/api/v1/me/offers/${OFFER}/decline`)).status, 200);
-  assert.equal(w.seen.some((c) => c.sql.startsWith("SELECT 1 AS blocked FROM user_blocks")), false);
+test("only the one who blocked may report across a block", async () => {
+  for (const [blockedByMe, status] of [[true, 204], [false, 404]] as const) {
+    resetLimits();
+    const w = world((sql) => {
+      if (sql.startsWith("SELECT oa.archived_at, o.id")) {return [offerRow()];}
+      if (sql.startsWith("SELECT 1 AS blocked WHERE")) {return [{ blocked: 1 }];}
+      return sql.startsWith("SELECT 1 AS blocked FROM user_blocks") && blockedByMe ? [{ blocked: 1 }] : undefined;
+    });
+    assert.equal((await w.call("POST", `/api/v1/me/offers/${OFFER}/report`, {})).status, status);
+    assert.equal(w.seen.some((c) => c.sql.startsWith("INSERT INTO offer_reports")), blockedByMe);
+  }
 });
 
 const detailWorld = (row: Row) => world((sql) => (sql.startsWith("SELECT oa.archived_at, o.id") ? [row] : undefined));
 
 test("offer detail reports respondedAt and predicts the message POST in canSend", async () => {
   const cases: Array<[Row, boolean]> = [
-    [{ status: "ACCEPTED", blocked_me: false }, true],
-    [{ status: "ACCEPTED", blocked_me: true }, false],
-    [{ status: "READ", blocked_me: false }, false],
-    [{ status: "DECLINED", blocked_me: false }, false],
+    [{ status: "ACCEPTED" }, true],
+    [{ status: "READ" }, false],
+    [{ status: "DECLINED" }, false],
     [{ status: "ACCEPTED" }, true],
   ];
   for (const [extra, canSend] of cases) {
@@ -272,24 +267,14 @@ test("offer detail reports respondedAt and predicts the message POST in canSend"
     assert.equal(res.body.data.respondedAt, "2026-10-21T01:02:03Z");
     const select = w.seen.find((c) => c.sql.startsWith("SELECT oa.archived_at, o.id"))!;
     assert.match(select.sql, /to_jsonb\(o\)->>'responded_at' AS responded_at/);
-    assert.match(select.sql, /ub\.blocker_id = \$2 AND ub\.blocked_id = CASE WHEN o\.sender_id = \$2 THEN o\.profile_user_id ELSE o\.sender_id END/);
   }
-});
-
-test("offer lists compute canSend per caller in the same query and give a null respondedAt when never answered", async () => {
-  const w = world((sql) => (sql.startsWith("SELECT oa.archived_at, o.id") ? [offerRow({ status: "ACCEPTED", blocked_me: true }), offerRow({ id: STRANGER, status: "ACCEPTED", blocked_me: false })] : undefined));
-  const res = await w.call("GET", "/api/v1/me/offers?box=received");
-  assert.deepEqual(res.body.data.map((o) => [o.canSend, o.respondedAt]), [[false, null], [true, null]]);
-  const list = w.seen.filter((c) => c.sql.startsWith("SELECT oa.archived_at, o.id"));
-  assert.equal(list.length, 1);
-  assert.match(list[0].sql, /ub\.blocked_id = \$1\)/);
 });
 
 test("accepting or declining stamps responded_at with the request time", async () => {
   for (const [action, status, canSend] of [["accept", "ACCEPTED", true], ["decline", "DECLINED", false]] as const) {
     resetLimits();
     const w = world((sql) => {
-      if (sql.startsWith("SELECT oa.archived_at, o.id")) {return [offerRow({ blocked_me: false })];}
+      if (sql.startsWith("SELECT oa.archived_at, o.id")) {return [offerRow()];}
       if (sql.startsWith("UPDATE offers SET status")) {return [{ id: OFFER }];}
       return undefined;
     });
@@ -302,17 +287,6 @@ test("accepting or declining stamps responded_at with the request time", async (
     assert.match(update.sql, /^UPDATE offers SET status = \$2, responded_at = \$3 WHERE id = \$1 AND status IN \('SENT', 'READ'\) RETURNING id$/);
     assert.deepEqual(update.params, [OFFER, status, NOW.toISOString()]);
   }
-});
-
-test("accepting an offer from a user who blocked the caller answers canSend false", async () => {
-  const w = world((sql) => {
-    if (sql.startsWith("SELECT oa.archived_at, o.id")) {return [offerRow({ blocked_me: true })];}
-    if (sql.startsWith("UPDATE offers SET status")) {return [{ id: OFFER }];}
-    return undefined;
-  });
-  const res = await w.call("POST", `/api/v1/me/offers/${OFFER}/accept`);
-  assert.equal(res.status, 200);
-  assert.equal(res.body.data.canSend, false);
 });
 
 test("deciding an offer before migration 0040 falls back to the update without responded_at", async () => {

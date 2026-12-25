@@ -201,8 +201,10 @@ function sourceFilter(url: URL): "bot" | "push" | null {
   return source;
 }
 
-// A comment notice behind a block is left out, as one of a deleted comment is gone. The row stays, so an unblock brings it back.
-const readableNotice = `NOT EXISTS (SELECT 1 FROM posts np WHERE np.id = CASE WHEN notifications.target->>'kind' = 'post' THEN (notifications.target->>'id')::uuid END
+// A comment or offer notice behind a block is left out, as one of a deleted comment is gone. The row stays, so an unblock brings it back.
+const readableNotice = `NOT EXISTS (SELECT 1 FROM offers no WHERE no.id = CASE WHEN notifications.target->>'kind' = 'offer' THEN (notifications.target->>'id')::uuid END
+    AND ${blockedBetween("no.sender_id", "no.profile_user_id")})
+  AND NOT EXISTS (SELECT 1 FROM posts np WHERE np.id = CASE WHEN notifications.target->>'kind' = 'post' THEN (notifications.target->>'id')::uuid END
     AND ${blockedBetween("$1", "np.user_id")})
   AND NOT EXISTS (SELECT 1 FROM post_comments nc WHERE nc.id = CASE WHEN notifications.target->>'kind' = 'post' THEN (notifications.target->>'commentId')::uuid END
     AND ${blockedBetween("$1", "nc.user_id")})`;

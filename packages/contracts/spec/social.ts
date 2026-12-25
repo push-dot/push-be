@@ -207,7 +207,7 @@ export const routes: Array<Route> = [
   post("core", "/api/v1/me/blocks", {
     tag,
     summary: "Block a user",
-    description: "400 when userId is the caller, 404 when the user does not exist. Idempotent. A block works both ways until it is taken back: neither reads the other's posts, comments or profile, finds them, follows them, offers to them or notifies them (404 as for something that does not exist). The follows between the two are deleted and do not come back. The caller alone still gets GET /profiles/{id} of the blocked user, with blocked true. Offers between the two leave the caller's offer lists. Applications between a company and a person are not touched.",
+    description: "400 when userId is the caller, 404 when the user does not exist. Idempotent. A block works both ways until it is taken back: neither reads the other's posts, comments or profile, finds them, follows them, offers to them or notifies them (404 as for something that does not exist). The follows between the two are deleted and do not come back. The caller alone still gets GET /profiles/{id} of the blocked user, with blocked true. Offers between the two are gone for both, in the lists, by address and in old notices, until the unblock; the one who blocked can still report them. Applications between a company and a person are not touched.",
     body: body(obj({ userId: uuid })),
     responses: { 204: noContent },
   }),
@@ -228,7 +228,7 @@ export const routes: Array<Route> = [
   post("core", "/api/v1/me/offers/{id}/messages", {
     tag,
     summary: "Send an offer message",
-    description: "409 unless the offer is ACCEPTED. 403 FORBIDDEN when messages cannot be sent on the offer; existing messages stay visible.",
+    description: "409 unless the offer is ACCEPTED. 404 across a block.",
     params: [id],
     body: body(obj({ body: text(1, 2000) })),
     responses: { 201: ok(ref("OfferMessage"), "Created") },
@@ -574,7 +574,7 @@ export const schemas = {
     status: enumOf("SENT", "READ", "ACCEPTED", "DECLINED"),
     readAt: nullable(dateTime),
     respondedAt: { ...nullable(dateTime), description: "When the recipient accepted or declined. Null while open, and for offers answered before this was recorded." },
-    canSend: { ...bool, description: "Whether POST /me/offers/{id}/messages would succeed for the caller: status ACCEPTED and messages can be sent on this offer." },
+    canSend: { ...bool, description: "Whether POST /me/offers/{id}/messages would succeed for the caller: status ACCEPTED." },
     createdAt: dateTime,
     archivedAt: { ...nullable(dateTime), description: "When the caller archived this offer. Null when not archived. Per caller." },
   }, ["id", "sender", "recipient", "message", "posting", "status", "readAt", "respondedAt", "canSend", "createdAt"]),

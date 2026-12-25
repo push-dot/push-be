@@ -309,7 +309,7 @@ export function offerDto(row: Row): JsonObject {
     status: String(row.status ?? "SENT"),
     readAt: ts(row.read_at),
     respondedAt: ts(row.responded_at),
-    canSend: String(row.status) === "ACCEPTED" && !asBool(row.blocked_me),
+    canSend: String(row.status) === "ACCEPTED",
     createdAt: ts(row.created_at),
     archivedAt: ts(row.archived_at),
   };

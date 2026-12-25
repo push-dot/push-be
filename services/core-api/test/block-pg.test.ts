@@ -256,24 +256,38 @@ test("old comment notices behind a block are not listed or counted, and come bac
   assert.deepEqual([await listed(b), await listed(x)], [[3, 3], [1, 1]]);
 });
 
-test("an offer across a block is the answer for an unknown profile; a message on an old offer is refused without naming the block", async (t) => {
+test("offers between two are gone for both while either blocks, with their notices, and come back", async (t) => {
   if (!db) {return t.skip(SKIP);}
-  const company = async (): Promise<Person> => db!.employer("모아", `a${word()}@moa.example`);
-  const [sender, owner] = [await company(), await someone()];
+  const [sender, owner] = [await db.employer("모아", `a${word()}@moa.example`), await someone()];
   assert.equal((await ask(owner, "PATCH", "/me/profile", { openToOffers: true })).status, 200);
   const sent = await ask(sender, "POST", `/profiles/${owner.id}/offer`, { message: "join" });
   assert.equal(sent.status, 201);
-  assert.equal((await ask(owner, "POST", `/me/offers/${sent.data.id}/accept`, {})).status, 200);
+  const offer = `/me/offers/${sent.data.id}`;
+  assert.equal((await ask(owner, "POST", `${offer}/accept`, {})).status, 200);
+  const boxes = [[owner, "received"], [sender, "sent"]] as const;
+  const shown = async () => Promise.all(boxes.map(async ([user, box]) => {
+    const list = await ask(user, "GET", `/me/offers?box=${box}`);
+    return [list.data.length, list.page.total, (await ask(user, "GET", offer)).status, ...(await listed(user))];
+  }));
+  const before = await shown();
+  assert.deepEqual(before, [[1, 1, 200, 1, 1], [1, 1, 200, 1, 1]]);
   for (const [by, other] of [[owner, sender], [sender, owner]] as const) {
     await block(by, other);
+    assert.deepEqual(await shown(), [[0, 0, 404, 0, 0], [0, 0, 404, 0, 0]]);
     const offered = await ask(sender, "POST", `/profiles/${owner.id}/offer`, { message: "again" });
     const unknown = await ask(sender, "POST", `/profiles/${crypto.randomUUID()}/offer`, { message: "again" });
     assert.deepEqual([offered.status, offered.error.code, offered.error.message], [404, unknown.error.code, unknown.error.message]);
-    for (const writer of [sender, owner]) {
-      const message = await ask(writer, "POST", `/me/offers/${sent.data.id}/messages`, { body: "hi" });
-      assert.deepEqual([message.status, message.error.code, message.error.message], [403, "FORBIDDEN", "messages cannot be sent on this offer"]);
+    for (const user of [sender, owner]) {
+      for (const tail of ["/messages", "/accept", "/decline", "/archive"]) {
+        assert.equal((await ask(user, "POST", offer + tail, { body: "hi" })).status, 404, tail);
+      }
+      assert.equal((await ask(user, "GET", `${offer}/messages`)).status, 404);
     }
+    assert.equal((await ask(other, "POST", `${offer}/report`, {})).status, 404);
+    assert.equal((await ask(by, "POST", `${offer}/report`, {})).status, 204);
     await unblock(by, other);
-    assert.equal((await ask(sender, "POST", `/me/offers/${sent.data.id}/messages`, { body: "hi" })).status, 201);
+    assert.deepEqual(await shown(), before);
+    assert.equal((await ask(sender, "POST", `${offer}/messages`, { body: "hi" })).status, 201);
+    await db.pg.query("DELETE FROM notifications WHERE type = 'OFFER' AND title = '새 메시지' AND user_id = ANY($1::uuid[])", [[owner.id, sender.id]]);
   }
 });

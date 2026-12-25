@@ -3760,7 +3760,7 @@ export interface paths {
         put?: never;
         /**
          * Block a user
-         * @description 400 when userId is the caller, 404 when the user does not exist. Idempotent. A block works both ways until it is taken back: neither reads the other's posts, comments or profile, finds them, follows them, offers to them or notifies them (404 as for something that does not exist). The follows between the two are deleted and do not come back. The caller alone still gets GET /profiles/{id} of the blocked user, with blocked true. Offers between the two leave the caller's offer lists. Applications between a company and a person are not touched.
+         * @description 400 when userId is the caller, 404 when the user does not exist. Idempotent. A block works both ways until it is taken back: neither reads the other's posts, comments or profile, finds them, follows them, offers to them or notifies them (404 as for something that does not exist). The follows between the two are deleted and do not come back. The caller alone still gets GET /profiles/{id} of the blocked user, with blocked true. Offers between the two are gone for both, in the lists, by address and in old notices, until the unblock; the one who blocked can still report them. Applications between a company and a person are not touched.
          */
         post: operations["postMeBlocks"];
         delete?: never;
@@ -4726,7 +4726,7 @@ export interface paths {
         put?: never;
         /**
          * Send an offer message
-         * @description 409 unless the offer is ACCEPTED. 403 FORBIDDEN when messages cannot be sent on the offer; existing messages stay visible.
+         * @description 409 unless the offer is ACCEPTED. 404 across a block.
          */
         post: operations["postMeOffersByIdMessages"];
         delete?: never;
@@ -8917,7 +8917,7 @@ export interface components {
         Offer: {
             /** @description When the caller archived this offer. Null when not archived. Per caller. */
             archivedAt?: string | null;
-            /** @description Whether POST /me/offers/{id}/messages would succeed for the caller: status ACCEPTED and messages can be sent on this offer. */
+            /** @description Whether POST /me/offers/{id}/messages would succeed for the caller: status ACCEPTED. */
             canSend: boolean;
             /** Format: date-time */
             createdAt: string;

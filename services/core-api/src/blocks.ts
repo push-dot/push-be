@@ -15,10 +15,6 @@ export const hasBlocked = async (q: Query, blocker: string, blocked: string): Pr
   Boolean(await one(q, "SELECT 1 AS blocked FROM user_blocks WHERE blocker_id = $1 AND blocked_id = $2", [blocker, blocked]));
 
 /** One block or follow between the same two people at a time, held to the end of the transaction. */
-/** One direction: `blocker` has not blocked `blocked`. For the offer lists, which keep an offer for the one who was blocked. */
-export const notBlockedBy = (blocker: string, blocked: string): string =>
-  `NOT EXISTS (SELECT 1 FROM user_blocks b WHERE b.blocker_id = ${blocker} AND b.blocked_id = ${blocked})`;
-
 export const lockPair = async (q: Query, a: string, b: string): Promise<void> => {
   await query(q, "SELECT pg_advisory_xact_lock(hashtextextended(LEAST($1::uuid, $2::uuid)::text || GREATEST($1::uuid, $2::uuid)::text, 0))", [a, b]);
 };
