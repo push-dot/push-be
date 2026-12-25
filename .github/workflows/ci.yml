@@ -297,6 +297,15 @@ jobs:
         run: uv run --no-sync python scripts/migrate.py --check
       - name: Check schema invariants
         run: psql postgres://push:push@localhost:5432/push -v ON_ERROR_STOP=1 -f db/tests/schema_checks.sql
+      # CREATE DATABASE ... TEMPLATE needs a source nobody is connected to, so this comes before the tests.
+      # A template copy does not carry rights on the database itself: the REVOKE repeats db/migrations/0178_recorded_access.sql.
+      - name: Copy the database for each test suite
+        run: |
+          set -euo pipefail
+          for db in push_core push_gateway push_ai push_ai2; do
+            createdb --maintenance-db=postgres://push:push@localhost:5432/postgres -T push "$db"
+            psql postgres://push:push@localhost:5432/postgres -q -v ON_ERROR_STOP=1 -c "REVOKE TEMPORARY ON DATABASE $db FROM PUBLIC"
+          done
       # The core and gateway tests run on in-memory fakes that accept any SQL. Capture every
       # statement they send and PREPARE it here, on the migrated schema, so a parameter
       # type conflict or a missing column fails CI instead of production.
@@ -310,16 +319,50 @@ jobs:
       # BILLING_PG_URL: the billing money tests (core-api test/billing-money.test.ts, ai tests/test_credits_settle_pg.py) and the
       # archived-document tests (core-api test/documents-archived-pg.test.ts, ai tests/test_archived_documents_pg.py) run on
       # this migrated schema here and skip elsewhere; -rs lists every ai skip, so a lost URL shows.
+      # The suites run at the same time, each on its own copy of the database. The ai suite runs as two processes: files
+      # test_[a-n]* and all other test files, so a new file lands in one of them.
       - name: Capture SQL from the core, gateway and ai tests
         env:
           SQL_CAPTURE: ${{ runner.temp }}/sql.jsonl
-          BILLING_PG_URL: postgres://push:push@localhost:5432/push
+          PG_SERVER: postgres://push:push@localhost:5432
         run: |
           set -euo pipefail
           register="$GITHUB_WORKSPACE/scripts/sql-check/register.mjs"
-          (cd services/core-api && node --expose-gc --experimental-strip-types --import ./test-support/no-network.ts --import "$register" --test 'test/**/*.ts')
-          (cd services/gateway && node --experimental-strip-types --import ./test-support/no-network.ts --import "$register" --test 'test/**/*.ts')
-          (cd services/ai && PYTHONPATH="$GITHUB_WORKSPACE/scripts/sql-check" uv run --no-sync pytest -q -rs -p sql_capture)
+          names=()
+          pids=()
+          # suite <name> <database> <directory> <command...>
+          suite() {
+            local name="$1" db="$2" dir="$3"
+            shift 3
+            (cd "$dir" && BILLING_PG_URL="$PG_SERVER/$db" SQL_CAPTURE="$RUNNER_TEMP/sql-$name.jsonl" exec "$@") \
+              > "$RUNNER_TEMP/test-$name.log" 2>&1 &
+            names+=("$name")
+            pids+=("$!")
+          }
+          suite core push_core services/core-api \
+            node --expose-gc --experimental-strip-types --import ./test-support/no-network.ts --import "$register" --test 'test/**/*.ts'
+          suite gateway push_gateway services/gateway \
+            node --experimental-strip-types --import ./test-support/no-network.ts --import "$register" --test 'test/**/*.ts'
+          suite ai-a-n push_ai services/ai \
+            env PYTHONPATH="$GITHUB_WORKSPACE/scripts/sql-check" uv run --no-sync pytest -q -rs -p sql_capture -o 'python_files=test_[a-n]*.py'
+          suite ai-rest push_ai2 services/ai \
+            env PYTHONPATH="$GITHUB_WORKSPACE/scripts/sql-check" uv run --no-sync pytest -q -rs -p sql_capture -o 'python_files=test_[!a-n]*.py'
+          # Wait for every suite before judging any; a killed one has a non-zero status too.
+          failed=()
+          for i in "${!pids[@]}"; do
+            wait "${pids[$i]}" || failed+=("${names[$i]}")
+          done
+          for name in "${names[@]}"; do
+            echo "::group::$name tests"
+            cat "$RUNNER_TEMP/test-$name.log"
+            echo "::endgroup::"
+          done
+          if [ "${#failed[@]}" -gt 0 ]; then
+            echo "::error::failed test suites: ${failed[*]}"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/sql-core.jsonl" "$RUNNER_TEMP/sql-gateway.jsonl" "$RUNNER_TEMP/sql-ai-a-n.jsonl" \
+            "$RUNNER_TEMP/sql-ai-rest.jsonl" > "$SQL_CAPTURE"
       # The retention purge and the thread erase on the migrated schema (skipped elsewhere); -rs prints a skip if
       # the URL is lost. The erase runs the real LangGraph Postgres checkpointer, which is in the local extra.
       - name: Retention purge and thread erase tests
@@ -337,10 +380,21 @@ jobs:
           FRAGMENTS: ${{ runner.temp }}/fragments.jsonl
         run: |
           set -euo pipefail
-          node scripts/sql-check/extract-ts.mjs services/core-api/tsconfig.json services/gateway/tsconfig.json \
-            > "$RUNNER_TEMP/static-ts.jsonl"
-          (cd services/ai && uv run --no-sync python "$GITHUB_WORKSPACE/scripts/sql-check/extract-py.py" src) \
-            > "$RUNNER_TEMP/static-py.jsonl"
+          # Both run at the same time, so each appends to its own sites and fragments files.
+          SITES="$RUNNER_TEMP/sites-ts.jsonl" FRAGMENTS="$RUNNER_TEMP/fragments-ts.jsonl" \
+            node scripts/sql-check/extract-ts.mjs services/core-api/tsconfig.json services/gateway/tsconfig.json \
+            > "$RUNNER_TEMP/static-ts.jsonl" &
+          ts=$!
+          (cd services/ai && SITES="$RUNNER_TEMP/sites-py.jsonl" FRAGMENTS="$RUNNER_TEMP/fragments-py.jsonl" \
+            exec uv run --no-sync python "$GITHUB_WORKSPACE/scripts/sql-check/extract-py.py" src) \
+            > "$RUNNER_TEMP/static-py.jsonl" &
+          py=$!
+          failed=0
+          wait "$ts" || failed=1
+          wait "$py" || failed=1
+          [ "$failed" = 0 ]
+          cat "$RUNNER_TEMP/sites-ts.jsonl" "$RUNNER_TEMP/sites-py.jsonl" > "$SITES"
+          cat "$RUNNER_TEMP/fragments-ts.jsonl" "$RUNNER_TEMP/fragments-py.jsonl" > "$FRAGMENTS"
           node scripts/sql-check/coverage.mjs --sites "$SITES" --fragments "$FRAGMENTS" \
             --checked "$RUNNER_TEMP/static-ts.jsonl" "$RUNNER_TEMP/static-py.jsonl" "$RUNNER_TEMP/sql.jsonl"
           cat "$RUNNER_TEMP/static-ts.jsonl" "$RUNNER_TEMP/static-py.jsonl" >> "$RUNNER_TEMP/sql.jsonl"
