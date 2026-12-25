@@ -919,3 +919,11 @@ test("an expired connect code is 401 and makes no connection", async () => {
   assert.equal(res.status, 401);
   assert.equal(db.state.connection, null);
 });
+
+test("a Google Docs export whose title ends in .pdf is not refused", async () => {
+  const db = makeDb();
+  const google = fakeGoogle({ files: { [FILE_A]: { name: "이력서.pdf", mimeType: "application/vnd.google-apps.document", text: "원격 근무 경험" } } });
+  const picked = await pick(db, google.fetch, [FILE_A]);
+  const res = await exchange(db, google.fetch, picked.integrationCode, picked.verifier);
+  assert.deepEqual(driveFiles(await res.text()).map((file) => file.status), ["READY"]);
+});

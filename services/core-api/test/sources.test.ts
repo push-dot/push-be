@@ -474,7 +474,7 @@ test("a raw upload decodes a percent-encoded NFC Korean file name, with or witho
   const name = "이력서 최종.pdf".normalize("NFC");
   for (const header of [encodeURIComponent(name), "UTF-8''" + encodeURIComponent(name)]) {
     resetLimits();
-    const res = await handle(rawUpload("x", { "content-type": "application/pdf", "x-file-name": header }), env, deps([]));
+    const res = await handle(rawUpload("%PDF-1.4 small", { "content-type": "application/pdf", "x-file-name": header }), env, deps([]));
     assert.equal(res.status, 201);
     assert.equal((await readJson<{ data: JsonObject }>(res)).data.fileName, name);
   }
@@ -819,4 +819,40 @@ test("the longest text of a scan fits next to a file at the size limit", async (
   const pdf = new Uint8Array(20 << 20);
   pdf.set(PDF_BYTES);
   assert.equal((await send(scan({ text: "가".repeat(100_000) }, pdf))).status, 201);
+});
+
+const DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+const PLAIN = "경력 소개와 프로젝트 설명을 적은 글입니다";
+
+const namedRaw = (name: string, type: string, body: string) => new Request("https://core.example/api/v1/sources?kind=RESUME", {
+  method: "POST",
+  headers: { authorization: "Bearer t", "idempotency-key": KEY, "content-type": type, "x-file-name": name },
+  body,
+});
+
+test("a text file that calls itself PDF or Word is refused and nothing is stored", async () => {
+  const claims: Array<[string, string]> = [["cv.pdf", "text/plain"], ["CV.PDF", "text/plain"], ["cv.docx", "text/markdown"], ["cv.doc", "text/plain"], ["cv", "application/pdf"], ["cv", "application/msword"], ["cv", DOCX_TYPE]];
+  for (const [name, type] of claims) {
+    for (const request of [upload(new File([PLAIN], name, { type })), namedRaw(name, type, PLAIN)]) {
+      resetLimits();
+      const seen: Array<Call> = [];
+      const bucket = new MemoryBucket();
+      const res = await handle(request, { ...env, FILES: bucket }, deps(seen));
+      assert.equal(res.status, 422, `${name} ${type}`);
+      const { error } = await readJson<{ error: { code: string; details: { field: string } } }>(res);
+      assert.deepEqual([error.code, error.details.field], ["UNREADABLE_SOURCE", "file"]);
+      assert.deepEqual(insertedKeys(seen), []);
+      assert.equal(bucket.objects.size, 0);
+    }
+  }
+});
+
+test("a text file and a PDF with a text name are still accepted", async () => {
+  const kept: Array<[string, string, string]> = [["cv.txt", "", PLAIN], ["cv.md", "", PLAIN], ["cv.txt", "text/plain", "%PDF-1.4 small"], ["cv.pdf.txt", "text/plain", PLAIN]];
+  for (const [name, type, body] of kept) {
+    for (const request of [upload(new File([body], name, { type })), namedRaw(name, type, body)]) {
+      resetLimits();
+      assert.equal((await handle(request, { ...env, FILES: new MemoryBucket() }, deps([]))).status, 201, `${name} ${type}`);
+    }
+  }
 });
