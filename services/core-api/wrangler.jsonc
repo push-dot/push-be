@@ -41,6 +41,8 @@
     "BOT_INVITE_WEB_ORIGIN": "https://push.devcyjoon.tech",
     // Posting links open <origin>/postings/<id>. The AI service has the same setting (compose files).
     "PERSONAL_WEB_ORIGIN": "https://personal.push.devcyjoon.tech",
+    // Keep the token of a web Apple sign-in, to end Apple's permission when the account is purged.
+    "APPLE_TOKEN_KEEP": "false",
     "APPLY_CONSENT_REQUIRED": "true",
     "BOT_CHECKS_ENABLED": "true",
     "COMPANY_MAIL_ENABLED": "true",
@@ -110,6 +112,8 @@
         "PERSONAL_WEB_ORIGIN": "https://personal.push.devcyjoon.tech",
         // Bots and Code link to the job page instead of applying.
         "APPLY_ON_WEB_ONLY": "true",
+        // Keep the token of a web Apple sign-in, to end Apple's permission when the account is purged.
+        "APPLE_TOKEN_KEEP": "true",
         "APPLY_CONSENT_REQUIRED": "true",
         // Gmail stays off (legal decision 2026-12-22). Calendar is on for staging; production vars above stay untouched.
         "GOOGLE_GMAIL_BETA_ENABLED": "false",
