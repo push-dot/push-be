@@ -127,6 +127,35 @@ export const kickAfterCommit = async <T>(run: () => Promise<T>): Promise<T> => {
   return result;
 };
 
+/** One POST to the dispatcher, false when it did not take it. */
+const postDispatcher = async (bound: KickEnv | undefined, origin: string, path: string, body: unknown): Promise<boolean> => {
+  const fetchImpl = bound?.fetchImpl || fetch;
+  const headers = new Headers({
+    "content-type": "application/json",
+    "x-push-dispatch-secret": bound?.secret || process.env.DISPATCH_SECRET || "",
+  });
+  if (bound?.traceId) {headers.set("x-trace-id", bound.traceId);}
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), KICK_TIMEOUT_MS);
+  try {
+    const res = await fetchImpl(origin + path, { method: "POST", headers, body: JSON.stringify(body), signal: abort.signal });
+    return res.ok;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+};
+
+/** A committed follow-up, so the dispatcher asks core to run it at its time. One lost here waits for the hourly run. */
+export const tellFollowup = async (id: string, at: string): Promise<void> => {
+  const bound = kickStore.getStore();
+  const origin = bound?.origin || trimOrigin(process.env.DISPATCH_ORIGIN);
+  if (origin && !(await postDispatcher(bound, origin, "/internal/followup", { id, at }))) {
+    console.error("dispatcher follow-up notice failed");
+  }
+};
+
 export const kickDispatcher = async (queue: QueueName): Promise<void> => {
   const bound = kickStore.getStore();
   const deferred = deferredKicks.getStore();
@@ -136,30 +165,7 @@ export const kickDispatcher = async (queue: QueueName): Promise<void> => {
   }
   const origin = bound?.origin || trimOrigin(process.env.DISPATCH_ORIGIN);
   if (!origin) {return;}
-  const secret = bound?.secret || process.env.DISPATCH_SECRET || "";
-  const fetchImpl = bound?.fetchImpl || fetch;
-  const headers = new Headers({
-    "content-type": "application/json",
-    "x-push-dispatch-secret": secret,
-  });
-  if (bound?.traceId) {headers.set("x-trace-id", bound.traceId);}
-  const kick = async (): Promise<boolean> => {
-    const abort = new AbortController();
-    const timer = setTimeout(() => abort.abort(), KICK_TIMEOUT_MS);
-    try {
-      const res = await fetchImpl(origin + "/internal/kick", {
-        method: "POST",
-        headers,
-        body: JSON.stringify({ queue }),
-        signal: abort.signal,
-      });
-      return res.ok;
-    } catch {
-      return false;
-    } finally {
-      clearTimeout(timer);
-    }
-  };
+  const kick = (): Promise<boolean> => postDispatcher(bound, origin, "/internal/kick", { queue });
   // One retry; a kick lost after that waits for the dispatcher's idle outbox poll.
   if (!(await kick()) && !(await kick())) {console.error("dispatcher kick failed");}
 };

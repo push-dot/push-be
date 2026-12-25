@@ -96,7 +96,8 @@ def env(monkeypatch):
     monkeypatch.setenv("DATABASE_URL", "postgresql://fake/db")
     for name in ("QUEUE_GROUP", "QUEUE_CONSUMER", "QUEUE_CONCURRENCY", "SERVE_API",
                  "EXPO_ACCESS_TOKEN", "DISPATCH_SECRET", "ADMIN_TOKEN", "ADMIN_TOKENS",
-                 "DISCORD_ALERT_WEBHOOK_URL", "ALERT_EMAIL_TO", "RESEND_API_KEY", "MAIL_FROM"):
+                 "DISCORD_ALERT_WEBHOOK_URL", "ALERT_EMAIL_TO", "RESEND_API_KEY", "MAIL_FROM",
+                 "CORE_ORIGIN", "INTERNAL_JOB_TOKEN", "INTERNAL_API_SECRET"):
         monkeypatch.delenv(name, raising=False)
     Env.made["pool"] = pool
     return Env.made
@@ -184,10 +185,10 @@ class FakeDispatcher:
     fail = None
 
     def __init__(self, queue, open_db, secret, *, admin_tokens=None, alerts=None,
-                 push=None, mail=None, client=None):
+                 push=None, mail=None, client=None, core=None):
         Env.made["dispatcher"] = SimpleNamespace(
             queue=queue, open_db=open_db, secret=secret, admin_tokens=admin_tokens,
-            alerts=alerts, push=push, mail=mail, client=client)
+            alerts=alerts, push=push, mail=mail, client=client, core=core)
 
     async def run_forever(self):
         if FakeDispatcher.fail:
@@ -208,6 +209,7 @@ async def test_dispatcher_defaults_to_empty_secrets_and_no_alerts(dispatcher_env
     assert (d.secret, d.admin_tokens, d.alerts, d.mail) == ("", {}, None, None)
     assert callable(d.push)  # Expo push works without an access token
     assert d.open_db is dispatcher_main.open_db
+    assert d.core is None
     assert d.client is dispatcher_env["clients"][0]
     assert dispatcher_env["clients"][0].timeout == 10
     assert_closed(dispatcher_env)
@@ -234,6 +236,15 @@ async def test_dispatcher_passes_secrets_and_alerts_and_cleans_up_on_crash(dispa
     assert d.alerts is not None and d.alerts.client is dispatcher_env["clients"][0]
     assert callable(d.push) and callable(d.mail)
     assert_closed(dispatcher_env)
+
+
+async def test_dispatcher_gets_the_core_login_for_due_followups(dispatcher_env, monkeypatch):
+    monkeypatch.setenv("CORE_ORIGIN", "https://core.invalid")
+    monkeypatch.setenv("INTERNAL_JOB_TOKEN", "job")
+    monkeypatch.setenv("INTERNAL_API_SECRET", "shared")
+    await dispatcher_main.main()
+    core = dispatcher_env["dispatcher"].core
+    assert (core.origin, core.secret, core.job_token) == ("https://core.invalid", "shared", "job")
 
 
 async def test_open_db_connects_with_codecs_and_wraps_in_pg_jobs(monkeypatch):

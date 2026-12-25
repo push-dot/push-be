@@ -5,6 +5,12 @@ STREAM_MAXLEN = 100_000
 # Job numbers are kept this long after a message was queued.
 STREAM_KEEP = timedelta(days=30)
 DELAYED_KEY = "q:delayed"
+# Booked follow-ups of core by their time, as "id|attempts".
+FOLLOWUP_KEY = "q:followups"
+# Core compares the time with the database's clock; a call a moment early would find nothing.
+FOLLOWUP_SLACK_S = 5
+FOLLOWUP_RETRY_S = 60
+FOLLOWUP_RETRIES = 10
 DEAD_QUEUE = "q:dead"
 # Also the Postgres safety net while idle. Neon stays awake ~5 minutes after each pass,
 # so this must stay well above that.

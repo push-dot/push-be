@@ -6,7 +6,7 @@ import logging
 import os
 import time
 from dataclasses import dataclass, replace
-from datetime import timedelta
+from datetime import datetime, timedelta
 from uuid import UUID
 
 from fastapi import FastAPI, Request
@@ -30,6 +30,9 @@ from app.queue.alerts import (
 from app.queue.config import (
     ALERT_S,
     BALANCE_S,
+    FOLLOWUP_RETRIES,
+    FOLLOWUP_RETRY_S,
+    FOLLOWUP_SLACK_S,
     IDLE_OUTBOX_S,
     KICK_DB_TIMEOUT_S,
     PROMOTE_S,
@@ -135,7 +138,9 @@ def _row(row, *keys):
 class Dispatcher:
     def __init__(self, queue: StreamQueue, open_db, secret: str, *,
                  admin_token: str = "", admin_tokens: dict | None = None,
-                 now=utcnow, alerts=None, push=None, mail=None, client=None):
+                 now=utcnow, alerts=None, push=None, mail=None, client=None, core=None):
+        # Core's client (worker.core_from_env), for due follow-ups. None: the hourly run of core alone does them.
+        self.core = core
         self.queue = queue
         self.push = push
         self.mail = mail
@@ -326,6 +331,21 @@ class Dispatcher:
         base = os.environ.get("AI_BASE_URL", "").strip() or "https://openrouter.ai/api/v1"
         self.provider_conditions |= await provider_conditions(self.client, key, base)
 
+    async def run_followups(self, now) -> None:
+        """Due follow-ups: one call to core, which starts all that are due. Postgres is not read here."""
+        if self.core is None:
+            return
+        due = await self.queue.take_followups(now)
+        if not due:
+            return
+        try:
+            await self.core.call("POST", "/api/v1/internal/notifications/followups-due", user_id="")
+        except Exception as err:
+            logger.warning("core did not run the due follow-ups: %s", type(err).__name__)
+            for followup_id, attempts in due:
+                if attempts < FOLLOWUP_RETRIES:
+                    await self.queue.book_followup(followup_id, now.timestamp() + FOLLOWUP_RETRY_S, attempts + 1)
+
     async def run_forever(self) -> None:
         import uvicorn
         app = kick_app(self)
@@ -361,6 +381,7 @@ class Dispatcher:
             spawn(every(BALANCE_S, self.check_provider), name="dispatcher.provider"),
             spawn(every(PROMOTE_S, self.tick), name="dispatcher.promote"),
             spawn(every(RELEASE_S, self.release_due), name="dispatcher.release"),
+            spawn(every(PROMOTE_S, self.run_followups), name="dispatcher.followups"),
         ]
 
     async def _requeue_stale(self, db, running, now) -> int:
@@ -446,6 +467,20 @@ def kick_app(dispatcher: Dispatcher) -> FastAPI:
         if not _secret_ok(header, dispatcher.secret):
             return JSONResponse(status_code=401, content={"error": {"code": "UNAUTHORIZED"}})
         await dispatcher.kick()
+        return JSONResponse(status_code=200, content={"data": {"ok": True}})
+
+    @app.post("/internal/followup")
+    async def followup(request: Request):
+        header = request.headers.get("x-push-dispatch-secret") or ""
+        if not _secret_ok(header, dispatcher.secret):
+            return JSONResponse(status_code=401, content={"error": {"code": "UNAUTHORIZED"}})
+        try:
+            body = await request.json()
+            followup_id = str(UUID(str(body["id"])))
+            run_at = datetime.fromisoformat(str(body["at"]))
+        except (ValueError, KeyError, TypeError):
+            return JSONResponse(status_code=400, content={"error": {"code": "VALIDATION_ERROR"}})
+        await dispatcher.queue.book_followup(followup_id, run_at.timestamp() + FOLLOWUP_SLACK_S)
         return JSONResponse(status_code=200, content={"data": {"ok": True}})
 
     @app.post("/internal/server-error")

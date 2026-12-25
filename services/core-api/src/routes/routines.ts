@@ -3,6 +3,7 @@ import { parseTimeField, strictBody } from "../body.ts";
 import { one, query } from "../db.ts";
 import type { Query, Row, Transaction } from "../db.ts";
 import { HttpError, data, fieldError, requireUuid, uuid5Url } from "../http.ts";
+import { tellFollowup, withDispatcher } from "../jobs/enqueue.ts";
 import { termsSql } from "../switches.ts";
 import type { Ctx } from "../types.ts";
 import { enqueueResumeJob } from "../ai-jobs.ts";
@@ -385,6 +386,7 @@ export const proposeFollowup = async (ctx: Ctx, rawBotId: string): Promise<Respo
     if (!row) {throw new HttpError(500, "INTERNAL", "follow-up was not written");}
     return String(row.id);
   });
+  await withDispatcher(ctx.env, ctx.deps.fetch ?? fetch, () => tellFollowup(id, at.toISOString()), ctx.traceId ?? ctx.rid);
   return data(201, { id, scheduledFor: at.toISOString(), note, status: "QUEUED" }, ctx.rid);
 };
 
