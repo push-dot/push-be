@@ -306,7 +306,12 @@ export const schemas = {
     attachments: { ...arr(ref("CodeAttachment")), description: "Files attached to this message" },
     createdAt: dateTime,
   }),
-  CodeSessionDetail: obj({ ...sessionFields, messages: arr(ref("CodeMessage")), events: arr(any) }),
+  CodeSessionDetail: obj({
+    ...sessionFields,
+    usedOwnKey: { ...bool, description: "true when a run of this session used the caller's own API key. Publishing such a session creates no career card." },
+    messages: arr(ref("CodeMessage")),
+    events: arr(any),
+  }),
   CodeAction: obj({
     id: uuid,
     type: enumOf("merge", "issue", "comment"),

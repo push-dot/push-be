@@ -45,6 +45,14 @@ class Clean(unittest.TestCase):
                                    "path": f"/v1/{MAIL}", "statusCode": 500, "durationMs": 12.5})),
             {"event": "http_request", "durationMs": 12.5, "method": "GET", "requestId": f"req_{JOB}", "statusCode": 500})
 
+    def test_a_refused_push(self):
+        for event in ("push.refused", "push.undelivered"):
+            line = {"event": event, "level": "warning", "code": "InvalidCredentials", "app": "push-bot"}
+            self.assertEqual(logs.clean(json.dumps(line)), line)
+            for field, value in (("code", "ExponentPushToken[secret]"), ("app", NAME)):
+                out = logs.clean(json.dumps({**line, field: value}, ensure_ascii=False))
+                self.assertEqual(out, {**{key: line[key] for key in line if key != field}, "hidden": [field]})
+
     def test_private_values_in_every_field(self):
         values = [PHONE, "01012345678", PHONE_INT, INTL, float(PHONE_INT), -PHONE_INT, RRN, 9001011234567, MAIL, NAME,
                   f"chat {PHONE}", [PHONE], {"a": MAIL}, f"{JOB}{PHONE}", "0" * 21 + "01012345678"]

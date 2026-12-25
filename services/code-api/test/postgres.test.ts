@@ -195,3 +195,21 @@ test("releaseRunSlots deletes this run's rows in both scopes", async () => {
   assert.match(queries[0]?.text ?? "", /DELETE FROM concurrency_slots WHERE holder = \$1 AND scope IN \(\$2, 'code:total'\)/);
   assert.deepEqual(queries[0]?.params, ["holder", `code:user:${USER}`]);
 });
+
+test("usedOwnKey asks for one own-key run of the session", async () => {
+  const queries: Array<{ text: string; params: Array<unknown> }> = [];
+  let rows: Array<JsonObject> = [{ "?column?": 1 }];
+  const sql: Sql = {
+    async query(text, params = []) {
+      queries.push({ text, params });
+      return rows;
+    },
+    async transaction() { return []; },
+  };
+  const store = postgresStore(sql);
+  assert.equal(await store.usedOwnKey("s"), true);
+  rows = [];
+  assert.equal(await store.usedOwnKey("s"), false);
+  assert.match(queries[0]?.text ?? "", /FROM code_run_credits WHERE session_id = \$1 AND own_key IS NOT NULL LIMIT 1/);
+  assert.deepEqual(queries[0]?.params, ["s"]);
+});
