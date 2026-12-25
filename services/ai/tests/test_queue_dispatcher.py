@@ -1,6 +1,6 @@
 import asyncio
 import signal
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 import pytest
@@ -21,7 +21,7 @@ from app.queue.dispatcher import Dispatcher, kick_app
 from app.queue.streams import StreamQueue
 from tests.queue_redis import GroupCheckedRedis as FakeRedis
 
-NOW = datetime(2026, 10, 22, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 10, 22, 12, 0, tzinfo=UTC)
 CHAT = UUID("11111111-1111-4111-8111-111111111111")
 DOC = UUID("22222222-2222-4222-8222-222222222222")
 SECRET = "dispatch-test-secret"
@@ -124,7 +124,7 @@ async def stream_job_ids(redis, queue):
 
 
 def test_a_retry_is_promoted_before_its_first_backoff_ends():
-    assert PROMOTE_S < backoff_seconds(1)
+    assert backoff_seconds(1) > PROMOTE_S
 
 
 def test_backoff_sequence():
@@ -682,9 +682,11 @@ async def test_a_kick_reads_only_the_outbox_and_leaves_the_pass_to_the_tick():
 async def test_a_kick_during_a_long_whole_pass_starts_the_job_at_once():
     redis = FakeRedis(decode_responses=True)
     outbox, state, release = [outbox_row()], {"live": 0, "opened": 0}, asyncio.Event()
+    stuck = asyncio.Event()
 
     class SlowPass(MemoryDB):
         async def pending_jobs(self, now):
+            stuck.set()
             await release.wait()
             return []
 
@@ -694,8 +696,9 @@ async def test_a_kick_during_a_long_whole_pass_starts_the_job_at_once():
 
     box = Dispatcher(StreamQueue(redis), open_db, SECRET)
     whole = asyncio.create_task(box.run_once(NOW))
-    while not outbox[0]["dispatched_at"]:
-        await asyncio.sleep(0)
+    # The whole pass reads the pending jobs after it has moved the outbox.
+    await asyncio.wait_for(stuck.wait(), 1)
+    assert outbox[0]["dispatched_at"]
     outbox.append(outbox_row(2, DOC))
     await asyncio.wait_for(box.kick(), 1)
     assert await stream_job_ids(redis, "q:chat") == [str(CHAT), str(DOC)]

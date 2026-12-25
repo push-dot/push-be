@@ -1096,7 +1096,7 @@ async def test_always_ask_turns_a_text_confirm_question_into_the_card():
         {"content": "이 공고를 저장할까요?"},
         {"tool_calls": [_call("bookmark_posting", "c1")]},
     ])
-    graph, db = _graph(model, runs)
+    graph, _db = _graph(model, runs)
     events = await _events(graph, _input("ALWAYS_ASK", "이 공고 저장해 줘"))
     approval = next(event for event in events if event.get("type") == "approval")
     assert approval["toolName"] == "bookmark_posting"

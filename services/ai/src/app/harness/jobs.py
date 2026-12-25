@@ -90,7 +90,7 @@ class _ReplyTokens:
         self.pending.append(token)
         self.pending_chars += len(token)
         # The first piece does not wait for a batch: the person sees it at once.
-        if (not self.streamed and self.pending_chars
+        if ((not self.streamed and self.pending_chars)
                 or self.pending_chars >= _TOKEN_FLUSH_CHARS
                 or monotonic() - self.pending_at >= _TOKEN_FLUSH_SECONDS):
             await self.flush()

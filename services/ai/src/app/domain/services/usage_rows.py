@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from fractions import Fraction
-from typing import Optional
 from uuid import UUID, uuid4, uuid5
 
 from app.domain import entities as ent
@@ -34,7 +33,7 @@ def managed_allowance(plan: str | None) -> int:
     return ent.PLAN_CREDITS_MICRO.get(plan or ent.PLAN_FREE, 0)
 
 
-def validate_ai_options(ai: Optional[ent.AiOptions]) -> None:
+def validate_ai_options(ai: ent.AiOptions | None) -> None:
     if ai is None:
         return
     if not ent.valid_effort(ai.effort):

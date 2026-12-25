@@ -113,7 +113,7 @@ def _job_id(raw: str) -> UUID:
     try:
         return UUID(raw)
     except ValueError:
-        raise HTTPException(status_code=404)
+        raise HTTPException(status_code=404) from None
 
 
 def _known(name: str) -> str:

@@ -1,6 +1,6 @@
 import json
 import os
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import httpx
@@ -14,7 +14,7 @@ from app.queue.streams import StreamQueue
 from tests import test_bot_tasks_pg as tasks_pg
 from tests.queue_redis import GroupCheckedRedis as FakeRedis
 
-NOW = datetime(2026, 10, 22, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 10, 22, 12, 0, tzinfo=UTC)
 db = tasks_pg.db
 AUTH = {"authorization": "Bearer admin-secret"}
 NOTICE_BODY = {

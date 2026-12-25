@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from typing import Optional
 from uuid import UUID, uuid4
 
 from app.clock import utcnow
@@ -34,7 +33,7 @@ class AIService:
         self.usage = AiUsageStore(db)
         self.applications = ApplicationStore(db)
 
-    async def generate(self, user_id: UUID, ai: Optional[ent.AiOptions], prompt: str,
+    async def generate(self, user_id: UUID, ai: ent.AiOptions | None, prompt: str,
                        application_id: UUID, evidence_ids: list[UUID]) -> ent.Operation:
         if ai is None:
             raise validation_field("ai", "required")
@@ -43,9 +42,9 @@ class AIService:
         try:
             await self.applications.get(user_id, application_id)
         except NotFoundError:
-            raise not_found()
-        except Exception:
-            raise internal()
+            raise not_found() from None
+        except Exception as err:
+            raise internal() from err
         c = await self.gate.complete(user_id, ai, "", prompt)
         op = None
 

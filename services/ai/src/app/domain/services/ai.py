@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from fractions import Fraction
-from typing import Final, Optional
+from typing import Final
 from uuid import UUID, uuid5
 
 import httpx
@@ -60,7 +60,7 @@ class AIGate:
         from app.config import Config
         return Config()
 
-    async def _meter(self, user_id: Optional[UUID], model: str,
+    async def _meter(self, user_id: UUID | None, model: str,
                      input_tokens: int, output_tokens: int,
                      job_id=None, *, cost: Fraction | None = None) -> None:
         if user_id is None:
@@ -85,7 +85,7 @@ class AIGate:
 
     async def company_research(self, company: str, model: str = "",
                                context: str = "",
-                               user_id: Optional[UUID] = None,
+                               user_id: UUID | None = None,
                                job_id=None, purpose: str = "채용 지원을 돕기 위해") -> str:
         if not self.managed_key or self.chat is None:
             return ""
@@ -112,14 +112,14 @@ class AIGate:
                           c.input_tokens, c.output_tokens, job_id, cost=_cost_of(name, c))
         return c.text
 
-    async def check(self, user_id: UUID, ai: Optional[ent.AiOptions]) -> None:
+    async def check(self, user_id: UUID, ai: ent.AiOptions | None) -> None:
         if ai is None:
             return
         validate_ai_options(ai)
         try:
             u = await self.users.get(user_id)
         except NotFoundError:
-            raise not_found()
+            raise not_found() from None
         # Client-sent provider and model are ignored: the plan picks the managed model.
         bound = current_employer_plan()
         if bound is not None:
@@ -275,7 +275,7 @@ class AIGate:
 
         return await self.db.run(work)
 
-    async def _settle(self, usage_id: Optional[UUID], model: str,
+    async def _settle(self, usage_id: UUID | None, model: str,
                       input_tokens: int, output_tokens: int,
                       generation: int | None = None, *, cost: Fraction | None = None) -> None:
         if usage_id is None:
@@ -301,7 +301,7 @@ class AIGate:
             logging.getLogger(__name__).exception(
                 "usage settle failed id=%s", usage_id)
 
-    async def _release(self, usage_id: Optional[UUID], generation: int | None = None) -> None:
+    async def _release(self, usage_id: UUID | None, generation: int | None = None) -> None:
         if usage_id is None:
             return
         try:
@@ -310,7 +310,7 @@ class AIGate:
             logging.getLogger(__name__).exception(
                 "usage release failed id=%s", usage_id)
 
-    async def _fail_usage(self, usage_id: Optional[UUID], user_id: Optional[UUID],
+    async def _fail_usage(self, usage_id: UUID | None, user_id: UUID | None,
                           model: str, err: BaseException,
                           generation: int | None = None) -> None:
         cause = category_of(err)
@@ -341,8 +341,8 @@ class AIGate:
                     self.managed_key, _SEARCH_MODEL + ":online", system, user)
         except DomainError:
             raise
-        except Exception:
-            raise provider_error("web search failed")
+        except Exception as err:
+            raise provider_error("web search failed") from err
         await self._meter(user_id, _SEARCH_MODEL,
                           c.input_tokens, c.output_tokens, job_id, cost=_cost_of(_SEARCH_MODEL, c))
         return "\n\n[웹 검색 결과]\n" + c.text
