@@ -1712,7 +1712,7 @@ wheels = [
 
 [[package]]
 name = "llama-index-core"
-version = "0.12.52.post1"
+version = "0.13.6"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aiohttp" },
@@ -1743,9 +1743,9 @@ dependencies = [
     { name = "typing-inspect" },
     { name = "wrapt" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/9e/3b/3937a1756a02e549a776272371dd6ec3a4541833b2dbb8ef58e61167f9c9/llama_index_core-0.12.52.post1.tar.gz", hash = "sha256:ac6f447271e5ac4c12e1901373ec4b5ac7814ea33bd1ad3c3c8e9ac9771834ab", size = 7279221, upload-time = "2025-07-23T17:32:33.961Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/2d/f8/4f6e2bbc34ec6586456727a644960a1ff2d9db60b92071e213ad9d160456/llama_index_core-0.13.6.tar.gz", hash = "sha256:80315a6bd1f9804f48c1870eff1a0315bf9fe5a413747d53eb88a8ebb2602b97", size = 7232179, upload-time = "2025-09-07T03:27:26.544Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/51/48/8f6ea9f2a2f5a080166f0a45a252609df32cc1ad626836aaad2424e2c7ec/llama_index_core-0.12.52.post1-py3-none-any.whl", hash = "sha256:3e28d65d238bad8ec5ce372659ae0a3878851c6ba9c9447d6ddb4de138694b1f", size = 7649855, upload-time = "2025-07-23T17:32:28.271Z" },
+    { url = "https://files.pythonhosted.org/packages/35/23/7e497216ece6e041c6a271f2b7952e5609729da0dcdf09dd3f25a4efc1b9/llama_index_core-0.13.6-py3-none-any.whl", hash = "sha256:67bec3c06a8105cd82d83db0f8c3122f4e4d8a4b9c7a2768cced6a2686ddb331", size = 7575324, upload-time = "2025-09-07T03:27:19.243Z" },
 ]
 
 [[package]]
@@ -1763,7 +1763,7 @@ wheels = [
 
 [[package]]
 name = "llama-index-vector-stores-postgres"
-version = "0.4.2"
+version = "0.10.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "asyncpg" },
@@ -1772,9 +1772,9 @@ dependencies = [
     { name = "psycopg2-binary" },
     { name = "sqlalchemy", extra = ["asyncio"] },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/a5/6d/4fa18195d81e876b804125cef6a6557d7008b6174e7eb41091dec2815a78/llama_index_vector_stores_postgres-0.4.2.tar.gz", hash = "sha256:4719a5c1cc4f9aa73820bcc6d35d763e9d7af7ad0b6dfdb5d776836af0ea0e00", size = 8924, upload-time = "2025-01-23T21:34:56.9Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/73/de/1e6b71e80a0500b9177ebf353f55d8a5f94749bac8eea4d39a4e89c11ca0/llama_index_vector_stores_postgres-0.10.0.tar.gz", hash = "sha256:e2f3402c80d0d843b89ec3fd6fac8c13bd3a1ecc9f872037678ce0af8db684e2", size = 14523, upload-time = "2026-11-14T02:39:01.099Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/b9/48/1b5439130d9912e38423ae5f8c846914b41d020fcebed37cc49a9cb2b5ad/llama_index_vector_stores_postgres-0.4.2-py3-none-any.whl", hash = "sha256:e99a02bf7d92934ac737445fef7e1c064b3c0e8dfc80ea0cf84bdb9dac209332", size = 9227, upload-time = "2025-01-23T21:34:55.377Z" },
+    { url = "https://files.pythonhosted.org/packages/7a/65/a3e94ee6fa4d78cf7c70f08d8ecd228b045b83b5a1bcb2ebfb814fc35122/llama_index_vector_stores_postgres-0.10.0-py3-none-any.whl", hash = "sha256:7d038e9ca26f8766b6c9dfd0318fe8075c9aa7e9d9ae3f306d7cbae0c62580d4", size = 14426, upload-time = "2026-11-14T02:39:00.211Z" },
 ]
 
 [[package]]
@@ -3030,9 +3030,9 @@ requires-dist = [
     { name = "langgraph", specifier = ">=1.3.2,<2" },
     { name = "langgraph", marker = "extra == 'local'", specifier = ">=1.3.2,<2" },
     { name = "langgraph-checkpoint-postgres", marker = "extra == 'local'", specifier = ">=3.3.0" },
-    { name = "llama-index-core", marker = "extra == 'local'", specifier = ">=0.12,<0.13" },
-    { name = "llama-index-core", marker = "extra == 'test'", specifier = ">=0.12,<0.13" },
-    { name = "llama-index-vector-stores-postgres", marker = "extra == 'local'", specifier = ">=0.4,<0.5" },
+    { name = "llama-index-core", marker = "extra == 'local'", specifier = ">=0.13.6,<0.14" },
+    { name = "llama-index-core", marker = "extra == 'test'", specifier = ">=0.13.6,<0.14" },
+    { name = "llama-index-vector-stores-postgres", marker = "extra == 'local'", specifier = ">=0.10,<0.11" },
     { name = "opentelemetry-api", specifier = ">=1.45.3" },
     { name = "opentelemetry-exporter-otlp-proto-http", specifier = ">=1.45.3" },
     { name = "opentelemetry-instrumentation-fastapi", specifier = ">=0.66b2" },
