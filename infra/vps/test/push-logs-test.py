@@ -53,6 +53,34 @@ class Clean(unittest.TestCase):
                 out = logs.clean(json.dumps({**line, field: value}, ensure_ascii=False))
                 self.assertEqual(out, {**{key: line[key] for key in line if key != field}, "hidden": [field]})
 
+    def test_a_load_line_and_a_first_word_line(self):
+        load = {"event": "worker.load", "jobs": 24, "cpuSeconds": 3.21, "seconds": 10.0, "memoryMb": 512,
+                "memoryLimitMb": 1024}
+        self.assertEqual(logs.clean(json.dumps(load)), load)
+        first = {"event": "turn.first_word", "jobId": JOB, "botKind": "push", "queuedMs": 6,
+                 "stepsMs": {"claimed": 1, "prompt_reads": 4, "first_piece_2": 5}, "totalMs": 155,
+                 "dbQueriesBeforeModel": 44, "toolCalls": 1}
+        self.assertEqual(logs.clean(json.dumps(first)), first)
+        out = logs.clean(json.dumps({**first, "botKind": NAME, "memoryLimitMb": None}, ensure_ascii=False))
+        self.assertEqual(out, {**{key: first[key] for key in first if key != "botKind"}, "hidden": ["botKind"]})
+
+    def test_private_values_in_the_steps(self):
+        line = {"event": "turn.first_word", "stepsMs": {PHONE: 3, "01012345678": 4, NAME: 5, "claimed": 1}}
+        out = logs.clean(json.dumps(line, ensure_ascii=False))
+        self.assertEqual(out, {"event": "turn.first_word", "stepsMs": {"claimed": 1}, "hidden": ["stepsMs"]})
+        for value in (PHONE, PHONE_INT, INTL, -1, True, MAIL, [PHONE], {"claimed": PHONE_INT}):
+            out = logs.clean(json.dumps({"event": "turn.first_word", "stepsMs": {"claimed": value}}))
+            self.assertEqual(out, {"event": "turn.first_word", "hidden": ["stepsMs"]}, value)
+        for steps in (PHONE, PHONE_INT, [PHONE], NAME):
+            out = logs.clean(json.dumps({"event": "turn.first_word", "stepsMs": steps}, ensure_ascii=False))
+            self.assertEqual(out, {"event": "turn.first_word", "hidden": ["stepsMs"]}, steps)
+
+    def test_every_step_the_service_marks_is_listed(self):
+        app = HERE.parents[2] / "services" / "ai" / "src" / "app"
+        marked = {name for path in app.rglob("*.py") for name in re.findall(r"\bmark\(\"([a-z_]+)\"\)", path.read_text())}
+        self.assertTrue(marked)
+        self.assertLessEqual(marked, logs.STEPS)
+
     def test_private_values_in_every_field(self):
         values = [PHONE, "01012345678", PHONE_INT, INTL, float(PHONE_INT), -PHONE_INT, RRN, 9001011234567, MAIL, NAME,
                   f"chat {PHONE}", [PHONE], {"a": MAIL}, f"{JOB}{PHONE}", "0" * 21 + "01012345678"]

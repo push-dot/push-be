@@ -33,6 +33,8 @@ from app.framework.log_event import (
 )
 from app.framework.models import _content
 from app.framework.provider_failure import is_context_overflow
+from app.framework.tasks import side_by_side
+from app.framework.turn_times import mark, ran_tools
 from app.framework.untrusted import as_data, ungrounded_mentions
 from app.harness import rejection
 from app.harness.answer_text import AnswerPart
@@ -1144,6 +1146,38 @@ def bot_prompt(prompt: str, bot: dict[str, Any] | None) -> str:
     return line + "\n" + prompt.partition("\n")[2].replace("요금제", "플랜")
 
 
+async def _or_nothing(read) -> list:
+    """A read the prompt can do without."""
+    try:
+        return await read
+    except Exception:
+        return []
+
+
+async def _prompt_reads(db, state: dict) -> list:
+    """What a personal Bot's prompt is built from, in the order the agent node names it."""
+    from app.harness.personal.conversation_memory import recall_lines
+    from app.harness.personal.memories import memory_bot_id, memory_lines
+    from app.harness.personal.memory_topics import topic_titles
+    from app.harness.personal.open_questions import open_questions
+    from app.harness.personal.reference import reference_lines
+    from app.harness.personal.upcoming import active_work_lines, company_bot_lines
+
+    user = state.get("user_id")
+    bot: Any = state.get("bot")
+    mine = memory_bot_id(bot)
+    push = isinstance(bot, dict) and bot.get("kind") == "push"
+    return await side_by_side(
+        _or_nothing(reference_lines(db, user, state.get("conversation_id"))),
+        _or_nothing(memory_lines(db, user, mine)),
+        _or_nothing(topic_titles(db, user, mine)),
+        recall_lines(db, state),
+        active_work_lines(db, user, job_id=state.get("job_id")),
+        company_bot_lines(db, user) if push else asyncio.sleep(0),
+        open_questions(db, state.get("conversation_id")),
+    )
+
+
 def build_harness_graph(spec, checkpointer, *, model, db, core):
     tools_by_name = {tool.name: tool for tool in spec.tools}
     structured = {tool.name: to_structured_tool(tool) for tool in spec.tools}
@@ -1159,19 +1193,26 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
         from app.harness.personal.tools import now_note
 
         messages = list(state.get("messages") or [])
+        answered = 0
+        while answered < len(messages) and isinstance(messages[-1 - answered], ToolMessage):
+            answered += 1
+        if answered:
+            mark("tool_done")
+            ran_tools(answered)
+        else:
+            mark("graph_started")
         # O-143: a routine/check/briefing run sees only its own SQL candidates and
         # recent decisions, not the user's memories, open questions or active work.
         background = _origin(state) is not Origin.USER_TURN
         lines: list[str] = []
         quick_block: SystemMessage | None = None
+        kept: list[str] = []
+        titles: list = []
+        recalled: list[str] = []
+        work = digest = asked = None
         if spec.id == "personal" and not background:
-            from app.harness.personal.reference import reference_lines
-
-            try:
-                lines = await reference_lines(
-                    db, state.get("user_id"), state.get("conversation_id"))
-            except Exception:
-                lines = []
+            lines, kept, titles, recalled, work, digest, asked = await _prompt_reads(db, state)
+            mark("prompt_reads")
             quick = state.get("quick_start")
             if isinstance(quick, dict) and quick.get("instruction"):
                 sheet = json.dumps(quick.get("inputs") or {}, ensure_ascii=False)
@@ -1190,30 +1231,15 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
         rest = provider_order(rest)
         facts_block = topics_block = past_block = attached_block = None
         if spec.id == "personal" and not background:
-            from app.harness.personal.memories import memory_bot_id, memory_lines
-
-            try:
-                kept = await memory_lines(
-                    db, state.get("user_id"), memory_bot_id(state.get("bot")))
-            except Exception:
-                kept = []
             if kept:
                 facts_block = SystemMessage(
                     content=as_data("\n".join(kept), "user_memories", None))
-            from app.harness.personal.memory_topics import topic_titles
-
-            try:
-                titles = await topic_titles(
-                    db, state.get("user_id"), memory_bot_id(state.get("bot")))
-            except Exception:
-                titles = []
             if titles:
                 # Titles only: the body is read on demand, so it never grows the fixed prompt.
                 listed = "\n".join(f"{t['slug']}: {t['title']}" for t in titles)
                 topics_block = SystemMessage(content=as_data(listed, "memory_topics", None))
-            from app.harness.personal.conversation_memory import PAST_NOTE, recall_lines
+            from app.harness.personal.conversation_memory import PAST_NOTE
 
-            recalled = await recall_lines(db, state)
             if recalled:
                 # Only on a hit, so a user without the consent pays no prompt tokens for it.
                 past_block = SystemMessage(
@@ -1283,24 +1309,10 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
                         content=as_data("\n".join(lines), "reference_samples")
                     )
                 )
-            from app.harness.personal.upcoming import (
-                active_work_lines,
-                company_bot_lines,
-            )
-
-            work = await active_work_lines(
-                db, state.get("user_id"), job_id=state.get("job_id"))
             if work:
                 extras.append(SystemMessage(content=work))
-            bot_raw: Any = state.get("bot")
-            bot: dict[str, Any] = bot_raw if isinstance(bot_raw, dict) else {}
-            if bot.get("kind") == "push":
-                digest = await company_bot_lines(db, state.get("user_id"))
-                if digest:
-                    extras.append(SystemMessage(content=digest))
-            from app.harness.personal.open_questions import open_questions
-
-            asked = await open_questions(db, state.get("conversation_id"))
+            if digest:
+                extras.append(SystemMessage(content=digest))
             if asked:
                 extras.append(SystemMessage(content=asked))
         if turn_lang.get() == "en":
@@ -1337,6 +1349,7 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
         messages = drop_unanswered_calls(messages)
         target = chat if over else chat.bind_tools(offered)
         thinking()
+        mark("context_ready")
 
         async def call(run_messages: list[Any]) -> Any:
             return await _complete(
@@ -1415,6 +1428,8 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
             {"others_in_prompt": bool(lines), "code_request": False}
             if spec.id == "personal" else {}
         )
+        if getattr(reply, "tool_calls", None):
+            mark("tool_call_known")
         # Shortened copies go back under their ids, so later calls see the same text.
         stored = [*shortened, reply] if reply is not None else list(shortened)
         return {"messages": stored, **update} if stored else update

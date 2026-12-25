@@ -16,6 +16,7 @@ from app.framework.models import _apply_usage
 from app.framework.permit import AiPermit
 from app.framework.provider_failure import provider_failure
 from app.framework.tasks import spawn
+from app.framework.turn_times import mark
 from app.harness.evidence_loop import stats
 from app.harness.tools import to_structured_tool
 
@@ -194,6 +195,8 @@ class GateModel:
         config = self._config()
         model = model or self.ai.model
         await self._cover(messages, model, self.tools if tools else (), config)
+        if hold:
+            mark("credits_booked")
         web = bool(self.ai.web_search)
         self.asked = model
         lc = chat_model_for(
@@ -294,6 +297,8 @@ class GateModel:
                     async for chunk in stream(messages, **invoke):
                         if getattr(chunk, "usage_metadata", None):
                             last = chunk
+                        if not sent:
+                            mark("first_piece")
                         sent = True
                         yield chunk
             except DomainError:

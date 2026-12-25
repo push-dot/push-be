@@ -328,11 +328,14 @@ test("employer accounts are refused", { skip: SKIP }, async () => {
 const REVIEW_PHONE = `+8210${String(Math.floor(Math.random() * 1e8)).padStart(8, "0")}`;
 const REVIEW: CoreEnv = { APP_ENV: "production", BOT_REVIEW_PHONE: REVIEW_PHONE, BOT_REVIEW_CODE: "246810" };
 
+// The send and try limits per address stay in the database, so each run takes its own.
+const PHONE_IP = `10.${Math.floor(Math.random() * 256)}.${Math.floor(Math.random() * 256)}.7`;
+
 const phoneCall = async (path: string, body: unknown, env: CoreEnv, sent: Array<string> = []) => {
   resetLimits();
   const res = await handle(new Request(`https://core.example/api/v1/auth/phone/${path}`, {
     method: "POST",
-    headers: { "content-type": "application/json", "cf-connecting-ip": "198.51.100.7" },
+    headers: { "content-type": "application/json", "cf-connecting-ip": PHONE_IP },
     body: JSON.stringify(body),
   }), env, { query: db!.pg.query, transaction: db!.pg.transaction, sms: { send: async (_phone, code) => { sent.push(code); } } });
   const json: { data?: { created?: boolean; user?: { id?: string } }; error?: { code?: string } } = await res.json();
