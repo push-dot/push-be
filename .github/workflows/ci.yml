@@ -305,6 +305,16 @@ jobs:
       - name: Word lists
         working-directory: services/ai
         run: uv run --no-sync python scripts/nltk_data.py "$NLTK_DATA"
+      # Four suites use one Postgres side by side below, and the default of 100 connections runs out.
+      - name: Give the database room for four suites at once
+        env:
+          POSTGRES_ID: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          psql postgres://push:push@localhost:5432/push -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET max_connections = 300"
+          docker restart "$POSTGRES_ID"
+          timeout 60 bash -c 'until pg_isready -h localhost -p 5432 -U push -d push; do sleep 1; done'
+          test "$(psql postgres://push:push@localhost:5432/push -v ON_ERROR_STOP=1 -tAc "SHOW max_connections")" = 300
       - name: Apply migrations
         working-directory: services/ai
         env:
