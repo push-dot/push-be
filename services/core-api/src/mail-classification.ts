@@ -2,6 +2,7 @@ import { recordAuditEvent } from "./audit.ts";
 import { query } from "./db.ts";
 import { asJsonObject } from "./json.ts";
 import type { Ctx } from "./types.ts";
+import { outside } from "./outside.ts";
 
 export const MAIL_CATEGORIES = ["RECRUITING", "INTERVIEW", "RESULT", "OTHER"] as const;
 export type MailCategory = (typeof MAIL_CATEGORIES)[number];
@@ -92,7 +93,7 @@ export const classifyWithAi = async (
   if (secret) {headers.set("x-push-ai-secret", secret);}
   let res: Response;
   try {
-    res = await (ctx.deps.fetch ?? fetch)(origin + "/internal/mail/classify", {
+    res = await outside(ctx.deps.fetch ?? fetch, "classify")(origin + "/internal/mail/classify", {
       method: "POST",
       headers,
       body: JSON.stringify({

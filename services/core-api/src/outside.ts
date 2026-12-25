@@ -1,0 +1,29 @@
+import { HttpError } from "./http.ts";
+
+/**
+ * Milliseconds a service outside may take to answer, body included. Each is well above a normal slow answer:
+ * these calls usually end in under 3 s. Tests lower them.
+ */
+export const LIMIT_MS = {
+  // The AI service only takes the job id and answers.
+  wake: 5000,
+  // One batched light-model call.
+  classify: 30_000,
+};
+
+/**
+ * `fetchImpl` with a time limit. A hang or a cut connection is thrown as the given 502, not as a raw error.
+ * The body is read here, so a connection cut inside it is the same fault.
+ */
+export const outside = (fetchImpl: typeof fetch, limit: keyof typeof LIMIT_MS, code = "PROVIDER_ERROR"): typeof fetch =>
+  async (input, init) => {
+    const ms = LIMIT_MS[limit];
+    const signal = init?.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(ms)]) : AbortSignal.timeout(ms);
+    try {
+      const res = await fetchImpl(input, { ...init, signal });
+      const body = res.status === 204 || res.status === 304 ? null : await res.arrayBuffer();
+      return new Response(body, res);
+    } catch {
+      throw new HttpError(502, code, "outside service did not answer");
+    }
+  };
