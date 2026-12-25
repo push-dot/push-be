@@ -7,10 +7,19 @@ from contextlib import aclosing
 from time import monotonic
 from typing import Final, NoReturn
 
-from app.domain.errors import FAILED_REPLY, NOT_CHARGED, NOT_CONFIGURED, UNAVAILABLE_REPLY, DomainError
+from app.domain.errors import (
+    CUT_REPLY,
+    FAILED_REPLY,
+    NOT_CHARGED,
+    NOT_CONFIGURED,
+    TURN_INTERRUPTED,
+    UNAVAILABLE_REPLY,
+    DomainError,
+)
 from app.domain.ui_text import english_text
 from app.framework.provider_failure import (
     CREDIT,
+    PROVIDER_CAUSES,
     ProviderHttpError,
     provider_error_should_not_retry,
     provider_failure,
@@ -66,6 +75,8 @@ async def run_queue_turn(svc, ctx, cancelled) -> dict:
     pending_chars = 0
     pending_at = 0.0
     streamed = False
+    # What the person has read so far; a reply the provider cuts off is stored with it.
+    read: list[str] = []
 
     writing = asyncio.Lock()
 
@@ -75,6 +86,7 @@ async def run_queue_turn(svc, ctx, cancelled) -> dict:
             text = "".join(pending)
             pending, pending_chars = [], 0
             streamed = True
+            read.append(text)
             async with writing:
                 await ctx.emit("token", {"text": text})
 
@@ -109,7 +121,17 @@ async def run_queue_turn(svc, ctx, cancelled) -> dict:
             said = english_text(said)
         if refused:
             error["message"] = said
-        fresh = await fallback(said)
+        await flush()
+        # A provider failure names its cause; any other error after some text has its own words already.
+        cut = streamed and (err.details or {}).get("cause") in PROVIDER_CAUSES
+        if cut:
+            said = english_text(CUT_REPLY) if english else CUT_REPLY
+            error.update(code=TURN_INTERRUPTED, message=said)
+            pending.append("\n\n" + said)
+            await flush()
+            fresh = "".join(read)
+        else:
+            fresh = await fallback(said)
         await emit("error", {"error": error})
         if fresh:
             await store_failed_reply(svc, job, fresh)

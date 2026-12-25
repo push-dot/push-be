@@ -25,6 +25,7 @@ from tests.provider_turn import (
     Provider,
     answer,
     chat,
+    drops,
     shorten,
     stalls,
     status,
@@ -253,3 +254,42 @@ async def test_silence_after_a_tool_ran_ends_the_same_way(pool):
             ["error"],
         )
         assert (got.hold, got.balance) == (("RELEASED", COST), GRANT - COST)
+
+
+CUT = {
+    "ko": "답이 중간에 끊겼어요. 한 번 더 보내 주세요.",
+    "en": "The reply was cut off. Please send it again.",
+}
+HALF = {
+    "ko": "첫 번째 문장은 여기까지예요. 두 번째 문장도 있어요. 세 번째 문장이에요. 다섯",
+    "en": "Here is the first part. Here is more of it. And one more. Then",
+}
+
+
+@pytest.mark.parametrize("kind", ["chat", "employer_ai"])
+@pytest.mark.parametrize("lang", ["ko", "en"])
+@pytest.mark.parametrize("cut", [stalls, drops], ids=["silence", "connection-cut"])
+async def test_a_cut_off_answer_says_so_in_the_stream_and_the_stored_reply(pool, kind, lang, cut):
+    async with Provider(cut(HALF[lang])) as provider:
+        person = await chat(pool, provider.url, kind=kind)
+        conversation = await person.svc.conversations.get(person.user, person.conversation)
+        conversation.title = ""
+        await pool.execute(
+            "UPDATE user_consents SET conversation_memory = true, "
+            "conversation_memory_version = '2.0' WHERE user_id = $1",
+            person.user,
+        )
+        outcome, got = await _turn(person, SENT[lang])
+        assert (outcome, got.status, got.code) == ("failed", "FAILED", "TURN_INTERRUPTED")
+        assert got.said.startswith(HALF[lang].split(".")[0])
+        assert got.said.endswith("\n\n" + CUT[lang])
+        assert got.said.count(CUT[lang]) == 1
+        assert got.errors == [("TURN_INTERRUPTED", CUT[lang])]
+        assert [m.text for m in person.svc.messages if m.role == "ASSISTANT"] == [got.said]
+        assert (got.hold, got.balance) == (("RELEASED", 0), GRANT)
+        # Half an answer names nothing and is not remembered.
+        assert conversation.title == ""
+        remembered = "SELECT count(*) FROM conversation_memories WHERE user_id = $1"
+        assert await pool.fetchval(remembered, person.user) == 0
+        conversation.title = "제목"  # the shared fake store cannot name a thread
+        await _sends_again(person, provider, SENT[lang])
