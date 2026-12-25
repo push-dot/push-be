@@ -117,7 +117,7 @@ const worker = {
       return;
     }
     if (!env.INTERNAL_JOB_TOKEN?.trim()) {console.error("scheduled jobs: INTERNAL_JOB_TOKEN is not configured, every job will answer 503");}
-    for (const path of ["notifications/run", "billing/toss-renew"]) {
+    for (const path of ["notifications/run", "billing/toss-renew", "calendar-watch/renew"]) {
       const request = new Request(`https://core.internal/api/v1/internal/${path}`, {
         method: "POST",
         headers: { authorization: `Bearer ${env.INTERNAL_JOB_TOKEN ?? ""}` },

@@ -33,7 +33,7 @@ const world = (usage: () => number | string | undefined, at = new Date()) => {
   const ctx: KeyCtx = {
     env,
     deps: {
-      query: db!.pg.query, transaction: db!.pg.transaction, now: () => at,
+      query: db!.ownRuns, transaction: db!.pg.transaction, now: () => at,
       sleep: async (ms) => { waits.push(ms); },
       waitUntil: (one) => { work.push(one); },
       fetch: async (_url, init) => {

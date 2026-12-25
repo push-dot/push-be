@@ -4,9 +4,12 @@ import { recordAuditEvent } from "../audit.ts";
 import { one, query } from "../db.ts";
 import { HttpError, data, randomToken, sha256Hex } from "../http.ts";
 import { asJsonObject } from "../json.ts";
-import { termsApply, termsApplyTo } from "../switches.ts";
+import { callbackOrigin } from "../oauth-origin.ts";
+import { errorForLog } from "../error-log.ts";
+import { termsApply, termsApplyTo, termsSql } from "../switches.ts";
 import type { Ctx } from "../types.ts";
-import { googleAccessToken } from "./integrations.ts";
+import { googleAccessToken, stopChannels } from "./integrations.ts";
+import { requireJob } from "./notification-jobs.ts";
 
 export const CALENDAR_WEBHOOK = "/api/v1/integrations/google/calendar/webhook";
 export const CALENDAR_WATCH = "/api/v1/integrations/google/calendar/watch";
@@ -20,14 +23,16 @@ const hashMatches = async (presented: string, expectedHash: string): Promise<boo
   return left.length === right.length && timingSafeEqual(left, right);
 };
 
-/**
- * N-70: register a Google push channel. This is an external write, so the AI tool is
- * ALWAYS_ASK and core requires its approved card on the act-as path.
- */
-export const registerCalendarWatch = async (ctx: Ctx): Promise<Response> => {
-  if (ctx.env.GOOGLE_CALENDAR_ENABLED !== "true" || !termsApply(ctx)) {throw featureOff();}
-  const address = (ctx.env.GOOGLE_CALENDAR_WEBHOOK_URL || "").trim();
-  if (!address) {throw new HttpError(503, "NOT_CONFIGURED", "calendar webhook URL is not configured");}
+/** Where Google posts to. Empty when there is no https address it could reach. */
+const webhookAddress = (ctx: Ctx): string => {
+  const override = (ctx.env.GOOGLE_CALENDAR_WEBHOOK_URL || "").trim();
+  if (override) {return override;}
+  const origin = callbackOrigin(ctx, "google");
+  return origin.startsWith("https://") ? origin + CALENDAR_WEBHOOK : "";
+};
+
+/** A new channel first, then every older one of this person ends, so there is never a gap and never a second one. */
+const openWatch = async (ctx: Ctx, address: string): Promise<{ channelId: string; resourceId: string; expiresAt: string | null }> => {
   const token = randomToken();
   const channelId = crypto.randomUUID();
   const accessToken = await googleAccessToken(ctx);
@@ -54,21 +59,75 @@ export const registerCalendarWatch = async (ctx: Ctx): Promise<Response> => {
   const expiresMs = Number(body.expiration);
   const expiresAt = Number.isFinite(expiresMs) && expiresMs > 0
     ? new Date(expiresMs).toISOString() : null;
+  // created_at is the database's clock: it orders two registrations that run at once.
   await query(ctx.deps.query,
     `INSERT INTO google_calendar_channels (channel_id, user_id, resource_id, token_hash, expires_at, created_at)
-     VALUES ($1,$2,$3,$4,$5,$6)
+     VALUES ($1,$2,$3,$4,$5,now())
      ON CONFLICT (channel_id) DO UPDATE SET resource_id = EXCLUDED.resource_id,
        token_hash = EXCLUDED.token_hash, expires_at = EXCLUDED.expires_at`,
-    [channelId, ctx.user.id, resourceId, await sha256Hex(token), expiresAt, ctx.now.toISOString()]);
+    [channelId, ctx.user.id, resourceId, await sha256Hex(token), expiresAt]);
+  const older = await query(ctx.deps.query,
+    `DELETE FROM google_calendar_channels WHERE user_id = $1
+       AND (created_at, channel_id) < (SELECT created_at, channel_id FROM google_calendar_channels WHERE channel_id = $2)
+     RETURNING channel_id, resource_id`,
+    [ctx.user.id, channelId]);
+  await stopChannels(ctx, accessToken, older.rows);
+  return { channelId, resourceId, expiresAt };
+};
+
+/**
+ * N-70: register a Google push channel. This is an external write, so the AI tool is
+ * ALWAYS_ASK and core requires its approved card on the act-as path.
+ */
+export const registerCalendarWatch = async (ctx: Ctx): Promise<Response> => {
+  if (ctx.env.GOOGLE_CALENDAR_ENABLED !== "true" || !termsApply(ctx)) {throw featureOff();}
+  const address = webhookAddress(ctx);
+  if (!address) {throw new HttpError(503, "NOT_CONFIGURED", "calendar webhook URL is not configured");}
+  const watch = await openWatch(ctx, address);
   await recordAuditEvent(ctx.deps.query, {
     eventCode: "calendar.watch.registered",
     trigger: "bot_turn",
     step: "registerCalendarWatch",
     actor: { kind: "bot_turn", userId: ctx.user.id },
-    targetId: channelId,
-    args: { channelId },
+    targetId: watch.channelId,
+    args: { channelId: watch.channelId },
   });
-  return data(200, { channelId, resourceId, expiresAt }, ctx.rid);
+  return data(200, watch, ctx.rid);
+};
+
+/**
+ * Hourly: a channel lives 7 days at most, so one that ends within 24 hours is replaced. Not for a person whose
+ * connection is gone or needs a new sign-in, who is deleting the account, or whom the terms rule stops. A person
+ * who fails is taken again by the next run.
+ */
+export const renewCalendarWatches = async (ctx: Ctx): Promise<Response> => {
+  await requireJob(ctx);
+  // Without a request from outside, the address comes from the settings alone.
+  const address = webhookAddress(ctx);
+  let renewed = 0;
+  let failed = 0;
+  if (ctx.env.GOOGLE_CALENDAR_ENABLED === "true" && address) {
+    const due = await query(ctx.deps.query,
+      `SELECT c.user_id FROM google_calendar_channels c
+         JOIN google_integrations g ON g.user_id = c.user_id AND g.needs_reauth IS NOT TRUE
+         JOIN users u ON u.id = c.user_id AND u.deletion_requested_at IS NULL
+       WHERE ${termsSql(ctx.env, ctx.now, "c.user_id")}
+       GROUP BY c.user_id
+       HAVING max(COALESCE(c.expires_at, c.created_at + interval '7 days')) <= $1::timestamptz
+       ORDER BY max(c.expires_at)
+       LIMIT 100`,
+      [new Date(ctx.now.getTime() + 24 * 60 * 60 * 1000).toISOString()]);
+    for (const row of due.rows) {
+      try {
+        await openWatch({ ...ctx, user: { ...ctx.user, id: String(row.user_id) } }, address);
+        renewed += 1;
+      } catch (error) {
+        failed += 1;
+        console.error(`calendar watch not renewed: ${errorForLog(error)}`);
+      }
+    }
+  }
+  return data(200, { renewed, failed }, ctx.rid);
 };
 
 /**

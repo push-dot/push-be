@@ -640,7 +640,7 @@ export const routes: Array<Route> = [
   post("core", "/api/v1/integrations/google/calendar/watch", {
     tag: "integrations",
     summary: "Register a Google Calendar webhook channel",
-    description: "External write: the AI tool always asks first. 403 FEATURE_DISABLED unless Google Calendar is enabled. 503 NOT_CONFIGURED without GOOGLE_CALENDAR_WEBHOOK_URL.",
+    description: "External write: the AI tool always asks first. 403 FEATURE_DISABLED unless Google Calendar is enabled. The channel posts to the origin of the Google callback (or GOOGLE_CALENDAR_WEBHOOK_URL); 503 NOT_CONFIGURED without an https address. Replaces the older channel of the user, and the hourly job renews it before it ends.",
     responses: { 200: ok(obj({ channelId: str, resourceId: str, expiresAt: nullable(dateTime) })) },
   }),
   post("core", "/api/v1/integrations/google/calendar/webhook", {

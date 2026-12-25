@@ -425,6 +425,36 @@ export const googleComplete = async (ctx: Ctx): Promise<Response> => {
   return googleStatus(ctx);
 };
 
+/** Ends channels at Google. One that stays there posts to a row that is gone, gets 401 and ends within 7 days. */
+export const stopChannels = async (ctx: Ctx, token: string, channels: ReadonlyArray<Row>): Promise<void> => {
+  for (const channel of channels) {
+    try {
+      const res = await http(ctx)("https://www.googleapis.com/calendar/v3/channels/stop", {
+        method: "POST",
+        headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+        body: JSON.stringify({ id: String(channel.channel_id), resourceId: String(channel.resource_id) }),
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!res.ok) {console.warn(`calendar channel not stopped: status ${res.status}`);}
+    } catch {
+      console.warn("calendar channel not stopped: no answer");
+    }
+  }
+};
+
+/** Before a disconnect or a deleted account takes the token and the rows. Best effort: never throws. */
+export const stopCalendarWatches = async (ctx: Ctx): Promise<void> => {
+  try {
+    const channels = (await query(ctx.deps.query,
+      "SELECT channel_id, resource_id FROM google_calendar_channels WHERE user_id = $1", [ctx.user.id])).rows;
+    if (!channels.length || !configured(ctx)) {return;}
+    const gi = await loadIntegration(ctx);
+    if (gi) {await stopChannels(ctx, (await accessTokenFor(ctx, gi)).token, channels);}
+  } catch {
+    console.warn("calendar channels not stopped: no working token");
+  }
+};
+
 export const googleDisconnect = async (ctx: Ctx): Promise<Response> => {
   const gi = await loadIntegration(ctx);
   if (!gi) {
@@ -435,6 +465,7 @@ export const googleDisconnect = async (ctx: Ctx): Promise<Response> => {
   const sealed = gi.refresh_ciphertext && gi.refresh_nonce
     ? { ct: String(gi.refresh_ciphertext), nonce: String(gi.refresh_nonce) }
     : { ct: String(gi.access_ciphertext), nonce: String(gi.access_nonce) };
+  await stopCalendarWatches(ctx);
   const revocationId = crypto.randomUUID();
   const work = async (q: Query): Promise<void> => {
     await query(q,

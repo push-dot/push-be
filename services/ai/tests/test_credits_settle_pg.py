@@ -996,3 +996,70 @@ async def test_a_close_that_fails_for_another_reason_than_a_busy_row_is_not_hidd
                 await close_each(conn, [row], NOW)
     assert getattr(err.value, "sqlstate", None) == "57014"
     assert await pool.fetchval("SELECT status FROM credit_reservations WHERE job_id = $1", jid) == "RESERVED"
+
+
+@pytest.mark.asyncio
+async def test_a_hold_grows_past_neither_the_runs_of_the_person_nor_on_a_job_that_is_not_a_chat(pg):
+    pool, user, _ = pg
+    uid = await user()
+    await grant(pool, 1000, user=uid)
+    jid = await job(pool, uid, 100, 0)
+    session = uuid4()
+    await pool.execute(
+        "INSERT INTO code.code_sessions (id, owner_user_id, title, status, created_at, updated_at) "
+        "VALUES ($1, $2, 'Code', 'completed', now(), now())", session, uid)
+    await pool.execute(
+        "INSERT INTO code_run_credits (run_id, session_id, user_id, model, amount_micro, status, created_at, "
+        "updated_at) VALUES ($1, $2, $3, 'm', 600, 'RESERVED', now(), now())", uuid4(), session, uid)
+    assert await raised(pool, jid, 500) == "RUNNING_TURNS" and await held(pool, jid) == 100
+    await pool.execute("UPDATE ai_jobs SET type = 'gap' WHERE id = $1", jid)
+    assert await raised(pool, jid, 300) is None and await held(pool, jid) == 100
+    await pool.execute("DELETE FROM code.code_sessions WHERE id = $1", session)
+
+
+@pytest.mark.asyncio
+async def test_a_short_hold_takes_all_that_is_left_only_from_the_least_it_needs(pg):
+    pool, user, _ = pg
+    uid = await user()
+    await grant(pool, 1000, user=uid)
+    jid = await job(pool, uid, 100, 0)
+
+    async def raise_to(total, least):
+        async with pool.acquire() as conn, conn.transaction():
+            return await raise_hold(conn, jid, uuid4(), total, NOW, least=least)
+
+    assert await raise_to(2000, 1500) == "BALANCE" and await held(pool, jid) == 100
+    assert await raise_to(2000, 500) is None and await held(pool, jid) == 1000
+
+
+@pytest.mark.asyncio
+async def test_a_company_balance_counts_settled_usage_of_members_once_and_only_company_rows(pg):
+    pool, user, company = pg
+    member = await user()
+    cid = await company(member)
+    await grant(pool, 1000, company=cid)
+    await job(pool, member, 300, 100, company=cid)
+    await pool.execute(
+        "INSERT INTO ai_usage (id, user_id, provider, model, managed, input_tokens, output_tokens, "
+        "cost_micro_credits, status) VALUES ($1, $2, 'OPENAI', 'm', true, 1, 1, 50, 'PENDING')", uuid4(), member)
+    assert await available(pool, member, cid) == 600
+    async with pool.acquire() as conn:
+        # The 100 the running job used are inside its hold of 300: counted once.
+        assert await available_micro(conn, member, cid, unused_holds=True) == 700
+    other = await user()
+    await grant(pool, 100, user=other)
+    await pool.execute(
+        "INSERT INTO ai_usage (id, user_id, provider, model, managed, input_tokens, output_tokens, "
+        "cost_micro_credits, status) VALUES ($1, $2, 'OPENAI', 'm', true, 1, 1, 50, 'PENDING')", uuid4(), other)
+    assert await available(pool, other) == 100
+
+
+@pytest.mark.asyncio
+async def test_a_late_cost_of_a_person_already_below_zero_charges_and_pays_nothing(pg):
+    pool, user, _ = pg
+    u = await user()
+    await grant(pool, 30, user=u)
+    await job(pool, u, 0, 50, reservation=None, status="DONE")
+    jid = await job(pool, u, 30, 0, status="CANCELLED", reservation="RELEASED")
+    await charge(pool, late(u, 40, str(u)), jid)
+    assert await available(pool, u) == -20

@@ -86,13 +86,13 @@ test("a row without a key queues nothing", { skip: URL_ ? false : SKIP }, async 
   if (!db) {throw new Error(SKIP);}
   const { pg } = db;
   const user = await db.person("PRO");
-  const before = (await pg.query("SELECT count(*)::int AS n FROM file_purges")).rows[0]?.n;
   const id = crypto.randomUUID();
   await pg.query(
     "INSERT INTO sources (id, user_id, file_name, mime_type, size, sha256, path, status, created_at) VALUES ($1, $2, 'old.txt', 'text/plain', 1, 'x', $3, 'STORED', now())",
     [id, user.id, `db://sources/${id}`]);
   await pg.query("DELETE FROM sources WHERE id = $1", [id]);
-  assert.equal((await pg.query("SELECT count(*)::int AS n FROM file_purges")).rows[0]?.n, before);
+  // Only this row's own keys: other test files queue purges in the same database at the same time.
+  assert.deepEqual((await pg.query("SELECT object_key FROM file_purges WHERE object_key LIKE '%' || $1 || '%'", [id])).rows, []);
 });
 
 const insertImage = async (pg: BotsPg["pg"], userId: string): Promise<string> => {

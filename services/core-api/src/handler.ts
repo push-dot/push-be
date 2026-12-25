@@ -44,7 +44,7 @@ import { dispatchSignupReviews } from "./routes/signup-reviews.ts";
 import { dispatchNotificationJobs } from "./routes/notification-jobs.ts";
 import { dispatchMemoryJobs } from "./routes/memory-jobs.ts";
 import { dispatchEmailAliases, receiveInboundEmail } from "./routes/inbound-email.ts";
-import { dispatchCalendarWebhook, isCalendarWebhook } from "./routes/calendar-webhook.ts";
+import { dispatchCalendarWebhook, isCalendarWebhook, renewCalendarWatches } from "./routes/calendar-webhook.ts";
 import { dispatchDrive, isDriveCallback } from "./routes/drive.ts";
 import { dispatchNotion, isNotionCallback } from "./routes/notion.ts";
 import { dispatchMe } from "./routes/me.ts";
@@ -182,6 +182,9 @@ async function route(request: Request, env: CoreEnv, deps: Deps, rid: string): P
     }
     if (request.method === "POST" && path === "/api/v1/internal/billing/toss-renew") {
       return await runTossRenewals(base(request, env, deps, rid, url, now, anonymous()));
+    }
+    if (request.method === "POST" && path === "/api/v1/internal/calendar-watch/renew") {
+      return await renewCalendarWatches(base(request, env, deps, rid, url, now, anonymous()));
     }
     if (request.method === "POST" && path === "/api/v1/internal/ingest") {
       return await requestIngest(base(request, env, deps, rid, url, now, anonymous()));

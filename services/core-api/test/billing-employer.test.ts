@@ -5,6 +5,7 @@ import { createStoreReceipts } from "../src/billing/stores.ts";
 import type { QueryResult } from "../src/db.ts";
 import { handle } from '../src/handler.ts';
 import type { CoreEnv, Deps } from '../src/handler.ts';
+import type { JsonObject } from "../src/json.ts";
 import { resetLimits } from "../src/ratelimit.ts";
 import { b64url, b64std, text64, jws, concat, tag, oid, CA, APPLE_MID, appleChain } from "../test-support/apple-chain.ts";
 import type { ChainShape } from "../test-support/apple-chain.ts";
@@ -1641,4 +1642,47 @@ test("a wrong store key or an unreachable Google key server is an error that gra
     await refusal(name, request, envOf({ GOOGLE_PLAY_KEY: key, GOOGLE_PLAY_PACKAGE: "com.push.app" }), 503, "BILLING_MISCONFIGURED", "google play is not configured",
       async () => { throw new Error("must not call Google"); });
   }
+});
+
+test("Apple's own answer must be about the same purchase, and says whether it is a pack or a test purchase", async () => {
+  const chain = await appleChain();
+  const signing = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+  const pkcs8 = new Uint8Array(await crypto.subtle.exportKey("pkcs8", signing.privateKey));
+  const env = envOf({
+    APPLE_ROOT_PEM: chain.rootPem, APPLE_BUNDLE_ID: BUNDLE_ID, APPLE_IAP_KEY_ID: "key-1", APPLE_ISSUER_ID: "issuer-1",
+    APPLE_IAP_KEY: `-----BEGIN PRIVATE KEY-----\n${b64std(pkcs8)}\n-----END PRIVATE KEY-----`,
+  });
+  const tx = (extra: Record<string, string> = {}) => jws({
+    bundleId: BUNDLE_ID, productId: "ios.pack", originalTransactionId: "tx-own", transactionId: "tx-own",
+    environment: "Production", type: "Consumable", ...extra,
+  }, chain.privateKey, { x5c: chain.x5c });
+  const sent = await tx();
+  const verify = async (answer: string) =>
+    createStoreReceipts(env, async () => Response.json({ signedTransactionInfo: answer }), NOW).verifyApple(sent);
+  const own = await verify(sent);
+  assert.deepEqual([own.consumable, own.sandbox], [true, false]);
+  await assert.rejects(verify(await tx({ originalTransactionId: "tx-other" })), /purchase is not valid/);
+  await assert.rejects(verify(await tx({ productId: "ios.ultra" })), /purchase is not valid/);
+});
+
+test("a Google test purchase is marked as one, and its revocation and expiry notices are read as what they are", async () => {
+  const key = await serviceAccount("play-flags@push.iam.gserviceaccount.com");
+  const oidc = await rsaOidc("oidc-flags");
+  const audience = "push-google-webhook";
+  const env = envOf({ GOOGLE_PLAY_KEY: key, GOOGLE_PLAY_PACKAGE: "com.push.app", GOOGLE_OIDC_AUDIENCE: audience });
+  const answering = (body: JsonObject) => createStoreReceipts(env, (async (input: RequestInfo | URL) => String(input) === OAUTH_TOKEN
+    ? Response.json({ access_token: "ya29.flags", expires_in: 3600 })
+    : Response.json(body)), NOW);
+  assert.equal((await answering({ purchaseState: 0, purchaseType: 0 }).verifyGoogle("tok", "pack", false)).sandbox, true);
+  const test_ = await answering({ subscriptionState: "SUBSCRIPTION_STATE_ACTIVE", testPurchase: {}, lineItems: [{ productId: "pro" }] }).verifyGoogle("tok", "pro", true);
+  assert.equal(test_.sandbox, true);
+
+  const jwt = await oidc.sign({ iss: "https://accounts.google.com", aud: audience, exp: NOW.getTime() / 1000 + 600 });
+  const stores = createStoreReceipts(env, certsFetch([oidc.jwk]), NOW);
+  for (const [notificationType, expected] of [[12, "REFUND"], [13, "EXPIRED"], [2, "RENEWAL"], [4, "PURCHASE"]] as const) {
+    const data = btoa(JSON.stringify({ version: "1.0", packageName: "com.push.app", subscriptionNotification: { notificationType, purchaseToken: "tok" } }));
+    assert.equal((await stores.decodeGoogleNotification({ message: { data } }, "Bearer " + jwt)).notificationType, expected);
+  }
+  const other = await oidc.sign({ iss: "https://accounts.google.com", aud: "another-service", exp: NOW.getTime() / 1000 + 600 });
+  await assert.rejects(stores.decodeGoogleNotification({ message: { data: btoa("{}") } }, "Bearer " + other), /invalid webhook signature/);
 });
