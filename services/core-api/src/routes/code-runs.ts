@@ -398,10 +398,12 @@ const changes = async (ctx: Ctx, runId: string): Promise<Response> => {
 const lostRun = async (ctx: Ctx): Promise<Response> => {
   const body = await strictBody(ctx.request, { sessionId: { kind: "uuid", required: true }, stopped: { kind: "bool" } });
   const row = await one(ctx.deps.query,
-    "SELECT run_id, delivers FROM code_run_credits WHERE session_id = $1 AND user_id = $2 ORDER BY created_at DESC LIMIT 1",
+    "SELECT run_id, delivers, status, ended_at, lost_at FROM code_run_credits WHERE session_id = $1 AND user_id = $2 ORDER BY created_at DESC LIMIT 1",
     [String(body.values.sessionId), ctx.user.id]);
   // Nothing was reserved, so nothing is charged.
   if (!row) {return data(200, { free: true, changes: false }, ctx.rid);}
+  // A run that ended and was never found lost is an earlier one: the lost run reserved nothing, so nothing is said of cost or changes.
+  if (!row.lost_at && (row.ended_at || row.status !== "RESERVED")) {return data(200, { free: false, changes: false }, ctx.rid);}
   const run = { id: String(row.run_id), userId: ctx.user.id };
   if (body.present.has("stopped") && body.values.stopped === true) {
     await query(ctx.deps.query, "UPDATE code_run_credits SET stopped = true WHERE run_id = $1 AND status = 'RESERVED' AND ended_at IS NULL", [run.id]);

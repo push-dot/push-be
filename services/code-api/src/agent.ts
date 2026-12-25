@@ -92,8 +92,6 @@ export const DEFAULT_LIMITS: RunLimits = { wallMs: 30 * 60_000, silentMs: 10 * 6
 const SETTLE_RETRIES = 3;
 /** The person's own program filled the memory or the disk: such a run is not lost through our fault. */
 const OUT_OF_ROOM = /out of memory|cannot allocate memory|no space left|ENOSPC|ENOMEM|heap limit/i;
-/** The exit code of a process that was killed, as by the kernel when memory runs out. */
-const KILLED = 137;
 
 const WORKSPACE = "/workspace";
 const MAX_TEXT = 4000;
@@ -980,7 +978,6 @@ export class ContainerRunner implements AgentRunner {
         if (signal.aborted) {break;}
       }
       const code = await proc.exitCode.catch(() => -1);
-      if (code === KILLED && !signal.aborted) {this.outOfRoom = true;}
       if (silent.signal.aborted && !stop.aborted) {throw new RunError("AGENT_STALLED", "the agent stopped responding");}
       if (stop.aborted) {throw stop.reason ?? new DOMException("The operation was aborted", "AbortError");}
       if (code !== 0) {return error ?? `the agent exited with ${code}`;}
@@ -1202,9 +1199,7 @@ export class ContainerRunner implements AgentRunner {
       size += line.length;
       lines.push(scrub(line));
     }
-    const exitCode = await proc.exitCode;
-    if (exitCode === KILLED && !options.signal.aborted) {this.outOfRoom = true;}
-    return { lines, exitCode };
+    return { lines, exitCode: await proc.exitCode };
   }
 }
 

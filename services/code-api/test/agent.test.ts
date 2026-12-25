@@ -2018,7 +2018,6 @@ test("a container that goes away under the run is lost: core hears it and the pe
 test("a run the person's program or its time took down is not lost", async () => {
   for (const [name, sandbox] of [
     ["the agent failed in a live container", ending(1, false)],
-    ["exit 137", ending(137, true)],
     ["out of memory", ending(1, true, ["FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory"])],
     ["disk full", ending(1, true, ["error: write failed: No space left on device"])],
   ] as const) {
@@ -2037,6 +2036,18 @@ test("a run the person's program or its time took down is not lost", async () =>
   const timedOut = await run(sandbox, slow, {}, new AbortController().signal, { wallMs: 40, silentMs: 60_000 });
   assert.equal(lastError(timedOut.events)?.code, "RUN_TIMEOUT");
   assert.deepEqual(slow.lostSettles, [undefined]);
+});
+
+test("a killed process is no sign by itself: with the container gone it is lost, unless the output says why", async () => {
+  const bare = new FakeCore();
+  const lost = await run(ending(137, true), bare);
+  assert.deepEqual(bare.lostSettles, [{ changes: false }]);
+  assert.deepEqual([lastError(lost.events)?.code, lastError(lost.events)?.message], ["RUN_LOST", FREE_TEXT]);
+
+  const said = new FakeCore();
+  const own = await run(ending(137, true, ["fatal: Out of memory, malloc failed"]), said);
+  assert.deepEqual(said.lostSettles, [undefined]);
+  assert.equal(lastError(own.events)?.code, "AGENT_FAILED");
 });
 
 test("a stop at the moment the container goes away is a stop", async () => {

@@ -158,6 +158,24 @@ test("only the run's own changes count, not those of an earlier run of the sessi
   assert.deepEqual(await internal(user, "/lost", { sessionId: earlier.session }), { free: true, changes: false });
 });
 
+test("a runner lost before the new run reserved anything says nothing of the run before it", SKIP, async () => {
+  const user = await paid();
+  const earlier = await running(user, 30);
+  await internal(user, `/${earlier.id}/changes`, { ready: true });
+  await db!.pg.query("UPDATE code_run_credits SET status = 'SETTLED', settled_micro = 5, ended_at = now() WHERE run_id = $1", [earlier.id]);
+  assert.deepEqual(await internal(user, "/lost", { sessionId: earlier.session }), { free: false, changes: false });
+  assert.equal((await stateOf(earlier.id)).charged, 5);
+
+  // Found lost by the hourly job before the session asked: the answer is what the job decided.
+  const found = await running(user);
+  await settleDueRuns(jobs(new Date()));
+  assert.deepEqual(await internal(user, "/lost", { sessionId: found.session }), { free: true, changes: false });
+  const kept = await running(user);
+  await internal(user, `/${kept.id}/changes`, { ready: true });
+  await settleDueRuns(jobs(new Date()));
+  assert.deepEqual(await internal(user, "/lost", { sessionId: kept.session }), { free: false, changes: true });
+});
+
 test("changes that turn out not to open make the lost run free, before or after it was charged", SKIP, async () => {
   const user = await paid();
   const before_ = await running(user, 2);
