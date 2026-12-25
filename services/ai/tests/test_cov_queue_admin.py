@@ -178,5 +178,13 @@ async def test_purge_finished_deletes_old_finished_jobs_and_dispatched_outbox():
     assert await AdminJobs(conn).purge_finished(NOW) == 7
     (_, jobs, jargs, _), (_, outbox, oargs, _) = conn.log
     cutoff = NOW - timedelta(days=30)
-    assert jobs.startswith("DELETE FROM ai_jobs") and jargs == (cutoff,)
+    assert jobs.startswith("DELETE FROM ai_jobs") and jargs == (cutoff, 5000)
     assert "dispatched_at IS NOT NULL" in outbox and oargs == (cutoff,)
+
+
+@pytest.mark.parametrize("seconds, deleted, parts", [(30, 10_003, 3), (0, 5000, 1)])
+async def test_purge_goes_on_by_parts_until_none_is_left_or_the_time_is_over(monkeypatch, seconds, deleted, parts):
+    monkeypatch.setattr("app.queue.admin.PURGE_SECONDS", seconds)
+    conn = Conn(tags=["DELETE 5000", "DELETE 5000", "DELETE 3"] if seconds else ["DELETE 5000", "DELETE 0"])
+    assert await AdminJobs(conn).purge_finished(NOW) == deleted
+    assert [sql.startswith("DELETE FROM ai_jobs") for _, sql, _, _ in conn.log] == [True] * parts + [False]
