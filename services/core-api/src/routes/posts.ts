@@ -173,7 +173,7 @@ async function deletePost(ctx: Ctx, idRaw: string): Promise<Response> {
   return noContent(ctx.rid);
 }
 
-// Only a repeat of the POST stores an answer (handler.ts): a PATCH has none of its own to blank.
+// Only a repeat of the POST stores an answer (idempotency-answers.ts): a PATCH has none of its own to blank.
 async function editPost(ctx: Ctx, idRaw: string): Promise<Response> {
   const id = requireUuid(idRaw, "id").toLowerCase();
   const body = await readObject(ctx.request);

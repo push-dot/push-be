@@ -1,6 +1,6 @@
 /**
- * Shared Neon rate-limit lease. One module owns the isolate maps so a
- * grant, a spend, and a waitUntil return see the same numbers.
+ * Shared Neon rate-limit lease. Each isolate map is one object, here or in
+ * ratelimit-leases.ts, so a grant, a spend, and a waitUntil return see the same numbers.
  */
 
 import { createIsolateCache } from "./cache.ts";

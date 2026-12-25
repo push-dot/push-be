@@ -2,7 +2,7 @@
  * Postgres store for the `code` schema. The worker and the Durable Object
  * each open a Neon client. Event seq is MAX+1 in one statement. Two
  * overlapping inserts can pick the same seq, so a unique violation is retried.
- * Default installs also skip a row when a dismissal exists, in the same statement.
+ * Default installs (postgres-plugins.ts) also skip a row when a dismissal exists, in the same statement.
  */
 
 import type { JsonObject } from "./http.ts";
