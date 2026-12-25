@@ -1,0 +1,17 @@
+{
+  "numbers": {
+    "files_over_500": 48,
+    "files_over_1000": 10,
+    "lines_over_500": 17567,
+    "todo": 1,
+    "lint_off": 130,
+    "any": 0,
+    "test_skipped": 0,
+    "silent_catch": 63
+  },
+  "generated": [
+    "services/code-api/src/bundles/",
+    "packages/contracts/src/schema.ts"
+  ],
+  "exceptions": []
+}

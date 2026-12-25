@@ -127,6 +127,22 @@ jobs:
           printf '%s\n' "reuse=$reuse" "ai=$ai" "gateway=$gateway" "core=$core" "db=$db" \
             "deploy=$deploy" "stage=$stage" "vps=$vps" "sms_api=$sms_api" "code=$code" >> "$GITHUB_OUTPUT"
 
+  # The numbers in health.json may only get better. No path filter and no needs: it runs on every change.
+  health:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Health check
+        env:
+          BASE: ${{ github.base_ref || 'develop' }}
+        run: |
+          python3 scripts/health.py --test
+          python3 scripts/health.py --base "origin/$BASE"
+
   # 3.12 is the floor (requires-python, Workers); 3.15 is the VPS image (services/ai/Dockerfile).
   test-ai:
     needs: changes
@@ -398,6 +414,18 @@ jobs:
             echo "::error::failed test suites: ${failed[*]}"
             exit 1
           fi
+          # A skipped test did not run. These reasons are allowed until the job installs what the tests need.
+          allowed="^SKIPPED \[[0-9]+\] [^ ]+: (RETENTION_PG_URL is not set|RAG_PG_URL not set|could not import '(playwright\.async_api|uvicorn|reportlab|reportlab\.pdfgen\.canvas|langgraph\.checkpoint\.postgres)': .*)$"
+          if grep -h '^SKIPPED' "$RUNNER_TEMP/test-ai-a-n.log" "$RUNNER_TEMP/test-ai-rest.log" | grep -Ev "$allowed"; then
+            echo "::error::an AI test was skipped for a reason that is not allowed (listed above)"
+            exit 1
+          fi
+          for name in core gateway; do
+            if ! grep -qE '^(#|ℹ) skipped 0$' "$RUNNER_TEMP/test-$name.log" || ! grep -qE '^(#|ℹ) todo 0$' "$RUNNER_TEMP/test-$name.log"; then
+              echo "::error::$name has skipped or todo tests"
+              exit 1
+            fi
+          done
           cat "$RUNNER_TEMP/sql-core.jsonl" "$RUNNER_TEMP/sql-gateway.jsonl" "$RUNNER_TEMP/sql-ai-a-n.jsonl" \
             "$RUNNER_TEMP/sql-ai-rest.jsonl" > "$SQL_CAPTURE"
       # The retention purge and the thread erase on the migrated schema (skipped elsewhere); -rs prints a skip if
@@ -408,8 +436,14 @@ jobs:
           RETENTION_PG_URL: postgres://push:push@localhost:5432/push
           BILLING_PG_URL: postgres://push:push@localhost:5432/push
         run: |
+          set -euo pipefail
           uv sync --locked --extra migrate --extra local --extra test --python 3.12
-          uv run --no-sync python -m pytest -q -rs tests/test_retention_pg.py tests/test_checkpoint_erase_pg.py tests/test_odd_characters_pg.py
+          uv run --no-sync python -m pytest -q -rs tests/test_retention_pg.py tests/test_checkpoint_erase_pg.py tests/test_odd_characters_pg.py \
+            | tee "$RUNNER_TEMP/test-retention.log"
+          if grep -q '^SKIPPED' "$RUNNER_TEMP/test-retention.log"; then
+            echo "::error::a retention test was skipped"
+            exit 1
+          fi
       # Constant SQL is checked without a test. Every runtime-built call site and every
       # SQL-looking string must land in a checked statement, or the job fails.
       - name: Extract constant SQL and check coverage
@@ -696,7 +730,7 @@ jobs:
   # before it failed, so this job always runs and reads the results. Nothing waits for it.
   merge-ok:
     name: merge-ok (${{ github.event_name }})
-    needs: [changes, test-ai, lint-ai, lint-ts, test-gateway, test-db, test-core, test-code-api, test-sms-api, test-vps, test-vps-logs, bundle-core, bundle-gateway, bundle-code-api, release-content]
+    needs: [changes, health, test-ai, lint-ai, lint-ts, test-gateway, test-db, test-core, test-code-api, test-sms-api, test-vps, test-vps-logs, bundle-core, bundle-gateway, bundle-code-api, release-content]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 2
@@ -710,7 +744,7 @@ jobs:
           bad="$(jq -r --arg event "$EVENT_NAME" --arg base "$BASE_REF" '
             to_entries[]
             | .key as $job | .value.result as $result
-            | select(($result != "success" and ($result != "skipped" or $job == "changes"))
+            | select(($result != "success" and ($result != "skipped" or $job == "changes" or $job == "health"))
                 or ($job == "release-content" and $event == "pull_request" and $base == "main" and $result != "success"))
             | "\($job): \($result)"' <<<"$NEEDS")" || exit 1
           if [ -n "$bad" ]; then
