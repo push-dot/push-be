@@ -237,4 +237,4 @@ export const STREAM_SQL = AUTH_RATE_PREFIX
   + "AND (user_id = (SELECT id FROM live) OR (SELECT company_id FROM found) IS NOT NULL) "
   + "ORDER BY created_at DESC LIMIT 1"
   + ") SELECT " + AUTH_COLUMNS + ", (SELECT id FROM found) AS conversation_id, "
-  + "(SELECT id FROM job) AS job_id FROM auth";
+  + "(SELECT company_id FROM found) AS conversation_company_id, (SELECT id FROM job) AS job_id FROM auth";

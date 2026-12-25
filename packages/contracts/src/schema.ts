@@ -9032,7 +9032,7 @@ export interface components {
         Offer: {
             /** @description When the caller archived this offer. Null when not archived. Per caller. */
             archivedAt?: string | null;
-            /** @description Whether POST /me/offers/{id}/messages would succeed for the caller: status ACCEPTED. */
+            /** @description Whether POST /me/offers/{id}/messages would succeed for the caller: status ACCEPTED, and the sender is a member of the company the offer was sent for (a personal account's offer without a company needs no membership). */
             canSend: boolean;
             /** Format: date-time */
             createdAt: string;

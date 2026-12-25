@@ -46,7 +46,7 @@ function world(reply: (sql: string, params: Array<unknown>) => Array<Row> | Erro
 
 const offerRow = (extra: Row = {}): Row => ({
   id: OFFER, sender_id: OTHER, sender_name: "Bob", profile_user_id: ME, recipient_name: "Ada", message: "join us",
-  posting_id: null, status: "SENT", read_at: null, created_at: "2026-10-22T00:00:00Z", archived_at: null, ...extra,
+  posting_id: null, status: "SENT", read_at: null, created_at: "2026-10-22T00:00:00Z", archived_at: null, sender_acts: true, ...extra,
 });
 
 beforeEach(() => resetLimits());
