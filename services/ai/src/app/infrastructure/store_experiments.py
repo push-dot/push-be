@@ -38,15 +38,6 @@ class ExperimentStore(Store):
             "VALUES ($1,$2,$3,$4,$5,$6)",
             e.id, e.experiment_key, e.user_id, e.variant, e.event, e.created_at)
 
-    async def event_counts(self, key: str) -> dict:
-        rows = await self.q().fetch(
-            "SELECT variant, event, COUNT(*) AS n FROM experiment_events "
-            "WHERE experiment_key = $1 GROUP BY variant, event", key)
-        counts: dict = {}
-        for r in rows:
-            counts.setdefault(r["variant"], {})[r["event"]] = r["n"]
-        return counts
-
     async def group_keys(self, group: str) -> list[str]:
         rows = await self.q().fetch(
             "SELECT key FROM experiments WHERE exclusion_group = $1 "

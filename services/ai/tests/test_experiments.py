@@ -43,16 +43,6 @@ class StubExperimentStore:
     async def record_event(self, e):
         self.events.append(e)
 
-    async def event_counts(self, key):
-        counts = {}
-        for e in self.events:
-            if e.experiment_key != key:
-                continue
-            counts.setdefault(e.variant, {})
-            counts[e.variant][e.event] = \
-                counts[e.variant].get(e.event, 0) + 1
-        return counts
-
     async def group_keys(self, group):
         return sorted(k for k, e in self.experiments.items()
                       if e.exclusion_group == group)

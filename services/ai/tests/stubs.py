@@ -43,9 +43,6 @@ class StubApplicationStore:
     async def add_event(self, e):
         self.events.append(e)
 
-    async def list_events(self, user_id, application_id, page):
-        return self.events
-
 
 class StubJobStore:
     def __init__(self, job=None):
@@ -114,12 +111,6 @@ class StubDocumentStore:
         if (self.version is None or self.version.id != version_id
                 or (document_id != UUID(int=0)
                     and self.version.document_id != document_id)):
-            raise NotFoundError()
-        return self.version
-
-    async def get_version_by_id(self, user_id: UUID, version_id: UUID):
-        if (self.version is None or self.version.id != version_id
-                or self.version.user_id != user_id):
             raise NotFoundError()
         return self.version
 
@@ -220,18 +211,9 @@ class StubChatJobStore:
         self.events.append({"id": len(self.events) + 1, "type": type_,
                             "payload": payload})
 
-    async def emit_many(self, job_id: UUID, batch) -> None:
-        for kind, payload in batch:
-            await self.emit(job_id, kind, payload)
-
     async def delete_events_after(self, job_id: UUID, event_id: int) -> None:
         keep = int(event_id)
         self.events = [event for event in self.events if event["id"] <= keep]
-
-    async def max_event_id(self, job_id: UUID) -> int:
-        if not self.events:
-            return 0
-        return self.events[-1]["id"]
 
     async def enqueue_started(self, user_id: UUID, conversation_id: UUID,
                               payload: dict, status_text: str = "대기 중"):
@@ -249,10 +231,6 @@ class StubChatJobStore:
 
     async def requeue(self, job_id: UUID, delay_s: float):
         self.requeued.append(job_id)
-
-    async def active_for_conversation(self, user_id: UUID,
-                                      conversation_id: UUID):
-        return self.job_id
 
     async def events_since(self, job_id: UUID, after_id: int):
         return [e for e in self.events if e["id"] > after_id]
