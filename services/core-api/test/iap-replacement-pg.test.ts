@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import type { TestContext } from "node:test";
 
+import { reserveCredits } from "../src/jobs/credits.ts";
 import type { Query } from "../src/db.ts";
 import { handle } from "../src/handler.ts";
+import { HttpError } from "../src/http.ts";
 import type { CoreEnv, Deps } from "../src/handler.ts";
 import { resetLimits } from "../src/ratelimit.ts";
 import { livePg } from "./parity/pg.ts";
@@ -29,7 +31,7 @@ let pg: LivePg | undefined;
 before(async () => { if (URL_) {pg = await livePg(URL_);} });
 after(async () => { await pg?.close(); });
 
-const authed = (userId: string): Query => async (sql, params = []) => {
+const authed = (userId: string, companyId?: string): Query => async (sql, params = []) => {
   if (sql.includes("rate_limits") && !String(params[0]).startsWith("store-refresh:")) {return { rows: [{ hits: 1 }], rowCount: 1 };}
   if (sql.includes("idempotency_keys")) {return sql.includes("INSERT") ? { rows: [{ id: "idem" }], rowCount: 1 } : { rows: [], rowCount: 0 };}
   if (sql.includes("access_tokens")) {
@@ -37,7 +39,7 @@ const authed = (userId: string): Query => async (sql, params = []) => {
     return { rows: [{
       id: userId, display_name: "fixture", locale: "ko", plan: user.plan ?? "FREE", subscription_status: user.subscription_status ?? "NONE",
       stripe_customer_id: user.stripe_customer_id, period_ends_at: user.period_ends_at, created_at: new Date(NOW).toISOString(),
-      token_expires_at: "2099-01-01T00:00:00Z", is_employer: false, company_id: null, company_role: null,
+      token_expires_at: "2099-01-01T00:00:00Z", is_employer: companyId !== undefined, company_id: companyId ?? null, company_role: companyId ? "ADMIN" : null,
     }], rowCount: 1 };
   }
   return pg!.query(sql, params);
@@ -116,7 +118,9 @@ const playWorld = async (t: TestContext, purchases: Record<string, Purchase>, sh
     return body.data.creditsRefillAt;
   };
   const at = (iso: string) => { clock = Date.parse(iso); };
-  return { userId, tag, hops, checks, verify, notify, ledger, statuses, plan, read, refillAt, at };
+  /** The day GET /billing names and the day the 402 names, at the same moment. */
+  const days = async (): Promise<[string | undefined, string | undefined]> => [await refillAt(), await refusalDay(userId, clock)];
+  return { days, userId, tag, hops, checks, verify, notify, ledger, statuses, plan, read, refillAt, at };
 };
 
 const chainOf = (length: number) => {
@@ -461,4 +465,84 @@ test("an allowlisted sandbox token pays its first period only, not each accelera
   }
   assert.equal(await world.verify("a"), 200);
   assert.deepEqual(await world.ledger(), [["period:a", PRO], ["period:a", 0], ["period:a", 0]]);
+});
+
+/** `details.resetAt` of the 402 a send gets when nothing is left; undefined when the key is missing. */
+const refusalDay = async (userId: string, clock: number, companyId?: string): Promise<string | undefined> => {
+  try {
+    await pg!.transaction!((q) => reserveCredits(q, { userId, companyId, amount: 10n ** 15n, now: new Date(clock) }));
+  } catch (error) {
+    assert.ok(error instanceof HttpError && error.code === "INSUFFICIENT_CREDITS", String(error));
+    const details = JSON.stringify(error.details);
+    const read: { resetAt?: string } = JSON.parse(details);
+    return read.resetAt;
+  }
+  return assert.fail("not refused");
+};
+
+const both = (day: string | undefined): [string | undefined, string | undefined] => [day, day];
+const DECEMBER = "2026-12-01T00:00:00.000Z";
+const PERIOD_END = "2026-12-02T09:00:00.000Z";
+
+test("the refusal names the day billing names: free, and a plan without a store purchase, get the 1st of next month", async (t) => {
+  const world = await playWorld(t, shop({}));
+  if (!world) {return;}
+  assert.deepEqual(await world.days(), both(DECEMBER));
+  await pg!.query("UPDATE users SET plan = 'PRO' WHERE id = $1", [world.userId]);
+  assert.deepEqual(await world.days(), both(DECEMBER));
+});
+
+test("the refusal names the end of a store period, also after auto-renew is off, and the 1st once it has ended", async (t) => {
+  const world = await playWorld(t, shop({ a: { productId: "play.pro" } }));
+  if (!world) {return;}
+  assert.equal(await world.verify("a"), 200);
+  assert.deepEqual(await world.days(), both(PERIOD_END));
+  assert.equal(await world.notify("CANCELED", "a"), 200);
+  assert.deepEqual(await world.days(), both(PERIOD_END));
+  world.at("2026-12-03T09:00:00.000Z");
+  assert.equal(await world.notify("EXPIRED", "a"), 200);
+  assert.deepEqual(await world.plan(), { plan: "FREE", subscription_status: "CANCELED" });
+  assert.deepEqual(await world.days(), both("2027-01-01T00:00:00.000Z"));
+});
+
+test("the refusal names no day while a renewal is still out", async (t) => {
+  const world = await playWorld(t, shop({ a: { productId: "play.pro" } }));
+  if (!world) {return;}
+  assert.equal(await world.verify("a"), 200);
+  world.at("2026-12-10T09:00:00.000Z");
+  assert.deepEqual(await world.days(), both(undefined));
+});
+
+test("after a plan change the refusal names the end of the period that is live now", async (t) => {
+  const world = await playWorld(t, shop({ a: { productId: "play.pro" }, b: { productId: "play.ultra", linked: "a", expiresAt: "2026-12-12T09:00:00.000Z" } }));
+  if (!world) {return;}
+  assert.equal(await world.verify("a"), 200);
+  world.at("2026-11-12T09:00:00.000Z");
+  assert.equal(await world.verify("b"), 200);
+  assert.deepEqual(await world.days(), both("2026-12-12T09:00:00.000Z"));
+});
+
+test("the refusal names the end of a period a year long", async (t) => {
+  const world = await playWorld(t, shop({ a: { productId: "play.pro", expiresAt: "2027-11-02T09:00:00.000Z" } }));
+  if (!world) {return;}
+  assert.equal(await world.verify("a"), 200);
+  assert.deepEqual(await world.days(), both("2027-11-02T09:00:00.000Z"));
+});
+
+test("a company on a Stripe period is named no day, one without it the 1st of next month", async (t) => {
+  if (!pg) {return t.skip("set BILLING_PG_URL to a migrated Postgres");}
+  const [userId, companyId] = [crypto.randomUUID(), crypto.randomUUID()];
+  await pg.query("INSERT INTO users (id, provider, provider_subject, display_name, is_employer) VALUES ($1, 'google', $2, 'fixture', true)", [userId, userId]);
+  await pg.query("INSERT INTO companies (id, name, plan) VALUES ($1, 'fixture', 'PRO')", [companyId]);
+  await pg.query("INSERT INTO company_members (company_id, user_id, role) VALUES ($1, $2, 'ADMIN')", [companyId, userId]);
+  const days = async (): Promise<[string | undefined, string | undefined]> => {
+    resetLimits();
+    const res = await handle(new Request("https://core.example/api/v1/billing", { headers: { authorization: "Bearer t" } }), env,
+      { query: authed(userId, companyId), transaction: (work) => pg!.transaction!(work), now: () => new Date(NOW) });
+    const body: { data: { creditsRefillAt?: string } } = await res.json();
+    return [body.data.creditsRefillAt, await refusalDay(userId, NOW, companyId)];
+  };
+  assert.deepEqual(await days(), both(DECEMBER));
+  await pg.query("UPDATE companies SET credit_period_start = $2 WHERE id = $1", [companyId, new Date(NOW).toISOString()]);
+  assert.deepEqual(await days(), both(undefined));
 });
