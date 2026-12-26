@@ -1,7 +1,7 @@
 // The limits for mails to an address somebody types, on a migrated Postgres (BILLING_PG_URL). The clock is moved by
 // hand; rows of earlier mails are seeded where reaching a limit through the routes would take hundreds of requests.
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { randomInt, randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 
 import type { Deps } from "../src/handler.ts";
@@ -128,4 +128,97 @@ test("an invitation mail that fails counts nothing and leaves the invitation as 
   assert.equal((await invite(boss, email, broken, at(start + 2 * MINUTE))).status, 502);
   assert.deepEqual((await rowsFor(boss, email))[0], kept);
   assert.equal(await counted("owner", boss.companyId!), 1);
+});
+
+// Rows of mails sent earlier: `many` of them, `ago` before `time`.
+const seed = async (many: number, mail: { kind: string; owner?: string; address?: string }, time: number, ago: number): Promise<void> => {
+  await sql(
+    "INSERT INTO mail_sends (id, kind, owner, address_hash, sent_at) SELECT gen_random_uuid(), $1, $2, $3, $4 FROM generate_series(1, $5)",
+    [mail.kind, mail.owner ?? null, await hashOf(mail.address ?? address()), new Date(time - ago).toISOString(), many]);
+};
+const person = async (): Promise<Person> => db!.person("FREE");
+const contactCode = (user: Person, email: string, extra: Partial<Deps>) => db!.call(user, "POST", "/me/contact/email/send", { email }, extra);
+const companyCode = (user: Person, email: string, extra: Partial<Deps>) => db!.call(user, "POST", "/me/company-verification/email", { email }, extra);
+
+/** The mail that fills the limit goes out, the next one is 429 until `opens`. */
+const edge = async (send: (time: number) => Promise<{ status: number; error: { details: Record<string, unknown> } | undefined }>, time: number, opens: number, reason: string) => {
+  assert.equal((await send(time)).status, 202);
+  const next = await send(time + 2 * MINUTE);
+  assert.equal(next.status, 429);
+  assert.equal(next.error?.details.reason, reason);
+  assert.equal(next.error?.details.retryAt, new Date(opens).toISOString());
+  assert.equal((await send(opens)).status, 202);
+};
+
+test("a signed-in person gets 10 codes in any hour and 20 in any 24 hours, both kinds together", skip, async () => {
+  const time = Date.now();
+  for (const [many, ago, hours] of [[9, 50 * MINUTE, 1], [19, 23 * HOUR, 24]] as const) {
+    const user = await person();
+    await seed(many - 4, { kind: "CONTACT", owner: user.id }, time, ago);
+    await seed(4, { kind: "COMPANY", owner: user.id }, time, ago);
+    await edge((now) => contactCode(user, address(), { ...box().deps, ...at(now) }), time, time - ago + hours * HOUR, "MAIL_ACCOUNT");
+  }
+});
+
+test("an address gets 10 codes in 24 hours from signed-in people, both kinds together", skip, async () => {
+  const time = Date.now();
+  const email = address();
+  await seed(5, { kind: "CONTACT", address: email }, time, 23 * HOUR);
+  await seed(4, { kind: "COMPANY", address: email }, time, 23 * HOUR);
+  const user = await person();
+  assert.equal((await companyCode(user, email, { ...box().deps, ...at(time) })).status, 202);
+  const next = await contactCode(await person(), email, { ...box().deps, ...at(time) });
+  assert.equal(next.status, 429);
+  assert.equal(next.error?.details.reason, "MAIL_ADDRESS");
+  assert.equal((await contactCode(await person(), email, { ...box().deps, ...at(time + HOUR) })).status, 202);
+});
+
+const signup = (email: string, ip: string, extra: Partial<Deps>) => db!.call({ id: randomUUID(), plan: "FREE" }, "POST", "/auth/email/signup",
+  { email, displayName: "Owner", accountType: "EMPLOYER", agreeTerms: true }, extra, { headers: { "cf-connecting-ip": ip } });
+
+test("a signup code: 10 in 24 hours to an address, 60 an hour and 200 a day from one IP", skip, async () => {
+  const time = Date.now();
+  const ip = () => `10.${randomInt(250)}.${randomInt(250)}.${randomInt(250)}`;
+  const email = address();
+  await seed(9, { kind: "SIGNUP", address: email }, time, 23 * HOUR);
+  await edge((now) => signup(email, ip(), { ...box().deps, ...at(now) }), time, time + HOUR, "MAIL_ADDRESS");
+  for (const [many, ago, hours] of [[59, 50 * MINUTE, 1], [199, 23 * HOUR, 24]] as const) {
+    const from = ip();
+    await seed(many, { kind: "SIGNUP", owner: await hashOf(from) }, time, ago);
+    await edge((now) => signup(address(), from, { ...box().deps, ...at(now) }), time, time - ago + hours * HOUR, "MAIL_ACCOUNT");
+  }
+});
+
+test("two code requests at the same moment send one mail, and a failed one counts nothing", skip, async () => {
+  const user = await person();
+  const email = address();
+  const { mails, deps } = box();
+  const both = await Promise.all([contactCode(user, email, deps), contactCode(user, email, deps)]);
+  assert.deepEqual(both.map((r) => r.status).sort(), [202, 429]);
+  assert.equal(mails.length, 1);
+  const other = await person();
+  assert.equal((await contactCode(other, address(), broken)).status, 500);
+  assert.equal(await counted("owner", other.id), 0);
+});
+
+const reset = (email: string, extra: Partial<Deps>) => db!.call({ id: randomUUID(), plan: "FREE" }, "POST", "/auth/email/password-reset", { email }, extra);
+
+test("a password reset counts and answers the same with and without an account: 5 an hour", skip, async () => {
+  const known = address();
+  await db!.employer("재설정 회사", known);
+  const time = Date.now();
+  const answers: Array<unknown> = [];
+  for (const email of [known, address()]) {
+    await seed(4, { kind: "RESET", address: email }, time, 50 * MINUTE);
+    const fifth = await reset(email, { ...box().deps, ...at(time) });
+    const sixth = await reset(email, { ...box().deps, ...at(time) });
+    answers.push([fifth.status, fifth.data, sixth.status, sixth.error?.details]);
+    assert.equal((await reset(email, { ...box().deps, ...at(time + 10 * MINUTE) })).status, 202);
+  }
+  assert.deepEqual(answers[0], answers[1]);
+  assert.deepEqual(answers[0], [202, { accepted: true }, 429, { retryAfterSec: 600, retryAt: new Date(time + 10 * MINUTE).toISOString(), reason: "MAIL_ADDRESS" }]);
+  const failing = address();
+  await db!.employer("재설정 회사", failing);
+  assert.equal((await reset(failing, broken)).status, 500);
+  assert.equal(await counted("address_hash", await hashOf(failing)), 0);
 });

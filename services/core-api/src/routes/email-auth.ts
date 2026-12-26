@@ -2,6 +2,8 @@ import { isUnique, one, query } from "../db.ts";
 import type { Query, Row } from "../db.ts";
 import { requireCompanyMail } from "../free-mail.ts";
 import { HttpError, clientIp, asBool, data, fieldError, noContent, randomToken, sha256Hex } from "../http.ts";
+import { claimMail, releaseMail } from "../mail/mail-limit.ts";
+import type { MailLimit } from "../mail/mail-limit.ts";
 import { createMailer } from '../mail/mailer.ts';
 import type { Mailer } from '../mail/mailer.ts';
 import { hashPassword, verifyPassword } from "../mail/password.ts";
@@ -29,6 +31,7 @@ const LOGIN_IP_PER_MINUTE = 20;
 const MAIL_PER_MINUTE = 3;
 const SIGNUP_IP_PER_MINUTE = 10;
 const SIGNUP_CODE_IP_PER_MINUTE = 20;
+const RESET_LIMITS: ReadonlyArray<MailLimit> = [{ by: "address", kinds: ["RESET"], max: 5, hours: 1, reason: "MAIL_ADDRESS" }];
 const SIGNUP_CODE_SUBJECT = "[Push] 이메일 인증 코드";
 
 let decoy: string | null = null;
@@ -284,10 +287,16 @@ const requestReset = async (ctx: Ctx): Promise<Response> => {
   const body = await readObject(ctx.request);
   const email = requireEmail(body.email);
   await limitEmail(ctx, "mail", email, MAIL_PER_MINUTE);
+  // Counted before the account is looked up, so an address answers the same with or without one.
+  const transaction = ctx.deps.transaction ?? ((work) => work(ctx.deps.query));
+  const mailId = await transaction((q) => claimMail(ctx, q, { kind: "RESET", owner: null, address: email, limits: RESET_LIMITS }));
   const user = await one(ctx.deps.query, "SELECT id FROM users WHERE lower(email) = lower($1)", [email]);
   if (user) {
     const token = await issueEmailToken(ctx, "RESET", String(user.id), null);
-    await sendResetLink(ctx, email, token);
+    await sendResetLink(ctx, email, token).catch(async (error: unknown) => {
+      await releaseMail(ctx.deps.query, mailId);
+      throw error;
+    });
   }
   return data(202, { accepted: true }, ctx.rid);
 };
