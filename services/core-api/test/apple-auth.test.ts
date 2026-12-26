@@ -627,3 +627,24 @@ test("a first Apple sign-in answers with the name the account gets, on the web a
     assert.equal(await firstNative(app, { givenName: first }), shown);
   }
 });
+
+test("One Apple identity token signs in once, keyed on its signed part", async () => {
+  prepare();
+  const db = createDb();
+  const token = signJwt(claims());
+  const key = randomUUID();
+  const send = (identityToken: string): Promise<Response> => handle(new Request("https://core.example/api/v1/auth/apple/native", {
+    method: "POST",
+    headers: { "content-type": "application/json", "idempotency-key": key },
+    body: JSON.stringify({ identityToken, nonce: NONCE }),
+  }), env(), deps(db));
+  assert.equal((await send(token)).status, 200);
+  // A 2048-bit signature ends in a character with four unused bits, so its neighbour decodes to the same bytes.
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+  const twin = token.slice(0, -1) + alphabet[alphabet.indexOf(token.slice(-1)) ^ 1];
+  for (const again of [token, `${token}==`, twin, `${token}.x`]) {
+    const res = await send(again);
+    assert.equal(res.status, 401, again.slice(-8));
+  }
+  assert.equal((await native(db, signJwt(claims()))).status, 200);
+});

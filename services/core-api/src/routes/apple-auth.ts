@@ -280,7 +280,7 @@ const appleNative = async (ctx: Ctx): Promise<Response> => {
   // The client picks the nonce, so a captured request replays until the token expires; one token signs in once.
   const fresh = await one(ctx.deps.query,
     "INSERT INTO notification_dedupes (dedupe_key, created_at) VALUES ($1, $2::timestamptz) ON CONFLICT (dedupe_key) DO NOTHING RETURNING dedupe_key",
-    ["apple-native:" + await sha256Hex(identityToken), ctx.now.toISOString()]);
+    ["apple-native:" + await sha256Hex(identityToken.slice(0, identityToken.lastIndexOf("."))), ctx.now.toISOString()]);
   if (!fresh) {throw new HttpError(401, "UNAUTHENTICATED", "identity token already used");}
   return completePersonalSocial(ctx, {
     provider: "apple",
