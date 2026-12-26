@@ -1,4 +1,4 @@
-import { STRIPE_LAPSED, currentStore, grantMicro, grantStorePeriod, lockOwner, storeCutoff, storeExpiry, topupMicro } from "../billing/credits.ts";
+import { currentStore, grantMicro, grantStorePeriod, lockOwner, storeCutoff, storeExpiry, topupMicro } from "../billing/credits.ts";
 import { googlePlayPubsub } from '../billing/stores.ts';
 import { recordOpsAlert } from "./routine-outcomes.ts";
 import type { StoreReceipts } from '../billing/stores.ts';
@@ -8,7 +8,7 @@ import { HttpError, data } from "../http.ts";
 import { ts } from "../page.ts";
 import type { Ctx } from "../types.ts";
 import { readObject } from "./recruiting-shared.ts";
-import { inTransactionOf, userLedger, appOf, productKind, sandboxAllowed, storePort, SET_PLAN, requireKind, lockUser, storeNote } from "./billing.ts";
+import { inTransactionOf, userLedger, appOf, productKind, sandboxAllowed, storePort, END_STORE_PLAN, SET_PLAN, requireKind, lockUser, storeNote } from "./billing.ts";
 import type { IapApp } from "./billing.ts";
 
 // The app stores' purchases: verifying a receipt, and the notices Apple and Google send.
@@ -16,7 +16,8 @@ import type { IapApp } from "./billing.ts";
 const ANY_APP: Array<IapApp> = ["PUSH", "BOT"];
 
 // A store transaction belongs to the first account that verifies it; replaying it from another account is refused.
-const CLAIM_PURCHASE = "INSERT INTO iap_subscriptions (id, user_id, platform, original_transaction_id, product_id, expires_at, status, sandbox, bundle_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (original_transaction_id) DO UPDATE SET product_id = EXCLUDED.product_id, bundle_id = COALESCE(EXCLUDED.bundle_id, iap_subscriptions.bundle_id), expires_at = EXCLUDED.expires_at, status = CASE WHEN iap_subscriptions.status = 'REPLACED' THEN iap_subscriptions.status ELSE EXCLUDED.status END, platform = EXCLUDED.platform, sandbox = EXCLUDED.sandbox WHERE iap_subscriptions.user_id = EXCLUDED.user_id RETURNING user_id, status";
+// A test subscription remembers the granted plan it covers: from a row still active, else the account's own when it has no such row.
+const CLAIM_PURCHASE = "WITH before AS (SELECT * FROM (SELECT plan_before AS plan, period_ends_before AS ends, 1 AS rank FROM iap_subscriptions WHERE user_id = $2 AND status = 'ACTIVE' UNION ALL SELECT NULLIF(plan, 'FREE'), period_ends_at, 2 FROM users WHERE id = $2) b WHERE $8::boolean AND $7::text = 'ACTIVE' ORDER BY rank, plan NULLS LAST LIMIT 1) INSERT INTO iap_subscriptions (id, user_id, platform, original_transaction_id, product_id, expires_at, status, sandbox, bundle_id, plan_before, period_ends_before) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9, (SELECT plan FROM before), (SELECT ends FROM before WHERE plan IS NOT NULL)) ON CONFLICT (original_transaction_id) DO UPDATE SET product_id = EXCLUDED.product_id, bundle_id = COALESCE(EXCLUDED.bundle_id, iap_subscriptions.bundle_id), expires_at = EXCLUDED.expires_at, status = CASE WHEN iap_subscriptions.status = 'REPLACED' THEN iap_subscriptions.status ELSE EXCLUDED.status END, platform = EXCLUDED.platform, sandbox = EXCLUDED.sandbox WHERE iap_subscriptions.user_id = EXCLUDED.user_id RETURNING user_id, status";
 
 const claimPurchase = async (
   ctx: Ctx,
@@ -42,7 +43,7 @@ const PURCHASE_ROW = "SELECT user_id, expires_at FROM iap_subscriptions WHERE or
 
 const MOVE_PURCHASE = "UPDATE iap_subscriptions SET user_id = $2, detached_at = NULL WHERE original_transaction_id = $1";
 
-const END_PLAN = "UPDATE users SET plan = 'FREE', subscription_status = 'CANCELED' WHERE id = $1 AND " + STRIPE_LAPSED;
+const FORGET_PLAN = "UPDATE iap_subscriptions SET plan_before = NULL, period_ends_before = NULL WHERE original_transaction_id = $1";
 
 /**
  * Locks the caller and every account the purchase touches, by id so two calls cannot block each other. A purchase naming an
@@ -61,7 +62,9 @@ const claimNamed = async (ctx: Ctx, receipt: { originalTransactionId: string; ex
   if (owner === ctx.user.id) {return false;}
   if (owner && await liveAccount(q, owner)) {throw otherAccount();}
   await query(q, MOVE_PURCHASE, [receipt.originalTransactionId, ctx.user.id]);
-  if (owner && (await currentStore(q, owner, ctx.now))?.live !== true) {await query(q, END_PLAN, [owner, storeCutoff(ctx.now)]);}
+  if (owner && (await currentStore(q, owner, ctx.now))?.live !== true) {await query(q, END_STORE_PLAN, [owner, storeCutoff(ctx.now), null, true, receipt.originalTransactionId]);}
+  // What the former owner was granted does not go with the purchase.
+  await query(q, FORGET_PLAN, [receipt.originalTransactionId]);
   const paidUntil = storeExpiry(row.expires_at);
   return paidUntil !== null && receipt.expiresAt !== null && Date.parse(paidUntil) >= Date.parse(receipt.expiresAt);
 };
@@ -111,7 +114,7 @@ export const verifyIap = async (ctx: Ctx): Promise<Response> => {
   const receipt: Awaited<ReturnType<StoreReceipts["verifyGoogle"]>> & { superseded?: boolean; accountToken?: string } = platform === "APP_STORE"
     ? await stores.verifyApple(String(body.signedTransaction))
     : await stores.verifyGoogle(String(body.purchaseToken), body.productId, kind !== "TOPUP");
-  if (receipt.sandbox === true && !sandboxAllowed(ctx, ctx.user.id)) {
+  if (receipt.sandbox === true && !await sandboxAllowed(ctx, ctx.user.id)) {
     throw new HttpError(400, "VALIDATION_ERROR", "purchase is not valid");
   }
   // Only an App Store receipt carries the account it was bought for.
@@ -189,7 +192,7 @@ const bookSubscription = async (ctx: Ctx, userId: string, note: AppleNote, plan:
 /** Books a purchase the app never reported (a pack, or a subscription of `plan`), for the account it names. The reason when it cannot. */
 const bookNotice = async (ctx: Ctx, note: AppleNote, plan?: "PRO" | "ULTRA"): Promise<string | null> => {
   const named = note.accountToken ?? null;
-  if (note.sandbox === true && !sandboxAllowed(ctx, named ?? "")) {return null;}
+  if (note.sandbox === true && !await sandboxAllowed(ctx, named ?? "")) {return null;}
   if (named) {await lockUser(ctx, named);}
   const row = await one(ctx.deps.query, "SELECT user_id, status FROM iap_subscriptions WHERE original_transaction_id = $1", [note.originalTransactionId]);
   if (row) {
@@ -219,7 +222,7 @@ const recordUnbooked = (ctx: Ctx, note: AppleNote, reason: string): Promise<void
  */
 const keepRefund = async (ctx: Ctx, note: AppleNote, status: "REFUNDED" | "CANCELED"): Promise<boolean> => {
   const named = note.accountToken ?? null;
-  if (note.sandbox === true && !sandboxAllowed(ctx, named ?? "")) {return false;}
+  if (note.sandbox === true && !await sandboxAllowed(ctx, named ?? "")) {return false;}
   if (named) {await lockUser(ctx, named);}
   if (status === "CANCELED" && !(named && await liveAccount(ctx.deps.query, named))) {return false;}
   const kept = await query(ctx.deps.query,

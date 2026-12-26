@@ -1216,6 +1216,7 @@ jobs:
           # Where core's operator alerts go (a failing provider, an AI server that does not answer).
           ALERT_EMAIL_TO: ${{ secrets.ALERT_EMAIL_TO }}
           BOT_STAFF_PHONES: ${{ secrets.BOT_STAFF_PHONES }}
+          STORE_SANDBOX_PHONES: ${{ secrets.STORE_SANDBOX_PHONES }}
           BOT_REVIEW_PHONE: ${{ secrets.BOT_REVIEW_PHONE }}
           BOT_REVIEW_CODE: ${{ secrets.BOT_REVIEW_CODE }}
           # Optional: empty values are skipped below.
@@ -1232,7 +1233,7 @@ jobs:
                     GITHUB_CLIENT_SECRET: .GH_OAUTH_CLIENT_SECRET, RESEND_API_KEY, GOOGLE_CLIENT_ID,
                     NOTION_CLIENT_SECRET, NOTION_CLIENT_ID,
                     GITHUB_CLIENT_ID: .GH_OAUTH_CLIENT_ID,
-                    DEV_AUTH_TOKEN, NTS_SERVICE_KEY, MAIL_FROM, ALERT_EMAIL_TO, BOT_STAFF_PHONES, BOT_REVIEW_PHONE, BOT_REVIEW_CODE,
+                    DEV_AUTH_TOKEN, NTS_SERVICE_KEY, MAIL_FROM, ALERT_EMAIL_TO, BOT_STAFF_PHONES, STORE_SANDBOX_PHONES, BOT_REVIEW_PHONE, BOT_REVIEW_CODE,
                     SENTRY_DSN, DD_API_KEY}
                  | with_entries(select((.value // "") != ""))' >"$file"
           npm exec --no-install -- wrangler secret bulk "$file" $WRANGLER_ENV

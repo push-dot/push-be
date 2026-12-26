@@ -34,7 +34,8 @@
     // Billing keys are encrypted at rest with TOKEN_ENCRYPTION_KEY.
     "MANAGED_AI": "1",
     "OWN_CODE_KEYS_ENABLED": "true",
-    // Comma list of user ids allowed to buy with App Store Sandbox / Google test purchases in production. Must include the Apple App Review demo account.
+    // Comma list of user ids allowed to buy with App Store Sandbox / Google test purchases in production, besides the phones: BOT_REVIEW_PHONE
+    // (the App Review account) and the secret STORE_SANDBOX_PHONES need no entry here and survive an account being made again.
     "STORE_SANDBOX_USER_IDS": "",
     "GITHUB_READ_ENABLED": "true",
     // The company web origin that verify, reset and invite mail links open.

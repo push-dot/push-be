@@ -169,6 +169,7 @@ export interface CoreEnv {
   /** Price of cloud browser time in micro-USD an hour (browser-charge.ts). Unset: the price in the code. */
   BROWSER_MICRO_PER_HOUR?: string;
   STORE_SANDBOX_USER_IDS?: string;
+  STORE_SANDBOX_PHONES?: string;
   APPLE_BUNDLE_ID?: string;
   APPLE_BOT_BUNDLE_ID?: string;
   APPLE_ROOT_PEM?: string;
