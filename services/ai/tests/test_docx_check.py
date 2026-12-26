@@ -56,6 +56,18 @@ async def test_a_number_in_any_text_part_of_the_package_is_found(part, xml):
     assert found["text"].startswith(TEXT)
 
 
+@pytest.mark.parametrize(("part", "xml"), [
+    ("word/_rels/document.xml.rels", f"<Relationships><Relationship Target=\"mailto:a@example.com?subject={NUMBER.replace('-', '%2D')}\" TargetMode=\"External\"/></Relationships>"),
+    ("customXml/item1.xml", f"<form><p>{NUMBER}</p></form>"),
+    ("customXml/item2.xml", f"<form rrn=\"{NUMBER}\"/>"),
+])
+async def test_a_number_in_a_link_address_or_in_custom_xml_is_found(part, xml):
+    found = await check_docx(_docx(_part(_run(TEXT)), **{"/" + part: xml}))
+    assert found["residentNumber"] is True
+    assert NUMBER not in found["text"]
+    assert MASKED in found["text"]
+
+
 async def test_a_number_in_a_text_box_is_found():
     box = f"<w:r><w:pict><w:txbxContent><w:p>{_run(NUMBER)}</w:p></w:txbxContent></w:pict></w:r>"
     assert (await check_docx(_docx(_part(_run(TEXT), box))))["residentNumber"] is True

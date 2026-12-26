@@ -5,6 +5,7 @@ import logging
 import re
 import zipfile
 from typing import Any, Final
+from urllib.parse import unquote
 from uuid import UUID
 from xml.etree import ElementTree
 
@@ -61,12 +62,25 @@ def docx_text(data: bytes) -> str:
 
 def _holds_text(name: str) -> bool:
     lower = name.lower()
-    return lower.startswith(("word/", "docprops/")) and lower.endswith(".xml") and not _NO_TEXT_PART.match(lower)
+    if lower.endswith(".rels"):
+        return True
+    return (lower.startswith(("word/", "docprops/", "customxml/")) and lower.endswith(".xml")
+            and not _NO_TEXT_PART.match(lower))
+
+
+def _whole_part_text(name: str, root: ElementTree.Element) -> list[str] | None:
+    """The text of a part that has no runs: where a link leads, and everything in the custom XML of an application."""
+    if name.lower().endswith(".rels"):
+        return [unquote(node.get("Target", "")) for node in root.iter()]
+    if not name.lower().startswith("customxml/"):
+        return None
+    return [value.strip() for node in root.iter() for value in (node.text, node.tail, *node.attrib.values()) if value]
 
 
 def docx_hidden_and_other_text(data: bytes) -> tuple[str, str]:
-    """What docx_text leaves in the file, as (the text a page shows, everything else). Every XML part below word/ and
-    docProps/ that can hold text of the person is read, and the size cap holds for all of them together."""
+    """What docx_text leaves in the file, as (the text a page shows, everything else). Every XML part below word/,
+    docProps/ and customXml/ that can hold text of the person and every link target is read, and the size cap holds
+    for all of them together."""
     shown: list[str] = []
     other: list[str] = []
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
@@ -77,6 +91,10 @@ def docx_hidden_and_other_text(data: bytes) -> tuple[str, str]:
             raise DocxTooLarge("docx text is too large")
         for info in (body, *rest):
             root = _part_root(archive, info)
+            whole = _whole_part_text(info.filename, root)
+            if whole is not None:
+                other.extend(whole)
+                continue
             for node in root.iter():
                 tag = _local(node.tag)
                 if tag == "p":
