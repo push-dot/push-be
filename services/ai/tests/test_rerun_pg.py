@@ -9,6 +9,8 @@ from uuid import uuid4
 
 import pytest
 
+from app.domain.services.document import DocumentService
+from app.workers.handlers.document import make_document
 from app.workers.handlers.ingest import make_ingest
 
 asyncpg = pytest.importorskip("asyncpg")
@@ -69,3 +71,40 @@ async def test_a_profile_fill_run_again_keeps_its_version_and_parses_no_second_d
     assert await ingest(ctx) == {"documentId": str(document)}
     assert len(parsed) == 1
     assert await count(db, "SELECT count(*) FROM document_versions WHERE document_id = $1", document) == 1
+
+
+async def test_a_document_job_run_again_answers_the_saved_version_and_asks_for_its_ingest_again(db):
+    user = await seed_user(db)
+    document, evidence = uuid4(), uuid4()
+    await db.q().execute(
+        "INSERT INTO documents (id, user_id, title, kind, template, status) VALUES ($1, $2, 't', 'RESUME', 'SIMPLE', 'DRAFT')",
+        document, user)
+    await db.q().execute(
+        "INSERT INTO career_evidence (id, user_id, kind, title, source_text) VALUES ($1, $2, 'PROJECT', 'p', '결제 서버를 고쳤어요')",
+        evidence, user)
+    ingests, checks = [], []
+
+    class Gate:
+        async def check(self, *_args):
+            checks.append(1)
+
+    class Core:
+        async def call(self, method, path, **kwargs):
+            ingests.append((path, kwargs["json"]))
+            return {}
+
+    class Approvals:
+        async def require_evidence_use(self, *_args):
+            pass
+
+    documents = DocumentService(db, Approvals(), Gate())
+    documents.core = Core()
+    body = {"expectedRevision": 1, "evidenceIds": [str(evidence)]}
+    ctx = job_ctx(user, {"documentId": str(document), "body": body})
+    handle = make_document(documents)
+    first = await handle(ctx)
+    again = await handle(ctx)
+    assert (again["operationId"], again["version"]["id"]) == (first["operationId"], first["version"]["id"])
+    assert await count(db, "SELECT count(*) FROM document_versions WHERE document_id = $1", document) == 1
+    assert ingests == [("/api/v1/internal/ingest", {"documentId": str(document)})] * 2
+    assert len(checks) == 1

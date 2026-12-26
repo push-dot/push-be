@@ -199,7 +199,7 @@ const queued = (row: Row): Queued => ({
 
 export const billingBusy = (): HttpError => new HttpError(429, "QUEUE_BUSY", "billing is busy", { retryAfterSec: 5, ahead: 0, reason: "BILLING_LOCKED" });
 
-// A charged job grants the month,reads the balance and reserves in one transaction that first locks the owner row, the lock
+// A charged job grants the month, reads the balance and reserves in one transaction that first locks the owner row, the lock
 // billing writes (store and Stripe refunds) take: a refund cannot land between the read and the reservation. Free jobs skip it.
 export const enqueueJob = async (db: Query, input: EnqueueInput, transaction?: Transaction): Promise<Queued> => {
   const existing = input.reads ? input.reads.existing : await existingOf(db, input.userId, input.idempotencyKey);
