@@ -15,7 +15,17 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 from sentry_sdk.transport import Transport
 
+from app.api.errors import RequestIDMiddleware, domain_error_handler, unhandled_error_handler
+from app.api.middleware import ApiMiddleware
+from app.domain.errors import DomainError, internal
+from app.domain.services.conversation import ConversationService
 from app.observability import init_observability
+from app.queue.dispatcher import Dispatcher, kick_app
+from app.queue.streams import Message, StreamQueue
+from app.queue.worker import Worker
+from app.workers.handlers.notify import make_notify
+from tests.queue_redis import GroupCheckedRedis
+from tests.test_queue_worker import MemoryJobs
 
 TEXT = os.environ["TEXT"]
 EVENTS: list[dict[str, Any]] = []
@@ -29,17 +39,6 @@ class Recorder(Transport):
 logging.basicConfig(level=logging.INFO, format="%(message)s")
 with patch("sentry_sdk.client.make_transport", lambda options: Recorder(options)):
     init_observability("svc", fastapi=True)
-
-from app.api.errors import RequestIDMiddleware, domain_error_handler, unhandled_error_handler  # noqa: E402
-from app.api.middleware import ApiMiddleware  # noqa: E402
-from app.domain.errors import DomainError, internal  # noqa: E402
-from app.domain.services.conversation import ConversationService  # noqa: E402
-from app.queue.dispatcher import Dispatcher, kick_app  # noqa: E402
-from app.queue.streams import Message, StreamQueue  # noqa: E402
-from app.queue.worker import Worker  # noqa: E402
-from app.workers.handlers.notify import make_notify  # noqa: E402
-from tests.queue_redis import GroupCheckedRedis  # noqa: E402
-from tests.test_queue_worker import MemoryJobs  # noqa: E402
 
 
 def fail(*_args: object, **_kwargs: object) -> Any:
@@ -140,9 +139,12 @@ def notify_handler() -> Any:
 
 def chat_job() -> None:
     """The in-process chat job of a turn that fails for the last time."""
-    ConversationService.graph = SimpleNamespace(astream=fail)  # type: ignore[assignment,misc]
     service = ConversationService.__new__(ConversationService)
-    nothing = lambda *_args, **_kwargs: asyncio.sleep(0)  # noqa: E731
+    service._harness_runtime = SimpleNamespace(astream=fail)
+
+    async def nothing(*_args: object, **_kwargs: object) -> None:
+        return None
+
     service.jobs = SimpleNamespace(emit=nothing, finish=nothing, status=nothing)
     service._store_failed_reply = service._notify_ai_done = nothing
     asyncio.run(service._run_job({
