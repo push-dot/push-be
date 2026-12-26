@@ -15,6 +15,7 @@ import type { Sql } from "./postgres.ts";
 import { ContainerRunner } from "./agent.ts";
 import { STOP_PATH } from "./own-key.ts";
 import { coreRuns } from "./core-runs.ts";
+import { machinesOff } from "./plan.ts";
 import { NO_SANDBOX } from "./runner.ts";
 import type { AgentRunner } from "./runner.ts";
 import { containerSandbox, idleMsOf, instanceOf } from "./sandbox.ts";
@@ -76,7 +77,7 @@ export class CodeSession {
       let runner: AgentRunner;
       try {
         const gate = gateOf(this.state, this.env, sessionId);
-        runner = runnerOf(this.state.container, tools, this.env.CODE_INSTANCE, this.env.CODE_IDLE_MS, egressOf(this.state, this.env, sessionId), gate, ownKeyOf(this.state, sessionId));
+        runner = runnerOf(this.state.container, tools, this.env.CODE_INSTANCE, this.env.CODE_IDLE_MS, egressOf(this.state, this.env, sessionId), gate, ownKeyOf(this.state, sessionId), () => machinesOff(this.env, Date.now()));
       } catch (error) {
         console.error(`code sandbox not set up: ${errorForLog(error)}`);
         return Promise.resolve(errorResponse(500, "NOT_CONFIGURED", error instanceof Error ? error.message : "sandbox is not configured", rid));
@@ -153,10 +154,10 @@ export function gateOf(state: DoState, env: CodeEnv, sessionId: string): EgressB
 
 function runnerOf(
   container: ContainerLike | undefined, tools: ToolEnv, instance: string | undefined, idle: string | undefined, egress: EgressFactory | undefined, gate: EgressBinding | undefined,
-  own: OwnKeyFactory | undefined,
+  own: OwnKeyFactory | undefined, off: () => boolean,
 ): AgentRunner {
   if (!container) {return NO_SANDBOX;}
-  return new ContainerRunner({ sandbox: containerSandbox(container, instanceOf(instance), Date.now, egress, idleMsOf(idle), gate, own), core: (userId) => coreRuns(tools, userId) });
+  return new ContainerRunner({ sandbox: containerSandbox(container, instanceOf(instance), Date.now, egress, idleMsOf(idle), gate, own, off), core: (userId) => coreRuns(tools, userId) });
 }
 
 function neonQuery(databaseUrl: string): Sql {

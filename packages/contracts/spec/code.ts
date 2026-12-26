@@ -73,7 +73,7 @@ export const routes: Array<Route> = [
   post("gateway", "/api/v1/code/sessions", {
     tag: "code",
     summary: "Create a Code session",
-    description: `${MODEL_RULE} Without model the session takes the plan default: PRO anthropic/claude-sonnet-5-5, ULTRA anthropic/claude-opus-5-5. text, when set, starts the first run. ${KEY_RULE} Without keySource the session starts with CREDITS. Without the AI transfer agreement: 403 CONSENT_REQUIRED. ${ATTACHMENTS_RULE}`,
+    description: `${MODEL_RULE} Without model the session takes the plan default: PRO anthropic/claude-sonnet-5-5, ULTRA anthropic/claude-opus-5-5. text, when set, starts the first run. ${KEY_RULE} Without keySource the session starts with CREDITS. Without the AI transfer agreement: 403 CONSENT_REQUIRED. 403 CODE_MACHINES_OFF while Code machines are off on the server. ${ATTACHMENTS_RULE}`,
     body: body(obj({ title: str, repoFullName: nullable(str), text: str, model: codeModel, keySource, attachments: attachmentIds }, [])),
     responses: { 200: ok(ref("CodeSession"), "Idempotent replay"), 201: ok(ref("CodeSession"), "Created") },
   }),
@@ -93,7 +93,7 @@ export const routes: Array<Route> = [
   post("gateway", "/api/v1/code/sessions/{id}/messages/stream", {
     tag: "code",
     summary: "Send a message and stream the run",
-    description: `${MODEL_RULE} A model here becomes the session's model for this and later runs; without one the session keeps its model. ${KEY_RULE} It becomes the session's keySource; without one the session keeps its own. Without the AI transfer agreement: 403 CONSENT_REQUIRED, also in a session that began with it; a run that is going stops when the agreement is taken back. ${ATTACHMENTS_RULE} Frames are id: <seq> + data: <json> with the event kind in type. A status frame with phase network_blocked is sent once per blocked host per run. Before a run starts the plan's Code limit is checked (GET /api/v1/me/code-limits). Used up and no purchased credits left: the run ends with an error frame, code CODE_LIMIT_REACHED and details CodeLimitReached. The status frame with phase running and the done frame carry purchasedCredits true when the run takes purchased credits.`,
+    description: `${MODEL_RULE} A model here becomes the session's model for this and later runs; without one the session keeps its model. ${KEY_RULE} It becomes the session's keySource; without one the session keeps its own. Without the AI transfer agreement: 403 CONSENT_REQUIRED, also in a session that began with it; a run that is going stops when the agreement is taken back. ${ATTACHMENTS_RULE} Frames are id: <seq> + data: <json> with the event kind in type. A status frame with phase network_blocked is sent once per blocked host per run. Before a run starts the plan's Code limit is checked (GET /api/v1/me/code-limits). Used up and no purchased credits left: the run ends with an error frame, code CODE_LIMIT_REACHED and details CodeLimitReached. The status frame with phase running and the done frame carry purchasedCredits true when the run takes purchased credits. 403 CODE_MACHINES_OFF while Code machines are off on the server.`,
     params: [pathParam("id")],
     body: body(obj({ text: str, model: codeModel, keySource, attachments: attachmentIds }, ["text"])),
     responses: { 200: sse({ event: any, network_blocked: ref("CodeNetworkBlocked") }, "Run events") },
@@ -126,7 +126,7 @@ export const routes: Array<Route> = [
   post("gateway", "/api/v1/code/sessions/{id}/publish/approve", {
     tag: "code",
     summary: "Push the publish and open the pull request",
-    description: "Needs an Idempotency-Key. Pushes the branch and opens the pull request once; a replay with the same key returns the stored publish. 404 NO_PUBLISH, 409 PUBLISH_NOT_PENDING once decided, 409 SESSION_BUSY while a run is active, 503 PUBLISH_UNAVAILABLE when publishing is not configured.",
+    description: "Needs an Idempotency-Key. Pushes the branch and opens the pull request once; a replay with the same key returns the stored publish. 404 NO_PUBLISH, 409 PUBLISH_NOT_PENDING once decided, 409 SESSION_BUSY while a run is active, 503 PUBLISH_UNAVAILABLE when publishing is not configured. 403 CODE_MACHINES_OFF while Code machines are off on the server.",
     params: [pathParam("id")],
     responses: { 200: ok(ref("CodePublish")), 404: { description: "NOT_FOUND or NO_PUBLISH" }, 409: { description: "PUBLISH_NOT_PENDING or SESSION_BUSY" } },
   }),
