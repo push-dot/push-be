@@ -5,6 +5,7 @@ import { kickAfterCommit } from "../jobs/enqueue.ts";
 import { queued, sendNotification } from "../push/notify.ts";
 import type { Ctx } from "../types.ts";
 import { plainLine } from "./bots.ts";
+import { companyStays } from "./recruiting-shared.ts";
 
 export const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -29,7 +30,7 @@ export const BRIEFING_DEADLINES = `SELECT x.user_id, p.id, p.title, p.id::text A
     LEFT JOIN LATERAL (
       SELECT id FROM conversations WHERE bot_id = pb.id ORDER BY created_at LIMIT 1
     ) c ON true
-    WHERE p.deadline = $1::date AND p.closed_at IS NULL AND COALESCE(s.notify_deadline, true)`;
+    WHERE p.deadline = $1::date AND p.closed_at IS NULL AND ${companyStays("p.company_id")} AND COALESCE(s.notify_deadline, true)`;
 
 const BRIEFING_INTERVIEWS = `SELECT e.user_id, e.id, e.title, e.starts_at, e.id::text AS source_id,
       'calendar_event' AS source_kind, pb.id AS bot_id, c.id AS conversation_id
@@ -75,7 +76,7 @@ const verifyBriefingSources = async (
   const postingIds = [...new Set(facts.flatMap((f) => (f.sourceKind === "posting" ? [f.sourceId] : [])))];
   const eventIds = [...new Set(facts.flatMap((f) => (f.sourceKind === "calendar_event" ? [f.sourceId] : [])))];
   const rows = await query(q,
-    `SELECT id::text AS id, 'posting' AS kind FROM job_postings WHERE id = ANY($1::uuid[])
+    `SELECT id::text AS id, 'posting' AS kind FROM job_postings p WHERE id = ANY($1::uuid[]) AND ${companyStays("p.company_id")}
      UNION ALL
      SELECT id::text AS id, 'calendar_event' AS kind FROM calendar_events WHERE id = ANY($2::uuid[])`,
     [postingIds, eventIds]);

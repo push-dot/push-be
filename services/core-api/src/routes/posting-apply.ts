@@ -13,7 +13,7 @@ import { snapshotText } from "./application-copy.ts";
 import { DEADLINE_EVENT_COLS, ON_DEADLINE_EVENT, deadlineEventSelect } from "./calendar.ts";
 import {
   sentByApply, sentToCompany, notFound, readObject, rejectFields, openableUrl, openClause, deadlineOpen,
-  withPublicStatus,
+  withPublicStatus, companyStays,
 } from "./recruiting-shared.ts";
 import { langOf } from "../reply-lang.ts";
 
@@ -112,7 +112,7 @@ const applySql = ({ calendar, stamp, snapshot }: ApplyTier): string => `WITH job
     INSERT INTO jobs (id, user_id, revision, company, title, source_kind, source_url, source_text, requirements, preferred, keywords, risks, deadline, language, archived, created_at, updated_at, source_posting_id, search_choseong, search_jamo)
     SELECT $1, $2, 1, $4, $5, 'TEXT', NULL, $6, $7::jsonb, '[]'::jsonb, '[]'::jsonb, '[]'::jsonb, $8, '', false, $9, $9, $3, $10, $11
     WHERE NOT EXISTS (SELECT 1 FROM applications a JOIN jobs j ON j.id = a.job_id WHERE a.user_id = $2 AND j.source_posting_id = $3)
-      AND EXISTS (SELECT 1 FROM job_postings p WHERE p.id = $3 AND ${takesApplication("$9", "$2", "$3")})
+      AND EXISTS (SELECT 1 FROM job_postings p WHERE p.id = $3 AND ${takesApplication("$9", "$2", "$3")} AND ${companyStays("p.company_id")})
     RETURNING id
   ), app AS (
     INSERT INTO applications (id, user_id, revision, job_id, company, title, stage, notes, applied_at, next_action_at, imported, created_at, updated_at, company_consent_version, company_consented_at${stamp ? ", stage_entered_at" : ""}${snapshot ? ", applicant_snapshot" : ""})
@@ -261,7 +261,7 @@ export async function applyPosting(ctx: Ctx, idRaw: string): Promise<Response> {
     const winner = await existingApplication(ctx, id);
     if (!winner) {
       // The write takes the same conditions: the posting went, or its deadline passed or moved, since the check.
-      const left = await one(ctx.deps.query, `SELECT NOT ${takesApplication("$2", "$3", "$1")} AS late FROM job_postings p WHERE p.id = $1`,
+      const left = await one(ctx.deps.query, `SELECT NOT ${takesApplication("$2", "$3", "$1")} AS late FROM job_postings p WHERE p.id = $1 AND ${companyStays("p.company_id")}`,
         [id, now, ctx.user.id]);
       if (!left) {throw notFound();}
       throw asBool(left.late) ? deadlinePassed(language) : new HttpError(500, "INTERNAL", "internal error");

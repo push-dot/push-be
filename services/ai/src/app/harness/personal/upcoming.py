@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 
 from app.framework.untrusted import as_data
 from app.harness.personal.tasks import other_active_jobs
+from app.infrastructure.posting_match import company_stays
 
 if TYPE_CHECKING:
     from app.db import DB
@@ -30,6 +31,7 @@ _DEADLINES = (
     "SELECT p.id, p.title, p.deadline FROM bookmarks b "
     "JOIN job_postings p ON p.id = b.posting_id "
     "WHERE b.user_id = $1 AND p.closed_at IS NULL AND p.deadline IS NOT NULL "
+    f"AND {company_stays('p.company_id')} "
     "AND p.deadline >= $2::date AND p.deadline <= $3::date "
     "ORDER BY p.deadline ASC, p.id ASC LIMIT 10"
 )
@@ -233,6 +235,7 @@ SELECT kind, line FROM (
     FROM bookmarks b
     JOIN job_postings p ON p.id = b.posting_id
     WHERE b.user_id = $1 AND p.closed_at IS NULL AND p.deadline IS NOT NULL
+      AND """ + company_stays("p.company_id") + """
       AND p.deadline >= $2::date AND p.deadline <= $3::date
     UNION ALL
     SELECT 'interview' AS kind,

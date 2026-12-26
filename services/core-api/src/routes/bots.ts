@@ -5,7 +5,7 @@ import type { JsonObject } from '../json.ts';
 import { HttpError, asBool, data, fieldError, jsonResponse, noContent, requireUuid, } from "../http.ts";
 import { pageOf, pageResult, revisionUpdate, ts } from "../page.ts";
 import type { Ctx } from "../types.ts";
-import { readObject, rejectFields, textOf, httpsUrl } from "./recruiting-shared.ts";
+import { readObject, rejectFields, textOf, httpsUrl, companyStays } from "./recruiting-shared.ts";
 import { requireAgentConsent } from "../agent-consent.ts";
 import { botRef, ensurePushBot, notFound, resolveBot } from "./bot-resolve.ts";
 import type { BotRow } from "./bot-resolve.ts";
@@ -167,7 +167,7 @@ const botDetailDto = (row: BotRow): JsonObject => ({
 // Every bot read is bot_state_v filtered on its own user_id. The filter then reaches the scan of bots
 // inside the view, and only the caller's bots are evaluated.
 const BOT_SELECT = "SELECT s.* FROM bot_state_v s WHERE s.user_id = $1";
-const BOT_POSTING_SELECT = `SELECT s.*, p.title AS posting_title, p.deadline::text AS posting_deadline, (p.closed_at IS NOT NULL) AS posting_closed,
+const BOT_POSTING_SELECT = `SELECT s.*, p.title AS posting_title, p.deadline::text AS posting_deadline, (p.closed_at IS NOT NULL OR NOT ${companyStays("p.company_id")}) AS posting_closed,
     (SELECT f.fit_score FROM posting_fit_cache f WHERE f.user_id = s.user_id AND f.posting_id = s.posting_id
      ORDER BY f.created_at DESC LIMIT 1) AS fit_score
   FROM bot_state_v s LEFT JOIN job_postings p ON p.id = s.posting_id WHERE s.user_id = $1`;
