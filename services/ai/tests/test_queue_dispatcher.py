@@ -80,6 +80,9 @@ class MemoryDB:
     async def expire_approvals(self, now):
         return None
 
+    async def expire_syncs(self, now):
+        return 0
+
     async def expire_handovers(self, now):
         return 0
 
