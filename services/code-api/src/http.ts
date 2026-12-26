@@ -3,6 +3,8 @@
  * `{ error: { code, message, requestId, details } }`.
  */
 
+import { errorForLog } from "./error-log.ts";
+
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export const SQLSTATE = /^[0-9A-Z]{5}$/;
@@ -63,6 +65,7 @@ export function errorResponse(status: number, code: string, message: string, rid
 }
 
 export function errorOf(err: HttpError, rid: string): Response {
+  if (err.status >= 500) {console.error(`code-api answered ${err.status} ${err.code} rid=${rid}: ${errorForLog(err)}`);}
   return errorResponse(err.status, err.code, err.message, rid, err.details);
 }
 

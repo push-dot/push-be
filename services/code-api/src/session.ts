@@ -328,6 +328,7 @@ export class SessionRuntime {
         await this.markCancelled(sessionId, "client");
         return;
       }
+      console.error(`code session ${sessionId} run failed: ${errorForLog(error)}`);
       await this.persist(sessionId, "error", { code: "RUN_FAILED" });
       this.ended.set(sessionId, "failed");
       await this.store.setStatus(sessionId, "failed", this.now().toISOString(), "failed");

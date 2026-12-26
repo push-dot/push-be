@@ -4,6 +4,7 @@
  * after POST /start has already answered.
  */
 
+import { errorForLog } from "./error-log.ts";
 import { neon } from "@neondatabase/serverless";
 
 import { ANSWER_PATH, BLOCKED_PATH } from "./egress.ts";
@@ -77,6 +78,7 @@ export class CodeSession {
         const gate = gateOf(this.state, this.env, sessionId);
         runner = runnerOf(this.state.container, tools, this.env.CODE_INSTANCE, this.env.CODE_IDLE_MS, egressOf(this.state, this.env, sessionId), gate, ownKeyOf(this.state, sessionId));
       } catch (error) {
+        console.error(`code sandbox not set up: ${errorForLog(error)}`);
         return Promise.resolve(errorResponse(500, "NOT_CONFIGURED", error instanceof Error ? error.message : "sandbox is not configured", rid));
       }
       this.runner = runner;
