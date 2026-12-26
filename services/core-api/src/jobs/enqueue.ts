@@ -43,6 +43,8 @@ const EXISTING = "SELECT id, queue FROM ai_jobs WHERE user_id = $1 AND idempoten
 const PROVIDER_BLOCK = "SELECT cause FROM provider_blocks ORDER BY opened_at LIMIT 1";
 const PROVIDER_JOB_TYPES = new Set(["chat", "employer_ai", "document", "fit", "ingest"]);
 
+const isGoneChat = (error: unknown): boolean => String(error).includes("ai_jobs_conversation_id_fkey");
+
 const existingOf = async (db: Query, userId: string, key: string | undefined) => (key ? one(db, EXISTING, [userId, key]) : undefined);
 
 const blockOf = async (db: Query, type: JobType) => (PROVIDER_JOB_TYPES.has(type) ? one(db, PROVIDER_BLOCK) : undefined);
@@ -267,6 +269,8 @@ export const enqueueJob = async (db: Query, input: EnqueueInput, transaction?: T
   } catch (error) {
     // A Stripe webhook holds the owner row longer than a send should wait; nothing was written, so the client retries.
     if (isLockTimeout(error)) {throw new HttpError(429, "QUEUE_BUSY", "billing is busy", { retryAfterSec: 5, ahead: 0, reason: "BILLING_LOCKED" });}
+    // The chat was deleted after this request read it; nothing was written.
+    if (isGoneChat(error)) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
     if (!isUnique(error) || !input.idempotencyKey) {throw error;}
     const raced = await one(db, EXISTING, [input.userId, input.idempotencyKey]);
     // The earlier send's job went again in between, with its chat.
