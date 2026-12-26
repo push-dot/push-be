@@ -12,11 +12,16 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
+from collections.abc import Iterable
+from typing import TYPE_CHECKING, Any
 
 from app.pg_connection import PgConnection
 from app.pg_signin import parse_dsn
 from app.pg_stream import open_tcp_stream, open_websocket_stream
 from app.pg_values import PgError
+
+if TYPE_CHECKING:
+    from types import TracebackType
 
 
 class _LocalConnectionPool:
@@ -107,7 +112,7 @@ class _ScopeState:
     def __init__(self) -> None:
         self.conn: PgConnection | None = None
         self.lock = asyncio.Lock()
-        self.token: contextvars.Token | None = None
+        self.token: contextvars.Token[Any] | None = None
 
 
 _request_state: contextvars.ContextVar[_ScopeState | None] = contextvars.ContextVar(
@@ -130,7 +135,7 @@ class PgPool:
         self._max_size = max(1, max_size)
         self._local_pool: _LocalConnectionPool | None = None
 
-    def acquire(self):
+    def acquire(self) -> _Acquire:
         return _Acquire(self)
 
     def _request_scope(self) -> _ScopeState | None:
@@ -172,7 +177,7 @@ class PgPool:
             except ValueError:
                 _request_state.set(None)
 
-    async def _call(self, method: str, *args):
+    async def _call(self, method: str, *args: Any) -> Any:
         state = self._request_scope()
         if state is not None:
             async with state.lock:
@@ -198,19 +203,19 @@ class PgPool:
             finally:
                 await pool.checkin(conn, drop=drop)
 
-    async def execute(self, sql: str, *args) -> str:
+    async def execute(self, sql: str, *args: Any) -> str:
         return await self._call("execute", sql, *args)
 
-    async def executemany(self, sql: str, seq) -> None:
+    async def executemany(self, sql: str, seq: Iterable[Iterable[Any]]) -> None:
         await self._call("executemany", sql, seq)
 
-    async def fetch(self, sql: str, *args):
+    async def fetch(self, sql: str, *args: Any) -> Any:
         return await self._call("fetch", sql, *args)
 
-    async def fetchrow(self, sql: str, *args):
+    async def fetchrow(self, sql: str, *args: Any) -> Any:
         return await self._call("fetchrow", sql, *args)
 
-    async def fetchval(self, sql: str, *args):
+    async def fetchval(self, sql: str, *args: Any) -> Any:
         return await self._call("fetchval", sql, *args)
 
     async def close(self) -> None:
@@ -246,7 +251,7 @@ class _Acquire:
         self._local_hold = True
         return self.conn
 
-    async def __aexit__(self, exc_type, exc, tb):
+    async def __aexit__(self, exc_type: type[BaseException] | None, exc: BaseException | None, tb: TracebackType | None) -> bool:
         state = self.state
         try:
             if state is not None:

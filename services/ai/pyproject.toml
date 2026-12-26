@@ -107,9 +107,16 @@ warn_unreachable = true
 # Most third-party packages here ship no stubs.
 ignore_missing_imports = true
 
-# These folders have all their hints.
+# Everything listed has all its hints, app.harness apart.
 [[tool.mypy.overrides]]
-module = ["app.domain.*", "app.infrastructure.*", "app.queue.*", "app.framework.*", "app.rag.*", "app.embedding.*", "app.ingest.*", "app.workers.*", "app.api.*"]
+module = ["app.*"]
 disallow_untyped_defs = true
 disallow_incomplete_defs = true
 disallow_any_generics = true
+
+# app.harness does not have its hints yet.
+[[tool.mypy.overrides]]
+module = ["app.harness.*"]
+disallow_untyped_defs = false
+disallow_incomplete_defs = false
+disallow_any_generics = false
