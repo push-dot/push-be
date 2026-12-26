@@ -30,7 +30,11 @@ class ProviderHold:
         # Notify jobs must never be held behind an AI provider circuit.
         if job.get("type") not in {"chat", "employer_ai", "document", "fit", "ingest"}:
             return None
-        ai = (job.get("payload") or {}).get("ai") or {}
+        payload = job.get("payload") or {}
+        # Ingest embeds on our own server. Only a source (a scan, a profile draft) and a reindex can call the provider.
+        if job.get("type") == "ingest" and not (payload.get("sourceId") or payload.get("reindex")):
+            return None
+        ai = payload.get("ai") or {}
         return str(ai.get("provider") or "OPENAI")
 
     async def _hold(self, job: dict[str, Any], msg: Message) -> None:

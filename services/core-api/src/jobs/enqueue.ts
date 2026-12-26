@@ -26,6 +26,8 @@ export type EnqueueInput = {
   liveOwner?: boolean;
   /** The request-key row and the provider block, when the caller has just read them with `enqueueReads`. */
   reads?: EnqueueReads;
+  /** Written also while a provider block is open: the worker keeps it queued until it can run. */
+  whileBlocked?: true;
 };
 
 // FOR SHARE: a deletion request in flight either commits first and this finds no row, or waits until the job exists.
@@ -198,7 +200,7 @@ export const enqueueJob = async (db: Query, input: EnqueueInput, transaction?: T
   const existing = input.reads ? input.reads.existing : await existingOf(db, input.userId, input.idempotencyKey);
   if (existing) {return { ...queued(existing), existed: true };}
   // Only the job types the worker holds behind the provider circuit (ai queue/worker.py _provider_of) are refused.
-  const block = input.reads ? input.reads.block : await blockOf(db, input.type);
+  const block = input.whileBlocked ? undefined : input.reads ? input.reads.block : await blockOf(db, input.type);
   if (block) {
     throw new HttpError(503, "NEEDS_PERSON", "AI provider needs an operator", {
       cause: String(block.cause),

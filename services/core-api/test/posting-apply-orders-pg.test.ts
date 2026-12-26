@@ -115,5 +115,6 @@ test("an application that was stored is answered 201 while the AI provider is bl
   const res = await db!.call(made.user, "POST", `/postings/${made.posting}/apply`, {}, {
     query: async (sql, params) => (sql.includes("FROM provider_blocks") ? { rows: [{ cause: "CREDIT" }], rowCount: 1 } : queryAs(sql, params)),
   }, { headers: { "idempotency-key": made.keys[0] }, realKeys: true });
-  assert.deepEqual([res.status, await applications(made)], [201, 1]);
+  const jobs = (await db!.pg.query("SELECT status FROM ai_jobs WHERE user_id = $1 AND type = 'ingest'", [made.user.id])).rows;
+  assert.deepEqual([res.status, await applications(made), jobs.map((job) => job.status)], [201, 1, ["QUEUED"]]);
 });
