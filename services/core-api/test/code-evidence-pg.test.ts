@@ -9,6 +9,7 @@ import { transferState } from "../../code-api/src/transfer.ts";
 import { asJsonObject } from "../src/json.ts";
 import { botsPg } from "../test-support/bots-pg.ts";
 import type { BotsPg, Person } from "../test-support/bots-pg.ts";
+import { stopBefore } from "../test-support/stop.ts";
 
 const URL_ = process.env.BILLING_PG_URL;
 const SKIP = "set BILLING_PG_URL to a migrated Postgres";
@@ -261,3 +262,26 @@ test("Code reads the stored AI transfer agreement", async (t) => {
   await rows("UPDATE user_consents SET ai_transfer_version = '2.0' WHERE user_id = $1::uuid", [user.id]);
   assert.deepEqual(await state(), { agreed: true, needs: null });
 });
+
+for (const [optionId, marker, status, kept, resumes] of [
+  ["add", "INSERT INTO chat_jobs", 202, ["USER_PROVIDED"], 1],
+  ["skip", "DELETE FROM career_evidence", 200, [], 0],
+] as const) {
+  test(`a stop after the ${optionId} answer leaves the card and the draft as they were`, async (t) => {
+    if (!db) {return t.skip(SKIP);}
+    const user = await db.person("PRO");
+    const { thread, approvalId } = await openDraft(user);
+    const jobs = () => count("SELECT count(*)::int AS n FROM chat_jobs WHERE conversation_id = $1::uuid", [thread]);
+    const drafts = async () => (await rows("SELECT verification_status FROM career_evidence WHERE user_id = $1::uuid", [user.id])).map((row) => row.verification_status);
+    const before = await jobs();
+    const answer = (extra: Parameters<BotsPg["call"]>[4]) => db!.call(
+      user, "POST", `/conversations/${thread}/approvals/${approvalId}`, { optionId },
+      { fetch: async () => new Response("{}"), ...extra }, { env: { AI_ORIGIN: "https://ai.example.test" } },
+    );
+
+    assert.equal((await answer({ ...stopBefore(marker, db.queryAs(user), db.pg.transaction!), capture: () => {} })).status, 500);
+    assert.deepEqual([(await card(approvalId)).status, await drafts(), await jobs()], ["PENDING", ["PENDING"], before]);
+    assert.equal((await answer({})).status, status);
+    assert.deepEqual([(await card(approvalId)).status, await drafts(), await jobs()], ["APPROVED", kept, before + resumes]);
+  });
+}

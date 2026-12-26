@@ -197,7 +197,9 @@ const queued = (row: Row): Queued => ({
   queue: queueNameOf(row.queue),
 });
 
-// A charged job grants the month, reads the balance and reserves in one transaction that first locks the owner row, the lock
+export const billingBusy = (): HttpError => new HttpError(429, "QUEUE_BUSY", "billing is busy", { retryAfterSec: 5, ahead: 0, reason: "BILLING_LOCKED" });
+
+// A charged job grants the month,reads the balance and reserves in one transaction that first locks the owner row, the lock
 // billing writes (store and Stripe refunds) take: a refund cannot land between the read and the reservation. Free jobs skip it.
 export const enqueueJob = async (db: Query, input: EnqueueInput, transaction?: Transaction): Promise<Queued> => {
   const existing = input.reads ? input.reads.existing : await existingOf(db, input.userId, input.idempotencyKey);
@@ -268,7 +270,7 @@ export const enqueueJob = async (db: Query, input: EnqueueInput, transaction?: T
     return queued(row);
   } catch (error) {
     // A Stripe webhook holds the owner row longer than a send should wait; nothing was written, so the client retries.
-    if (isLockTimeout(error)) {throw new HttpError(429, "QUEUE_BUSY", "billing is busy", { retryAfterSec: 5, ahead: 0, reason: "BILLING_LOCKED" });}
+    if (isLockTimeout(error)) {throw billingBusy();}
     // The chat was deleted after this request read it; nothing was written.
     if (isGoneChat(error)) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
     if (!isUnique(error) || !input.idempotencyKey) {throw error;}
