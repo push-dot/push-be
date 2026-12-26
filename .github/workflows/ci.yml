@@ -43,6 +43,7 @@ jobs:
       vps: ${{ steps.filter.outputs.vps }}
       sms_api: ${{ steps.filter.outputs.sms_api }}
       code: ${{ steps.filter.outputs.code }}
+      reader: ${{ steps.filter.outputs.reader }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -77,6 +78,7 @@ jobs:
           vps=false
           sms_api=false
           code=false
+          reader=false
           if match '^(docs/ai-providers\.json|services/ai/|infra/vps/|packages/contracts/|services/code-api/src/models\.ts|\.github/workflows/ci\.yml)'; then ai=true; fi
           if match '^(services/gateway/|packages/contracts/|package\.json|package-lock\.json|\.github/workflows/ci\.yml)'; then gateway=true; fi
           if match '^(docs/ai-providers\.json|services/ai/src/(app|push_agent)/harness/|services/(core-api|code-api|browser-worker)/|packages/contracts/|package\.json|package-lock\.json|\.github/workflows/ci\.yml)'; then core=true; fi
@@ -84,6 +86,7 @@ jobs:
           if match '^(services/ai/|infra/vps/|\.github/scripts/ssh-vps\.sh|\.github/workflows/ci\.yml)'; then vps=true; fi
           if match '^(services/sms-api/|\.github/workflows/ci\.yml)'; then sms_api=true; fi
           if match '^(docs/ai-providers\.json|services/code-api/|services/browser-worker/|package\.json|package-lock\.json|\.github/workflows/ci\.yml)'; then code=true; fi
+          if match '^(services/picture-reader/|services/ai/src/app/domain/sensitive_numbers\.py|\.github/workflows/ci\.yml)'; then reader=true; fi
           deploy=false
           stage=production
           while IFS='=' read -r key value; do
@@ -99,6 +102,7 @@ jobs:
             db=true
             sms_api=true
             code=true
+            reader=true
             # A release reuses the develop run only when every job of it ran, the VPS ones too.
             if [ "$stage" = staging ]; then vps=true; fi
           elif [ "$EVENT_NAME" = "push" ]; then
@@ -111,6 +115,7 @@ jobs:
             vps=false
             sms_api=false
             code=false
+            reader=false
           fi
           # develop was green with exactly this content: the tests do not run again. deploy and stage stay.
           reuse=false
@@ -123,9 +128,10 @@ jobs:
             vps=false
             sms_api=false
             code=false
+            reader=false
           fi
           printf '%s\n' "reuse=$reuse" "ai=$ai" "gateway=$gateway" "core=$core" "db=$db" \
-            "deploy=$deploy" "stage=$stage" "vps=$vps" "sms_api=$sms_api" "code=$code" >> "$GITHUB_OUTPUT"
+            "deploy=$deploy" "stage=$stage" "vps=$vps" "sms_api=$sms_api" "code=$code" "reader=$reader" >> "$GITHUB_OUTPUT"
 
   # The numbers in health.json may only get better. No path filter and no needs: it runs on every change.
   health:
@@ -631,6 +637,29 @@ jobs:
         working-directory: services/sms-api
         run: PYTHONPATH=src python3 -m unittest discover -s tests -v
 
+  test-reader:
+    needs: changes
+    if: needs.changes.outputs.reader == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: services/picture-reader/uv.lock
+      - name: A Korean font for the made-up pictures
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fonts-nanum
+      - name: Test
+        working-directory: services/picture-reader
+        run: |
+          uv sync --locked --python 3.14
+          uv run --no-sync python -m pytest -s
+
   # Static checks for the VPS: shellcheck, `docker compose config`, and
   # bin/check-compose (no docker.sock, privileged, host namespaces or Dokploy).
   test-vps:
@@ -762,7 +791,7 @@ jobs:
   # before it failed, so this job always runs and reads the results. Nothing waits for it.
   merge-ok:
     name: merge-ok (${{ github.event_name }})
-    needs: [changes, health, test-ai, lint-ai, lint-ts, test-gateway, test-db, test-browser, test-core, test-code-api, test-sms-api, test-vps, test-vps-logs, bundle-core, bundle-gateway, bundle-code-api, release-content]
+    needs: [changes, health, test-ai, lint-ai, lint-ts, test-gateway, test-db, test-browser, test-core, test-code-api, test-sms-api, test-vps, test-vps-logs, test-reader, bundle-core, bundle-gateway, bundle-code-api, release-content]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 2

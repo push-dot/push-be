@@ -1,0 +1,7 @@
+*
+!services/picture-reader/pyproject.toml
+!services/picture-reader/uv.lock
+!services/picture-reader/models.sha256
+!services/picture-reader/src/**
+!services/ai/src/app/domain/sensitive_numbers.py
+**/__pycache__
