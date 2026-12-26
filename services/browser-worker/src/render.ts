@@ -5,6 +5,7 @@ import type { BrowserUsageInput } from "./core.ts";
 import { errorForLog } from "./error-log.ts";
 import { isPrivateHost, isRecord } from "./policy.ts";
 import type { BrowserBinding, BrowserEnv } from "./types.ts";
+import { ignored } from "./ignored.ts";
 
 const RENDER_MS = 40_000;
 const QUIET_MS = 8000;
@@ -61,7 +62,7 @@ const renderPage: Renderer = async (binding, url, meter) => {
         return mayLoad(request.url(), main, host) ? route.continue() : route.abort("blockedbyclient");
       });
       await page.goto(url, { waitUntil: "domcontentloaded", timeout: RENDER_MS });
-      await page.waitForLoadState("networkidle", { timeout: QUIET_MS }).catch(() => undefined);
+      await page.waitForLoadState("networkidle", { timeout: QUIET_MS }).catch(() => ignored("a page that never goes quiet is read as it is"));
       const text: unknown = await page.evaluate("document.body.innerText");
       return { url: page.url(), text: String(text ?? "").slice(0, MAX_TEXT) };
     };
@@ -72,7 +73,7 @@ const renderPage: Renderer = async (binding, url, meter) => {
   } finally {
     clearTimeout(timer);
     if (!browser.isConnected()) {meter.lost();}
-    await browser.close().catch(() => undefined);
+    await browser.close().catch(() => ignored("Cloudflare ends an abandoned browser by itself"));
   }
 };
 

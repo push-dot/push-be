@@ -19,6 +19,8 @@ import {
   sanitizeForm,
 } from "./policy.ts";
 import type { BrowserBinding, FormState, StorageState } from "./types.ts";
+import { errorForLog } from "./error-log.ts";
+import { ignored } from "./ignored.ts";
 
 export class DriverError extends Error {
   code: string;
@@ -177,7 +179,7 @@ export class CloudflareBrowserDriver implements BrowserDriver {
         const srcs: unknown = await frame.evaluate(IFRAME_SRCS_JS);
         if (Array.isArray(srcs)) {frameSrcs.push(...srcs.map(String));}
       } catch {
-        // A frame that navigated away is not part of this snapshot.
+        ignored("a frame that navigated away is not part of this snapshot");
       }
     }
     const [title, text, elements, form] = await Promise.all([
@@ -276,8 +278,8 @@ export class CloudflareBrowserDriver implements BrowserDriver {
         for (const selector of MASK_SELECTORS) {locators.push(frame.locator(selector));}
         await frame.evaluate(MASK_BY_LABEL_JS);
         locators.push(frame.locator('[data-push-mask="1"]'));
-      } catch {
-        // A frame that navigated away has no fields to mask.
+      } catch (error) {
+        console.warn("browser frame not masked by field label", errorForLog(error));
       }
     }
     return locators;
@@ -322,15 +324,15 @@ export class CloudflareBrowserDriver implements BrowserDriver {
       try {
         await browser.close();
       } catch {
-        // Already gone.
+        ignored("the browser is gone already");
       }
     }
     // close() on a connected browser only disconnects; end the Browser Run session explicitly.
     if (sessionId && typeof this.binding.closeSession === "function") {
       try {
         await this.binding.closeSession(sessionId);
-      } catch {
-        // The session may already have expired.
+      } catch (error) {
+        console.warn("browser session not ended", errorForLog(error));
       }
     }
   }
