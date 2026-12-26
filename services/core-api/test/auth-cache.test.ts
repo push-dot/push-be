@@ -54,6 +54,16 @@ test("an entry never outlives its token", () => {
   assert.equal(cache.size, 0);
 });
 
+test("dropping a person keeps the entries of the others", () => {
+  const cache = new AuthCache();
+  const { user } = ctxFor({ query: async () => ({ rows: [], rowCount: 0 }) });
+  cache.put("mine", user, NOW, NOW + 1000);
+  cache.put("theirs", { ...user, id: "another" }, NOW, NOW + 1000);
+  cache.dropUser(user.id);
+  assert.equal(cache.get("mine", NOW), undefined);
+  assert.equal(cache.get("theirs", NOW)?.id, "another");
+});
+
 test("without a cache every request queries", async () => {
   const counter = { n: 0 };
   await resolveUser(ctxOf("GET", undefined, NOW, counter), "tok");
