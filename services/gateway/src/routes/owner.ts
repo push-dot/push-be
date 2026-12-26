@@ -62,6 +62,7 @@ function isCore(method: string, path: string): boolean {
     || path === "/api/v1/auth/email/signup/phone/send"
     || path === "/api/v1/auth/email/signup/phone"
     || path === "/api/v1/auth/email/verify"
+    || path === "/api/v1/auth/email/signup/invite"
     || path === "/api/v1/auth/email/login"
     || path === "/api/v1/auth/email/password-reset"
     || path === "/api/v1/auth/email/password-reset/confirm"

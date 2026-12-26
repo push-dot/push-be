@@ -1195,6 +1195,7 @@ test("email auth posts are owned by core", () => {
     "/api/v1/auth/email/signup/phone/send",
     "/api/v1/auth/email/signup/phone",
     "/api/v1/auth/email/verify",
+    "/api/v1/auth/email/signup/invite",
     "/api/v1/auth/email/login",
     "/api/v1/auth/email/password-reset",
     "/api/v1/auth/email/password-reset/confirm",

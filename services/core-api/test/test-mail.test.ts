@@ -86,3 +86,13 @@ test("wrangler.jsonc sets TEST_MAIL_KEEP for staging alone", () => {
   assert.equal(config.match(/TEST_MAIL_KEEP/g)?.length, 1);
   assert.match(config.slice(config.indexOf('"env"')), /"staging": \{[\s\S]*?"vars": \{[^}]*"TEST_MAIL_KEEP": "true"/);
 });
+
+test("wrangler.jsonc gives staging and production their own https APP_WEB_ORIGIN", () => {
+  const config = readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8").replaceAll(/^\s*\/\/.*$/gm, "");
+  const env = config.indexOf('"env"');
+  const production = /"APP_WEB_ORIGIN": "(https:\/\/[^"]+)"/.exec(config.slice(0, env))?.[1];
+  const staging = /"staging": \{[\s\S]*?"vars": \{[^}]*"APP_WEB_ORIGIN": "(https:\/\/[^"]+)"/.exec(config.slice(env))?.[1];
+  assert.ok(production);
+  assert.ok(staging);
+  assert.notEqual(staging, production);
+});

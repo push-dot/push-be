@@ -27,6 +27,10 @@ const REPLAYS = new Map<string, Replay>([
     const body = await session(ctx, row);
     return body ? data(200, body, ctx.rid) : null;
   }],
+  ["/api/v1/auth/email/signup/invite", async (ctx, row) => {
+    const body = await session(ctx, row);
+    return body ? data(200, body, ctx.rid) : null;
+  }],
   ["/api/v1/auth/phone/verify", async (ctx, row) => {
     const body = await session(ctx, row);
     return body ? data(200, { ...body, created: row.created === true }, ctx.rid) : null;
@@ -47,7 +51,7 @@ const claimRow = async (ctx: Ctx, claim: Claim, bodyHash: string): Promise<boole
   [claim.path, claim.key, bodyHash, claim.at]));
 
 /**
- * The five sign-in calls that spend a code or a token honour Idempotency-Key, before any limit or attempt count.
+ * The six sign-in calls that spend a code or a token honour Idempotency-Key, before any limit or attempt count.
  * Without the header, or with one that is no UUID, `run` is all that happens.
  */
 export const repeatableSignIn = async (ctx: Ctx, path: string, run: (inner: Ctx) => Promise<Response>): Promise<Response> => {
