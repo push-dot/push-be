@@ -2,7 +2,7 @@ import type { Row } from "../db.ts";
 import type { JsonObject } from "../json.ts";
 import { one, query, withCalendar } from "../db.ts";
 import { HttpError, asBool, data, fieldError, noContent, requireUuid } from "../http.ts";
-import { enqueueIngest } from "../jobs/ingest.ts";
+import { enqueueIngestAfterSave } from "../jobs/ingest.ts";
 import { pageOf, ts } from "../page.ts";
 import { encodeCursor } from "../time.ts";
 import type { Ctx } from "../types.ts";
@@ -139,7 +139,7 @@ const KINDS: Record<Kind, KindRule> = {
     kept: "SELECT 1 FROM material_bin WHERE user_id = $1 AND kind = 'file' AND id = $2",
     // Its search nodes went with the row, so the file is read again.
     restore: async (ctx, id) => {
-      if (await changed(ctx, UNBIN_FILE, [ctx.user.id, id])) {await enqueueIngest(ctx, { sourceId: id });}
+      if (await changed(ctx, UNBIN_FILE, [ctx.user.id, id])) {await enqueueIngestAfterSave(ctx, { sourceId: id });}
     },
   },
   document: {

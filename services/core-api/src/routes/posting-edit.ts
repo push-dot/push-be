@@ -1,6 +1,6 @@
 import { isUndefinedColumn, one, query } from "../db.ts";
 import type { JsonObject } from "../json.ts";
-import { enqueueIngest } from "../jobs/ingest.ts";
+import { enqueueIngestAfterSave } from "../jobs/ingest.ts";
 import { searchFields } from "../hangul.ts";
 import { HttpError, data, fieldError, jsonList, pageBody, requireUuid } from "../http.ts";
 import { pageOf, pageResult } from "../page.ts";
@@ -114,7 +114,7 @@ export async function createPosting(ctx: Ctx): Promise<Response> {
     }
   }
   ctx.deps.cache?.clear();
-  await enqueueIngest(ctx, { postingId: id });
+  await enqueueIngestAfterSave(ctx, { postingId: id });
   return data(201, postingDto({
     id, company, title, job_category: body.jobCategory, image_key: imageKey, skills, career_min: careerMin,
     career_max: careerMax, location, employment_type: body.employmentType, deadline, source_url: sourceUrl,
