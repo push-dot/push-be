@@ -68,7 +68,7 @@ async def test_pg_jobs_sql_round_trip():
         await conn.execute(
             "INSERT INTO credit_reservations (job_id, user_id, amount_micro, status) VALUES ($1, $2, 80, 'RESERVED')",
             CHAT, OWNER)
-        assert await db.mark_retry([CHAT], NOW) == [{"id": CHAT, "queue": "q:chat", "status": "RETRY"}]
+        assert await db.mark_retry([CHAT], NOW) == [{"id": CHAT, "queue": "q:chat", "status": "RETRY", "attempts": 1}]
         again = await db.pending_jobs(NOW)
         assert [row["id"] for row in again] == [CHAT]
         # The second lost heartbeat exhausts max_attempts=2: DEAD and the hold is released.

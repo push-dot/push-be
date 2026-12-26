@@ -59,10 +59,10 @@ class PgJobs(AdminJobs):
                 "WHERE ai_jobs.id = seen.id AND ai_jobs.status = 'RUNNING' "
                 "AND (seen.beat IS NULL OR ai_jobs.heartbeat_at IS NOT DISTINCT FROM seen.beat) "
                 "RETURNING ai_jobs.id, ai_jobs.id AS job_id, ai_jobs.user_id, ai_jobs.company_id, "
-                "ai_jobs.queue, ai_jobs.status"),
+                "ai_jobs.queue, ai_jobs.status, ai_jobs.attempts"),
             now, ids, seen)
         await close_each(self.conn, [row for row in rows if row["status"] == "DEAD"], now)
-        return [_row(row, "id", "queue", "status") for row in rows]
+        return [_row(row, "id", "queue", "status", "attempts") for row in rows]
 
     async def pending_jobs(self, now: datetime) -> list[dict[str, Any]]:
         rows = await self.conn.fetch(

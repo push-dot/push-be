@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import inspect
+import logging
 import os
 from collections.abc import AsyncIterator, Iterable
 from contextlib import AsyncExitStack, asynccontextmanager
@@ -138,7 +139,8 @@ async def _db_ready(app: FastAPI) -> bool:
             return False
         await asyncio.wait_for(_maybe_await(fetchval("SELECT 1")), READY_TIMEOUT_S)
         return True
-    except Exception:
+    except Exception as err:
+        logging.getLogger(__name__).warning("readiness: database check failed: %s", type(err).__name__)
         return False
 
 
@@ -159,12 +161,14 @@ async def _redis_ready(app: FastAPI) -> bool:
                 socket_timeout=READY_TIMEOUT_S,
             )
             owned = True
-        except Exception:
+        except Exception as err:
+            logging.getLogger(__name__).warning("readiness: redis client failed: %s", type(err).__name__)
             return False
     try:
         await asyncio.wait_for(_maybe_await(client.ping()), READY_TIMEOUT_S)
         return True
-    except Exception:
+    except Exception as err:
+        logging.getLogger(__name__).warning("readiness: redis check failed: %s", type(err).__name__)
         return False
     finally:
         if owned:

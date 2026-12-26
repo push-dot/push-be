@@ -68,8 +68,8 @@ async def _retry_ai_done(core: Any, job: dict[str, Any], user_id: str,
         await core.call(
             "POST", "/api/v1/internal/notifications/ai-done",
             user_id=user_id, json=body, idempotency_key=key)
-    except Exception:
-        logger.warning("ai-done notify retry failed", extra={"job_id": str(job.get("id"))})
+    except Exception as err:
+        logger.warning("ai-done notify retry failed: %s", type(err).__name__, extra={"job_id": str(job.get("id"))})
 
 
 async def notify_turn_done(core: CoreClient | None, job: dict[str, Any], result: object, outcome: str | None = None) -> None:
@@ -93,9 +93,9 @@ async def notify_turn_done(core: CoreClient | None, job: dict[str, Any], result:
             user_id=user_id, json=body, idempotency_key=key)
     except Exception as err:
         if not _notify_retryable(err):
-            logger.warning("ai-done notify failed", exc_info=False)
+            logger.warning("ai-done notify failed: %s", type(err).__name__)
             return
-        logger.warning("ai-done notify failed, retrying once",
+        logger.warning("ai-done notify failed, retrying once: %s", type(err).__name__,
                        extra={"job_id": str(job.get("id"))})
         task = spawn(_retry_ai_done(core, job, user_id, body, key),
                      name="worker.retry_ai_done")
@@ -108,8 +108,8 @@ async def _retry_doc_done(core: Any, job: dict[str, Any], body: dict[str, Any], 
         await core.call(
             "POST", "/api/v1/internal/notifications/doc-done",
             user_id=str(job["user_id"]), json=body, idempotency_key=key)
-    except Exception:
-        logger.warning("doc-done notify retry failed", extra={"job_id": str(job.get("id"))})
+    except Exception as err:
+        logger.warning("doc-done notify retry failed: %s", type(err).__name__, extra={"job_id": str(job.get("id"))})
 
 
 async def notify_doc_done(
@@ -135,7 +135,7 @@ async def notify_doc_done(
             user_id=str(job["user_id"]), json=body, idempotency_key=key)
     except Exception as err:
         if not _notify_retryable(err):
-            logger.warning("doc-done notify failed", exc_info=False)
+            logger.warning("doc-done notify failed: %s", type(err).__name__)
             return
         task = spawn(_retry_doc_done(core, job, body, key),
                      name="worker.retry_doc_done")
