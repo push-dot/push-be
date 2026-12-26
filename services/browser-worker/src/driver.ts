@@ -4,7 +4,7 @@
  * fake driver, so session policy, serialization and hashing are exercised without a browser.
  */
 
-import type { Browser, BrowserContext, Locator, Page } from "@cloudflare/playwright";
+import type { Browser, BrowserContext, Frame, Locator, Page } from "@cloudflare/playwright";
 
 import {
   ELEMENTS_JS,
@@ -270,27 +270,37 @@ export class CloudflareBrowserDriver implements BrowserDriver {
     }
   }
 
-  private async maskLocators(): Promise<Array<Locator>> {
-    const page = this.activePage;
-    const locators: Array<Locator> = [];
-    for (const frame of page.frames()) {
+  /** The mask of each frame. A frame whose fields cannot be marked is covered as a whole. */
+  private async maskedFrames(): Promise<Array<{ frame: Frame; locators: Array<Locator> }>> {
+    const masked: Array<{ frame: Frame; locators: Array<Locator> }> = [];
+    for (const frame of this.activePage.frames()) {
+      const locators: Array<Locator> = [];
       try {
         for (const selector of MASK_SELECTORS) {locators.push(frame.locator(selector));}
         await frame.evaluate(MASK_BY_LABEL_JS);
         locators.push(frame.locator('[data-push-mask="1"]'));
       } catch (error) {
-        console.warn("browser frame not masked by field label", errorForLog(error));
+        console.warn("browser frame covered whole, its fields were not marked", errorForLog(error));
+        locators.push(frame.locator("html"));
       }
+      masked.push({ frame, locators });
     }
-    return locators;
+    return masked;
   }
 
   async screenshotMasked(): Promise<Uint8Array> {
-    const jpeg = await this.activePage.screenshot({
-      type: "jpeg",
-      mask: await this.maskLocators(),
-    });
-    return new Uint8Array(jpeg);
+    const masked = await this.maskedFrames();
+    for (;;) {
+      // A locator of a detached frame fails the picture, and there is nothing left of it to cover.
+      const there = masked.filter(({ frame }) => !frame.isDetached());
+      try {
+        const jpeg = await this.activePage.screenshot({ type: "jpeg", mask: there.flatMap(({ locators }) => locators) });
+        return new Uint8Array(jpeg);
+      } catch (error) {
+        // Only a frame that left during the picture is a reason to take it again, so this ends.
+        if (there.every(({ frame }) => !frame.isDetached())) {throw error;}
+      }
+    }
   }
 
   async liveView(
