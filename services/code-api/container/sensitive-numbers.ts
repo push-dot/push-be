@@ -53,11 +53,7 @@ const fold = (text: string): Folded => {
     if (!INVISIBLE.test(char)) {
       const folded = foldChar(char);
       // A character outside the folded digits may take two units; each keeps its own place.
-      for (let unit = 0; unit < folded.length; unit += 1) {
-        chars.push(folded.charAt(unit));
-        at.push(index + unit);
-        to.push(folded.length === 1 ? end : index + unit + 1);
-      }
+      for (let unit = 0; unit < folded.length; unit += 1) { chars.push(folded.charAt(unit)); at.push(index + unit); to.push(folded.length === 1 ? end : index + unit + 1); }
     }
     index = end;
   }
@@ -74,7 +70,7 @@ const TAIL = String.raw`(?!\d)(?!-\d)`;
 
 const WORDS: Readonly<Record<"RESIDENT" | "PASSPORT" | "LICENCE" | "CARD" | "ACCOUNT" | "HEALTH", RegExp>> = {
   RESIDENT: /주민|외국인|resident|rrn|jumin/gi, PASSPORT: /여권|passport/gi, LICENCE: /면허|licen[cs]e/gi,
-  CARD: /카드|card/gi, ACCOUNT: /계좌|account|은행|뱅크|bank/gi, HEALTH: /건강 ?보험/g,
+  CARD: /카드|card/gi, ACCOUNT: /계좌|통장|account|은행|뱅크|bank/gi, HEALTH: /건강 ?보험|insurance|insured/gi,
 };
 const SHORT_BANK = /(?:국민|신한|하나|우리|기업|농협|수협|신협|새마을|우체국|씨티|케이|토스|카카오|부산|대구|광주|전북|경남|제주|산업)[ :|\n]{0,3}$/;
 /** How far before a number its word may stand. */
@@ -371,17 +367,14 @@ const percentDecoded = (raw: string): string => {
 };
 
 /** A link with its percent-encoding read: each decoded character remembers the three or more it stood for. */
-const decodeLink = (folded: Folded, from: number, to: number): Folded => {
+const WHOLE = /(?<!\d)\d{6}-\d{7}(?!\d)/g;
+const decodeLink = (text: string, folded: Folded, from: number, to: number): Folded => {
   const starts: Array<number> = [];
   const ends: Array<number> = [];
   const coded = new Set<number>();
   const chars: Array<string> = [];
   const link = folded.text.slice(from, to);
-  const push = (char: string, start: number, end: number): void => {
-    chars.push(char);
-    starts.push(start);
-    ends.push(end);
-  };
+  const push = (char: string, start: number, end: number): void => { chars.push(char); starts.push(start); ends.push(end); };
   let index = 0;
   while (index < link.length) {
     const head = /^%([0-9a-fA-F]{2})/.exec(link.slice(index, index + 3));
@@ -400,7 +393,11 @@ const decodeLink = (folded: Folded, from: number, to: number): Folded => {
     push(link.charAt(index), folded.at[from + index] ?? 0, folded.to[from + index] ?? 0);
     index += 1;
   }
-  return { text: chars.join("").replaceAll(/(?<=\d)[._~/](?=\d{7}(?!\d))/g, (sign) => (sign === "/" ? sign : "-")), at: starts, to: ends, coded };
+  const signs = chars.join("").replaceAll(/(?<=\d)[._~/](?=\d{7}(?!\d))/g, (sign) => (sign === "/" ? sign : "-")).split("");
+  // Beside a whole number a "/" parts the link, also between two digits, where the fold took it for a dash.
+  const edges = Array.from(signs.join("").matchAll(WHOLE), (match) => [match.index - 1, match.index + match[0].length]).flat();
+  for (const place of edges.filter((edge) => edge >= 0 && foldChar(text.charAt(starts[edge] ?? -1)) === "/")) {signs[place] = "/";}
+  return { text: signs.join(""), at: starts, to: ends, coded };
 };
 
 const IN_LINK = /(?<![^/?=&#;])\d{6}-\d{7}(?![^/?=&#;])/g;
@@ -457,7 +454,7 @@ export const maskSensitive = (text: string, now: Date = new Date()): Masked => {
   let taken = 0;
   for (const link of folded.text.matchAll(LINK)) {
     const end = link.index + link[0].length;
-    const decoded = decodeLink(folded, link.index, end);
+    const decoded = decodeLink(text, folded, link.index, end);
     const finds = settle(inLink(decoded.text, now));
     for (const find of finds) {kinds.add(find.kind);}
     cutsOf(decoded, finds, cuts);
