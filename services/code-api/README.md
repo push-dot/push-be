@@ -63,11 +63,10 @@ Two levels. A row in `code.plugin_installs` means installed (`plugin_id`, `enabl
 
 | id | kind | default |
 |---|---|---|
-| `push-app` | tools | Installed and enabled for every user. Can be disabled or uninstalled. |
 | `pstack` | skill | In the catalog, not installed. Install enables it and injects the vendored 0.15.51 bundle (commands, rules, agents). |
 | `superpowers` | skill | Same install rule. Injects the vendored v6.1.1 bundle (skills and hooks). |
 
-Push App is `defaultInstalled`. The first list or session inserts the row. Uninstall also writes `code.plugin_dismissals`, so the default does not come back. Install after that deletes the dismissal and inserts a new row. Adding a plugin later is a catalog entry in `src/plugins.ts`, not a migration: `plugin_id` is free text, and `config` plus `requirements` (`config`, `account`, `consent`) cover settings and account linking. A requirement that the config does not satisfy keeps the plugin out of the run.
+A stored row of a plugin that left the catalog (`push-app`) is not listed or passed to a run, and enable, disable and uninstall answer 404 for it. Uninstalling a `defaultInstalled` plugin also writes `code.plugin_dismissals`, so the default does not come back; install deletes the dismissal. Adding a plugin later is a catalog entry in `src/plugins.ts`, not a migration: `plugin_id` is free text, and `config` plus `requirements` (`config`, `account`, `consent`) cover settings and account linking. A requirement that the config does not satisfy keeps the plugin out of the run.
 
 `pstack` and `superpowers` are vendored snapshots, not fetched when a session starts.
 
@@ -78,13 +77,9 @@ Push App is `defaultInstalled`. The first list or session inserts the row. Unins
 
 `vendor/<id>/` is the snapshot (skills, hooks, agents, and the upstream LICENSE). `src/bundles/<id>.ts` is generated from it by `node scripts/bundle-plugins.mjs` and is what the Worker imports. Paths under `scripts/test` and files named `report.md` stay in the snapshot and are left out of the bundle. A plugin's `bundle.parts` is the manifest: each part is a `skill`, `hook`, `rule`, `command`, or `agent` with its real body. The runner installs the parts into the container (see Runs). The SSE status lists part names, not the bodies. Disable or uninstall drops the bundle from the next run. Refresh the pin by checking out those commits and rerunning the script. `BUNDLE_FROM_VENDOR=1` regenerates the bundles from `vendor/` without copying the pin again.
 
-### Push App tools
+### Calls to core
 
-The personal harness tools that are already a core-api call (`_core` in `services/ai/src/app/harness/personal/tools.py`, plus `list_bookmarks`) are the tool definitions. The Python functions are LangGraph tools bound to the bot process, so this worker does not import them. It signs the same HMAC as `core_client.sign_core_request` (gateway `signInternal`) and calls `CORE_ORIGIN` as the session user. READ tools run immediately. `SAFE_WRITE` and `RISKY_WRITE` return `403 APPROVAL_REQUIRED` unless the runner passes an approval id, which is sent as `x-push-approval`. A company id is sent as `x-push-company`. The write's idempotency key is a hash of the user, tool, arguments, approval, and company, so a retry does not mint a new key.
-
-A private `CORE` binding is the fallback when `CORE_ORIGIN` is unset. That path sends `x-push-internal-secret`, which core-api checks, because the binding skips the gateway.
-
-Fit score, document edit, memories, and page reads stay in the Python harness. They need the model and the bot database.
+Code asks core for runs, GitHub actions, PDF checks and the `@` file search (`src/core-call.ts`). Each call is signed with the same HMAC as `core_client.sign_core_request` (gateway `signInternal`) as the session user. Over `CORE_ORIGIN` only the signature is sent; over the private `CORE` binding, which skips the gateway, `x-push-internal-secret` goes with it and core-api checks it.
 
 The runner emits the resolved plugins as a `status` frame (`phase: "plugins"`) with part and Push App tool names.
 

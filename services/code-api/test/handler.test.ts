@@ -132,28 +132,31 @@ test("an internal create is rejected for a user audience and a mismatched user",
   assert.match(body.data.path, /^\/code\//);
 });
 
-test("plugin routes install, disable, and keep an uninstalled default off", async () => {
+test("plugin routes install, disable and uninstall, and answer 404 for Push App", async () => {
   const api = app();
   const listed = await api.call(await signedRequest("GET", "/api/v1/code/plugins", ""));
   assert.equal(listed.status, 200);
   const catalog = await read<{ data: Array<{ id: string; installed: boolean; enabled: boolean }> }>(listed);
-  assert.equal(catalog.data.find((plugin) => plugin.id === "push-app")?.enabled, true);
+  assert.equal(catalog.data.some((plugin) => plugin.id === "push-app"), false);
   assert.equal(catalog.data.find((plugin) => plugin.id === "superpowers")?.installed, false);
 
   const installed = await api.call(await signedRequest("POST", "/api/v1/code/plugins/superpowers/install", "{}"));
   assert.equal(installed.status, 200);
   assert.equal((await read<{ data: { enabled: boolean } }>(installed)).data.enabled, true);
 
-  const disabled = await api.call(await signedRequest("POST", "/api/v1/code/plugins/push-app/disable", ""));
+  const disabled = await api.call(await signedRequest("POST", "/api/v1/code/plugins/superpowers/disable", ""));
   assert.equal(disabled.status, 200);
   const disabledBody = await read<{ data: { installed: boolean; enabled: boolean } }>(disabled);
   assert.equal(disabledBody.data.installed, true);
   assert.equal(disabledBody.data.enabled, false);
 
-  const removed = await api.call(await signedRequest("POST", "/api/v1/code/plugins/push-app/uninstall", ""));
+  const removed = await api.call(await signedRequest("POST", "/api/v1/code/plugins/superpowers/uninstall", ""));
   assert.equal((await read<{ data: { installed: boolean } }>(removed)).data.installed, false);
   const after = await api.call(await signedRequest("GET", "/api/v1/code/plugins", ""));
-  assert.equal((await read<{ data: Array<{ id: string; installed: boolean }> }>(after)).data.find((plugin) => plugin.id === "push-app")?.installed, false);
+  assert.equal((await read<{ data: Array<{ id: string; installed: boolean }> }>(after)).data.find((plugin) => plugin.id === "superpowers")?.installed, false);
+  for (const action of ["enable", "disable", "uninstall"]) {
+    assert.equal((await api.call(await signedRequest("POST", `/api/v1/code/plugins/push-app/${action}`, ""))).status, 404, action);
+  }
 });
 
 test("a signed message stream runs the mock and an unsigned one does not", async () => {
@@ -166,7 +169,6 @@ test("a signed message stream runs the mock and an unsigned one does not", async
   const body = await text(stream);
   assert.match(body, /mock runner finished/);
   assert.equal(mock.seen[0]?.prompt, "edit the file");
-  assert.equal(mock.seen[0]?.plugins.some((plugin) => plugin.id === "push-app"), true);
 
   const open = await api.call(new Request(`https://code-api.internal/api/v1/code/sessions/${id}/messages/stream`, {
     method: "POST",

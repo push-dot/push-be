@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import { once } from "node:events";
 import { test } from "node:test";
 
-import { CORE, sendCore } from "../src/push-app.ts";
+import { CORE, sendCore } from "../src/core-call.ts";
 
 CORE.limitMs = 200;
 

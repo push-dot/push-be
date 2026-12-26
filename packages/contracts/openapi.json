@@ -5976,8 +5976,7 @@
                 "agents",
                 "hooks",
                 "commands",
-                "rules",
-                "tools:push-app"
+                "rules"
               ],
               "type": "string"
             },

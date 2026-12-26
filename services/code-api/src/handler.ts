@@ -22,7 +22,7 @@ import type { KeyCompany, KeySource } from "./models.ts";
 import { presentPublish } from "./publish.ts";
 import { CODE_MACHINES_OFF_MESSAGE, CODE_OFF_MESSAGE, CODE_PLAN_MESSAGE, codeOff, codePlan, machinesOff } from "./plan.ts";
 import { terms14Apply } from "./terms.ts";
-import { callPushAppTool } from "./push-app.ts";
+import { searchRepoFiles } from "./core-call.ts";
 import { disablePlugin, enablePlugin, installPlugin, listPlugins, parseConfig, uninstallPlugin } from "./plugins.ts";
 import type { SessionHost } from "./session.ts";
 import type { ToolEnv } from "./session-values.ts";
@@ -422,11 +422,7 @@ async function listFiles(deps: CodeDeps, userId: string, rawId: string, url: URL
   if (query.length > 200) {throw fieldError("query", "must be at most 200 characters");}
   if (!session.repoFullName) {return data(200, [], rid);}
   if (!deps.tools) {throw new HttpError(503, "NOT_CONFIGURED", "code files are not configured");}
-  const listed = await callPushAppTool(
-    { ...deps.tools, nowMs: deps.tools.nowMs(), userId },
-    "list_repo_files",
-    { repo: session.repoFullName, query },
-  );
+  const listed = await searchRepoFiles(deps.tools, userId, session.repoFullName, query);
   const items = Array.isArray(listed) ? listed : [];
   const out: Array<{ path: string; kind: "file" | "dir" }> = [];
   for (const item of items) {
