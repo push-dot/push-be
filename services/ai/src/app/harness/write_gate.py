@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 from uuid import NAMESPACE_URL, uuid5
 
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
@@ -22,10 +22,12 @@ from app.harness.tools import emit
 from app.harness.turn_notes import _CARD_NOTES, _PLACEHOLDER
 
 if TYPE_CHECKING:
+    from app.domain.access_mode import AccessMode
     from app.harness.graph import HarnessState
+    from app.harness.tools import ToolSpec
 
 
-def write_needs_approval(mode, tier, quick_start, tool: str | None = None, *,
+def write_needs_approval(mode: AccessMode, tier: Any, quick_start: object, tool: str | None = None, *,
                          supplied: bool = False, granted: bool = False,
                          exposure: Exposure = Exposure.NONE, dictated: bool = False,
                          origin: Origin = Origin.USER_TURN) -> bool:
@@ -147,7 +149,7 @@ async def _audit_intent(db: Any, state: HarnessState, tool_name: str, args: Any)
     )
 
 
-def _exposure(state: Mapping[str, Any], tools_by_name: dict) -> Exposure:
+def _exposure(state: Mapping[str, Any], tools_by_name: dict[str, ToolSpec]) -> Exposure:
     """Where untrusted text sits in what the model sees: a result of a read that is not in
     TRUSTED_READS, the thread summary, which folds such results, or other users' templates in the
     system prompt."""
@@ -165,7 +167,7 @@ def _exposure(state: Mapping[str, Any], tools_by_name: dict) -> Exposure:
     for index, message in enumerate(messages):
         if not isinstance(message, ToolMessage):
             continue
-        tool = tools_by_name.get(names.get(message.tool_call_id))
+        tool = tools_by_name.get(cast("str", names.get(message.tool_call_id)))
         if tool is None or tool.name in TRUSTED_READS:
             continue
         if tool.tier not in (Tier.READ, Tier.EXTERNAL_READ):

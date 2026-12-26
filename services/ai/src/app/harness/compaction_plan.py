@@ -29,11 +29,11 @@ class Compaction:
         self.summary = summary
 
 
-def _held(messages: list, summary: str) -> int:
+def _held(messages: list[Any], summary: str) -> int:
     return sum(map(_tokens, messages)) + estimate_tokens(summary or "")
 
 
-def _call_ids(message) -> list[str]:
+def _call_ids(message: Any) -> list[str]:
     found = []
     for call in getattr(message, "tool_calls", None) or []:
         cid = call.get("id") if isinstance(call, dict) else getattr(call, "id", None)
@@ -42,7 +42,7 @@ def _call_ids(message) -> list[str]:
     return found
 
 
-def _unmatched(messages: list) -> set[str]:
+def _unmatched(messages: list[Any]) -> set[str]:
     pending: set[str] = set()
     for message in messages:
         if isinstance(message, AIMessage):
@@ -52,7 +52,7 @@ def _unmatched(messages: list) -> set[str]:
     return pending
 
 
-def drop_unanswered_calls(messages: list) -> list:
+def drop_unanswered_calls(messages: list[Any]) -> list[Any]:
     """Request-only copy: AI tool calls with no ToolMessage are removed; an AI message left
     with no text and no calls is dropped."""
     ids = _unmatched(messages)
@@ -81,7 +81,7 @@ def drop_unanswered_calls(messages: list) -> list:
     return kept
 
 
-def plan_compaction(messages: list, summary: str) -> list | None:
+def plan_compaction(messages: list[Any], summary: str) -> list[Any] | None:
     if _held(messages, summary) <= COMPACT_ABOVE:
         return None
     for index, message in enumerate(messages):

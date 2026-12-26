@@ -13,11 +13,14 @@ The rules are the vault plan's hard limits:
 from __future__ import annotations
 
 import logging
-from typing import Literal
+from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import quote, urlsplit
 from uuid import UUID
 
 from app.harness.core_client import CoreClient, CoreError
+
+if TYPE_CHECKING:
+    from playwright.async_api import Frame, Page
 
 Field = Literal["password", "username", "otp"]
 
@@ -72,11 +75,11 @@ def _url_host(url: str | None) -> str | None:
     return canonical_host(url)
 
 
-def _result(filled: bool, reason: str) -> dict:
+def _result(filled: bool, reason: str) -> dict[str, Any]:
     return {"filled": filled, "reason": reason}
 
 
-def _urls_match(domain: str, page, frame) -> bool:
+def _urls_match(domain: str, page: Page, frame: Frame | None) -> bool:
     """The top page, the field's frame and every frame between must be on the secret's domain."""
     seen = 0
     node = frame
@@ -88,7 +91,7 @@ def _urls_match(domain: str, page, frame) -> bool:
     return _url_host(page.url) == domain
 
 
-def _field_ok(field: Field, props: dict) -> bool:
+def _field_ok(field: Field, props: dict[str, Any]) -> bool:
     if props.get("tag") != "input" or props.get("disabled") or props.get("readonly"):
         return False
     kind = props.get("type", "")
@@ -113,9 +116,9 @@ def _field_ok(field: Field, props: dict) -> bool:
 
 
 async def fill_secret(
-    page, secret_ref: str, target, *, field: Field, core: CoreClient, user_id: str,
+    page: Page, secret_ref: str, target: Any, *, field: Field, core: CoreClient, user_id: str,
     company_id: str | None = None,
-) -> dict:
+) -> dict[str, Any]:
     """Fill `target` (a Playwright Locator) with the secret's value. Returns {filled, reason}."""
     if field not in _REVEAL_KEY:
         return _result(False, "unsupported_field")

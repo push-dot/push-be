@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 from collections import OrderedDict
+from typing import Any
 
 from langchain_core.messages import (
     ToolMessage,
@@ -61,7 +62,7 @@ def recall_tool_result(
     return {"call_id": str(call_id), **page_text(text, offset, limit)}
 
 
-def message_text(message) -> str:
+def message_text(message: Any) -> str:
     content = getattr(message, "content", "")
     if isinstance(content, list):
         parts = []
@@ -93,7 +94,7 @@ def _strip_truncation(text: str) -> str:
     return _OLD_SHORTENED_RE.sub("", _TRUNCATION_RE.sub("", text))
 
 
-def _shorten_tool_message(message, max_tokens: int):
+def _shorten_tool_message(message: Any, max_tokens: int) -> Any:
     original = (getattr(message, "additional_kwargs", None) or {}).get(
         "original_tool_result"
     )
@@ -117,7 +118,7 @@ def _shorten_tool_message(message, max_tokens: int):
     return message.model_copy(update={"content": short + line, "additional_kwargs": kwargs})
 
 
-def shorten_tool_results(messages: list) -> list:
+def shorten_tool_results(messages: list[Any]) -> list[Any]:
     """Replacements (same ids) for tool results until the call fits TURN_BUDGET."""
     total = sum(_tokens(m) for m in messages)
     if total <= TURN_BUDGET:
@@ -127,10 +128,10 @@ def shorten_tool_results(messages: list) -> list:
         return []
     replacements: dict[str, ToolMessage] = {}
 
-    def current(message):
+    def current(message: Any) -> Any:
         return replacements.get(message.id, message)
 
-    def replace(message, max_tokens: int) -> None:
+    def replace(message: Any, max_tokens: int) -> None:
         nonlocal total
         before = current(message)
         short = _shorten_tool_message(before, max_tokens)
@@ -161,5 +162,5 @@ def shorten_tool_results(messages: list) -> list:
     return list(replacements.values())
 
 
-def _tokens(message) -> int:
+def _tokens(message: Any) -> int:
     return estimate_tokens(message_text(message))

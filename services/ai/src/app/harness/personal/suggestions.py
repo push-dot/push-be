@@ -43,7 +43,7 @@ async def create_suggestion(
     body: str = "",
     source_kind: str | None = None,
     source_id: str | None = None,
-) -> dict:
+) -> dict[str, Any]:
     key = normalize_suggestion_key(item_key)
     if ctx.db is None:
         return {"error": "UNAVAILABLE"}
@@ -111,7 +111,7 @@ async def create_suggestion(
     return {"status": "suggested", "itemKey": key, "suggestionId": stored_id}
 
 
-async def offer_check(ctx: Any, *, title: str, question: str = "") -> dict:
+async def offer_check(ctx: Any, *, title: str, question: str = "") -> dict[str, Any]:
     """A choice card that records an answer and changes no user data."""
     card_id = str(uuid4())
     event = {

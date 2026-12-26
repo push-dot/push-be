@@ -28,7 +28,7 @@ _LIBRARY_SQL = (
 )
 
 
-def _library_item(row) -> dict:
+def _library_item(row: Any) -> dict[str, Any]:
     return {
         "id": str(_cell(row, "id")),
         "fileName": _cell(row, "file_name") or "",
@@ -40,7 +40,7 @@ def _library_item(row) -> dict:
     }
 
 
-def _markdown_library_item(item) -> bool:
+def _markdown_library_item(item: object) -> bool:
     if not isinstance(item, dict):
         return False
     name: Any = item.get("fileName") if isinstance(item.get("fileName"), str) else item.get("title")
@@ -50,7 +50,7 @@ def _markdown_library_item(item) -> bool:
     return name.lower().endswith(".md") or mime.lower() == "text/markdown"
 
 
-async def _library_sources(ctx: ToolContext) -> list:
+async def _library_sources(ctx: ToolContext) -> list[Any]:
     if ctx.db is None:
         return []
     try:
@@ -61,7 +61,7 @@ async def _library_sources(ctx: ToolContext) -> list:
     return [to_jsonable(_library_item(row)) for row in rows or []]
 
 
-async def _list_documents(ctx: ToolContext, _args: EmptyArgs) -> dict:
+async def _list_documents(ctx: ToolContext, _args: EmptyArgs) -> dict[str, Any]:
     items = []
     svc = _svc()
     document_svc = getattr(svc, "document_svc", None) if svc else None
@@ -89,7 +89,7 @@ def _paged_document(
     }
 
 
-async def _get_document(ctx: ToolContext, args: DocumentId) -> dict:
+async def _get_document(ctx: ToolContext, args: DocumentId) -> dict[str, Any]:
     svc = _svc()
     document_svc = getattr(svc, "document_svc", None) if svc else None
     failure = None
@@ -123,7 +123,7 @@ async def _get_document(ctx: ToolContext, args: DocumentId) -> dict:
     )
 
 
-def _diff(args: EditDocumentArgs) -> dict:
+def _diff(args: EditDocumentArgs) -> dict[str, Any]:
     hunks = []
     if args.before:
         hunks.append({"line": None, "sign": "-", "text": args.before})
@@ -137,7 +137,7 @@ def _diff(args: EditDocumentArgs) -> dict:
     }
 
 
-def _changed_lines(hunks: list) -> int:
+def _changed_lines(hunks: list[Any]) -> int:
     count = {"-": 0, "+": 0}
     for h in hunks:
         if h.get("sign") in count:
@@ -145,7 +145,7 @@ def _changed_lines(hunks: list) -> int:
     return max(count.values())
 
 
-def _common(a: list, b: list) -> int:
+def _common(a: list[Any], b: list[Any]) -> int:
     return next((i for i, (x, y) in enumerate(zip(a, b, strict=False)) if x != y), min(len(a), len(b)))
 
 
@@ -164,7 +164,7 @@ async def _document_lines(ctx: ToolContext, document_id: UUID, version_id: UUID 
     return [line for block in version.blocks for line in block.text.splitlines()]
 
 
-async def _page_hunks(ctx: ToolContext, args: EditDocumentArgs, hunks: list) -> list:
+async def _page_hunks(ctx: ToolContext, args: EditDocumentArgs, hunks: list[Any]) -> list[Any]:
     """Every line of the document with the edited ones marked.
 
     The changed block alone when the document cannot be read or `before` is not in it.
@@ -186,7 +186,7 @@ async def _page_hunks(ctx: ToolContext, args: EditDocumentArgs, hunks: list) -> 
     ]
 
 
-def _document_event(job_id: str, tool_call_id: str, document_id: str, hunks: list) -> dict:
+def _document_event(job_id: str, tool_call_id: str, document_id: str, hunks: list[Any]) -> dict[str, Any]:
     # tool_call_id keeps a second edit in the same job from reusing a resolved approval.
     approval_id = str(uuid5(NAMESPACE_URL, f"push:chat-approval:{job_id}:{tool_call_id}"))
     return {
@@ -204,7 +204,7 @@ def _document_event(job_id: str, tool_call_id: str, document_id: str, hunks: lis
     }
 
 
-async def _edit_document(ctx: ToolContext, args: EditDocumentArgs) -> dict:
+async def _edit_document(ctx: ToolContext, args: EditDocumentArgs) -> dict[str, Any]:
     if args.posting_id and args.job_id:
         return {"error": "ONE_POSTING_ONLY"}
     if args.before == args.after:

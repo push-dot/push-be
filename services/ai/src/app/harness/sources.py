@@ -2,7 +2,11 @@ from __future__ import annotations
 
 import logging
 from contextvars import ContextVar
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
+
+if TYPE_CHECKING:
+    from app.db import DB
 
 _KINDS = frozenset({"file", "document", "posting", "link"})
 _CAP = 5
@@ -22,10 +26,10 @@ current_sources: ContextVar[TurnSources | None] = ContextVar("current_sources", 
 
 class TurnSources:
     def __init__(self) -> None:
-        self._items: list[dict] = []
+        self._items: list[dict[str, Any]] = []
         self._seen: set[tuple[str, str]] = set()
 
-    def add(self, kind, id_, title) -> None:
+    def add(self, kind: str, id_: Any, title: Any) -> None:
         if kind not in _KINDS:
             return
         ident = str(id_ or "").strip()
@@ -38,42 +42,42 @@ class TurnSources:
         self._seen.add(key)
         self._items.append({"kind": kind, "id": ident, "title": label})
 
-    def list(self) -> list[dict]:
+    def list(self) -> list[dict[str, Any]]:
         return [dict(item) for item in self._items]
 
 
-def note(kind, id_, title) -> None:
+def note(kind: str, id_: Any, title: Any) -> None:
     bucket = current_sources.get()
     if bucket is None:
         return
     bucket.add(kind, id_, title)
 
 
-def listed() -> list[dict]:
+def listed() -> list[dict[str, Any]]:
     bucket = current_sources.get()
     if bucket is None:
         return []
     return bucket.list()
 
 
-def _field(args, key):
+def _field(args: object, key: str) -> Any:
     if isinstance(args, dict):
         return args.get(key)
     return getattr(args, key, None)
 
 
-def _text(value) -> str:
+def _text(value: object) -> str:
     return value.strip() if isinstance(value, str) else ""
 
 
-def _uuid(value):
+def _uuid(value: object) -> UUID | None:
     try:
         return UUID(str(value))
     except (TypeError, ValueError, AttributeError):
         return None
 
 
-async def _link_id(db, user_id, url: str):
+async def _link_id(db: DB, user_id: UUID | str, url: str) -> str | None:
     if db is None or not url:
         return None
     uid = _uuid(user_id)
@@ -92,7 +96,7 @@ async def _link_id(db, user_id, url: str):
     return str(found) if found else None
 
 
-async def note_tool(name, args, result, *, user_id, db) -> None:
+async def note_tool(name: str, args: object, result: Any, *, user_id: UUID | str, db: DB) -> None:
     try:
         await _note_tool(name, args, result, user_id=user_id, db=db)
     except Exception as exc:
@@ -100,7 +104,7 @@ async def note_tool(name, args, result, *, user_id, db) -> None:
         return
 
 
-async def _note_tool(name, args, result, *, user_id, db) -> None:
+async def _note_tool(name: str, args: object, result: Any, *, user_id: UUID | str, db: DB) -> None:
     if not isinstance(result, dict) or result.get("error"):
         return
     if name == "get_posting":
@@ -128,7 +132,7 @@ async def _note_tool(name, args, result, *, user_id, db) -> None:
         note("link", found, final)
 
 
-async def stamp_created_by(db, document_id, conversation_id) -> None:
+async def stamp_created_by(db: DB | None, document_id: UUID | str | None, conversation_id: UUID | str | None) -> None:
     if db is None:
         return
     doc_id = document_id if isinstance(document_id, UUID) else _uuid(document_id)

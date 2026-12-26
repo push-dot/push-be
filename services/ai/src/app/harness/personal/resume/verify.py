@@ -3,13 +3,15 @@
 `app.harness.evidence_loop.verify`."""
 from __future__ import annotations
 
+from typing import Any
+
 from app.harness.evidence_loop.ledger import Notes
 from app.harness.evidence_loop.verify import finding, unknown_ids, unsupported_numbers
 
 
-def verify_draft(markdown: str, used: list[str], notes: Notes, *, resume_text: str) -> list[dict]:
+def verify_draft(markdown: str, used: list[str], notes: Notes, *, resume_text: str) -> list[dict[str, Any]]:
     """[{level, rule, detail}]. `detail` is data (ids, tokens); progress.verify_text words it."""
-    findings: list[dict] = []
+    findings: list[dict[str, Any]] = []
     unknown = unknown_ids(used, notes)
     if unknown:
         findings.append(finding("P0", "unknown_evidence", ", ".join(unknown)))

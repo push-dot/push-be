@@ -91,7 +91,7 @@ class ArtifactArgs(BaseModel):
     content: str = ""
 
 
-async def _source_attachment(ctx: ToolContext, args: AttachmentArgs) -> dict | None:
+async def _source_attachment(ctx: ToolContext, args: AttachmentArgs) -> dict[str, Any] | None:
     from app.harness.source_text import read_source_text
 
     found = await read_source_text(ctx.db, ctx.user_id, args.attachment_id)
@@ -102,7 +102,7 @@ async def _source_attachment(ctx: ToolContext, args: AttachmentArgs) -> dict | N
     return {"title": found.get("title") or "", "text": str(found.get("text") or "")[:_TEXT_LIMIT]}
 
 
-async def _parse_attachment(ctx: ToolContext, args: AttachmentArgs) -> dict:
+async def _parse_attachment(ctx: ToolContext, args: AttachmentArgs) -> dict[str, Any]:
     evidence = await ctx.db.q().fetchrow(
         "SELECT title, source_text FROM career_evidence WHERE id = $1 AND user_id = $2",
         args.attachment_id, UUID(ctx.user_id))
@@ -127,7 +127,7 @@ async def _parse_attachment(ctx: ToolContext, args: AttachmentArgs) -> dict:
     return {"title": attachment["file_name"], "text": text[:_TEXT_LIMIT]}
 
 
-async def _fetch_url(ctx: ToolContext, args: UrlArgs) -> dict:
+async def _fetch_url(ctx: ToolContext, args: UrlArgs) -> dict[str, Any]:
     text = (ctx.inputs.get("pages") or {}).get(args.url)
     if text is None:
         return {"error": "NOT_FETCHED"}
@@ -145,7 +145,7 @@ async def _github_targets(ctx: ToolContext) -> list[tuple[str, str | None]]:
     return [target for url in supplied for target in github_targets(url)]
 
 
-async def _explore_github(ctx: ToolContext, args: GithubArgs) -> dict:
+async def _explore_github(ctx: ToolContext, args: GithubArgs) -> dict[str, Any]:
     targets = await _github_targets(ctx)
     owners = list(dict.fromkeys(owner for owner, _ in targets))
     if not owners:
@@ -166,13 +166,13 @@ async def _explore_github(ctx: ToolContext, args: GithubArgs) -> dict:
 _REPO_LINE = re.compile(r"^- (\S+) \| (.+?) \| ★\d+ \| pushed (\S*)(?: \| (.*))?$")
 
 
-def _repo_rows(text: str) -> list[dict]:
+def _repo_rows(text: str) -> list[dict[str, Any]]:
     rows = [_REPO_LINE.match(line) for line in text.splitlines()]
     return [{"name": row[1], "language": "" if row[2] == "-" else row[2], "pushed": row[3],
              "description": row[4] or ""} for row in rows if row]
 
 
-async def _repo_target(ctx: ToolContext, name: str) -> tuple[str, str] | dict:
+async def _repo_target(ctx: ToolContext, name: str) -> tuple[str, str] | dict[str, Any]:
     match = _REPO.match(name.strip())
     if match is None:
         return {"error": "INVALID_REPO"}
@@ -182,7 +182,7 @@ async def _repo_target(ctx: ToolContext, name: str) -> tuple[str, str] | dict:
     return owner, repo
 
 
-async def _read_github(ctx: ToolContext, args: RepoFileArgs) -> dict:
+async def _read_github(ctx: ToolContext, args: RepoFileArgs) -> dict[str, Any]:
     target = await _repo_target(ctx, args.repo)
     if isinstance(target, dict):
         return target
@@ -253,7 +253,7 @@ def _may_open(url: str, host: str, seen: set[str]) -> bool:
     return bare and host in {site_host(item) for item in seen}
 
 
-async def _open_page(ctx: ToolContext, args: PageArgs) -> dict:
+async def _open_page(ctx: ToolContext, args: PageArgs) -> dict[str, Any]:
     url = args.url.strip()
     host = site_host(url)
     if host in _GITHUB_HOSTS:
@@ -284,7 +284,7 @@ def _company_named(ctx: ToolContext, company: str) -> bool:
     return _squash(company) in _squash("\n".join(texts))
 
 
-async def _research_company(ctx: ToolContext, args: CompanyArgs) -> dict:
+async def _research_company(ctx: ToolContext, args: CompanyArgs) -> dict[str, Any]:
     from app.harness.binding import bound_services
 
     company = args.company.strip()
@@ -313,7 +313,7 @@ async def _research_company(ctx: ToolContext, args: CompanyArgs) -> dict:
     return {"company": company, "text": text[:_TEXT_LIMIT], "sources": sources}
 
 
-async def _posting(ctx: ToolContext, args: PostingArgs) -> dict:
+async def _posting(ctx: ToolContext, args: PostingArgs) -> dict[str, Any]:
     if not args.posting_id:
         return {}
     return await ctx.core.call(
@@ -328,7 +328,7 @@ async def _fit_document(ctx: ToolContext, args: FitArgs) -> str:
     from app.harness.personal.resume.profile_document import load_document_markdown
     from app.harness.source_text import read_source_text
 
-    async def source_text(source_id) -> str:
+    async def source_text(source_id: Any) -> str:
         found = await read_source_text(ctx.db, ctx.user_id, source_id)
         if not found:
             return ""
@@ -374,7 +374,7 @@ async def _fit_document(ctx: ToolContext, args: FitArgs) -> str:
     return "\n\n".join(parts)[:_TEXT_LIMIT]
 
 
-async def _fit(ctx: ToolContext, args: FitArgs) -> dict:
+async def _fit(ctx: ToolContext, args: FitArgs) -> dict[str, Any]:
     # An empty 서류 scores 0 on every dimension, which reads as a real verdict.
     content = await _fit_document(ctx, args)
     if not content.strip():
@@ -460,7 +460,7 @@ async def save_artifact(
     return file_id
 
 
-async def _save(ctx: ToolContext, args: ArtifactArgs) -> dict:
+async def _save(ctx: ToolContext, args: ArtifactArgs) -> dict[str, Any]:
     file_id = await save_artifact(ctx, args.name, args.content)
     return {"fileId": file_id, "name": args.name}
 

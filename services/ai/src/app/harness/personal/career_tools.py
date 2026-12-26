@@ -29,7 +29,7 @@ from app.jsonutil import to_jsonable
 _APPLICATION_FOR_STAGE = "SELECT revision, notes FROM applications WHERE id = $1 AND user_id = $2"
 
 
-async def _update_stage(ctx: ToolContext, args: StageArgs) -> dict:
+async def _update_stage(ctx: ToolContext, args: StageArgs) -> dict[str, Any]:
     if ctx.db is None:
         raise CoreError(503, "UNAVAILABLE", "no database")
     row = await ctx.db.q().fetchrow(_APPLICATION_FOR_STAGE, args.application_id, ctx.user_id)
@@ -49,7 +49,7 @@ async def _update_stage(ctx: ToolContext, args: StageArgs) -> dict:
     )
 
 
-async def _list_applications(ctx: ToolContext, _args: EmptyArgs) -> dict:
+async def _list_applications(ctx: ToolContext, _args: EmptyArgs) -> dict[str, Any]:
     svc = _svc()
     application_svc = getattr(svc, "application_svc", None) if svc else None
     if application_svc is None:
@@ -58,20 +58,20 @@ async def _list_applications(ctx: ToolContext, _args: EmptyArgs) -> dict:
     return {"items": to_jsonable(page.items)}
 
 
-def _user_id(ctx: ToolContext):
+def _user_id(ctx: ToolContext) -> UUID | None:
     try:
         return UUID(ctx.user_id)
     except ValueError:
         return None
 
 
-async def _list_bookmarks(ctx: ToolContext, _args: EmptyArgs) -> dict:
+async def _list_bookmarks(ctx: ToolContext, _args: EmptyArgs) -> dict[str, Any]:
     return await ctx.core.call(
         "GET", "/api/v1/me/bookmarks", user_id=ctx.user_id, company_id=ctx.company_id,
     )
 
 
-async def _get_fit_score(ctx: ToolContext, args: FitArgs) -> dict:
+async def _get_fit_score(ctx: ToolContext, args: FitArgs) -> dict[str, Any]:
     gate = current_ai_gate()
     job_id = ctx.usage_job_id or None
     if args.posting_id is not None and ctx.db is not None:
@@ -86,7 +86,7 @@ async def _get_fit_score(ctx: ToolContext, args: FitArgs) -> dict:
         await read_plan(query, user_id), permit=AiPermit(ctx.db.q if ctx.db else None, user_id), gate=gate, job_id=job_id, user_id=user_id)
 
 
-async def _prepare_interview(ctx: ToolContext, args: PrepareArgs) -> dict:
+async def _prepare_interview(ctx: ToolContext, args: PrepareArgs) -> dict[str, Any]:
     svc = _svc()
     interviews = getattr(svc, "interviews", None) if svc else None
     if interviews is None:
@@ -111,7 +111,7 @@ async def _prepare_interview(ctx: ToolContext, args: PrepareArgs) -> dict:
     return result
 
 
-async def _find_matching_postings(ctx: ToolContext, args: MatchArgs) -> dict:
+async def _find_matching_postings(ctx: ToolContext, args: MatchArgs) -> dict[str, Any]:
     from app.domain.quick_starts import conditions_from_chips
     from app.domain.services.posting_match import run_quick_match
 
@@ -128,9 +128,9 @@ async def _find_matching_postings(ctx: ToolContext, args: MatchArgs) -> dict:
     }
 
 
-async def _search_postings(ctx: ToolContext, args: SearchPostings) -> dict:
+async def _search_postings(ctx: ToolContext, args: SearchPostings) -> dict[str, Any]:
     """Core matches q as one substring; a phrase with no hit is retried word by word."""
-    async def search(q: str) -> dict:
+    async def search(q: str) -> dict[str, Any]:
         path = "/api/v1/postings" + ("?" + urlencode({"q": q}) if q else "")
         result = await ctx.core.call(
             "GET", path, user_id=ctx.user_id, company_id=ctx.company_id, json=None,
@@ -163,7 +163,7 @@ def _with_days_left(result: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
-async def _search_career(ctx: ToolContext, args: CareerQuery) -> dict:
+async def _search_career(ctx: ToolContext, args: CareerQuery) -> dict[str, Any]:
     svc = _svc()
     if svc is None or getattr(svc, "ai", None) is None:
         return {"text": ""}

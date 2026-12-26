@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Awaitable, Callable
+from typing import Any
 
 from app.harness.evidence_loop.ledger import Notes, squash, verified
 from app.harness.evidence_loop.subagent import Emit, line, single_call
@@ -29,7 +30,7 @@ def _obj(noun: str) -> str:
     return "을" if "가" <= last <= "힣" and (ord(last) - 0xAC00) % 28 else "를"
 
 
-def finding(level: str, rule: str, detail: str) -> dict:
+def finding(level: str, rule: str, detail: str) -> dict[str, str]:
     return {"level": level, "rule": rule, "detail": detail}
 
 
@@ -60,7 +61,7 @@ def unknown_ids(used: list[str], notes: Notes) -> list[str]:
     return [item for item in dict.fromkeys(str(item) for item in used) if item not in ledger]
 
 
-async def fact_check(model, draft: str, sources: str, emit: Emit, *, noun: str = "서류") -> list[dict]:
+async def fact_check(model: Any, draft: str, sources: str, emit: Emit, *, noun: str = "서류") -> list[dict[str, Any]]:
     """Sentences of the draft that claim more than the sources say: [{sentence, problem}]. Raises
     when the check could not run or its answer is unreadable."""
     if not draft.strip():
@@ -85,9 +86,9 @@ async def fact_check(model, draft: str, sources: str, emit: Emit, *, noun: str =
     return found
 
 
-async def fix_once(output: dict, check: Callable[[dict], Awaitable[list[dict]]],
-                   redo: Callable[[list[dict]], Awaitable[dict]],
-                   usable: Callable[[dict], bool]) -> tuple[dict, list[dict]]:
+async def fix_once(output: dict[str, Any], check: Callable[[dict[str, Any]], Awaitable[list[dict[str, Any]]]],
+                   redo: Callable[[list[dict[str, Any]]], Awaitable[dict[str, Any]]],
+                   usable: Callable[[dict[str, Any]], bool]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Check; on any P0, redo once with the findings and keep the redo only when it is usable.
     Returns the output and the findings left."""
     findings = await check(output)

@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 import json
-from typing import Any
+from collections.abc import Iterable
+from typing import TYPE_CHECKING, Any
 
 from app.domain.posting_text import (
     posting_terms,
@@ -17,11 +18,14 @@ from app.harness.personal.resume.subject import (
     github_links,
 )
 
+if TYPE_CHECKING:
+    from app.db import DB
+
 _JOB_KEYS = ("requirements", "required", "preferred", "keywords")
 _POSTING_CAP = 6000
 
 
-def _job_terms(analysis: dict) -> list:
+def _job_terms(analysis: dict[str, Any]) -> list[Any]:
     jobs = analysis.get("jobs") if isinstance(analysis, dict) else None
     nodes: list[Any]
     if isinstance(jobs, dict):
@@ -41,14 +45,14 @@ def _job_terms(analysis: dict) -> list:
     return terms
 
 
-def _jobs_node(analysis: dict) -> dict:
+def _jobs_node(analysis: dict[str, Any]) -> dict[str, Any]:
     jobs = analysis.get("jobs") if isinstance(analysis, dict) else None
     if isinstance(jobs, list):
         jobs = next((item for item in jobs if isinstance(item, dict)), {})
     return jobs if isinstance(jobs, dict) else {}
 
 
-def _read_error(analysis: dict) -> str:
+def _read_error(analysis: dict[str, Any]) -> str:
     reason = _jobs_node(analysis).get("read_error")
     return reason.strip() if isinstance(reason, str) else ""
 
@@ -58,7 +62,7 @@ _JOB_FIELDS = (
 )
 
 
-def _job_nodes(output: dict) -> list[dict]:
+def _job_nodes(output: dict[str, Any]) -> list[dict[str, Any]]:
     """Every posting shape the analyze model has returned, as a flat list of dicts."""
     for key in ("jobs", "job", "posting"):
         value = output.get(key)
@@ -78,17 +82,17 @@ def _job_nodes(output: dict) -> list[dict]:
     return []
 
 
-def _term(item) -> str:
+def _term(item: object) -> str:
     if isinstance(item, dict):
         item = next((value for value in item.values() if isinstance(value, str)), "")
     return str(item).strip() if isinstance(item, (str, int, float)) else ""
 
 
-def _unique(items) -> list[str]:
+def _unique(items: Iterable[object]) -> list[str]:
     return list(dict.fromkeys(term for term in map(_term, items) if term))
 
 
-def _gathered(nodes: list[dict], *keys: str) -> list[str]:
+def _gathered(nodes: list[dict[str, Any]], *keys: str) -> list[str]:
     return _unique(
         item
         for node in nodes
@@ -98,7 +102,7 @@ def _gathered(nodes: list[dict], *keys: str) -> list[str]:
     )
 
 
-def _posting_page_text(inputs: dict) -> str:
+def _posting_page_text(inputs: dict[str, Any]) -> str:
     pages: Any = inputs.get("pages") if isinstance(inputs.get("pages"), dict) else {}
     posting: Any = inputs.get("posting") if isinstance(inputs.get("posting"), dict) else {}
     chunks = [posting.get("description")] + [
@@ -107,7 +111,7 @@ def _posting_page_text(inputs: dict) -> str:
     return "\n".join(chunk for chunk in chunks if isinstance(chunk, str) and chunk.strip())
 
 
-def normalize_analysis(inputs: dict, output: dict) -> dict:
+def normalize_analysis(inputs: dict[str, Any], output: dict[str, Any]) -> dict[str, Any]:
     """One canonical `jobs` dict, filled from the posting we already hold when the model left
     the terms out, so a readable page never asks for the posting again."""
     bag = inputs if isinstance(inputs, dict) else {}
@@ -137,7 +141,7 @@ def normalize_analysis(inputs: dict, output: dict) -> dict:
     return {**rest, "jobs": job}
 
 
-def posting_unreadable(inputs: dict | None, analysis: dict | None) -> bool:
+def posting_unreadable(inputs: dict[str, Any] | None, analysis: dict[str, Any] | None) -> bool:
     found = analysis if isinstance(analysis, dict) else {}
     bag = inputs if isinstance(inputs, dict) else {}
     steps, _added = analyze_steps(bag, found)
@@ -150,7 +154,7 @@ def posting_unreadable(inputs: dict | None, analysis: dict | None) -> bool:
     return not _job_terms(found)
 
 
-def _page_text(inputs) -> str:
+def _page_text(inputs: object) -> str:
     pages = inputs.get("pages") if isinstance(inputs, dict) else None
     if isinstance(pages, dict):
         chunks = list(pages.values())
@@ -161,7 +165,7 @@ def _page_text(inputs) -> str:
     return "\n".join(chunk.strip() for chunk in chunks if isinstance(chunk, str) and chunk.strip())
 
 
-def _posting(state) -> tuple[list, str]:
+def _posting(state: Any) -> tuple[list[Any], str]:
     analysis = state.get("analysis") if isinstance(state.get("analysis"), dict) else {}
     jobs = analysis.get("jobs")
     blob = json.dumps(jobs if jobs else analysis, ensure_ascii=False)
@@ -170,7 +174,7 @@ def _posting(state) -> tuple[list, str]:
     return _job_terms(analysis), text[:_POSTING_CAP]
 
 
-def _fit_posting(state) -> dict:
+def _fit_posting(state: Any) -> dict[str, Any]:
     """The terms every fit score of one posting reads, so boost rounds compare like with like."""
     inputs = state.get("inputs") if isinstance(state.get("inputs"), dict) else {}
     if isinstance(inputs.get("fit_posting"), dict):
@@ -184,7 +188,7 @@ def _fit_posting(state) -> dict:
     }
 
 
-def _has_posting(state) -> bool:
+def _has_posting(state: Any) -> bool:
     """A job posting is attached: a bookmark, a pasted/read posting, or frozen fit terms."""
     inputs = state.get("inputs") if isinstance(state.get("inputs"), dict) else {}
     if any(inputs.get(key) for key in ("postingId", "posting", "requirements")):
@@ -204,7 +208,7 @@ def _pasted_material(phase: str, text: str) -> bool:
     return phase == "intake" or "\n" in text or len(text) >= _PASTED_MIN_CHARS
 
 
-def merge_inputs(inputs: dict, extra: dict) -> dict:
+def merge_inputs(inputs: dict[str, Any], extra: dict[str, Any]) -> dict[str, Any]:
     merged = dict(inputs)
     merged["pages"] = {**(inputs.get("pages") or {}), **(extra.get("pages") or {})}
     attachments = list(inputs.get("attachments") or [])
@@ -236,7 +240,7 @@ def merge_inputs(inputs: dict, extra: dict) -> dict:
     return merged
 
 
-def _readable_posting_page(inputs: dict) -> bool:
+def _readable_posting_page(inputs: dict[str, Any]) -> bool:
     """Whether inputs.pages holds a posting page that was actually read.
 
     The reader signal behind posting_unreadable is that requirements came out of the page.
@@ -255,7 +259,7 @@ def _readable_posting_page(inputs: dict) -> bool:
     return bool(terms["required"] or terms["preferred"])
 
 
-async def _remember_pasted_posting(db, user_id, state, text) -> str | None:
+async def _remember_pasted_posting(db: DB | None, user_id: Any, state: object, text: object) -> str | None:
     """The stage-one reader saves URL pages; this saves a posting the user pasted as text."""
     pasted = str(text or "").strip()
     bag = state if isinstance(state, dict) else {}

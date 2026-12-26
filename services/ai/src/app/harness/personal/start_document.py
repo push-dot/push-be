@@ -17,7 +17,7 @@ from app.harness.tools import ToolContext, emit
 from app.harness.turn import drop_flow_notes, enter_flow
 
 
-async def _resume_row(ctx: ToolContext):
+async def _resume_row(ctx: ToolContext) -> Any:
     # A failed read must not look like "no resume flow" and overwrite an active one.
     return await ctx.db.q().fetchrow(
         "SELECT resume_state FROM conversations WHERE id = $1",
@@ -29,7 +29,7 @@ def start_document_choice_id(conversation_id: str, job_id: str) -> str:
     return str(uuid5(NAMESPACE_URL, "push:start-document:" + conversation_id + ":" + job_id))
 
 
-def _resume_saved(row) -> dict:
+def _resume_saved(row: Any) -> dict[str, Any]:
     if not row:
         return {}
     try:
@@ -44,7 +44,7 @@ def _resume_saved(row) -> dict:
     return raw if isinstance(raw, dict) else {}
 
 
-def _draft_offer(saved: dict) -> list[str]:
+def _draft_offer(saved: dict[str, Any]) -> list[str]:
     """The link opens the draft's document, saved when craft ran."""
     from app.harness.personal.resume.drafts import draft_text
     from app.harness.personal.resume.progress_closing import draft_link, paper_event
@@ -98,7 +98,7 @@ async def _nothing_to_start_from(ctx: ToolContext) -> bool:
     return {"github", "notion", "drive"} <= set(await unconnected(ctx.db, ctx.user_id))
 
 
-async def _turn_start(ctx: ToolContext, args: StartDocumentArgs) -> dict:
+async def _turn_start(ctx: ToolContext, args: StartDocumentArgs) -> dict[str, Any]:
     """The material of this turn, as the quick start takes it. With no file attached and no
     experience typed, the person's one uploaded résumé is taken too."""
     from app.harness.personal.resume.material import turn_material, uploaded_resume
@@ -117,7 +117,7 @@ async def _turn_start(ctx: ToolContext, args: StartDocumentArgs) -> dict:
     return stamped.get("inputs") or material
 
 
-async def _start_document(ctx: ToolContext, args: StartDocumentArgs) -> dict | Command:
+async def _start_document(ctx: ToolContext, args: StartDocumentArgs) -> dict[str, Any] | Command[Any]:
     saved = _resume_saved(await _resume_row(ctx))
     # The agent speaks once after a flow ends; the turn's old request must not restart it
     # and wipe the result.

@@ -12,11 +12,14 @@ import re
 from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
 from datetime import datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from app.harness.reply_lang import turn_lang
+
+if TYPE_CHECKING:
+    from app.db import DB
 
 KST = ZoneInfo("Asia/Seoul")
 VALUE_LIMIT = 2_000
@@ -232,7 +235,7 @@ def _snake(key: str) -> str:
     return "".join("_" + char.lower() if char.isupper() else char for char in key)
 
 
-def _said(label: str, value: Any) -> dict:
+def _said(label: str, value: Any) -> dict[str, Any]:
     """verbatim: the user's or the tool's own value, never put through the English table."""
     text = str(value)
     if len(text) > VALUE_LIMIT:
@@ -325,7 +328,7 @@ def _zone(at: datetime) -> str:
     return "Korea time, UTC+9" if turn_lang.get() == "en" else "한국 시간, UTC+9"
 
 
-def when_rows(starts: Any, ends: Any) -> list[dict]:
+def when_rows(starts: Any, ends: Any) -> list[dict[str, Any]]:
     """날짜 and 시간 for one day, 시작 and 끝 when the event runs into another day."""
     start, end = _instant(starts), _instant(ends)
     if start is None or end is None or start.date() != end.date() or _zone(start) != _zone(end):
@@ -345,11 +348,11 @@ def _moment(value: Any) -> str:
     return str(value) if at is None else f"{_day(at)} {_clock(at)} ({_zone(at)})"
 
 
-async def _record(db, sql: str, key: UUID | str, user_id):
+async def _record(db: DB, sql: str, key: UUID | str, user_id: UUID | str | None) -> Any:
     return await db.q().fetchrow(sql, key, UUID(str(user_id)))
 
 
-async def _named(db, user_id, field: str, value: Any) -> list[dict]:
+async def _named(db: DB, user_id: UUID | str | None, field: str, value: Any) -> list[dict[str, Any]]:
     label, sql = _NAMES[field]
     key: UUID | str
     try:
@@ -376,7 +379,7 @@ async def _named(db, user_id, field: str, value: Any) -> list[dict]:
     return rows
 
 
-async def _field_rows(tool: str, field: str, value: Any, db, user_id) -> list[dict]:
+async def _field_rows(tool: str, field: str, value: Any, db: DB, user_id: UUID | str | None) -> list[dict[str, Any]]:
     label = _TOOL_LABELS.get((tool, field)) or LABELS.get(field, field)
     if field in _NAMES:
         return await _named(db, user_id, field, value)
@@ -399,7 +402,7 @@ async def _field_rows(tool: str, field: str, value: Any, db, user_id) -> list[di
     return [_said(label, value)]
 
 
-async def _calendar_row(db, user_id) -> dict:
+async def _calendar_row(db: DB, user_id: UUID | str | None) -> dict[str, Any]:
     """The account an event goes to, as the last sync named it."""
     try:
         name = await db.q().fetchval(_CALENDAR_NAME, UUID(str(user_id)))
@@ -409,14 +412,14 @@ async def _calendar_row(db, user_id) -> dict:
     return _said("캘린더", name) if name else {"label": "캘린더", "value": CALENDAR}
 
 
-async def argument_rows(tool: str, args: dict, db, user_id) -> list[dict]:
+async def argument_rows(tool: str, args: dict[str, Any], db: DB, user_id: UUID | str | None) -> list[dict[str, Any]]:
     """One row per argument, in the order of the tool's own fields."""
     given = {
         _snake(key): value
         for key, value in args.items()
         if value is not None and value != "" and value != [] and _snake(key) not in INTERNAL
     }
-    rows: list[dict] = []
+    rows: list[dict[str, Any]] = []
     starts, ends = given.pop("starts_at", None), given.pop("ends_at", None)
     timed = starts is not None or ends is not None
     for field, value in given.items():
@@ -433,11 +436,11 @@ async def argument_rows(tool: str, args: dict, db, user_id) -> list[dict]:
 
 async def card_rows(
     tool: str,
-    args: dict,
-    db,
-    user_id,
-    own: Callable[[], Awaitable[list | None]] | None = None,
-) -> list[dict]:
+    args: dict[str, Any],
+    db: DB,
+    user_id: UUID | str | None,
+    own: Callable[[], Awaitable[list[Any] | None]] | None = None,
+) -> list[dict[str, Any]]:
     """The tool's own rows, else its arguments. A failed or empty hook never leaves a card bare.
     Raises MissingItem when the call is about a record the user does not have."""
     if own is not None:

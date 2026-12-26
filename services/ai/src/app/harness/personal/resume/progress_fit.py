@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from app.domain.posting_fit import FIT_DIMENSIONS, fit_view
 from app.harness.personal.resume.progress import _FIT, _dict, _josa, _line
 
@@ -11,11 +13,11 @@ _PROJECTED_FLOOR = 8.0
 _FIT_TARGET = "5개 항목을 가중치로 계산"
 
 
-def fit_line(score: float) -> dict:
+def fit_line(score: float) -> dict[str, Any]:
     return _line("fit_score", _FIT[1], target=_FIT_TARGET, resultLine=f"{score:.1f}점")
 
 
-def fit_failed_line() -> dict:
+def fit_failed_line() -> dict[str, Any]:
     return _line("fit_score", _FIT[1], "err", target=_FIT_TARGET)
 
 
@@ -27,7 +29,7 @@ def fit_band(score: float) -> str:
     return "낮고, 고칠 곳이 많아요."
 
 
-def fit_summary(parts: dict) -> str:
+def fit_summary(parts: dict[str, Any]) -> str:
     scored = [(float(parts[key]), label) for key, label, _weight in FIT_DIMENSIONS if key in parts]
     if not scored:
         return ""
@@ -43,7 +45,7 @@ def fit_summary(parts: dict) -> str:
     return " ".join(sentences)
 
 
-def _keywords(terms: list, resume_text: str) -> list[dict]:
+def _keywords(terms: list[Any], resume_text: str) -> list[dict[str, Any]]:
     folded = resume_text.casefold()
     seen: list[str] = []
     for term in terms:
@@ -53,13 +55,13 @@ def _keywords(terms: list, resume_text: str) -> list[dict]:
     return [{"label": text, "ok": text.casefold() in folded} for text in seen[:5]]
 
 
-def added_keywords(terms: list, before: str, after: str) -> list[str]:
+def added_keywords(terms: list[Any], before: str, after: str) -> list[str]:
     """The posting keywords the new text carries and the old one did not."""
     had = {k["label"] for k in _keywords(terms, before) if k["ok"]}
     return [k["label"] for k in _keywords(terms, after) if k["ok"] and k["label"] not in had]
 
 
-def _projected(parts: dict, plan: str, score: float, bullets: list) -> dict | None:
+def _projected(parts: dict[str, Any], plan: str, score: float, bullets: list[Any]) -> dict[str, Any] | None:
     raised = {key: max(float(value), _PROJECTED_FLOOR) for key, value in parts.items()}
     target = fit_view(raised, plan)["fitScore"] if raised else score
     if target <= score:
@@ -71,7 +73,7 @@ def _projected(parts: dict, plan: str, score: float, bullets: list) -> dict | No
     }
 
 
-def fit_card(view: dict, terms: list, resume_text: str, bullets: list) -> dict:
+def fit_card(view: dict[str, Any], terms: list[Any], resume_text: str, bullets: list[Any]) -> dict[str, Any]:
     score = float(view["fitScore"])
     parts = _dict(view.get("parts"))
     card = {
@@ -93,7 +95,7 @@ def fit_card(view: dict, terms: list, resume_text: str, bullets: list) -> dict:
     return card
 
 
-def _raised_part(before, after) -> tuple[str, str] | None:
+def _raised_part(before: object, after: object) -> tuple[str, str] | None:
     """The fit dimension this round raised most, as (key, label)."""
     before, after = _dict(before), _dict(after)
     rises = [
@@ -121,12 +123,12 @@ def boost_line(
     cycle: int,
     before: float,
     after: float,
-    parts_before=None,
-    parts_after=None,
+    parts_before: object = None,
+    parts_after: object = None,
     *,
     added: list[str] | None = None,
     company: str = "",
-) -> dict:
+) -> dict[str, Any]:
     """One step per round, named boostN. The app reads target and resultLine for its grey line:
     the round's target and "a → b · what changed" (ChatPh3Boost)."""
     result = f"{before:.1f} → {after:.1f}"
@@ -143,7 +145,7 @@ def boost_line(
     return _line(f"boost{cycle}", f"점수 올리기 {cycle}회", target=target, resultLine=result)
 
 
-def boost_fit(first: float, after: float, rounds: list[dict] | None = None) -> dict:
+def boost_fit(first: float, after: float, rounds: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """rounds: what each boost round of this job changed, {label, line} from its boost line."""
     gain = round(after - first, 1)
     signed = f"+{gain:.1f}" if gain >= 0 else f"{gain:.1f}"
@@ -160,7 +162,7 @@ def boost_fit(first: float, after: float, rounds: list[dict] | None = None) -> d
     return card
 
 
-def boost_rounds(saved, job: str, line: dict) -> dict:
+def boost_rounds(saved: object, job: str, line: dict[str, Any]) -> dict[str, Any]:
     """The rounds of this job's boost lines so far, kept in state as {job, items}. A gate answer
     starts a new job, and the next fit card lists only that job's rounds."""
     kept = saved if isinstance(saved, dict) else {}

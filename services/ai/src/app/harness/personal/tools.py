@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlencode
@@ -120,9 +120,9 @@ from app.harness.policy import ALWAYS_ASK_TOOLS, Tier
 from app.harness.tools import ToolContext, ToolSpec
 
 
-def _core(name, tier, model, summary, method, path_of, *, write=False, drop=(), display=None,
-          revision=False, card_args=None):
-    async def send(ctx: ToolContext, args):
+def _core(name: str, tier: Tier, model: type[BaseModel], summary: Any, method: str, path_of: Callable[[Any], str], *, write: bool = False, drop: Iterable[str] = (), display: Callable[[Any, Any], Awaitable[list[Any]]] | None = None,
+          revision: bool = False, card_args: Callable[[Any], dict[str, Any]] | None = None) -> ToolSpec:
+    async def send(ctx: ToolContext, args: Any) -> Any:
         body = args.model_dump(mode="json", exclude_none=True, by_alias=True, exclude=set(drop))
         if revision:
             body["expectedRevision"] = await _event_revision(ctx, args.event_id)
@@ -137,7 +137,7 @@ def _core(name, tier, model, summary, method, path_of, *, write=False, drop=(), 
             approval_id=approval_id_for(ctx.job_id, ctx.tool_call_id) if name in ALWAYS_ASK_TOOLS else None,
         )
 
-    async def run(ctx: ToolContext, args):
+    async def run(ctx: ToolContext, args: Any) -> Any:
         try:
             return await send(ctx, args)
         except CoreError as err:

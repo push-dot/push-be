@@ -5,6 +5,7 @@ import hmac
 import json as jsonlib
 import os
 import time
+from typing import Any
 
 import httpx
 
@@ -62,7 +63,7 @@ class CodeClient:
         repo_full_name: str | None = None,
         ref: str | None = None,
         idempotency_key: str,
-    ) -> dict:
+    ) -> dict[str, Any]:
         code_plan = _code_plan(plan)
         if not code_plan:
             raise CodeError(403, "CODE_PLAN_REQUIRED", "code sessions require the PRO plan")

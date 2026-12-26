@@ -1,27 +1,31 @@
 from __future__ import annotations
 
+from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
 from app.harness.personal.memories import MEMORY_OFF, _blocked_tombstone, _key, _uid, too_long
 from app.harness.personal.memory_consent import is_on, switch_on
 
+if TYPE_CHECKING:
+    from app.db import DB
+
 # Only titles are cheap enough for every turn; the body is read on demand (O-29).
 TITLE_LIMIT = 20
 
 
-def _scope(bot_id: UUID | None, params: list, column: str = "bot_id") -> str:
+def _scope(bot_id: UUID | None, params: list[Any], column: str = "bot_id") -> str:
     if bot_id is None:
         return f"{column} IS NULL"
     params.append(bot_id)
     return f"({column} IS NULL OR {column} = ${len(params)})"
 
 
-async def topic_titles(db, user_id, bot_id=None, limit: int = TITLE_LIMIT) -> list[dict]:
+async def topic_titles(db: DB | None, user_id: object, bot_id: object = None, limit: int = TITLE_LIMIT) -> list[dict[str, Any]]:
     """Titles for the prompt. The body is deliberately not selected."""
     uid = _uid(user_id)
     if db is None or uid is None:
         return []
-    params: list = [uid]
+    params: list[Any] = [uid]
     scope = _scope(_uid(bot_id), params)
     params.append(max(1, min(int(limit), 50)))
     rows = await db.q().fetch(
@@ -32,11 +36,11 @@ async def topic_titles(db, user_id, bot_id=None, limit: int = TITLE_LIMIT) -> li
     return [{"slug": str(row["slug"]), "title": str(row["title"])} for row in rows or []]
 
 
-async def read_topic(db, user_id, slug: str, bot_id=None) -> dict | None:
+async def read_topic(db: DB | None, user_id: object, slug: str, bot_id: object = None) -> dict[str, Any] | None:
     uid = _uid(user_id)
     if db is None or uid is None:
         return None
-    params: list = [uid]
+    params: list[Any] = [uid]
     scope = _scope(_uid(bot_id), params)
     params.append(slug)
     row = await db.q().fetchrow(
@@ -50,16 +54,16 @@ async def read_topic(db, user_id, slug: str, bot_id=None) -> dict | None:
 
 
 async def upsert_topic(
-    db,
-    user_id,
+    db: DB | None,
+    user_id: object,
     slug: str,
     title: str,
     body: str,
     *,
-    bot_id=None,
-    conversation_id=None,
-    tool=None,
-) -> dict:
+    bot_id: object = None,
+    conversation_id: object = None,
+    tool: object = None,
+) -> dict[str, Any]:
     uid = _uid(user_id)
     bid = _uid(bot_id)
     if db is None or uid is None:
@@ -120,7 +124,7 @@ async def upsert_topic(
     }
 
 
-async def recent_outcomes(db, user_id, limit: int = 10) -> list[dict]:
+async def recent_outcomes(db: DB | None, user_id: object, limit: int = 10) -> list[dict[str, Any]]:
     """The applications timeline, read directly instead of copied into a journal (O-31)."""
     uid = _uid(user_id)
     if db is None or uid is None:

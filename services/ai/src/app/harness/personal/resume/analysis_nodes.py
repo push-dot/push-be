@@ -52,7 +52,7 @@ from app.harness.tools import (
 )
 
 
-def _feedback_text(state: dict) -> str:
+def _feedback_text(state: dict[str, Any]) -> str:
     analysis: Any = state.get("analysis") if isinstance(state.get("analysis"), dict) else {}
     for key in ("message", "summary", "feedback"):
         value = analysis.get(key)
@@ -69,24 +69,24 @@ _READ_FAILED_ASK = (
 _POSTING_MIN_CHARS = 20
 
 
-async def parse_resume(run: ResumeRun, state: ResumeGraphState) -> dict:
+async def parse_resume(run: ResumeRun, state: ResumeGraphState) -> dict[str, Any]:
     analysis = state.get("analysis") or {}
     return {"parsed_file": await save_named(run, state, "01_parsed_resume.json", analysis)}
 
 
-async def explore_github(run: ResumeRun, state: ResumeGraphState) -> dict:
+async def explore_github(run: ResumeRun, state: ResumeGraphState) -> dict[str, Any]:
     analysis = state.get("analysis") or {}
     findings: Any = analysis.get("github") if isinstance(analysis.get("github"), dict) else {}
     return {"github_file": await save_named(run, state, "01_github_findings.json", findings)}
 
 
-async def analyze_job(run: ResumeRun, state: ResumeGraphState) -> dict:
+async def analyze_job(run: ResumeRun, state: ResumeGraphState) -> dict[str, Any]:
     analysis = state.get("analysis") or {}
     jobs: Any = analysis.get("jobs") if isinstance(analysis.get("jobs"), (dict, list)) else {}
     return {"job_file": await save_named(run, state, "01_job_analyses.json", jobs)}
 
 
-async def classify_scenario(run: ResumeRun, state: ResumeGraphState) -> dict:
+async def classify_scenario(run: ResumeRun, state: ResumeGraphState) -> dict[str, Any]:
     analysis = state.get("analysis") or {}
     scenario = state.get("scenario") or analysis.get("scenario") or "A"
     artifacts = dict(state.get("artifacts") or {})
@@ -109,7 +109,7 @@ async def classify_scenario(run: ResumeRun, state: ResumeGraphState) -> dict:
     return update
 
 
-async def feedback_node(run: ResumeRun, state: ResumeGraphState) -> dict:
+async def feedback_node(run: ResumeRun, state: ResumeGraphState) -> dict[str, Any]:
     current = current_of(state)
     plan = feedback_plan(current.get("analysis") or {})
     if plan is not None:
@@ -122,7 +122,7 @@ async def feedback_node(run: ResumeRun, state: ResumeGraphState) -> dict:
     return {"reply": reply, "reply_job": running_job(), "phase": "feedback"}
 
 
-async def quality_gate(run: ResumeRun, state: ResumeGraphState) -> dict:
+async def quality_gate(run: ResumeRun, state: ResumeGraphState) -> dict[str, Any]:
     current = current_of(state)
     review: Any = current.get("review") if isinstance(current.get("review"), dict) else {}
     fixes = [item for item in (review.get("auto_fixes") or []) if isinstance(item, dict)]
@@ -149,12 +149,12 @@ async def quality_gate(run: ResumeRun, state: ResumeGraphState) -> dict:
     }
 
 
-async def read_failed_notice(state: ResumeGraphState) -> dict:
+async def read_failed_notice(state: ResumeGraphState) -> dict[str, Any]:
     emit({"token": _READ_FAILED_ASK})
     return {"reply": _READ_FAILED_ASK, "reply_job": running_job(), "phase": "analyze"}
 
 
-async def read_failed_gate(run: ResumeRun, state: ResumeGraphState) -> dict:
+async def read_failed_gate(run: ResumeRun, state: ResumeGraphState) -> dict[str, Any]:
     current = current_of(state)
     answer = (
         interrupt(
