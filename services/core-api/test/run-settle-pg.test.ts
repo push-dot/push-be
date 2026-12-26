@@ -12,7 +12,6 @@ import { closeSoon, endRun, settleDueRuns, settleLeftRuns } from "../src/run-set
 import type { RunKind } from "../src/run-settle.ts";
 import { botsPg } from "../test-support/bots-pg.ts";
 import type { BotsPg, Person } from "../test-support/bots-pg.ts";
-import { turnForRunJobs } from "../test-support/run-jobs.ts";
 
 const URL_ = process.env.BILLING_PG_URL;
 const SKIP = "set BILLING_PG_URL to a migrated Postgres";
@@ -22,16 +21,8 @@ const MINUTE = 60_000;
 const later = (minutes: number): Date => new Date(Date.now() + minutes * MINUTE);
 
 let db: BotsPg | undefined;
-let endTurn: (() => Promise<void>) | undefined;
-before(async () => {
-  if (!URL_) {return;}
-  db = await botsPg(URL_);
-  endTurn = await turnForRunJobs(db.pg);
-});
-after(async () => {
-  await endTurn?.();
-  await db?.close();
-});
+before(async () => { if (URL_) {db = await botsPg(URL_);} });
+after(async () => { await db?.close(); });
 
 /** OpenRouter's key routes: usage() is asked once per read, in dollars; anything not a number is an unusable answer. */
 const world = (usage: () => number | string | undefined, at = new Date()) => {

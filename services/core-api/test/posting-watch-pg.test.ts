@@ -68,6 +68,8 @@ test("600 followers of a company that opens 40 postings each hear once, at most 
     + "FROM job_postings, generate_series(1, $2::int) g WHERE id = $1::uuid",
     [source, OPENED]);
 
+  // A fresh database has no planner statistics, which the database in use has: without them DUE_WATCH does not finish.
+  await db.pg.query("ANALYZE bots, job_postings, users, notification_dedupes, user_settings");
   const heard: Array<string> = [];
   for (let i = 0; i < 6 && heard.length < FOLLOWERS; i++) {heard.push(...await run());}
   assert.equal(heard.length, FOLLOWERS, "every follower heard");
