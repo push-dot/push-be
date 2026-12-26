@@ -17,6 +17,7 @@ const frameOf = (name: string, marking: () => Promise<void> = async () => {}) =>
 type FakeFrame = ReturnType<typeof frameOf>;
 
 const usual = (name: string): Array<string> => [...MASK_SELECTORS, '[data-push-mask="1"]'].map((selector) => `${name} ${selector}`);
+const cover = "html, input, textarea, select, [contenteditable]";
 const fails = async (): Promise<void> => { throw new Error("no"); };
 
 /** A picture fails, as in Playwright, when its mask holds a locator of a detached frame. */
@@ -45,8 +46,8 @@ test("all frames marked: the mask holds the fields and no whole frame", async ()
 test("a living frame whose fields cannot be marked is covered as a whole", async (context) => {
   context.mock.method(console, "warn", () => {});
   const { masks } = await takePicture([frameOf("main"), frameOf("child", fails)]);
-  assert.ok(masks[0]?.includes("child html"));
-  assert.equal(masks[0]?.includes("main html"), false);
+  assert.ok(masks[0]?.includes(`child ${cover}`));
+  assert.equal(masks[0]?.includes(`main ${cover}`), false);
 });
 
 test("a frame detached before the picture is not in the mask", async (context) => {
@@ -63,7 +64,7 @@ test("a frame detached during the picture: taken again, with the cover of the fr
   const child = frameOf("child");
   const { picture, masks } = await takePicture([frameOf("main", fails), child], () => { child.gone = true; });
   assert.equal(picture.length, 1);
-  assert.deepEqual(masks[1], [...MASK_SELECTORS.map((selector) => `main ${selector}`), "main html"]);
+  assert.deepEqual(masks[1], [...MASK_SELECTORS.map((selector) => `main ${selector}`), `main ${cover}`]);
 });
 
 test("a picture that fails with every frame still there is not taken again", async () => {

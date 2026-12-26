@@ -281,7 +281,8 @@ export class CloudflareBrowserDriver implements BrowserDriver {
         locators.push(frame.locator('[data-push-mask="1"]'));
       } catch (error) {
         console.warn("browser frame covered whole, its fields were not marked", errorForLog(error));
-        locators.push(frame.locator("html"));
+        // The fields are named beside html: one placed outside its box would stay visible. "*" would draw thousands of covers.
+        locators.push(frame.locator("html, input, textarea, select, [contenteditable]"));
       }
       masked.push({ frame, locators });
     }
