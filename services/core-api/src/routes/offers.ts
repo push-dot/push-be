@@ -4,13 +4,14 @@ import type { QueryResult } from "../db.ts";
 import { HttpError, asBool, data, fieldError, noContent, pageBody, requireUuid } from "../http.ts";
 import { pageOf, pageResult, ts } from "../page.ts";
 import type { Ctx } from "../types.ts";
-import { notFound, readObject, textOf, countWhere, person, offerDto, OFFER_COLS, OFFER_FROM, notify, senderActs, withNotice } from "./recruiting-shared.ts";
+import { notFound, readObject, textOf, countWhere, person, offerDto, OFFER_COLS, OFFER_FROM, notify, senderActs, withNotice, companyStays, offerStays } from "./recruiting-shared.ts";
 
 type Row = QueryResult["rows"][number];
 type Body = Awaited<ReturnType<typeof readObject>>;
 
 // Across a block an offer is gone for both, as a deleted one. The row stays, so an unblock brings it back.
 const BOTH_SIDES = noBlockBetween("o.sender_id", "o.profile_user_id");
+const SHOWN = `${BOTH_SIDES} AND ${offerStays("o")}`;
 
 const OFFER_SELECT = "SELECT oa.archived_at, " + OFFER_COLS + OFFER_FROM;
 
@@ -24,7 +25,7 @@ async function listOffers(ctx: Ctx): Promise<Response> {
   const page = pageOf(ctx.url);
   const params: Array<unknown> = [ctx.user.id];
   const mine = box === "received" ? "o.profile_user_id" : "o.sender_id";
-  let sql = OFFER_SELECT + withArchive("$1") + ` WHERE ${mine} = $1 AND oa.offer_id IS ${archived === "1" ? "NOT NULL" : "NULL"} AND ${BOTH_SIDES}`;
+  let sql = OFFER_SELECT + withArchive("$1") + ` WHERE ${mine} = $1 AND oa.offer_id IS ${archived === "1" ? "NOT NULL" : "NULL"} AND ${SHOWN}`;
   if (box === "sent") {sql += ` AND ${senderActs("o")}`;}
   const total = await countWhere(ctx, sql, " FROM offers o", params.slice());
   if (page.cursor) {
@@ -41,7 +42,7 @@ async function listOffers(ctx: Ctx): Promise<Response> {
 
 const OWN_OFFER = ` WHERE o.id = $1 AND ((o.sender_id = $2 AND ${senderActs("o")}) OR o.profile_user_id = $2)`;
 
-async function offerFor(ctx: Ctx, idRaw: string, visible = ` AND ${BOTH_SIDES}`): Promise<Row> {
+async function offerFor(ctx: Ctx, idRaw: string, visible = ` AND ${SHOWN}`): Promise<Row> {
   const id = requireUuid(idRaw, "id");
   const row = await one(ctx.deps.query, OFFER_SELECT + withArchive("$2") + OWN_OFFER + visible, [id, ctx.user.id]);
   if (!row) {throw notFound();}
@@ -71,9 +72,13 @@ async function decideOffer(ctx: Ctx, idRaw: string, status: "ACCEPTED" | "DECLIN
   let reply = "";
   if (status === "ACCEPTED" && (body.reply !== null && body.reply !== undefined)) {reply = textOf(body.reply, "reply", 1, 2000);}
   const now = ctx.now.toISOString();
-  const guard = " WHERE id = $1 AND status IN ('SENT', 'READ') RETURNING id";
+  const guard = ` WHERE id = $1 AND status IN ('SENT', 'READ') AND ${companyStays("offers.company_id")} RETURNING id`;
   const decide = (update: string, params: Array<unknown>): Promise<void> => withNotice(ctx, async (q) => {
-    if (!await one(q, update + guard, params)) {throw new HttpError(409, "CONFLICT", "offer is already closed");}
+    if (!await one(q, update + guard, params)) {
+      // 404 when the company's mark landed after the read above.
+      await offerFor(ctx, String(row.id));
+      throw new HttpError(409, "CONFLICT", "offer is already closed");
+    }
     if (reply) {
       await query(q,
         "INSERT INTO offer_messages (id, offer_id, sender_id, body, created_at) VALUES ($1,$2,$3,$4,$5)",

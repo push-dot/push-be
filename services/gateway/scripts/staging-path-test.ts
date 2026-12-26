@@ -1,12 +1,14 @@
 // Walks the paths of the released app on staging with a throwaway account, then deletes it.
 // The requests are in path-shapes.json. Output names paths only: no token, address, id or answer text.
 import { execFileSync } from "node:child_process";
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
 import { neon } from "@neondatabase/serverless";
 
+import { createAccount, deleteAccount } from "./staging-account.ts";
+import type { Db } from "./staging-account.ts";
 import { frameType, parseSse } from "./staging-bot-smoke.ts";
 import { ignored } from "../src/ignored.ts";
 
@@ -25,7 +27,7 @@ export type PathRequest = {
   shows?: string;
 };
 export type Shape = { build: number | Array<number>; headers: Record<string, string>; requests: Array<PathRequest> };
-export type Db = (text: string, params: Array<unknown>) => Promise<Array<Record<string, unknown>>>;
+export type { Db };
 export type Options = {
   fetch: typeof fetch; db: Db; origin: string; shapes: Array<Shape>; log: (line: string) => void;
   expectTree?: string; treeOf?: (commit: string) => string; differing?: (from: string, to: string) => Array<string>; limitMs?: number; now?: () => number;
@@ -36,16 +38,6 @@ const AFTER_STREAM = 100;
 const RECONNECTS = 10;
 const APPLE_KEYS = "https://appleid.apple.com/auth/keys";
 const APPLE_WAIT_MS = 5000;
-const CREATE_ACCOUNT = `WITH u AS (INSERT INTO users (id, provider, provider_subject, display_name, locale, created_at) VALUES ($1,'test',$2,'path test','ko',now()) RETURNING id),
-  rt AS (INSERT INTO refresh_tokens (id, user_id, token_hash, expires_at, revoked_at, created_at, login_at) SELECT $3,u.id,$4,now() + interval '1 hour',NULL,now(),now() FROM u RETURNING id),
-  a AS (INSERT INTO access_tokens (id, user_id, token_hash, refresh_token_id, expires_at, created_at) SELECT $5,$1,$6,rt.id,now() + interval '15 minutes',now() FROM rt)
-  INSERT INTO bot_access (user_id, status, source, created_at, admitted_at) SELECT u.id,'ADMITTED','STAFF',now(),now() FROM u`;
-// Rows that belong to the account go with it; the database queues its files for deletion.
-const DELETE_ACCOUNTS = `DELETE FROM users WHERE provider = 'test' AND provider_subject LIKE '${SUBJECT}%' AND (provider_subject = $1 OR created_at < now() - interval '1 hour')`;
-const LEFT = "SELECT count(*)::int AS n FROM users WHERE provider = 'test' AND provider_subject = $1";
-
-const sha256 = (text: string): string => createHash("sha256").update(text).digest("hex");
-
 export function fieldOf(value: unknown, path: string): unknown {
   return path.split(".").reduce<unknown>(
     (at, key) => (typeof at === "object" && at !== null ? (at as Record<string, unknown>)[key] : undefined), value);
@@ -246,9 +238,7 @@ export async function runPathTest(options: Options): Promise<boolean> {
       log("staging does not run this content");
       return false;
     }
-    const token = randomBytes(32).toString("base64url");
-    const refreshToken = randomBytes(32).toString("base64url");
-    await db(CREATE_ACCOUNT, [randomUUID(), subject, randomUUID(), sha256(refreshToken), randomUUID(), sha256(token)]);
+    const { token, refreshToken } = await createAccount(db, { subject, name: "path test", plan: "FREE" });
     return walk(options, { token, refreshToken, deviceToken: `${SUBJECT}${randomUUID()}` }, controller.signal);
   };
 
@@ -258,17 +248,7 @@ export async function runPathTest(options: Options): Promise<boolean> {
     log("MISS the run stopped before its end");
   } finally {
     clearTimeout(timer);
-    try {
-      await db(DELETE_ACCOUNTS, [subject]);
-      const [row] = await db(LEFT, [subject]);
-      if (Number(row?.n) !== 0) {
-        log("MISS clean-up left an account");
-        green = false;
-      }
-    } catch {
-      log("MISS clean-up failed");
-      green = false;
-    }
+    if (!await deleteAccount(db, SUBJECT, subject, log)) {green = false;}
   }
   if (controller.signal.aborted || Date.now() - started > limitMs) {
     log(`MISS over the ${limitMs / 1000}s limit`);

@@ -38,7 +38,7 @@ const ip = (): string => `10.${randomInt(250)}.${randomInt(250)}.${randomInt(250
 
 type Reply = {
   status: number;
-  data: { accessToken?: string; refreshToken?: string; user?: { id: string }; role?: string; companyName?: string; email?: string };
+  data: { restored?: boolean; accessToken?: string; refreshToken?: string; user?: { id: string }; role?: string; companyName?: string; email?: string };
   error: { code?: string; message?: string; requestId?: string; details?: { field?: string; accountType?: string; retryAfterSec?: number } | null } | undefined;
   cookie: string;
 };
@@ -119,6 +119,7 @@ test("an invited person previews, signs up and is a MEMBER at once", skip, async
   assert.deepEqual([preview.status, preview.data.email], [200, email]);
   const res = await signup(token);
   assert.equal(res.status, 200, JSON.stringify(res.error));
+  assert.equal(res.data.restored, false);
   const mine = await request("GET", "/companies/me", undefined, { token: res.data.accessToken });
   assert.deepEqual([mine.status, mine.data.role], [200, "MEMBER"]);
   const members = await db!.call(boss, "GET", "/companies/me/members");

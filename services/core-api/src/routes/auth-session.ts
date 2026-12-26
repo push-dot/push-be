@@ -2,6 +2,7 @@ import { boundTransaction } from "../billing/credits.ts";
 import { isLockTimeout, isMissingRelation, isUndefinedColumn, query, one } from "../db.ts";
 import type { Query, Row } from "../db.ts";
 import { HttpError, asBool, randomToken, sha256Hex } from "../http.ts";
+import { SIGN_IN_REPEAT_MS } from "../sign-in-repeat.ts";
 import { NEWEST_TERMS_VERSION } from "../terms-versions.ts";
 import type { Ctx, UserRow } from "../types.ts";
 
@@ -20,7 +21,7 @@ const CONSENTED_TERMS_U = "(SELECT c.terms_version FROM user_consents c WHERE c.
 
 export const USER_BY_ID_BASE = `SELECT id, display_name, locale, plan, subscription_status, stripe_customer_id, period_ends_at, created_at, is_employer, email, provider, ${CONSENTED_TERMS_USER} FROM users WHERE id = $1`;
 
-export const USER_BY_ID = `SELECT id, display_name, locale, plan, subscription_status, stripe_customer_id, period_ends_at, created_at, is_employer, email, provider, (SELECT company_id FROM company_members WHERE company_members.user_id = users.id) AS company_id, (SELECT role FROM company_members WHERE company_members.user_id = users.id) AS company_role, ${CONSENTED_TERMS_USER} FROM users WHERE id = $1`;
+export const USER_BY_ID = `SELECT id, display_name, locale, plan, subscription_status, stripe_customer_id, period_ends_at, created_at, is_employer, email, provider, (SELECT company_id FROM company_members WHERE company_members.user_id = users.id) AS company_id, (SELECT role FROM company_members WHERE company_members.user_id = users.id) AS company_role, deletion_canceled_at, ${CONSENTED_TERMS_USER} FROM users WHERE id = $1`;
 
 const USER_BY_TOKEN_BASE = `SELECT u.id, u.display_name, u.locale, u.plan, u.subscription_status, u.stripe_customer_id, u.period_ends_at, u.created_at, u.is_employer, u.email, u.provider, t.expires_at AS token_expires_at, ${UNUSED}, ${CONSENTED_TERMS_U} FROM access_tokens t JOIN users u ON u.id = t.user_id WHERE t.token_hash = $1`;
 
@@ -150,14 +151,18 @@ const newPair = async (ctx: Ctx, userId: string, of: SessionOf) => {
   return { access, refresh, params };
 };
 
+const msOf = (value: unknown): number => Date.parse(value instanceof Date ? value.toISOString() : String(value));
+
 const sessionOf = async (ctx: Ctx, userId: string, pair: { access: string; refresh: string }) => {
   const row = await userBy(ctx, USER_BY_ID, USER_BY_ID_BASE, [userId]);
   if (!row) {throw new HttpError(500, "INTERNAL", "internal error");}
-  return sessionBody(pair.access, pair.refresh, userFrom(row));
+  // Still true for a while, so a person who lost the first answer and signs in again sees it.
+  const canceled = row.deletion_canceled_at;
+  const restored = canceled !== null && canceled !== undefined && ctx.now.getTime() - msOf(canceled) < SIGN_IN_REPEAT_MS;
+  return { tokens: sessionBody(pair.access, pair.refresh, userFrom(row)), restored };
 };
 
-/** Null when the account is marked for deletion, or what `of` names no longer holds. */
-export async function issueIfStill(ctx: Ctx, userId: string, of: SessionOf) {
+const start = async (ctx: Ctx, userId: string, of: SessionOf) => {
   const pair = await newPair(ctx, userId, of);
   const write = async (): Promise<number> => {
     if (!of.rotates) {return (await query(ctx.deps.query, SIGN_IN, pair.params)).rowCount;}
@@ -170,6 +175,17 @@ export async function issueIfStill(ctx: Ctx, userId: string, of: SessionOf) {
     }
   };
   return (await write()) === 0 ? null : sessionOf(ctx, userId, pair);
+};
+
+/** The answer of a sign-in; only this one says `restored`. Null as in issueIfStill. */
+export async function signIn(ctx: Ctx, userId: string, of: SessionOf) {
+  const session = await start(ctx, userId, of);
+  return session && { ...session.tokens, restored: session.restored };
+}
+
+/** The tokens of a refresh. Null when the account is marked for deletion, or what `of` names no longer holds. */
+export async function issueIfStill(ctx: Ctx, userId: string, of: SessionOf) {
+  return (await start(ctx, userId, of))?.tokens ?? null;
 }
 
 const REPEAT_MS = 24 * 60 * 60 * 1000;
@@ -180,8 +196,6 @@ const REPEAT_OWNER = "SELECT id FROM users WHERE id = $1 AND deletion_requested_
 const SENT = "SELECT t.revoked_reason, t.revoked_at, t.login_at, to_jsonb(t) ->> 'repeats' AS repeats FROM refresh_tokens t WHERE t.id = $1 FOR UPDATE";
 const PRESENT = "SELECT t.id, t.expires_at FROM refresh_tokens t WHERE t.user_id = $1 AND t.revoked_at IS NULL AND to_jsonb(t) ->> 'replaces' = $2 FOR UPDATE";
 const PRESENT_ACCESS = `SELECT ${UNUSED} FROM access_tokens t WHERE t.refresh_token_id = $1 FOR UPDATE`;
-
-const msOf = (value: unknown): number => Date.parse(value instanceof Date ? value.toISOString() : String(value));
 
 const replaceUnused = async (ctx: Ctx, q: Query, userId: string, sentId: string) => {
   await boundTransaction(q, "3s");
@@ -212,17 +226,17 @@ export async function repeatRotated(ctx: Ctx, userId: string, sentId: string) {
   }
   if (!repeated) {return null;}
   console.warn(`refresh repeated: unused pair replaced (repeat ${repeated.number})`);
-  return sessionOf(ctx, userId, repeated.pair);
+  return (await sessionOf(ctx, userId, repeated.pair)).tokens;
 }
 
 export async function issue(ctx: Ctx, userId: string) {
-  const session = await issueIfStill(ctx, userId, {});
+  const session = await signIn(ctx, userId, {});
   if (!session) {throw new HttpError(401, "UNAUTHENTICATED", "sign in again");}
   return session;
 }
 
 export const clearDeletion = async (ctx: Ctx, userId: string): Promise<void> => {
-  await query(ctx.deps.query, "UPDATE users SET deletion_requested_at = NULL WHERE id = $1 AND deletion_requested_at IS NOT NULL", [userId])
+  await query(ctx.deps.query, "UPDATE users SET deletion_requested_at = NULL, deletion_canceled_at = $2 WHERE id = $1 AND deletion_requested_at IS NOT NULL", [userId, ctx.now.toISOString()])
     .catch((error: unknown) => { if (!isUndefinedColumn(error)) {throw error;} });
   await query(ctx.deps.query, "UPDATE companies SET deletion_requested_at = NULL WHERE id IN (SELECT company_id FROM company_members WHERE user_id = $1 AND role = 'ADMIN')", [userId])
     .catch((error: unknown) => { if (!isUndefinedColumn(error) && !isMissingRelation(error)) {throw error;} });

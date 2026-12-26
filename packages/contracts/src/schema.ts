@@ -9488,6 +9488,24 @@ export interface components {
         };
         /** @description Posting for type=postings, Profile for type=people, Post for type=posts. */
         SearchResult: components["schemas"]["Posting"] | components["schemas"]["Profile"] | components["schemas"]["Post"];
+        SignInTokens: {
+            accessToken: string;
+            /** @description Access token lifetime in seconds (900) */
+            expiresIn: number;
+            refreshToken: string;
+            /** @description True when this sign-in canceled a requested account deletion; stays true for sign-ins in the 10 minutes after it. */
+            restored: boolean;
+            user: {
+                /** @enum {string} */
+                accountType: "PERSONAL" | "EMPLOYER";
+                companyId: string | null;
+                companyRole: ("ADMIN" | "MEMBER") | null;
+                displayName: string;
+                /** Format: uuid */
+                id: string;
+                locale: string;
+            };
+        };
         SocialProfileCareer: {
             company: string;
             description: string;
@@ -10799,7 +10817,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        data: components["schemas"]["AuthTokens"];
+                        data: components["schemas"]["SignInTokens"];
                     };
                 };
             };
@@ -10830,7 +10848,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        data: components["schemas"]["AuthTokens"];
+                        data: components["schemas"]["SignInTokens"];
                     };
                 };
             };
@@ -11087,7 +11105,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        data: components["schemas"]["AuthTokens"];
+                        data: components["schemas"]["SignInTokens"];
                     };
                 };
             };
@@ -11191,7 +11209,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        data: components["schemas"]["AuthTokens"];
+                        data: components["schemas"]["SignInTokens"];
                     };
                 };
             };
@@ -11221,7 +11239,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        data: components["schemas"]["AuthTokens"];
+                        data: components["schemas"]["SignInTokens"];
                     };
                 };
             };
@@ -11350,6 +11368,8 @@ export interface operations {
                             created: boolean;
                             expiresIn: number;
                             refreshToken: string;
+                            /** @description True when this sign-in canceled a requested account deletion; stays true for sign-ins in the 10 minutes after it. */
+                            restored: boolean;
                             user: {
                                 /** @enum {string} */
                                 accountType: "PERSONAL" | "EMPLOYER";

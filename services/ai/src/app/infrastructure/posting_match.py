@@ -6,6 +6,13 @@ from uuid import UUID
 from app.domain.errors import invalid_transition, not_found
 from app.domain.posting_match import CANDIDATE_CAP
 
+
+def company_stays(column: str) -> str:
+    """False while the company is being deleted: its postings count as closed (core-api companyStays)."""
+    return (f"NOT EXISTS (SELECT 1 FROM companies leaving WHERE leaving.id = {column} "
+            "AND leaving.deletion_requested_at IS NOT NULL)")
+
+
 # shortcut: LIMIT 60 trims the cross join, switch to ANN when open postings pass a few thousand.
 
 POSTING_MATCH_SQL = (
@@ -18,6 +25,7 @@ POSTING_MATCH_SQL = (
     "AND user_node.source_type = ANY($2::text[]) "
     "AND ($3::uuid IS NULL OR user_node.document_id = $3) "
     "WHERE p.status = 'OPEN' AND p.closed_at IS NULL "
+    f"AND {company_stays('p.company_id')} "
     "AND (p.deadline IS NULL OR p.deadline >= (now() AT TIME ZONE 'Asia/Seoul')::date) "
     "GROUP BY p.id "
     "ORDER BY similarity DESC "
