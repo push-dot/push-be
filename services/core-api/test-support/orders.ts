@@ -2,7 +2,8 @@ import type { Query, Transaction } from "../src/db.ts";
 import type { Deps } from "../src/handler.ts";
 import type { LivePg } from "../test/parity/pg.ts";
 
-export type Side = { deps: Partial<Deps>; errors: Array<string> };
+/** `wrap` puts the hold on a query of the test's own, such as one that fakes the sign-in. */
+export type Side = { deps: Partial<Deps>; wrap: (q: Query) => Query };
 export type Order<H, F> = { at: number; statement: string; held: H; free: F; waited: boolean; errors: Array<string> };
 
 const BLOCKED_MS = 1000;
@@ -16,7 +17,7 @@ const side = (pg: LivePg, errors: Array<string>, before: (sql: string) => Promis
     return q(sql, sql.includes("'lock_timeout'") ? ["60s", "60s"] : params);
   };
   const wrapped: Transaction = (work) => transaction((q) => work(wrap(q)));
-  return { errors, deps: { query: wrap(pg.query), transaction: wrapped, capture: (error: unknown) => { errors.push(String(error)); } } };
+  return { wrap, deps: { query: wrap(pg.query), transaction: wrapped, capture: (error: unknown) => { errors.push(String(error)); } } };
 };
 
 /**
