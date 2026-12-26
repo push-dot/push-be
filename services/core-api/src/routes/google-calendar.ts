@@ -4,14 +4,12 @@ import { one, query } from "../db.ts";
 import type { Query } from "../db.ts";
 import { HttpError, data, fieldError, parseUuid } from "../http.ts";
 import { listPage, pageOf, ts } from "../page.ts";
-import { formatJsonTimestamp } from "../time.ts";
 import { termsApply } from "../switches.ts";
 import type { Ctx } from "../types.ts";
 import { EVENT_COLS, persistSync } from "./google-store.ts";
 import type { GoogleEvent } from "./google-store.ts";
 import { getJson, rowList, objectOf, http, configured, loadIntegration, accessTokenFor, routerCheck, requireConnection, SCOPE_CALENDAR, integrationRequired, providerError } from "./google-client.ts";
 import type { Row } from "./google-client.ts";
-import { errorForLog } from "../error-log.ts";
 
 /** The only part of a Google calendar that is kept. The Bot names the same days (AI: tools.py GOOGLE_DAYS_BACK/AHEAD). */
 const CALENDAR_DAYS_BACK = 30;
@@ -34,15 +32,13 @@ const eventDto = (row: Row) => ({
   updatedAt: ts(row.updated_at),
 });
 
-const googleTime = (dateTime: string, date: string): string => {
-  if (dateTime) {
-    try { return parseTimeField(dateTime, "dateTime"); } catch (error) { console.error(`calendar dateTime not read: ${errorForLog(error)}`); }
-  }
-  if (/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-    try { return parseTimeField(date, "date"); } catch (error) { console.error(`calendar date not read: ${errorForLog(error)}`); }
-  }
-  return formatJsonTimestamp(new Date(0));
+const readTime = (value: string, field: string): string | null => {
+  try { return parseTimeField(value, field); } catch { return null; }
 };
+
+/** Null when Google sent no time that can be read. */
+const googleTime = (dateTime: string, date: string): string | null =>
+  (dateTime ? readTime(dateTime, "dateTime") : null) ?? (/^\d{4}-\d{2}-\d{2}$/.test(date) ? readTime(date, "date") : null);
 
 /** Every sync reads the whole window: a sync token would never report an event that only moved into it with time. */
 export const listEvents = async (ctx: Ctx, token: string, pageToken: string): Promise<EventList> => {
@@ -187,12 +183,8 @@ export const googleCreateEvent = async (ctx: Ctx): Promise<Response> => {
     status: String(body.status ?? "confirmed"),
     summary: String(body.summary ?? title),
     timeZone: String(start.timeZone ?? ""),
-    startsAt: start.dateTime || start.date
-      ? googleTime(String(start.dateTime ?? ""), String(start.date ?? ""))
-      : startsAt,
-    endsAt: end.dateTime || end.date
-      ? googleTime(String(end.dateTime ?? ""), String(end.date ?? ""))
-      : endsAt,
+    startsAt: googleTime(String(start.dateTime ?? ""), String(start.date ?? "")) ?? startsAt,
+    endsAt: googleTime(String(end.dateTime ?? ""), String(end.date ?? "")) ?? endsAt,
   };
   const now = ts(ctx.now);
   await persistSync(ctx, [], [event], now, false);
