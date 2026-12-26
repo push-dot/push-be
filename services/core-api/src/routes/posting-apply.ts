@@ -13,7 +13,7 @@ import { snapshotText } from "./application-copy.ts";
 import { DEADLINE_EVENT_COLS, ON_DEADLINE_EVENT, deadlineEventSelect } from "./calendar.ts";
 import {
   sentByApply, sentToCompany, notFound, readObject, rejectFields, openableUrl, openClause, deadlineOpen,
-  withPublicStatus, companyStays,
+  withPublicStatus,
 } from "./recruiting-shared.ts";
 import { langOf } from "../reply-lang.ts";
 
@@ -108,11 +108,11 @@ const deadlinePassed = (language: string): HttpError => new HttpError(409, "POST
 
 type ApplyTier = { calendar: boolean; stamp: boolean; snapshot: boolean };
 
-const applySql = ({ calendar, stamp, snapshot }: ApplyTier): string => `WITH job AS (
+const applySql = ({ calendar, stamp, snapshot }: ApplyTier, withStatus: boolean): string => `WITH job AS (
     INSERT INTO jobs (id, user_id, revision, company, title, source_kind, source_url, source_text, requirements, preferred, keywords, risks, deadline, language, archived, created_at, updated_at, source_posting_id, search_choseong, search_jamo)
     SELECT $1, $2, 1, $4, $5, 'TEXT', NULL, $6, $7::jsonb, '[]'::jsonb, '[]'::jsonb, '[]'::jsonb, $8, '', false, $9, $9, $3, $10, $11
     WHERE NOT EXISTS (SELECT 1 FROM applications a JOIN jobs j ON j.id = a.job_id WHERE a.user_id = $2 AND j.source_posting_id = $3)
-      AND EXISTS (SELECT 1 FROM job_postings p WHERE p.id = $3 AND ${takesApplication("$9", "$2", "$3")} AND ${companyStays("p.company_id")})
+      AND EXISTS (SELECT 1 FROM job_postings p WHERE p.id = $3 AND ${takesApplication("$9", "$2", "$3")} AND ${openClause(withStatus)})
     RETURNING id
   ), app AS (
     INSERT INTO applications (id, user_id, revision, job_id, company, title, stage, notes, applied_at, next_action_at, imported, created_at, updated_at, company_consent_version, company_consented_at${stamp ? ", stage_entered_at" : ""}${snapshot ? ", applicant_snapshot" : ""})
@@ -171,9 +171,10 @@ const notWithdrawn = (application: Row, language: string): Row => {
 export async function applyPosting(ctx: Ctx, idRaw: string): Promise<Response> {
   const id = requireUuid(idRaw, "id");
   const language = langOf(ctx.request.headers.get("accept-language"), ctx.user.locale);
+  let hasStatus = true;
   const posting = await withPublicStatus((withStatus) => one(ctx.deps.query,
     `SELECT p.company, p.title, p.description, p.requirements, p.deadline, p.is_sample, NOT ${takesApplication("$2", "$3", "$1")} AS too_late
-     FROM job_postings p WHERE p.id = $1 AND ${openClause(withStatus)}`,
+     FROM job_postings p WHERE p.id = $1 AND ${openClause(hasStatus = withStatus)}`,
     [id, ctx.now.toISOString(), ctx.user.id]));
   if (!posting) {throw notFound();}
   if (asBool(posting.is_sample)) {
@@ -246,7 +247,7 @@ export async function applyPosting(ctx: Ctx, idRaw: string): Promise<Response> {
   const tier: ApplyTier = { calendar: true, stamp: true, snapshot: true };
   for (;;) {
     try {
-      created = await runApply(applySql(tier));
+      created = await runApply(applySql(tier, hasStatus));
       break;
     } catch (error) {
       if (!isUndefinedColumn(error)) {throw error;}
@@ -260,8 +261,8 @@ export async function applyPosting(ctx: Ctx, idRaw: string): Promise<Response> {
     // A concurrent apply for the same posting won; answer with its application.
     const winner = await existingApplication(ctx, id);
     if (!winner) {
-      // The write takes the same conditions: the posting went, or its deadline passed or moved, since the check.
-      const left = await one(ctx.deps.query, `SELECT NOT ${takesApplication("$2", "$3", "$1")} AS late FROM job_postings p WHERE p.id = $1 AND ${companyStays("p.company_id")}`,
+      // The write takes the same conditions: the posting closed or went, or its deadline passed or moved, since the check.
+      const left = await one(ctx.deps.query, `SELECT NOT ${takesApplication("$2", "$3", "$1")} AS late FROM job_postings p WHERE p.id = $1 AND ${openClause(hasStatus)}`,
         [id, now, ctx.user.id]);
       if (!left) {throw notFound();}
       throw asBool(left.late) ? deadlinePassed(language) : new HttpError(500, "INTERNAL", "internal error");
