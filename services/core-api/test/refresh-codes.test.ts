@@ -26,7 +26,8 @@ const refreshDeps = (row: Row | null, rotated: Array<Row> = [{ id: "r1" }]) => {
     calls.push({ sql, params });
     if (sql.includes("rate_limits")) {return { rows: [{ hits: 1 }], rowCount: 1 };}
     if (sql.includes("FROM refresh_tokens WHERE token_hash")) {return { rows: row ? [row] : [], rowCount: row ? 1 : 0 };}
-    if (sql.includes("WITH revoked AS (UPDATE refresh_tokens")) {return { rows: rotated, rowCount: rotated.length };}
+    if (sql.includes("revoked AS (UPDATE refresh_tokens")) {return { rows: [], rowCount: rotated.length };}
+    if (sql.startsWith("SELECT revoked_reason")) {return { rows: [{ revoked_reason: "rotated" }], rowCount: 1 };}
     return { rows: [], rowCount: 0 };
   };
   return { calls, query };

@@ -12,14 +12,13 @@ import { revokeAppleGrant, takeWebToken } from "./apple-auth.ts";
 import { readObject } from "./recruiting-shared.ts";
 import { endBillingKeys, stopTossRenewal } from "./toss-billing.ts";
 import { textOf, asRecord } from "./auth-oauth.ts";
-import { USER_BY_ID, USER_BY_ID_BASE, clearDeletion, issue, userBy, userFrom } from "./auth-session.ts";
+import { USER_BY_ID, USER_BY_ID_BASE, clearDeletion, issue, issueIfStill, userBy, userFrom } from "./auth-session.ts";
 import { BY_PROVIDER, IDENTITY_USER, accountLabel, completePersonalSocial, emailTaken } from "./social-sign-in.ts";
 import { CANCEL_JOBS_IN_COMPANY } from "./company-shared.ts";
 
 const REAUTH_MS = 10 * 60 * 1000;
 
 const REVOKE_ALL = "WITH refreshed AS (UPDATE refresh_tokens SET revoked_at = $2, revoked_reason = $3 WHERE user_id = $1 AND revoked_at IS NULL) UPDATE access_tokens SET expires_at = $2 WHERE user_id = $1";
-const ROTATE_REFRESH = "WITH revoked AS (UPDATE refresh_tokens SET revoked_at = $2, revoked_reason = 'rotated' WHERE id = $1 AND revoked_at IS NULL RETURNING id), expired AS (UPDATE access_tokens SET expires_at = $2 WHERE refresh_token_id IN (SELECT id FROM revoked)) SELECT id FROM revoked";
 // Logout deletes the device row of push token ($3). Without a token (device unknown, rows hold no session link) the Push app (app = push) deletes all its rows; push-bot deletes none.
 const LOGOUT = "WITH target AS (SELECT id, user_id FROM refresh_tokens WHERE token_hash = $1), revoked AS (UPDATE refresh_tokens SET revoked_at = $2, revoked_reason = 'logout' WHERE id IN (SELECT id FROM target) AND revoked_at IS NULL), devices AS (DELETE FROM user_devices WHERE user_id IN (SELECT user_id FROM target) AND ($3::text IS NULL AND $4::text = 'push' OR token = $3::text) AND app = $4::text) UPDATE access_tokens SET expires_at = $2 WHERE refresh_token_id IN (SELECT id FROM target)";
 const EXCHANGE_COLS = "code, user_id, code_challenge, expires_at, used_at, provider, provider_subject, email, email_verified, display_name, account_type";
@@ -135,12 +134,18 @@ export async function refresh(ctx: Ctx): Promise<Response> {
   if (ctx.now.getTime() > Date.parse(String(rec.expires_at))) {
     throw new HttpError(401, "REFRESH_EXPIRED", "refresh token expired");
   }
-  const revoked = await one(ctx.deps.query, ROTATE_REFRESH, [String(rec.id), ctx.now.toISOString()]);
-  if (!revoked) {
-    await revokeAll(ctx, String(rec.user_id), "reuse");
-    throw new HttpError(401, "SESSION_REPLACED", "refresh token was already used");
+  const session = await issueIfStill(ctx, String(rec.user_id), {
+    rotates: String(rec.id),
+    loginAt: (rec.login_at === null || rec.login_at === undefined) ? undefined : toDate(rec.login_at).toISOString(),
+  });
+  if (session) {return data(200, session, ctx.rid);}
+  // Another use of this token got there first, or a change of the account ended it.
+  const ended = await one(ctx.deps.query, "SELECT revoked_reason FROM refresh_tokens WHERE id = $1", [String(rec.id)]);
+  if (ended?.revoked_reason !== "rotated" && ended?.revoked_reason !== "reuse") {
+    throw new HttpError(401, "REFRESH_REVOKED", "refresh token was revoked");
   }
-  return data(200, await issue(ctx, String(rec.user_id), (rec.login_at === null || rec.login_at === undefined) ? undefined : toDate(rec.login_at).toISOString()), ctx.rid);
+  await revokeAll(ctx, String(rec.user_id), "reuse");
+  throw new HttpError(401, "SESSION_REPLACED", "refresh token was already used");
 }
 
 export async function logout(ctx: Ctx): Promise<Response> {

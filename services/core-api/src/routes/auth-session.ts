@@ -98,7 +98,21 @@ function sessionBody(access: string, refresh: string, user: UserRow) {
   };
 }
 
-export async function issue(ctx: Ctx, userId: string, loginAt?: string) {
+// The users row is locked for this one statement, so a change that ends sessions either comes first and nothing is
+// written, or waits and then ends this session too.
+const OWNER = "SELECT o.id FROM users o WHERE o.id = $2::uuid AND o.deletion_requested_at IS NULL AND ($10::text IS NULL OR o.password_hash = $10) FOR SHARE";
+const ROTATED = "revoked AS (UPDATE refresh_tokens SET revoked_at = $5::timestamptz, revoked_reason = 'rotated' WHERE id = $11::uuid AND revoked_at IS NULL AND user_id IN (SELECT id FROM owner) RETURNING id), expired AS (UPDATE access_tokens SET expires_at = $5::timestamptz WHERE refresh_token_id IN (SELECT id FROM revoked))";
+const insertSession = (rotating: boolean): string => `WITH owner AS (${OWNER}), ${rotating ? `${ROTATED}, ` : ""}
+  rt AS (INSERT INTO refresh_tokens (id, user_id, token_hash, expires_at, revoked_at, created_at, login_at)
+    SELECT $1::uuid, owner.id, $3, $4::timestamptz, NULL, $5::timestamptz, $9::timestamptz FROM owner${rotating ? ", revoked" : ""} RETURNING id)
+  INSERT INTO access_tokens (id, user_id, token_hash, refresh_token_id, expires_at, created_at)
+  SELECT $6::uuid, $2::uuid, $7, rt.id, $8::timestamptz, $5::timestamptz FROM rt`;
+
+/** What must still hold when the session is written: the password that was checked, the refresh token it replaces. */
+export type SessionOf = { loginAt?: string; passwordHash?: string; rotates?: string };
+
+/** Null when the account is marked for deletion, or what `of` names no longer holds. */
+export async function issueIfStill(ctx: Ctx, userId: string, of: SessionOf) {
   const access = randomToken();
   const refresh = randomToken();
   const accessHash = await sha256Hex(access);
@@ -108,14 +122,18 @@ export async function issue(ctx: Ctx, userId: string, loginAt?: string) {
   const refreshExp = new Date(ctx.now.getTime() + REFRESH_MS).toISOString();
   const accessExp = new Date(ctx.now.getTime() + ACCESS_TTL * 1000).toISOString();
   const created = ctx.now.toISOString();
-  const [, row] = await Promise.all([
-    query(ctx.deps.query,
-      "WITH rt AS (INSERT INTO refresh_tokens (id, user_id, token_hash, expires_at, revoked_at, created_at, login_at) VALUES ($1,$2,$3,$4,NULL,$5,$9) RETURNING id) INSERT INTO access_tokens (id, user_id, token_hash, refresh_token_id, expires_at, created_at) SELECT $6,$2,$7,rt.id,$8,$5 FROM rt",
-      [refreshId, userId, refreshHash, refreshExp, created, accessId, accessHash, accessExp, loginAt ?? created]),
-    userBy(ctx, USER_BY_ID, USER_BY_ID_BASE, [userId]),
-  ]);
+  const params = [refreshId, userId, refreshHash, refreshExp, created, accessId, accessHash, accessExp, of.loginAt ?? created, of.passwordHash ?? null];
+  if (of.rotates) {params.push(of.rotates);}
+  if ((await query(ctx.deps.query, insertSession(Boolean(of.rotates)), params)).rowCount === 0) {return null;}
+  const row = await userBy(ctx, USER_BY_ID, USER_BY_ID_BASE, [userId]);
   if (!row) {throw new HttpError(500, "INTERNAL", "internal error");}
   return sessionBody(access, refresh, userFrom(row));
+}
+
+export async function issue(ctx: Ctx, userId: string) {
+  const session = await issueIfStill(ctx, userId, {});
+  if (!session) {throw new HttpError(401, "UNAUTHENTICATED", "sign in again");}
+  return session;
 }
 
 export const clearDeletion = async (ctx: Ctx, userId: string): Promise<void> => {

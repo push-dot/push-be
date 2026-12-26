@@ -1,0 +1,214 @@
+// Two sign-in requests of one person, in every order. Real routes on a migrated Postgres (BILLING_PG_URL).
+import assert from "node:assert/strict";
+import { createHash, randomInt, randomUUID } from "node:crypto";
+import { after, before, test } from "node:test";
+
+import { handle } from "../src/handler.ts";
+import type { CoreEnv, Deps } from "../src/handler.ts";
+import { sha256Hex } from "../src/http.ts";
+import { hashPassword } from "../src/mail/password.ts";
+import { resetLimits } from "../src/ratelimit.ts";
+import { TERMS_VERSION } from "../src/terms-versions.ts";
+import { everyOrder } from "../test-support/orders.ts";
+import type { Side } from "../test-support/orders.ts";
+import { livePg } from "./parity/pg.ts";
+import type { LivePg } from "./parity/pg.ts";
+
+const URL_ = process.env.BILLING_PG_URL;
+const SKIP = { skip: URL_ ? false : "set BILLING_PG_URL to a migrated Postgres" };
+const ENV: CoreEnv = { APP_ENV: "production", AI_SHARED_SECRET: "test-secret" };
+
+let pg: LivePg | undefined;
+const emails: Array<string> = [];
+const phones: Array<string> = [];
+before(async () => { if (URL_) {pg = await livePg(URL_, 20);} });
+after(async () => {
+  if (!pg) {return;}
+  await pg.query("DELETE FROM users WHERE lower(email) = ANY($1::text[]) OR phone = ANY($2::text[])", [emails, phones]);
+  await pg.close();
+});
+
+type Answer = { status: number; code?: string; data?: { accessToken?: string; refreshToken?: string; user?: { id: string } } };
+type Extra = Partial<Deps>;
+const call = async (path: string, body: Record<string, unknown> | undefined, extra: Extra = {}, { token, method = "POST" }: { token?: string; method?: string } = {}): Promise<Answer> => {
+  resetLimits();
+  const headers = new Headers({
+    "content-type": "application/json", "cf-connecting-ip": `10.${randomInt(250)}.${randomInt(250)}.${randomInt(250)}`,
+  });
+  if (token) {headers.set("authorization", `Bearer ${token}`);}
+  const res = await handle(new Request(`https://core.example/api/v1/${path}`, { method, headers, body: body && JSON.stringify(body) }), ENV,
+    { query: pg!.query, transaction: pg!.transaction, now: () => new Date(), ...extra });
+  const text = await res.text();
+  const json: { data?: Answer["data"]; error?: { code: string } } = text ? JSON.parse(text) : {};
+  return { status: res.status, data: json.data, code: json.error?.code };
+};
+const said = (answer: Answer): string => [answer.status, answer.code].filter(Boolean).join(" ");
+const me = async (token: string): Promise<number> => (await call("me/notifications/unread", undefined, {}, { token, method: "GET" })).status;
+const refresh = (token: string, extra?: Extra) => call("auth/refresh", { refreshToken: token }, extra);
+
+const rows = async (sql: string, params: Array<unknown>) => (await pg!.query(sql, params)).rows;
+/** Sessions of the person that still work: a refresh token or an access token nothing ended. */
+const live = async (userId: string): Promise<[number, number]> => {
+  const [row] = await rows(
+    "SELECT (SELECT count(*)::int FROM refresh_tokens WHERE user_id = $1 AND revoked_at IS NULL) AS refresh, (SELECT count(*)::int FROM access_tokens WHERE user_id = $1 AND expires_at > now()) AS access",
+    [userId]);
+  return [Number(row.refresh), Number(row.access)];
+};
+
+const account = async (password: string) => {
+  const id = randomUUID();
+  const email = `order-${id}@sign.test`;
+  emails.push(email);
+  await pg!.query(
+    "INSERT INTO users (id, provider, provider_subject, display_name, email, email_verified_at, password_hash) VALUES ($1::uuid, 'email', $2::text, 'sign-in order', $2::text, now(), $3)",
+    [id, email, await hashPassword(password)]);
+  await pg!.query("INSERT INTO user_consents (user_id, reference_data, terms_version, age14_at, service_terms_at, privacy_at) VALUES ($1, false, $2, now(), now(), now())", [id, TERMS_VERSION]);
+  return { id, email };
+};
+const OLD = "old horse battery 1";
+const NEW = "new horse battery 2";
+const login = (email: string, password: string, extra?: Extra) => call("auth/email/login", { email, password }, extra);
+const resetToken = async (userId: string): Promise<string> => {
+  const token = randomUUID();
+  await pg!.query("INSERT INTO email_tokens (id, user_id, kind, token_hash, expires_at) VALUES ($1, $2, 'RESET', $3, now() + interval '1 hour')",
+    [randomUUID(), userId, await sha256Hex(token)]);
+  return token;
+};
+const confirm = (token: string, extra?: Extra) => call("auth/email/password-reset/confirm", { token, password: NEW }, extra);
+
+const exchangeCode = async (subject: string): Promise<{ code: string; codeVerifier: string }> => {
+  const code = randomUUID();
+  const codeVerifier = `verifier-${randomUUID()}-${randomUUID()}`;
+  const email = `${subject}@sign.test`;
+  emails.push(email);
+  await pg!.query(
+    "INSERT INTO exchange_codes (code, code_challenge, expires_at, provider, provider_subject, email, email_verified, display_name, account_type) VALUES ($1, $2, now() + interval '5 minutes', 'google', $3, $4, true, 'n', 'PERSONAL')",
+    [code, createHash("sha256").update(codeVerifier).digest("base64url"), subject, email]);
+  return { code, codeVerifier };
+};
+
+/** Runs every order with `held` stopping at each of its statements, and gathers what `check` finds wrong. */
+const orders = async <C>(
+  note: (line: string) => void, name: string, prepare: () => Promise<C>,
+  held: (made: C, on: Side) => Promise<Answer>, free: (made: C, on: Side) => Promise<Answer>,
+  check: (made: C, held: Answer, free: Answer) => Promise<Array<string>>,
+): Promise<Array<string>> => {
+  const wrong: Array<string> = [];
+  const found = await everyOrder(pg!, prepare, held, free);
+  assert.ok(found.length > 1, name);
+  for (const { at, statement, held: first, free: second, waited, errors, made } of found) {
+    const line = `${name} before ${at} "${statement}": held ${said(first)}, other ${said(second)}${waited ? " (waited)" : ""}`;
+    note(line);
+    const faults = await check(made, first, second);
+    if (first.status >= 500 || second.status >= 500) {faults.push(`server error ${errors.join(" | ")}`);}
+    wrong.push(...faults.map((fault) => `${line}: ${fault}`));
+  }
+  return wrong;
+};
+
+const allowed = (answers: Array<Answer>, list: Array<string>): Array<string> =>
+  answers.map(said).filter((answer) => !list.includes(answer)).map((answer) => `answer ${answer}`);
+
+test("one exchange code used twice: one session", SKIP, async (t) => {
+  const run = (made: { code: string; codeVerifier: string }, on: Side) => call("auth/exchange", made, on.deps);
+  assert.deepEqual(await orders((line) => t.diagnostic(line), "exchange", () => exchangeCode(randomUUID()), run, run, async (_made, a, b) => {
+    const faults = allowed([a, b], ["200", "401 UNAUTHENTICATED"]);
+    if ([a, b].filter((answer) => answer.status === 200).length !== 1) {faults.push("not one session");}
+    return faults;
+  }), []);
+});
+
+test("one refresh token used twice: at most one session stays", SKIP, async (t) => {
+  const prepare = async () => {
+    const made = await account(OLD);
+    return { ...made, token: (await login(made.email, OLD)).data!.refreshToken! };
+  };
+  const run = (made: { token: string }, on: Side) => refresh(made.token, on.deps);
+  assert.deepEqual(await orders((line) => t.diagnostic(line), "refresh", prepare, run, run, async (made, a, b) => {
+    const faults = allowed([a, b], ["200", "401 SESSION_REPLACED"]);
+    const [refreshes, accesses] = await live(made.id);
+    t.diagnostic(`  sessions left: ${refreshes} refresh, ${accesses} access`);
+    if ([a, b].filter((answer) => answer.status === 200).length !== 1) {faults.push("not one answer with a session");}
+    if (refreshes > 1 || accesses > 1) {faults.push(`${refreshes} refresh and ${accesses} access tokens live`);}
+    return faults;
+  }), []);
+});
+
+test("a reset confirmed twice: one confirmation", SKIP, async (t) => {
+  const prepare = async () => {
+    const made = await account(OLD);
+    return { ...made, token: await resetToken(made.id) };
+  };
+  const run = (made: { token: string }, on: Side) => confirm(made.token, on.deps);
+  assert.deepEqual(await orders((line) => t.diagnostic(line), "reset twice", prepare, run, run, async (made, a, b) => {
+    const faults = allowed([a, b], ["204", "401 UNAUTHENTICATED"]);
+    if ([a, b].filter((answer) => answer.status === 204).length !== 1) {faults.push("not one confirmation");}
+    if ((await login(made.email, NEW)).status !== 200) {faults.push("new password does not sign in");}
+    return faults;
+  }), []);
+});
+
+/** After both ended: the old password is refused, and no session from before the reset works. */
+const afterReset = async (made: { id: string; email: string }, sessions: Array<Answer>): Promise<Array<string>> => {
+  const faults: Array<string> = [];
+  for (const session of sessions) {
+    if (session.data?.accessToken && await me(session.data.accessToken) === 200) {faults.push("an access token signed in with the old password works");}
+    if (session.data?.refreshToken && (await refresh(session.data.refreshToken)).status === 200) {faults.push("a refresh token signed in with the old password works");}
+  }
+  if ((await login(made.email, OLD)).status === 200) {faults.push("old password signs in");}
+  return faults;
+};
+
+for (const [name, before_, other] of [
+  ["a sign-in with the old password", async () => undefined, (made: { email: string }, on: Side) => login(made.email, OLD, on.deps)],
+  ["a refresh", async (email: string) => (await login(email, OLD)).data!.refreshToken!, (made: { kept?: string }, on: Side) => refresh(made.kept!, on.deps)],
+] as const) {
+  for (const heldReset of [false, true]) {
+    test(`a password reset beside ${name}, ${heldReset ? "the reset" : "the other"} held: nothing of before stays`, SKIP, async (t) => {
+      type Made = { id: string; email: string; token: string; kept?: string };
+      const prepare = async (): Promise<Made> => {
+        const made = await account(OLD);
+        return { ...made, kept: await before_(made.email), token: await resetToken(made.id) };
+      };
+      const reset = (made: Made, on: Side) => confirm(made.token, on.deps);
+      const side = (made: Made, on: Side) => other(made, on);
+      assert.deepEqual(await orders((line) => t.diagnostic(line), name, prepare, heldReset ? reset : side, heldReset ? side : reset,
+        async (made, first, second) => {
+          const [done, session] = heldReset ? [first, second] : [second, first];
+          return [...allowed([done], ["204"]), ...allowed([session], ["200", "401 INVALID_CREDENTIALS", "401 SESSION_REPLACED", "401 REFRESH_REVOKED"]),
+            ...await afterReset(made, [session])];
+        }), []);
+    });
+  }
+}
+
+
+const forget = (token: string, extra?: Extra) => call("me", undefined, extra, { token, method: "DELETE" });
+
+for (const [name, other] of [
+  ["a sign-in", (made: { email: string }, on: Side) => login(made.email, OLD, on.deps)],
+  ["a refresh", (made: { kept: string }, on: Side) => refresh(made.kept, on.deps)],
+] as const) {
+  for (const heldDeletion of [false, true]) {
+    test(`an account deletion beside ${name}, ${heldDeletion ? "the deletion" : "the other"} held: a marked account has no session`, SKIP, async (t) => {
+      type Made = { id: string; email: string; kept: string; token: string };
+      const prepare = async (): Promise<Made> => {
+        const made = await account(OLD);
+        const first = (await login(made.email, OLD)).data!;
+        return { ...made, kept: (await login(made.email, OLD)).data!.refreshToken!, token: first.accessToken! };
+      };
+      const deletion = (made: Made, on: Side) => forget(made.token, on.deps);
+      const side = (made: Made, on: Side) => other(made, on);
+      assert.deepEqual(await orders((line) => t.diagnostic(line), name, prepare, heldDeletion ? deletion : side, heldDeletion ? side : deletion,
+        async (made, first, second) => {
+          const [deleted, session] = heldDeletion ? [first, second] : [second, first];
+          const faults = [...allowed([deleted], ["204", "200", "401 UNAUTHENTICATED", "401 TOKEN_EXPIRED"]),
+            ...allowed([session], ["200", "401 UNAUTHENTICATED", "401 INVALID_CREDENTIALS", "401 SESSION_REPLACED", "401 REFRESH_REVOKED"])];
+          const [row] = await rows("SELECT deletion_requested_at FROM users WHERE id = $1", [made.id]);
+          const [refreshes, accesses] = await live(made.id);
+          if (row.deletion_requested_at !== null && refreshes + accesses > 0) {faults.push(`marked with ${refreshes} refresh and ${accesses} access tokens live`);}
+          return faults;
+        }), []);
+    });
+  }
+}
