@@ -1271,6 +1271,69 @@
    ],
    "text": "서울특별시 중구 세종대로 7 여권: 755 4890 59893 (국민은행)",
    "masked": "서울특별시 중구 세종대로 7 여권: *** **** **893 (국민은행)"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "https://example.com/2026/900101-1234567",
+   "masked": "https://example.com/2026/900101-1******"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "https://example.com/ab12/900101-1234567/",
+   "masked": "https://example.com/ab12/900101-1******/"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "https://example.com/ab/900101-1234567/3",
+   "masked": "https://example.com/ab/900101-1******/3"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "https://example.com/ab12/900101%2D1234567",
+   "masked": "https://example.com/ab12/900101%2D1******"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "https://example.com/9/8/900101-1234567?x=1",
+   "masked": "https://example.com/9/8/900101-1******?x=1"
+  },
+  {
+   "kinds": [
+    "HEALTH_INSURANCE"
+   ],
+   "text": "health insurance 1-1234567890",
+   "masked": "health insurance *-**********"
+  },
+  {
+   "kinds": [
+    "HEALTH_INSURANCE"
+   ],
+   "text": "Insurance no. 1-1234567890",
+   "masked": "Insurance no. *-**********"
+  },
+  {
+   "kinds": [
+    "ACCOUNT"
+   ],
+   "text": "통장사본_110123456789.jpg",
+   "masked": "통장사본_*********789.jpg"
+  },
+  {
+   "kinds": [
+    "ACCOUNT"
+   ],
+   "text": "통장 110-123-456789",
+   "masked": "통장 ***-***-***789"
   }
  ],
  "kept": [
@@ -1395,6 +1458,13 @@
   "여권 만료일 2030-01-01",
   "여권 발급 2020.01.01 ~ 2030.01.01",
   "여권 010-1234-5678",
-  "passport 2030 01 01"
+  "passport 2030 01 01",
+  "https://example.com/2026/12/26/1234567",
+  "https://example.com/orders/202612/1234567",
+  "https://example.com/12/900231-1234567",
+  "insurance since 2019-03-02",
+  "insurance 02-1234-5678",
+  "통장 3개",
+  "통장사본 2026-12-26"
  ]
 }

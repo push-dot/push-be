@@ -2,9 +2,8 @@
 
 The TypeScript twin is packages/contracts/src/sensitive-numbers.ts; both pass sensitive-number-vectors.json.
 
-A text is first folded (full-width and other digits to 0-9, every sign between digits to "-", invisible
-characters left out), searched in the folded form and masked in the original: each hidden digit or letter
-becomes one "*", everything between them stays.
+A text is first folded (full-width and other digits to 0-9, every sign between digits to "-", invisible characters left
+out), searched in the folded form and masked in the original: each hidden digit or letter becomes one "*", the rest stays.
 """
 from __future__ import annotations
 
@@ -83,8 +82,8 @@ _RESIDENT_WORD = _rule(r"주민|외국인|resident|rrn|jumin", re.IGNORECASE)
 _PASSPORT_WORD = _rule(r"여권|passport", re.IGNORECASE)
 _LICENCE_WORD = _rule(r"면허|licen[cs]e", re.IGNORECASE)
 _CARD_WORD = _rule(r"카드|card", re.IGNORECASE)
-_ACCOUNT_WORD = _rule(r"계좌|account|은행|뱅크|bank", re.IGNORECASE)
-_HEALTH_WORD = _rule(r"건강 ?보험")
+_ACCOUNT_WORD = _rule(r"계좌|통장|account|은행|뱅크|bank", re.IGNORECASE)
+_HEALTH_WORD = _rule(r"건강 ?보험|insurance|insured", re.IGNORECASE)
 _SHORT_BANK = _rule(r"(?:국민|신한|하나|우리|기업|농협|수협|신협|새마을|우체국|씨티|케이|토스|카카오|부산|대구|광주|전북|경남|제주|산업)[ :|\n]{0,3}\Z")
 # How far before a number its word may stand.
 _CONTEXT = 12
@@ -257,8 +256,7 @@ def _licence(text: str, start: int, end: int, keep: int, near: float) -> _Found:
 
 
 def _licences(text: str) -> list[_Found]:
-    found = [_licence(text, *match.span(), 2, _nearest(_LICENCE_WORD, _before(text, match.start())))
-             for match in _LICENCE.finditer(text)]
+    found = [_licence(text, *match.span(), 2, _nearest(_LICENCE_WORD, _before(text, match.start()))) for match in _LICENCE.finditer(text)]
     found += [_licence(text, *match.span(1), 0, 0) for match in _LICENCE_REGION.finditer(text)]
     for match in _LICENCE_BARE.finditer(text):
         near = _nearest(_LICENCE_WORD, _before(text, match.start()))
@@ -288,8 +286,7 @@ def _cards(text: str, now: datetime) -> list[_Found]:
 
 # Only a colon, a particle or "번호" may stand between these words and their value.
 _LINK_WORD = r"(?:번호)?[ \n\r|:=]{0,4}(?:[는은이가][ ]{0,2})?"
-_CODES = (_rule(rf"(?:cvc2?|cvv2?){_LINK_WORD}(\d{{3,4}}){_TAIL}", re.IGNORECASE),
-          _rule(rf"(?:유효 ?기간|valid ?thru|good ?thru|expiry){_LINK_WORD}"
+_CODES = (_rule(rf"(?:cvc2?|cvv2?){_LINK_WORD}(\d{{3,4}}){_TAIL}", re.IGNORECASE), _rule(rf"(?:유효 ?기간|valid ?thru|good ?thru|expiry){_LINK_WORD}"
                 rf"((?:0[1-9]|1[0-2])(?:[ ]{{0,2}}-[ ]{{0,2}}(?:20)?\d\d|\d\d)){_TAIL}", re.IGNORECASE))
 
 
@@ -384,6 +381,7 @@ def _settle(found: list[_Found]) -> list[_Found]:
 _PERCENT = _rule(r"%([0-9a-fA-F]{2})")
 _PERCENTS = _rule(r"(?:%[0-9a-fA-F]{2})+")
 _LINK_SIGN = _rule(r"(?<=\d)[._~](?=\d{7}(?!\d))")
+_WHOLE = _rule(r"(?<!\d)\d{6}-\d{7}(?!\d)")
 
 
 def _percent_decoded(raw: str) -> str:
@@ -397,12 +395,11 @@ def _percent_decoded(raw: str) -> str:
     return decoded if len(decoded) == 1 and ord(decoded) < 0x10000 else ""
 
 
-def _decode_link(folded: _Folded, start: int, end: int) -> _Folded:
+def _decode_link(text: str, folded: _Folded, start: int, end: int) -> _Folded:
     """A link with its percent-encoding read: each decoded character remembers the three or more it stood for."""
     link = folded.text[start:end]
     chars: list[str] = []
-    at: list[int] = []
-    to: list[int] = []
+    at, to = list[int](), list[int]()
     coded: set[int] = set()
     index = 0
     while index < len(link):
@@ -411,8 +408,7 @@ def _decode_link(folded: _Folded, start: int, end: int) -> _Folded:
             lead = int(head[1], 16)
             size = 1 if lead < 0x80 else 4 if lead >= 0xF0 else 3 if lead >= 0xE0 else 2
             raw = link[index:index + 3 * size]
-            decoded = _percent_decoded(raw)
-            if decoded:
+            if decoded := _percent_decoded(raw):
                 coded.add(len(chars))
                 chars.append(decoded.translate(_TABLE))
                 at.append(folded.at[start + index])
@@ -423,15 +419,19 @@ def _decode_link(folded: _Folded, start: int, end: int) -> _Folded:
         at.append(folded.at[start + index])
         to.append(folded.to[start + index])
         index += 1
-    return _Folded(_LINK_SIGN.sub("-", "".join(chars)), at, to, coded)
+    signs = list(_LINK_SIGN.sub("-", "".join(chars)))
+    # Beside a whole number a "/" parts the link, also between two digits, where the fold took it for a dash.
+    edges = [place for match in _WHOLE.finditer("".join(signs)) for place in (match.start() - 1, match.end())]
+    for place in [edge for edge in edges if 0 <= edge < len(signs) and text[at[edge]].translate(_TABLE) == "/"]:
+        signs[place] = "/"
+    return _Folded("".join(signs), at, to, coded)
 
 
 _IN_LINK = _rule(r"(?<![^/?=&#;])\d{6}-\d{7}(?![^/?=&#;])")
 _PARAMETER = _rule(r"[?&#;]([^=/?&#;]{1,40})=([^&#;]{1,200})")
 _NAMED = tuple((_rule(pattern, re.IGNORECASE), word) for pattern, word in (
     (r"rrn|jumin|resident|주민", "주민 "), (r"passport|여권", "여권 "), (r"licen[cs]e|면허", "운전면허 "), (r"card|카드", "카드 "),
-    (r"account|계좌", "계좌 "), (r"insurance|건강보험", "건강보험 "), (r"cvc|cvv", "cvc "),
-))
+    (r"account|계좌", "계좌 "), (r"insurance|건강보험", "건강보험 "), (r"cvc|cvv", "cvc "),))
 
 
 def _in_link(link: str, now: datetime) -> list[_Found]:
@@ -474,7 +474,7 @@ def mask_sensitive(text: str, now: datetime | None = None) -> tuple[str, list[st
     outside: list[str] = []
     taken = 0
     for link in _LINK.finditer(folded.text):
-        decoded = _decode_link(folded, *link.span())
+        decoded = _decode_link(text, folded, *link.span())
         finds = _settle(_in_link(decoded.text, moment))
         kinds.update(find.kind for find in finds)
         cuts += _cuts(decoded, finds)
