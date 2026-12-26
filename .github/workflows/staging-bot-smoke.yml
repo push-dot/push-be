@@ -1,4 +1,4 @@
-# Staging checks: signed gateway → code-api (no AI), optional OpenRouter bot smoke.
+# Staging checks with a throwaway account: signed gateway → code-api (no AI), optional OpenRouter bot smoke.
 name: Staging bot smoke
 
 on:
@@ -78,106 +78,19 @@ jobs:
           cache: npm
           cache-dependency-path: package-lock.json
 
-      - name: Install workspace (sign internal code request)
-        if: steps.gate.outputs.run_internal == 'true'
+      - name: Install workspace
+        if: steps.gate.outputs.run_internal == 'true' || steps.gate.outputs.run_bot == 'true'
         run: npm ci
 
-      - name: Signed POST /api/v1/internal/code/sessions (no AI)
-        if: steps.gate.outputs.run_internal == 'true'
+      - name: Smoke with a throwaway account (internal code check, bot message, response and cancel)
+        if: steps.gate.outputs.run_internal == 'true' || steps.gate.outputs.run_bot == 'true'
         env:
+          STAGING_GATEWAY_ORIGIN: ${{ vars.CORE_ORIGIN || 'https://push-be-staging.youngjoon568.workers.dev' }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
           CODE_HMAC_SECRET: ${{ secrets.CODE_HMAC_SECRET }}
-          STAGING_GATEWAY_ORIGIN: ${{ vars.CORE_ORIGIN }}
-          DEV_USER_ID: "00000000-0000-4000-8000-000000000001"
-        run: |
-          set -euo pipefail
-          node --experimental-strip-types services/gateway/scripts/staging-internal-code-check.ts
-
-      - name: One bot message (no credit / 402 provider failure)
-        if: steps.gate.outputs.run_bot == 'true'
-        env:
-          DEV_AUTH_TOKEN: ${{ secrets.DEV_AUTH_TOKEN }}
-        run: |
-          set -euo pipefail
-          BASE="https://push-be-staging.youngjoon568.workers.dev/api/v1"
-          HDR=(
-            -H "User-Agent: curl/8.5.0"
-            -H "Authorization: Bearer ${DEV_AUTH_TOKEN}"
-            -H "X-Client-App: push-bot"
-            -H "Content-Type: application/json"
-          )
-          curl -sf "${HDR[@]}" -X PUT "${BASE}/me/consents" \
-            -d '{"aiTransfer":true,"aiTransferVersion":"2.0"}' \
-            >/dev/null || true
-          KEY="$(uuidgen)"
-          OUT="$(mktemp)"
-          CODE="$(curl -sS -N -w "%{http_code}" -o "$OUT" "${HDR[@]}" \
-            -H "Idempotency-Key: ${KEY}" \
-            -X POST "${BASE}/bots/push/messages/stream" \
-            -d '{"text":"staging smoke: reply with one short word."}' \
-            --max-time 180 || true)"
-          if [ "$CODE" != "200" ]; then
-            echo "::error::POST /bots/push/messages/stream HTTP $CODE"
-            tail -40 "$OUT"
-            exit 1
-          fi
-          # The gateway closes a stream after ~17 s (MAX_POLLS) without a terminal frame.
-          # Reconnect with Last-Event-ID until the turn reaches done/error/cancelled.
-          deadline=$(( $(date +%s) + 170 ))
-          RC=""
-          while ! grep -qE '"type"[[:space:]]*:[[:space:]]*"(done|error|cancelled)"' "$OUT" \
-            && [ "$(date +%s)" -lt "$deadline" ]; do
-            LAST="$(grep -E '^id:' "$OUT" | tail -1 | sed -E 's/^id:[[:space:]]*//' || true)"
-            RC="$(curl -sS -N -w "%{http_code}" -o "$OUT.next" "${HDR[@]}" \
-              -H "Last-Event-ID: ${LAST:-0}" "${BASE}/bots/push/stream" --max-time 60 || true)"
-            if [ -f "$OUT.next" ]; then cat "$OUT.next" >> "$OUT"; fi
-            if [ "$RC" = "204" ]; then break; fi
-            if [ "$RC" != "200" ] && [ "$RC" != "204" ]; then
-              echo "::error::GET /bots/push/stream HTTP $RC"
-              tail -20 "$OUT.next"
-              exit 1
-            fi
-          done
-          if ! grep -qE '"type"[[:space:]]*:[[:space:]]*"(done|error|cancelled)"' "$OUT" \
-            && [ "$RC" = "204" ]; then
-            TURN="$(curl -sf "${HDR[@]}" "${BASE}/bots/push/transcript?limit=1" || true)"
-            if printf '%s' "$TURN" | jq -e '(((try .data.items) // (try .data) // .) | .[0].status) == "DONE"' >/dev/null 2>&1; then
-              echo "ok: turn DONE (stream closed before done frame)"
-              exit 0
-            fi
-            echo "turn status after stream close: $(printf '%s' "$TURN" \
-              | jq -r '((try .data.items) // (try .data) // .) | .[0].status // "unknown"' 2>/dev/null || true)"
-          fi
-          if grep -qE '"cause"[[:space:]]*:[[:space:]]*"credit"' "$OUT"; then
-            echo "::error::stream reported provider credit failure"
-            grep -E 'credit|PROVIDER_ERROR|402' "$OUT" | head -20 || true
-            exit 1
-          fi
-          if grep -qE '"code"[[:space:]]*:[[:space:]]*"PROVIDER_ERROR"' "$OUT"; then
-            echo "::error::PROVIDER_ERROR in stream"
-            grep -E '"type"[[:space:]]*:[[:space:]]*"error"' "$OUT" | head -20 || true
-            exit 1
-          fi
-          if grep -qE '"type"[[:space:]]*:[[:space:]]*"error"' "$OUT"; then
-            echo "::error::error frame in stream"
-            grep -E '"type"[[:space:]]*:[[:space:]]*"error"' "$OUT" | head -5
-            exit 1
-          fi
-          if ! grep -qE '"type"[[:space:]]*:[[:space:]]*"done"' "$OUT"; then
-            echo "::error::stream ended without done"
-            tail -30 "$OUT"
-            exit 1
-          fi
-          echo "ok: received done without credit/provider failure"
-          tail -8 "$OUT"
-
-      - name: R-05 smoke account response and cancel
-        if: steps.gate.outputs.run_bot == 'true'
-        env:
-          DEV_AUTH_TOKEN: ${{ secrets.DEV_AUTH_TOKEN }}
-          STAGING_GATEWAY_ORIGIN: https://push-be-staging.youngjoon568.workers.dev
-        run: |
-          set -euo pipefail
-          node --experimental-strip-types services/gateway/scripts/staging-bot-smoke.ts
+          RUN_INTERNAL: ${{ steps.gate.outputs.run_internal }}
+          RUN_BOT: ${{ steps.gate.outputs.run_bot }}
+        run: node --experimental-strip-types services/gateway/scripts/staging-bot-smoke.ts
 
       - name: Alert operators when the smoke fails
         if: failure() && steps.gate.outputs.run_bot == 'true'
