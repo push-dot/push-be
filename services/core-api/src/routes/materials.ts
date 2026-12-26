@@ -112,7 +112,7 @@ const unbinBookmark = (calendar: boolean): string => `WITH back AS (DELETE FROM 
   bk AS (${REBOOKMARK} RETURNING user_id, posting_id)
   INSERT INTO calendar_events (${DEADLINE_EVENT_COLS})
   ${deadlineEventSelect("bk.user_id", "NULL::uuid", "now()")}
-  FROM bk JOIN job_postings p ON p.id = bk.posting_id WHERE p.deadline >= (now() AT TIME ZONE 'Asia/Seoul')::date
+  FROM bk JOIN job_postings p ON p.id = bk.posting_id WHERE p.deadline >= (now() AT TIME ZONE 'Asia/Seoul')::date FOR SHARE OF p
   ${ON_DEADLINE_EVENT} DO NOTHING` : `
   ${REBOOKMARK}`}`;
 

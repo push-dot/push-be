@@ -1,5 +1,7 @@
-import { isUndefinedColumn, one, query } from "../db.ts";
+import { isUndefinedColumn, one, query, withCalendar } from "../db.ts";
+import type { Query } from "../db.ts";
 import type { JsonObject } from "../json.ts";
+import { moveDeadlineEvents } from "./calendar.ts";
 import { enqueueIngestAfterSave } from "../jobs/ingest.ts";
 import { searchFields } from "../hangul.ts";
 import { HttpError, data, fieldError, jsonList, pageBody, requireUuid } from "../http.ts";
@@ -201,13 +203,24 @@ export const patchPosting = async (ctx: Ctx, idRaw: string): Promise<Response> =
     refusePastDeadline(ctx, dayOf(next.deadline));
   }
   const fields = searchFields(`${String(next.title ?? "")} ${String(next.company ?? "")}`);
-  const updated = await one(ctx.deps.query,
+  const save = (q: Query) => one(q,
     `UPDATE job_postings SET company = $3, title = $4, job_category = $5, career_min = $6, career_max = $7, location = $8, employment_type = $9, description = $10, requirements = $11::jsonb, work_conditions = $12::jsonb, skills = $13::jsonb, preferred = $14::jsonb, image_key = $15, source_url = $16, deadline = $17, search_text = $18, search_choseong = $19, search_jamo = $20, status = $22, revision = revision + 1
      WHERE id = $1 AND company_id = $2 AND revision = $21
      RETURNING ${POSTING_RETURNING}, ${APPLICANT_COUNT_RETURNING}, ${DRAFT_SOURCE_RETURNING}`,
     [id, company.id, next.company, next.title, next.job_category, careerMin, careerMax, next.location, next.employment_type, next.description,
       JSON.stringify(jsonList(next.requirements)), JSON.stringify(jsonObject(next.work_conditions)), JSON.stringify(jsonList(next.skills)), JSON.stringify(jsonList(next.preferred)),
       next.image_key ?? null, next.source_url ?? null, next.deadline ?? null, fields.text, fields.choseong, fields.jamo, expected, next.status ?? "OPEN"]);
+  const from = dayOf(current.deadline);
+  const to = dayOf(next.deadline);
+  // Two statements in one transaction: the second also sees an entry saved while the first waited for the row lock.
+  // A deadline taken away, or given for the first time, leaves the calendar as it is.
+  const updated = from && to && from !== to
+    ? await withCalendar((calendar) => (ctx.deps.transaction ?? ((work) => work(ctx.deps.query)))(async (q) => {
+      const row = await save(q);
+      if (row && calendar) {await moveDeadlineEvents(q, id, from, to, ctx.now.toISOString());}
+      return row;
+    }))
+    : await save(ctx.deps.query);
   if (!updated) {
     const again = await one(ctx.deps.query, "SELECT revision FROM job_postings WHERE id = $1 AND company_id = $2", [id, company.id]);
     if (!again) {throw notFound();}

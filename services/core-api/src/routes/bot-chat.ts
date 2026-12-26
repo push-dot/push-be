@@ -127,7 +127,7 @@ const sendToBot = async (ctx: Ctx, botId: string, { text, materials, intent, ai,
   };
   try {
     const thread = await steps.time("thread", ensureThread(ctx, botId));
-    return await enqueueChatMessage(ctx, thread, payload, text, materials.map(({ kind, id, title }) => ({ kind, id, title })), false, steps);
+    return await enqueueChatMessage(ctx, thread, payload, text, materials.map(({ kind, id, title }) => ({ kind, id, title })), steps);
   } catch (error) {
     // The bot was deleted while this send was under way. Its thread took every row of the send with it.
     if (typeof error === "object" && error !== null && "code" in error && error.code === FOREIGN_KEY_VIOLATION) {throw notFound();}

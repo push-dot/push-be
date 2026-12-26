@@ -1,7 +1,8 @@
 import { endAllConnections } from "../connections-off.ts";
 import { stopCalendarWatches } from "./google-calendar.ts";
 import { verifyPkce } from "../crypto.ts";
-import { isMissingRelation, isUndefinedColumn, isUnique, query, one } from "../db.ts";
+import { boundTransaction, lockOwner } from "../billing/credits.ts";
+import { isLockTimeout, isMissingRelation, isUndefinedColumn, isUnique, query, one } from "../db.ts";
 import type { Row } from "../db.ts";
 import { HttpError, asBool, data, sha256Hex } from "../http.ts";
 import { errorForLog } from "../error-log.ts";
@@ -12,16 +13,23 @@ import { revokeAppleGrant, takeWebToken } from "./apple-auth.ts";
 import { readObject } from "./recruiting-shared.ts";
 import { endBillingKeys, stopTossRenewal } from "./toss-billing.ts";
 import { textOf, asRecord } from "./auth-oauth.ts";
-import { USER_BY_ID, USER_BY_ID_BASE, clearDeletion, issue, userBy, userFrom } from "./auth-session.ts";
+import { USER_BY_ID, USER_BY_ID_BASE, clearDeletion, issue, issueIfStill, repeatRotated, userBy, userFrom } from "./auth-session.ts";
 import { BY_PROVIDER, IDENTITY_USER, accountLabel, completePersonalSocial, emailTaken } from "./social-sign-in.ts";
-import { CANCEL_JOBS_IN_COMPANY } from "./company-shared.ts";
+import { CANCEL_JOBS_IN_COMPANY, CANCEL_OWN_JOBS } from "./company-shared.ts";
 
 const REAUTH_MS = 10 * 60 * 1000;
 
 const REVOKE_ALL = "WITH refreshed AS (UPDATE refresh_tokens SET revoked_at = $2, revoked_reason = $3 WHERE user_id = $1 AND revoked_at IS NULL) UPDATE access_tokens SET expires_at = $2 WHERE user_id = $1";
-const ROTATE_REFRESH = "WITH revoked AS (UPDATE refresh_tokens SET revoked_at = $2, revoked_reason = 'rotated' WHERE id = $1 AND revoked_at IS NULL RETURNING id), expired AS (UPDATE access_tokens SET expires_at = $2 WHERE refresh_token_id IN (SELECT id FROM revoked)) SELECT id FROM revoked";
 // Logout deletes the device row of push token ($3). Without a token (device unknown, rows hold no session link) the Push app (app = push) deletes all its rows; push-bot deletes none.
-const LOGOUT = "WITH target AS (SELECT id, user_id FROM refresh_tokens WHERE token_hash = $1), revoked AS (UPDATE refresh_tokens SET revoked_at = $2, revoked_reason = 'logout' WHERE id IN (SELECT id FROM target) AND revoked_at IS NULL), devices AS (DELETE FROM user_devices WHERE user_id IN (SELECT user_id FROM target) AND ($3::text IS NULL AND $4::text = 'push' OR token = $3::text) AND app = $4::text) UPDATE access_tokens SET expires_at = $2 WHERE refresh_token_id IN (SELECT id FROM target)";
+// `ids` is the sent token, and one step on, the living pair of the same user that replaced it: for a rotated token the
+// one that replaces it, for a repeated one the pair that replaced the same token. to_jsonb: also before migration 0202.
+const LOGOUT = "WITH target AS (SELECT t.id, t.user_id, t.revoked_reason, to_jsonb(t) ->> 'replaces' AS replaces FROM refresh_tokens t WHERE t.token_hash = $1), "
+  + "ids AS (SELECT id FROM target UNION SELECT r.id FROM refresh_tokens r JOIN target ON r.user_id = target.user_id WHERE r.revoked_at IS NULL AND to_jsonb(r) ->> 'replaces' = CASE target.revoked_reason WHEN 'rotated' THEN target.id::text WHEN 'repeated' THEN target.replaces END), "
+  + "revoked AS (UPDATE refresh_tokens SET revoked_at = $2, revoked_reason = 'logout' WHERE id IN (SELECT id FROM ids) AND revoked_at IS NULL), devices AS (DELETE FROM user_devices WHERE user_id IN (SELECT user_id FROM target) AND ($3::text IS NULL AND $4::text = 'push' OR token = $3::text) AND app = $4::text) UPDATE access_tokens SET expires_at = $2 WHERE refresh_token_id IN (SELECT id FROM ids)";
+// The locks of a repeated refresh, in its order, so that LOGOUT starts after one in progress and sees its pair.
+const LOGOUT_OWNER = "SELECT u.id FROM users u JOIN refresh_tokens t ON t.user_id = u.id WHERE t.token_hash = $1 FOR SHARE OF u";
+const LOGOUT_BEFORE = "SELECT r.id FROM refresh_tokens t JOIN refresh_tokens r ON r.id = (to_jsonb(t) ->> 'replaces')::uuid WHERE t.token_hash = $1 FOR UPDATE OF r";
+const LOGOUT_SENT = "SELECT id FROM refresh_tokens WHERE token_hash = $1 FOR UPDATE";
 const EXCHANGE_COLS = "code, user_id, code_challenge, expires_at, used_at, provider, provider_subject, email, email_verified, display_name, account_type";
 
 const toDate = (value: unknown): Date => (value instanceof Date ? value : new Date(String(value)));
@@ -116,6 +124,33 @@ export async function revokeAll(ctx: Ctx, userId: string, reason: RevokeReason):
   await query(ctx.deps.query, REVOKE_ALL, [userId, ctx.now.toISOString(), reason]);
 }
 
+// Reasons of a token that was used up: sending it again ends every session, except the one repeat below.
+const USED_UP = new Set(["rotated", "reuse", "repeated"]);
+
+// The users row first: a pair being written for this user is committed before the ending reads which sessions there are.
+const endReused = async (ctx: Ctx, userId: string): Promise<void> => {
+  try {
+    await (ctx.deps.transaction ?? ((work) => work(ctx.deps.query)))(async (q) => {
+      await boundTransaction(q, "3s");
+      await lockOwner(q, "PERSONAL", userId);
+      await revokeAll({ ...ctx, deps: { ...ctx.deps, query: q } }, userId, "reuse");
+    });
+  } catch (error) {
+    if (!isLockTimeout(error)) {throw error;}
+    // Without the lock rather than not at all.
+    await revokeAll(ctx, userId, "reuse");
+  }
+};
+
+/** A used token sent again: a fresh pair if its replacement was never used, else all sessions end. */
+const sentAgain = async (ctx: Ctx, rec: Row, reason: string): Promise<Response> => {
+  const session = reason === "rotated" ? await repeatRotated(ctx, String(rec.user_id), String(rec.id)) : null;
+  if (session) {return data(200, session, ctx.rid);}
+  console.warn("refresh reused: sessions ended");
+  await endReused(ctx, String(rec.user_id));
+  throw new HttpError(401, "SESSION_REPLACED", "refresh token was already used");
+};
+
 export async function refresh(ctx: Ctx): Promise<Response> {
   const body = await readObject(ctx.request);
   const token = requireString(body, "refreshToken");
@@ -126,21 +161,22 @@ export async function refresh(ctx: Ctx): Promise<Response> {
   if (!rec) {throw new HttpError(401, "REFRESH_REVOKED", "refresh token is not valid");}
   if ((rec.revoked_at !== null && rec.revoked_at !== undefined)) {
     const reason = (rec.revoked_reason === null || rec.revoked_reason === undefined) ? "" : String(rec.revoked_reason);
-    if (reason === "rotated" || reason === "reuse") {
-      await revokeAll(ctx, String(rec.user_id), "reuse");
-      throw new HttpError(401, "SESSION_REPLACED", "refresh token was already used");
-    }
+    if (USED_UP.has(reason)) {return sentAgain(ctx, rec, reason);}
     throw new HttpError(401, "REFRESH_REVOKED", "refresh token was revoked");
   }
   if (ctx.now.getTime() > Date.parse(String(rec.expires_at))) {
     throw new HttpError(401, "REFRESH_EXPIRED", "refresh token expired");
   }
-  const revoked = await one(ctx.deps.query, ROTATE_REFRESH, [String(rec.id), ctx.now.toISOString()]);
-  if (!revoked) {
-    await revokeAll(ctx, String(rec.user_id), "reuse");
-    throw new HttpError(401, "SESSION_REPLACED", "refresh token was already used");
-  }
-  return data(200, await issue(ctx, String(rec.user_id), (rec.login_at === null || rec.login_at === undefined) ? undefined : toDate(rec.login_at).toISOString()), ctx.rid);
+  const session = await issueIfStill(ctx, String(rec.user_id), {
+    rotates: String(rec.id),
+    loginAt: (rec.login_at === null || rec.login_at === undefined) ? undefined : toDate(rec.login_at).toISOString(),
+  });
+  if (session) {return data(200, session, ctx.rid);}
+  // Another use of this token got there first, or a change of the account ended it.
+  const ended = await one(ctx.deps.query, "SELECT revoked_reason FROM refresh_tokens WHERE id = $1", [String(rec.id)]);
+  const reason = String(ended?.revoked_reason ?? "");
+  if (USED_UP.has(reason)) {return sentAgain(ctx, rec, reason);}
+  throw new HttpError(401, "REFRESH_REVOKED", "refresh token was revoked");
 }
 
 export async function logout(ctx: Ctx): Promise<Response> {
@@ -150,7 +186,13 @@ export async function logout(ctx: Ctx): Promise<Response> {
   // A client that does not say which app it is (the Push app before this field) is the Push app.
   const app = body.app ?? "push";
   if (app !== "push" && app !== "push-bot") {throw new HttpError(400, "VALIDATION_ERROR", "unsupported app");}
-  if (token) {await query(ctx.deps.query, LOGOUT, [await sha256Hex(token), ctx.now.toISOString(), pushToken, app]);}
+  if (token) {
+    const hash = await sha256Hex(token);
+    await (ctx.deps.transaction ?? ((work) => work(ctx.deps.query)))(async (q) => {
+      for (const lock of [LOGOUT_OWNER, LOGOUT_BEFORE, LOGOUT_SENT]) {await query(q, lock, [hash]);}
+      await query(q, LOGOUT, [hash, ctx.now.toISOString(), pushToken, app]);
+    });
+  }
   return new Response(null, { status: 204, headers: { "x-request-id": ctx.rid } });
 }
 
@@ -200,6 +242,7 @@ export async function markForDeletion(ctx: Ctx): Promise<void> {
       await stopTossRenewal(q, leaving, ctx.now);
       await query(q, CANCEL_JOBS_IN_COMPANY, [leaving, ctx.user.id, ctx.now.toISOString()]);
     }
+    await query(q, CANCEL_OWN_JOBS, [ctx.user.id, ctx.now.toISOString()]);
     await revokeAll({ ...ctx, deps: { ...ctx.deps, query: q } }, ctx.user.id, "account_deleted");
     await query(q, "DELETE FROM user_devices WHERE user_id = $1", [ctx.user.id]);
     // What the user typed into a secure card goes with the account request, not with the later purge.

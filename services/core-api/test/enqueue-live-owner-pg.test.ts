@@ -29,7 +29,7 @@ test("a deletion request committing during a live-owner enqueue leaves no job", 
     assert.equal(settled, "waiting", "the enqueue waits for the deletion request to commit");
   });
   const outcome = await enqueue;
-  assert.ok(outcome instanceof HttpError && outcome.code === "ACCOUNT_DELETING", `got ${String(outcome)}`);
+  assert.ok(outcome instanceof HttpError && outcome.code === "UNAUTHENTICATED", `got ${String(outcome)}`);
   assert.equal(await jobs(user.id), 0);
 });
 
@@ -42,7 +42,7 @@ test("a live owner still gets the job, and a plain enqueue ignores the flag it w
   await db.pg.query("UPDATE users SET deletion_requested_at = now() WHERE id = $1::uuid", [leaving.id]);
   await assert.rejects(
     enqueueJob(db.pg.query, { type: "chat", userId: leaving.id, plan: "PRO", payload: {}, liveOwner: true }, db.pg.transaction),
-    (error: unknown) => error instanceof HttpError && error.code === "ACCOUNT_DELETING");
+    (error: unknown) => error instanceof HttpError && error.code === "UNAUTHENTICATED");
   await enqueueJob(db.pg.query, { type: "chat", userId: leaving.id, plan: "PRO", payload: {}, idempotencyKey: crypto.randomUUID() }, db.pg.transaction);
   assert.equal(await jobs(leaving.id), 1);
 });

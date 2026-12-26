@@ -1,6 +1,6 @@
 import { isLockTimeout, isUndefinedColumn, isUnique, namesUndefinedColumn, one, query, withCalendar } from "../db.ts";
 import type { Query } from "../db.ts";
-import { boundTransaction, lockOwner } from "../billing/credits.ts";
+import { boundTransaction } from "../billing/credits.ts";
 import { applyConsentOf } from "../apply-consent.ts";
 import { missingContact } from "./contact.ts";
 import { enqueueIngestAfterSave } from "../jobs/ingest.ts";
@@ -28,10 +28,11 @@ async function requireOpenPosting(ctx: Ctx, idRaw: string): Promise<string> {
 
 const BOOKMARK_INSERT = "INSERT INTO bookmarks (user_id, posting_id, created_at) VALUES ($1,$2,$3::timestamptz) ON CONFLICT (user_id, posting_id) DO NOTHING";
 
+// FOR SHARE: a save waits for a deadline change in progress and takes the new day.
 const bookmarkSql = (calendar: boolean): string => calendar ? `WITH bk AS (${BOOKMARK_INSERT})
   INSERT INTO calendar_events (${DEADLINE_EVENT_COLS})
   ${deadlineEventSelect("$1::uuid", "NULL::uuid", "$3::timestamptz")}
-  FROM job_postings p WHERE p.id = $2 AND p.deadline >= ($3::timestamptz AT TIME ZONE 'Asia/Seoul')::date
+  FROM job_postings p WHERE p.id = $2 AND p.deadline >= ($3::timestamptz AT TIME ZONE 'Asia/Seoul')::date FOR SHARE OF p
   ${ON_DEADLINE_EVENT} DO NOTHING` : BOOKMARK_INSERT;
 
 const unbookmarkSql = (calendar: boolean): string => calendar
@@ -129,7 +130,7 @@ const applySql = ({ calendar, stamp, snapshot }: ApplyTier): string => `WITH job
   )${calendar ? `, cal AS (
     INSERT INTO calendar_events (${DEADLINE_EVENT_COLS})
     ${deadlineEventSelect("$2::uuid", "app.id", "$9::timestamptz")}
-    FROM app JOIN job_postings p ON p.id = $3 WHERE p.deadline IS NOT NULL
+    FROM app JOIN job_postings p ON p.id = $3 WHERE p.deadline IS NOT NULL FOR SHARE OF p
     ${ON_DEADLINE_EVENT} DO UPDATE SET application_id = EXCLUDED.application_id, revision = calendar_events.revision + 1, updated_at = EXCLUDED.updated_at
   )` : ""}, ev AS (
     INSERT INTO application_events (id, user_id, application_id, type, payload, created_at)
@@ -228,7 +229,11 @@ export async function applyPosting(ctx: Ctx, idRaw: string): Promise<Response> {
     try {
       return await inTransaction(async (q) => {
         await boundTransaction(q, "3s");
-        await lockOwner(q, "PERSONAL", ctx.user.id);
+        // Locks the row as lockOwner does. A deletion that committed after this request signed in shows here.
+        const owner = await one(q, "SELECT deletion_requested_at FROM users WHERE id = $1 FOR NO KEY UPDATE", [ctx.user.id]);
+        if (owner?.deletion_requested_at) {
+          throw new HttpError(401, "UNAUTHENTICATED", "sign in again");
+        }
         return one(q, sql, applyParams);
       });
     } catch (error) {

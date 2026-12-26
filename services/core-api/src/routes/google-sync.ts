@@ -12,6 +12,7 @@ import { listEvents } from "./google-calendar.ts";
 import type { EventList } from "./google-calendar.ts";
 import { listMessageIds, getMessage } from "./google-mail.ts";
 import type { MessageList } from "./google-mail.ts";
+import { errorForLog } from "../error-log.ts";
 
 const GMAIL_FETCH_CONCURRENCY = 10;
 const GMAIL_PAGE_SIZE = 25;
@@ -52,7 +53,9 @@ export const googleSync = async (ctx: Ctx): Promise<Response> => {
     try {
       await query(ctx.deps.query, "UPDATE operations SET status = 'FAILED', error = $2::jsonb, updated_at = $3 WHERE id = $1",
         [op.id, JSON.stringify({ code, message, retryable: true }), ts(ctx.now)]);
-    } catch { /* the error response matters more */ }
+    } catch (error) {
+      console.error(`sync operation not marked failed: ${errorForLog(error)}`);
+    }
     throw providerError(message);
   };
   let token = "";
@@ -122,8 +125,8 @@ export const googleSync = async (ctx: Ctx): Promise<Response> => {
       spent += 1;
       try {
         classified = await classifyNewMessages(ctx, messages.map((m) => m.id));
-      } catch {
-        // Classification is best effort: the next sync retries only rows still unclassified.
+      } catch (error) {
+        console.error(`new mail not classified: ${errorForLog(error)}`);
       }
     }
     const value: SyncValue = { messages: messages.length, events: events.length, lastSyncedAt: now };

@@ -4,6 +4,7 @@
  */
 
 import { pathToFileURL } from "node:url";
+import { ignored } from "../src/ignored.ts";
 
 export type SseFrame = { id?: string; event?: string; data: string };
 
@@ -41,7 +42,7 @@ export const frameType = (frame: SseFrame): string => {
     const body = JSON.parse(frame.data) as { type?: unknown };
     if (typeof body.type === "string") {return body.type;}
   } catch {
-    // A non-JSON data line still has its SSE event name.
+    ignored("a data line that is not JSON still has its SSE event name");
   }
   return frame.event ?? "";
 };
@@ -64,7 +65,7 @@ const readUntil = async (
       if (done(text)) {break;}
     }
   } finally {
-    await reader.cancel().catch(() => undefined);
+    await reader.cancel().catch(() => ignored("the stream is closed already"));
   }
   return text;
 };
@@ -81,7 +82,7 @@ export const runSmoke = async ({ fetch: fetchImpl, origin, token, log = console.
     method: "PUT",
     headers,
     body: JSON.stringify({ aiTransfer: true, aiTransferVersion: "2.0" }),
-  }).catch(() => undefined);
+  }).catch(() => ignored("a missing consent shows in the answer of the next request"));
 
   const started = await fetchImpl(`${base}/bots/push/messages/stream`, {
     method: "POST",

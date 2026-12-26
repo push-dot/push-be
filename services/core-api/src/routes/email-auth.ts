@@ -17,7 +17,7 @@ import { SIGNUP_COLUMNS, createEmployer, dispatchEmployerSignup, missingStep } f
 import { consumeMailCode, matchMailCode, sendMailCode } from "./mail-code.ts";
 import { codeOf } from "./phone-auth.ts";
 import { readObject } from "./recruiting-shared.ts";
-import { clearDeletion, issue } from "./auth-session.ts";
+import { clearDeletion, issue, issueIfStill } from "./auth-session.ts";
 import { emailTaken } from "./social-sign-in.ts";
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -275,7 +275,9 @@ const login = async (ctx: Ctx): Promise<Response> => {
   }
   if (!user || (user.email_verified_at === null || user.email_verified_at === undefined)) {throw new HttpError(403, "EMAIL_NOT_VERIFIED", "email is not verified");}
   await clearDeletion(ctx, String(user.id));
-  return data(200, await issue(ctx, String(user.id)), ctx.rid);
+  const session = await issueIfStill(ctx, String(user.id), { passwordHash: stored });
+  if (!session) {throw new HttpError(401, "INVALID_CREDENTIALS", "invalid credentials");}
+  return data(200, session, ctx.rid);
 };
 
 const requestReset = async (ctx: Ctx): Promise<Response> => {
@@ -299,12 +301,16 @@ const confirmReset = async (ctx: Ctx): Promise<Response> => {
   const user = await one(ctx.deps.query, "SELECT email FROM users WHERE id = $1", [userId]);
   refuseEmailAsPassword(password, String(user?.email ?? ""));
   const passwordHash = await hashPassword(password);
-  await finishSignInStep(ctx, async (inner) => {
+  const change = async (inner: Ctx) => {
     if (!(await consumeToken(inner, String(row.id)))) {throw new HttpError(401, "UNAUTHENTICATED", "invalid token");}
     await query(inner.deps.query, "UPDATE users SET password_hash = $2 WHERE id = $1", [userId, passwordHash]);
     await revokeAll(inner, userId, "password_reset");
     return { userId };
-  });
+  };
+  // One transaction: the user's row stays locked until the sessions are ended, so none is written in between.
+  const { transaction } = ctx.deps;
+  if (ctx.repeat || !transaction) {await finishSignInStep(ctx, change);}
+  else {await transaction((q) => change({ ...ctx, deps: { ...ctx.deps, query: q } }));}
   return noContent(ctx.rid);
 };
 

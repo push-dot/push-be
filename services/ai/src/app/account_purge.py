@@ -44,7 +44,9 @@ RETENTION = {
 # Returns the image keys (post images, avatar) the deleted users owned.
 PURGE_SQL = (
     "WITH gone AS (SELECT id FROM users "
-    "WHERE deletion_requested_at < now() - $1::text::interval LIMIT 50), "
+    "WHERE deletion_requested_at < now() - $1::text::interval LIMIT 50 "
+    # Locked rows are rechecked, so a cancelled deletion is left; one in use waits for the next pass.
+    "FOR UPDATE SKIP LOCKED), "
     "images AS (SELECT jsonb_array_elements_text(image_keys) AS key FROM posts "
     "WHERE user_id IN (SELECT id FROM gone) AND jsonb_typeof(image_keys) = 'array' "
     "UNION SELECT avatar_key FROM profiles "
@@ -69,7 +71,8 @@ PURGE_SQL = (
 # Returns the logo keys.
 COMPANY_PURGE_SQL = (
     "WITH gone AS (SELECT id, logo_key FROM companies "
-    "WHERE deletion_requested_at < now() - $1::text::interval LIMIT 50), "
+    "WHERE deletion_requested_at < now() - $1::text::interval LIMIT 50 "
+    "FOR UPDATE SKIP LOCKED), "
     "fits AS (DELETE FROM posting_fit_cache WHERE posting_id IN "
     "(SELECT id FROM job_postings WHERE company_id IN (SELECT id FROM gone))), "
     "logos AS (DELETE FROM upload_images WHERE key IN (SELECT logo_key FROM gone)), "
