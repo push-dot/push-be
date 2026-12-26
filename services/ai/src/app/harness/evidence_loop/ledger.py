@@ -2,7 +2,7 @@
 for conversations and the checkpointed flow dict for employer flows."""
 from __future__ import annotations
 
-from typing import TypedDict
+from typing import Any, TypedDict
 
 _QUOTE_LIMIT = 300
 _CLAIM_LIMIT = 500
@@ -23,7 +23,7 @@ class Notes(TypedDict):
     assumptions: list[str]
     read: list[str]
     steer: list[str]
-    ask: dict | None
+    ask: dict[str, Any] | None
 
 
 def empty_notes() -> Notes:

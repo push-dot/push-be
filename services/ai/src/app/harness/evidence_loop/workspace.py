@@ -21,7 +21,7 @@ async def put_body(ctx: ToolContext, name: str, body: str) -> None:
     )
 
 
-async def load_json(ctx: ToolContext, name: str) -> dict:
+async def load_json(ctx: ToolContext, name: str) -> dict[str, Any]:
     if ctx.db is None:
         return {}
     row = await ctx.db.q().fetchrow(
