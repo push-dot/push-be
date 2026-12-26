@@ -6,6 +6,7 @@
  */
 
 import type { KeyCompany } from "./models.ts";
+import { ignored } from "./ignored.ts";
 
 /** Container sizes start() takes (workers-types ContainerStartupOptions.instance). */
 export type Instance = "lite" | "basic" | "standard-1" | "standard-2" | "standard-3" | "standard-4";
@@ -239,7 +240,7 @@ export function containerSandbox(
       lines: linesOf(proc.stdout as ReadableStream<Uint8Array> | null),
       exitCode: proc.exitCode,
       kill: () => {
-        try { proc.kill(9); } catch { /* already exited */ }
+        try { proc.kill(9); } catch { ignored("the process has exited already"); }
       },
     };
   };
