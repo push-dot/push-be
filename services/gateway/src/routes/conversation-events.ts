@@ -7,6 +7,7 @@ import { openSharedStream } from "../middleware/ratelimit-leases.ts";
 import { tsText } from "../middleware/ratelimit-sql.ts";
 import { rowOf } from "./conversation-shared.ts";
 import type { Row } from "./conversation-shared.ts";
+import { ignored } from "../ignored.ts";
 
 // Each poll is a Neon read that waits in the database for the next row (migration 0190), for WAIT_MS at most.
 // After rows the next read is POLL_MS later, so fast tokens do not use up MAX_POLLS; a full page is read again
@@ -157,7 +158,7 @@ export const jobEvents = async (request: Request, jobId: string, start: number, 
       }
       release();
       try { controller.close(); }
-      catch { /* the client already hung up */ }
+      catch { ignored("the client has hung up already"); }
     },
     cancel() { open = false; release(); },
   });

@@ -1,4 +1,5 @@
 import type { Deps } from "../types.ts";
+import { ignored } from "../ignored.ts";
 
 // Buckets this isolate has seen filled. Further requests are rejected
 // here and do not write Neon.
@@ -67,12 +68,12 @@ export async function openSharedStream(
     release: () => {
       if (released) {return;}
       released = true;
-      const pending = slots.release(scope, holder).catch(() => {});
+      const pending = slots.release(scope, holder).catch(() => ignored("the row expires on its own"));
       if (deps.waitUntil) {deps.waitUntil(pending);}
     },
     renew: async () => {
       try { await slots.renew(scope, holder, STREAM_TTL_MS); }
-      catch { /* the row expires on its own */ }
+      catch { ignored("the row expires on its own"); }
     },
   };
 }
