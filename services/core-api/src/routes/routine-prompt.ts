@@ -3,6 +3,7 @@ import type { Row } from "../db.ts";
 import type { Ctx } from "../types.ts";
 import { KST_OFFSET_MS, DAY_MS } from "./routine-shared.ts";
 import type { RoutineKind } from "./routine-shared.ts";
+import { companyStays } from "./recruiting-shared.ts";
 
 const MAX_CANDIDATES = 20;
 
@@ -15,7 +16,7 @@ const CANDIDATES = `SELECT item_key, title, source_kind, source_id FROM (
     SELECT 'deadline:' || p.id || ':' || p.deadline AS item_key, p.title AS title,
            'posting' AS source_kind, p.id::text AS source_id, p.deadline::timestamptz AS at
     FROM job_postings p
-    WHERE p.closed_at IS NULL AND p.deadline = $2::date
+    WHERE p.closed_at IS NULL AND ${companyStays("p.company_id")} AND p.deadline = $2::date
       AND (EXISTS (SELECT 1 FROM bookmarks b WHERE b.posting_id = p.id AND b.user_id = $1)
         OR EXISTS (SELECT 1 FROM applications a JOIN jobs j ON j.id = a.job_id
                    WHERE j.source_posting_id = p.id AND a.user_id = $1

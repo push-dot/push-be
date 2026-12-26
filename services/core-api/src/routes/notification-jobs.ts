@@ -6,7 +6,7 @@ import { sendNotification } from "../push/notify.ts";
 import type { Notice } from "../push/notify.ts";
 import type { Ctx } from "../types.ts";
 import { plainLine } from "./bots.ts";
-import { isJsonObject, readObject } from "./recruiting-shared.ts";
+import { isJsonObject, readObject, companyStays } from "./recruiting-shared.ts";
 import { runEventTriggers } from "./event-wakeups.ts";
 import { routineJobOutcome } from "./routine-outcomes.ts";
 import { runProposedFollowups, runRoutines } from "./routine-runs.ts";
@@ -87,7 +87,7 @@ const claimed = (due: string): string => `WITH due AS (${due}), claimed AS (
 
 const DUE_DEADLINES = claimed(`SELECT b.user_id, p.id, p.title, 'deadline:' || b.user_id || ':' || p.id || ':' || $1 AS dedupe_key
     FROM bookmarks b JOIN job_postings p ON p.id = b.posting_id LEFT JOIN user_settings s ON s.user_id = b.user_id
-    WHERE p.deadline = $1::date AND p.closed_at IS NULL AND COALESCE(s.notify_deadline, true)`);
+    WHERE p.deadline = $1::date AND p.closed_at IS NULL AND ${companyStays("p.company_id")} AND COALESCE(s.notify_deadline, true)`);
 
 const DUE_REMINDERS = claimed(`SELECT e.user_id, e.id, e.title, 'remind:' || e.id AS dedupe_key
     FROM calendar_events e LEFT JOIN user_settings s ON s.user_id = e.user_id

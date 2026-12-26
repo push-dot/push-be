@@ -17,6 +17,7 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from app.harness.reply_lang import turn_lang
+from app.infrastructure.posting_match import company_stays
 
 if TYPE_CHECKING:
     from app.db import DB
@@ -197,7 +198,9 @@ _NAMES = {
         "WHEN o.company_id IS NOT NULL THEN EXISTS (SELECT 1 FROM company_members om "
         "WHERE om.user_id = o.sender_id AND om.company_id = o.company_id) "
         "ELSE NOT EXISTS (SELECT 1 FROM users ou "
-        "WHERE ou.id = o.sender_id AND ou.is_employer) END))",
+        "WHERE ou.id = o.sender_id AND ou.is_employer) END)) "
+        # Unanswered and the company is being deleted: gone for the receiver.
+        f"AND (o.status NOT IN ('SENT', 'READ') OR {company_stays('o.company_id')})",
     ),
     "profile_id": (
         "받는 사람",

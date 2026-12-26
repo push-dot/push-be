@@ -9,6 +9,7 @@ import { VAULT_KINDS } from "../vault/guards.ts";
 import { vaultFrame } from "./vault-requests.ts";
 import { langOf } from "../reply-lang.ts";
 import type { Lang } from "../reply-lang.ts";
+import { companyStays } from "./recruiting-shared.ts";
 
 const SECTIONS = ["needs_me", "in_progress", "done_today"] as const;
 type Section = (typeof SECTIONS)[number];
@@ -103,7 +104,7 @@ const SUGGESTION_OPEN = `NOT COALESCE(
             AND COALESCE(e.ends_at, e.starts_at) <= $3::timestamptz)))
       OR (bot_suggestions.source_kind = 'posting' AND EXISTS (SELECT 1 FROM job_postings p
         WHERE p.id = CASE WHEN bot_suggestions.source_id ~ '^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$'
-          THEN bot_suggestions.source_id::uuid END AND p.closed_at IS NOT NULL)),
+          THEN bot_suggestions.source_id::uuid END AND (p.closed_at IS NOT NULL OR NOT ${companyStays("p.company_id")}))),
     false)`;
 
 const NEEDS_ME_PAGE = `SELECT source, id, at FROM (

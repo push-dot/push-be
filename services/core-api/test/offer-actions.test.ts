@@ -284,7 +284,7 @@ test("accepting or declining stamps responded_at with the request time", async (
     assert.equal(res.body.data.respondedAt, "2026-10-22T00:00:00Z");
     assert.equal(res.body.data.canSend, canSend);
     const update = w.seen.find((c) => c.sql.startsWith("UPDATE offers SET status"))!;
-    assert.match(update.sql, /^UPDATE offers SET status = \$2, responded_at = \$3 WHERE id = \$1 AND status IN \('SENT', 'READ'\) RETURNING id$/);
+    assert.match(update.sql, /^UPDATE offers SET status = \$2, responded_at = \$3 WHERE id = \$1 AND status IN \('SENT', 'READ'\) AND NOT EXISTS \(SELECT 1 FROM companies leaving WHERE leaving\.id = offers\.company_id AND leaving\.deletion_requested_at IS NOT NULL\) RETURNING id$/);
     assert.deepEqual(update.params, [OFFER, status, NOW.toISOString()]);
   }
 });
