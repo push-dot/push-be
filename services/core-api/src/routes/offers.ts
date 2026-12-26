@@ -4,7 +4,7 @@ import type { QueryResult } from "../db.ts";
 import { HttpError, asBool, data, fieldError, noContent, pageBody, requireUuid } from "../http.ts";
 import { pageOf, pageResult, ts } from "../page.ts";
 import type { Ctx } from "../types.ts";
-import { notFound, readObject, textOf, countWhere, person, offerDto, OFFER_COLS, OFFER_FROM, notify, senderActs } from "./recruiting-shared.ts";
+import { notFound, readObject, textOf, countWhere, person, offerDto, OFFER_COLS, OFFER_FROM, notify, senderActs, withNotice } from "./recruiting-shared.ts";
 
 type Row = QueryResult["rows"][number];
 type Body = Awaited<ReturnType<typeof readObject>>;
@@ -72,24 +72,27 @@ async function decideOffer(ctx: Ctx, idRaw: string, status: "ACCEPTED" | "DECLIN
   if (status === "ACCEPTED" && (body.reply !== null && body.reply !== undefined)) {reply = textOf(body.reply, "reply", 1, 2000);}
   const now = ctx.now.toISOString();
   const guard = " WHERE id = $1 AND status IN ('SENT', 'READ') RETURNING id";
-  let decided: Row | null;
+  const decide = (update: string, params: Array<unknown>): Promise<void> => withNotice(ctx, async (q) => {
+    if (!await one(q, update + guard, params)) {throw new HttpError(409, "CONFLICT", "offer is already closed");}
+    if (reply) {
+      await query(q,
+        "INSERT INTO offer_messages (id, offer_id, sender_id, body, created_at) VALUES ($1,$2,$3,$4,$5)",
+        [crypto.randomUUID(), row.id, ctx.user.id, reply, now]);
+    }
+  }, async (scoped) => {
+    if (status === "ACCEPTED" && asBool(row.sender_acts)) {
+      await notify(scoped, String(row.sender_id), "OFFER", "제안을 수락했어요", "", { kind: "offer", id: String(row.id) });
+    }
+  });
   try {
-    decided = await one(ctx.deps.query, "UPDATE offers SET status = $2, responded_at = $3" + guard, [row.id, status, now]);
+    await decide("UPDATE offers SET status = $2, responded_at = $3", [row.id, status, now]);
   } catch (error) {
+    // A new transaction: the failed one takes no statement.
     if (!isUndefinedColumn(error)) {throw error;}
-    decided = await one(ctx.deps.query, "UPDATE offers SET status = $2" + guard, [row.id, status]);
-  }
-  if (!decided) {throw new HttpError(409, "CONFLICT", "offer is already closed");}
-  if (reply) {
-    await query(ctx.deps.query,
-      "INSERT INTO offer_messages (id, offer_id, sender_id, body, created_at) VALUES ($1,$2,$3,$4,$5)",
-      [crypto.randomUUID(), row.id, ctx.user.id, reply, now]);
+    await decide("UPDATE offers SET status = $2", [row.id, status]);
   }
   row.status = status;
   row.responded_at = now;
-  if (status === "ACCEPTED" && asBool(row.sender_acts)) {
-    await notify(ctx, String(row.sender_id), "OFFER", "제안을 수락했어요", "", { kind: "offer", id: String(row.id) });
-  }
   return data(200, offerDto(row), ctx.rid);
 }
 
@@ -157,10 +160,11 @@ async function postOfferMessage(ctx: Ctx, idRaw: string): Promise<Response> {
   const text = textOf(body.body, "body", 1, 2000);
   const id = crypto.randomUUID();
   const now = ctx.now.toISOString();
-  await query(ctx.deps.query,
-    "INSERT INTO offer_messages (id, offer_id, sender_id, body, created_at) VALUES ($1,$2,$3,$4,$5)",
-    [id, offer.id, ctx.user.id, text, now]);
-  await notify(ctx, other, "OFFER", "새 메시지", text, { kind: "offer", id: String(offer.id) });
+  await withNotice(ctx, async (q) => {
+    await query(q,
+      "INSERT INTO offer_messages (id, offer_id, sender_id, body, created_at) VALUES ($1,$2,$3,$4,$5)",
+      [id, offer.id, ctx.user.id, text, now]);
+  }, (scoped) => notify(scoped, other, "OFFER", "새 메시지", text, { kind: "offer", id: String(offer.id) }));
   return data(201, {
     id, offerId: String(offer.id), sender: { id: ctx.user.id, displayName: ctx.user.displayName }, body: text, createdAt: ts(now),
   }, ctx.rid);
