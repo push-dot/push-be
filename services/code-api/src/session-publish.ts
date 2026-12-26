@@ -139,7 +139,7 @@ export async function approveAction(deps: PublishDeps, sessionId: string, userId
       if (tried !== action) {await deps.store.updateAction({ ...action, triedAt: since }, ["PENDING"]);}
       throw error;
     }
-    const failure = { code: "GITHUB_CALL_FAILED", message: error instanceof HttpError ? error.message.slice(0, 500) : "the GitHub call failed" };
+    const failure = { code: "GITHUB_CALL_FAILED", message: error instanceof HttpError ? maskSensitiveNumbers(error.message).slice(0, 500) : "the GitHub call failed" };
     await deps.store.updateAction({ ...tried, status: "FAILED", error: failure, idempotencyKey: key || null, decidedAt: deps.now().toISOString() }, ["PENDING"]);
     throw new HttpError(502, "GITHUB_CALL_FAILED", failure.message);
   }

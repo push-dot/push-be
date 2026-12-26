@@ -23,6 +23,7 @@
  * the user approves or discards. The agent holds no GitHub token and calls nothing itself.
  */
 
+import { maskSensitiveNumbers } from "../../../packages/contracts/src/sensitive-numbers.ts";
 import { changesFiles, DEFAULT_CHECKPOINT_TIMING } from "./checkpoint.ts";
 import type { Checkpointer, CheckpointTiming } from "./checkpoint.ts";
 import { isEnglish, runLost } from "./run-lost.ts";
@@ -110,7 +111,9 @@ export class ContainerRunner implements AgentRunner {
     const blocks = this.blocks;
     if (!blocks || !HOST_NAME.test(host) || blocks.hosts.has(host) || blocks.hosts.size >= MAX_BLOCKED_HOSTS) {return;}
     blocks.hosts.add(host);
-    await blocks.emit({ kind: "status", payload: { phase: "network_blocked", host, message: `${host}에 접속하지 못했어요. 허용된 주소가 아니에요.` } });
+    // The container picks the name, so it can carry a number.
+    const shown = maskSensitiveNumbers(host);
+    await blocks.emit({ kind: "status", payload: { phase: "network_blocked", host: shown, message: `${shown}에 접속하지 못했어요. 허용된 주소가 아니에요.` } });
   }
 
   modelAnswer(runId: string, answered: boolean): void {
