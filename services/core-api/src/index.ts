@@ -22,7 +22,7 @@ import { purgeOldGoogleEvents } from "./routes/google-calendar.ts";
 import { retryRevocations } from "./oauth-revocations.ts";
 import { closeStrandedRuns } from "./project-run-close.ts";
 import { settleDueRuns } from "./run-settle.ts";
-import { errorForLog } from "./error-log.ts";
+import { errorForLog, maskLogs } from "./error-log.ts";
 import { watchServers } from "./server-watch.ts";
 import {
   logRequest, observabilityConfig, reportError, sentryOptions,
@@ -51,6 +51,8 @@ const queryOf = (env: CoreEnv) => (env.DATABASE_URL
   : async () => {
     throw new Error("DATABASE_URL is not configured");
   });
+
+maskLogs();
 
 const worker = {
   async email(message: InboundEmailMessage, env: CoreEnv, _ctx?: WorkerContext): Promise<void> {

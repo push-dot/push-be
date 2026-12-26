@@ -5,7 +5,7 @@ import { sweepAttachments } from "./attachments.ts";
 import { CodeSession, durableHost, toolEnv } from "./durable.ts";
 import { EgressGate, OpenRouterEgress, OwnKeyEgress } from "./egress-entry.ts";
 import { handle } from "./handler.ts";
-import { errorForLog } from "./error-log.ts";
+import { errorForLog, maskLogs } from "./error-log.ts";
 import { data, errorResponse, requestIdOf } from "./http.ts";
 import { keyState } from "./key-state.ts";
 import type { KeyCompany } from "./models.ts";
@@ -86,6 +86,8 @@ export async function runScheduled(env: CodeEnv, sqlOverride?: Sql): Promise<voi
   const store = postgresStore(sqlOverride ?? neonQuery(env.DATABASE_URL));
   await sweepAttachments(store, env.ATTACHMENTS, now());
 }
+
+maskLogs();
 
 const worker = {
   fetch(request: Request, env: CodeEnv, ctx?: WorkerContext): Promise<Response> {

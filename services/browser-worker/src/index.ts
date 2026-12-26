@@ -11,8 +11,11 @@ import { handleRender } from "./render.ts";
 import { BrowserSession } from "./session.ts";
 import type { BrowserEnv } from "./types.ts";
 import { ignored } from "./ignored.ts";
+import { maskLogs } from "./error-log.ts";
 
 export { BrowserBudget, BrowserSession };
+
+maskLogs();
 
 const json = (body: unknown, status = 200): Response => Response.json(body, { status });
 
