@@ -86,7 +86,7 @@ jobs:
           if match '^(services/ai/|infra/vps/|\.github/scripts/ssh-vps\.sh|\.github/workflows/ci\.yml)'; then vps=true; fi
           if match '^(services/sms-api/|\.github/workflows/ci\.yml)'; then sms_api=true; fi
           if match '^(docs/ai-providers\.json|services/code-api/|services/browser-worker/|package\.json|package-lock\.json|\.github/workflows/ci\.yml)'; then code=true; fi
-          if match '^(services/picture-reader/|services/ai/src/app/domain/sensitive_(numbers|fold)\.py|\.github/workflows/ci\.yml)'; then reader=true; fi
+          if match '^(services/picture-reader/|services/ai/src/app/ingest/|services/ai/tests/test_image_check\.py|services/ai/src/app/domain/sensitive_(numbers|fold)\.py|\.github/workflows/ci\.yml)'; then reader=true; fi
           deploy=false
           stage=production
           while IFS='=' read -r key value; do
@@ -417,8 +417,9 @@ jobs:
             echo "::error::failed test suites: ${failed[*]}"
             exit 1
           fi
-          # A skipped test did not run. One reason is allowed: the next step runs those files with RETENTION_PG_URL.
-          allowed='^SKIPPED \[[0-9]+\] [^ ]+: RETENTION_PG_URL is not set$'
+          # A skipped test did not run. Two reasons are allowed: the next step runs those files with RETENTION_PG_URL,
+          # and test-reader runs the one test that needs the picture reader.
+          allowed='^SKIPPED \[[0-9]+\] [^ ]+: (RETENTION_PG_URL is not set|the picture reader is not installed here)$'
           if grep -h '^SKIPPED' "$RUNNER_TEMP/test-ai-a-n.log" "$RUNNER_TEMP/test-ai-rest.log" | grep -Ev "$allowed"; then
             echo "::error::an AI test was skipped for a reason that is not allowed (listed above)"
             exit 1
@@ -659,6 +660,13 @@ jobs:
         run: |
           uv sync --locked --python 3.14
           uv run --no-sync python -m pytest -s
+      - name: The checks of the AI service with the real reader
+        working-directory: services/ai
+        run: |
+          uv sync --locked --no-dev --extra test --python 3.12
+          uv run --no-sync python -m pytest -rs tests/test_image_check.py > "$RUNNER_TEMP/reader-ai.log" || { cat "$RUNNER_TEMP/reader-ai.log"; exit 1; }
+          cat "$RUNNER_TEMP/reader-ai.log"
+          if grep -q '^SKIPPED' "$RUNNER_TEMP/reader-ai.log"; then exit 1; fi
 
   # Static checks for the VPS: shellcheck, `docker compose config`, and
   # bin/check-compose (no docker.sock, privileged, host namespaces or Dokploy).

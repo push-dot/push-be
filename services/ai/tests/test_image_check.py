@@ -89,7 +89,7 @@ async def test_the_real_reader_through_the_route(monkeypatch):
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
     env = {**os.environ, "PORT": str(port), "READER_SHARED_SECRET": "s",
-           "PYTHONPATH": f"{_READER / 'src'}:{_READER.parent / 'ai/src/app/domain'}"}
+           "PYTHONPATH": f"{_READER / 'src'}:{_READER.parent / 'ai/src'}"}
     server = await asyncio.create_subprocess_exec(
         str(_READER / ".venv/bin/python"), "-m", "reader.app", env=env, stdout=asyncio.subprocess.DEVNULL)
     try:
