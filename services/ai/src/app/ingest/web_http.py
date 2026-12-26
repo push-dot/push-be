@@ -40,11 +40,11 @@ class _PinnedBackend:
         self._pins = pins
         self._inner = AutoBackend()
 
-    def __getattr__(self, name: str):
+    def __getattr__(self, name: str) -> Any:
         return getattr(self._inner, name)
 
-    async def connect_tcp(self, host: str, port: int, timeout=None,  # noqa: ASYNC109 - httpcore's signature
-                          local_address=None, socket_options=None):
+    async def connect_tcp(self, host: str, port: int, timeout: float | None = None,  # noqa: ASYNC109 - httpcore's signature
+                          local_address: str | None = None, socket_options: Any = None) -> Any:
         ips = self._pins.get(host.lower())
         if not ips:
             raise httpcore.ConnectError("host was not validated: " + host)
@@ -59,12 +59,12 @@ class _PinnedBackend:
 
 
 class _PinnedTransport(httpx.AsyncBaseTransport):
-    def __init__(self):
+    def __init__(self) -> None:
         self.pins: dict[str, list[str]] = {}
         self._pool = httpcore.AsyncConnectionPool(
             network_backend=cast("Any", _PinnedBackend(self.pins)))
 
-    async def handle_async_request(self, request: httpx.Request):
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         from httpx._transports.default import AsyncResponseStream, map_httpcore_exceptions
         req = httpcore.Request(
             method=request.method,
