@@ -44,6 +44,8 @@ test("such a file is not sent to a company, nor one that is still being checked"
   assert.deepEqual([early.status, early.error?.code], [409, "FILE_NOT_CHECKED"]);
   assert.equal((await db!.pg.query("SELECT 1 FROM applications WHERE user_id = $1::uuid", [user.id])).rows.length, 0);
 
-  // A file whose check never came back does not lock its owner out.
-  assert.equal((await apply([stuck])).status, 201);
+  // A file nobody has looked into stays unsent however old it is; a checked one goes.
+  const old = await apply([stuck]);
+  assert.deepEqual([old.status, old.error?.code], [409, "FILE_NOT_CHECKED"]);
+  assert.equal((await apply([await upload(user, null, "READABLE")])).status, 201);
 });

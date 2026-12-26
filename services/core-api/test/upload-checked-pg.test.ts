@@ -12,6 +12,8 @@ import { resetLimits } from "../src/ratelimit.ts";
 import { MemoryBucket } from "../test-support/memory-bucket.ts";
 import { liveApi } from "../test-support/live-api.ts";
 import type { LiveApi } from "../test-support/live-api.ts";
+import { CLEAN, checkResponse } from "../test-support/upload-check.ts";
+import type { CheckAnswer } from "../test-support/upload-check.ts";
 
 const URL_ = process.env.BILLING_PG_URL;
 const skip = { skip: URL_ ? false : "set BILLING_PG_URL to a migrated Postgres" };
@@ -30,9 +32,7 @@ class RecordingBucket extends MemoryBucket {
   }
 }
 
-type Answer = { readable: boolean; scannedPage: boolean; residentNumber: boolean; text: string | null; notRead: string | null };
-const CLEAN: Answer = { readable: true, scannedPage: false, residentNumber: false, text: null, notRead: null };
-const FOUND: Answer = { ...CLEAN, residentNumber: true, text: MASKED };
+const FOUND: CheckAnswer = { ...CLEAN, residentNumber: true, text: MASKED };
 
 let api: LiveApi;
 before(async () => { if (URL_) {api = await liveApi(URL_, { APP_ENV: "production" });} });
@@ -48,7 +48,7 @@ const person = async (employer = false): Promise<{ id: string; token: string }> 
 
 /** One request. answer null: the AI service is down. */
 const send = async (method: string, path: string, token: string, { bucket, answer = CLEAN, body, key = randomUUID(), language = "ko", asked = [] as Array<string> }:
-  { bucket: MemoryBucket; answer?: Answer | null; body?: FormData | JsonObject; key?: string; language?: string; asked?: Array<string> }) => {
+  { bucket: MemoryBucket; answer?: CheckAnswer | null; body?: FormData | JsonObject; key?: string; language?: string; asked?: Array<string> }) => {
   resetLimits();
   const headers = new Headers({ authorization: `Bearer ${token}`, "accept-language": language });
   if (method !== "GET") {headers.set("idempotency-key", key);}
@@ -60,7 +60,7 @@ const send = async (method: string, path: string, token: string, { bucket, answe
     transaction: api.pg.transaction,
     fetch: async (input) => {
       asked.push(String(input));
-      return answer ? Response.json({ data: answer }) : new Response("bad gateway", { status: 502 });
+      return answer ? checkResponse(answer) : new Response("bad gateway", { status: 502 });
     },
   });
   const bytes = await res.text();
@@ -169,7 +169,7 @@ test("a company attachment is checked like every upload", skip, async () => {
   await api.run("INSERT INTO company_members (company_id, user_id, role, created_at) VALUES ($1,$2,'ADMIN',now())", [company, boss.id]);
   await api.run("INSERT INTO conversations (id, user_id, title, company_id) VALUES ($1,$2,'t',$3)", [conversation, boss.id, company]);
   const bucket = new RecordingBucket();
-  const attach = (answer: Answer | null, key?: string) => send("POST", `/conversations/${conversation}/attachments`, boss.token,
+  const attach = (answer: CheckAnswer | null, key?: string) => send("POST", `/conversations/${conversation}/attachments`, boss.token,
     { bucket, answer, key, body: form(`%PDF-1.7 ${NUMBER}`, `cv ${NUMBER}.pdf`, "application/pdf") });
   const stored = () => api.run("SELECT file_name, mime_type, size FROM conversation_attachments WHERE conversation_id = $1", [conversation]);
 
