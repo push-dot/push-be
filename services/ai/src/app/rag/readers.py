@@ -3,7 +3,7 @@ import io
 import json
 import logging
 import zipfile
-from typing import Final
+from typing import Any, Final
 from uuid import UUID
 from xml.etree import ElementTree
 
@@ -33,7 +33,7 @@ def docx_text(data: bytes) -> str:
         "".join(t.text or "" for t in p.iter(_W + "t")) for p in root.iter(_W + "p")).strip()
 
 
-async def read_source(query, source_id: UUID) -> dict | None:
+async def read_source(query: Any, source_id: UUID) -> dict[str, Any] | None:
     """The source's masked text. resident_number: the stored original holds one and must go."""
     row = await query.fetchrow(
         "SELECT id, user_id, mime_type, file_name, path, object_key, "
@@ -66,7 +66,7 @@ async def read_source(query, source_id: UUID) -> dict | None:
             "text_quality": assess_text_quality(text), "resident_number": text != raw}
 
 
-async def read_posting(query, posting_id: UUID) -> dict | None:
+async def read_posting(query: Any, posting_id: UUID) -> dict[str, Any] | None:
     row = await query.fetchrow(
         "SELECT id, company_id, title, description, requirements FROM job_postings WHERE id = $1", posting_id)
     if row is None:
@@ -78,7 +78,7 @@ async def read_posting(query, posting_id: UUID) -> dict | None:
     return {"company_id": row["company_id"], "text": text}
 
 
-def _text_list(value) -> list[str]:
+def _text_list(value: Any) -> list[str]:
     if value in (None, ""):
         return []
     if isinstance(value, str):
@@ -88,7 +88,7 @@ def _text_list(value) -> list[str]:
     return [str(item) for item in value]
 
 
-def _blocks_text(blocks) -> str:
+def _blocks_text(blocks: Any) -> str:
     parsed = json.loads(blocks) if isinstance(blocks, str) and blocks else blocks
     if not isinstance(parsed, list):
         return ""
@@ -96,7 +96,7 @@ def _blocks_text(blocks) -> str:
         str(block.get("text") or "") for block in parsed if isinstance(block, dict))
 
 
-async def read_evidence(query, evidence_id: UUID) -> dict | None:
+async def read_evidence(query: Any, evidence_id: UUID) -> dict[str, Any] | None:
     row = await query.fetchrow(
         "SELECT id, user_id, title, source_text FROM career_evidence "
         "WHERE id = $1 AND archived = false",
@@ -107,7 +107,7 @@ async def read_evidence(query, evidence_id: UUID) -> dict | None:
     return {"user_id": row["user_id"], "text": text}
 
 
-async def read_document(query, document_id: UUID) -> dict | None:
+async def read_document(query: Any, document_id: UUID) -> dict[str, Any] | None:
     row = await query.fetchrow(
         "SELECT d.id, d.user_id, d.title, v.blocks FROM documents d "
         "JOIN document_versions v ON v.id = COALESCE(d.finalized_version_id, d.latest_version_id) "
@@ -119,7 +119,7 @@ async def read_document(query, document_id: UUID) -> dict | None:
     return {"user_id": row["user_id"], "text": text}
 
 
-async def read_job(query, job_id: UUID) -> dict | None:
+async def read_job(query: Any, job_id: UUID) -> dict[str, Any] | None:
     row = await query.fetchrow(
         "SELECT id, user_id, company, title, source_text, requirements FROM jobs "
         "WHERE id = $1 AND archived = false",

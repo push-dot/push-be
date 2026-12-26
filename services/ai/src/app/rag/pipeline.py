@@ -1,7 +1,17 @@
+from __future__ import annotations
+
 import re
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
 from app.rag.tenant import Tenant
+
+if TYPE_CHECKING:
+    from llama_index.core.schema import BaseNode
+
+    from app.embedding.port import EmbeddingPort
+    from app.rag.store import RagNodeStore
 
 CHUNK_SIZE = 512
 CHUNK_OVERLAP = 64
@@ -17,7 +27,7 @@ def approx_tokens(text: str) -> list[str]:
     return _TOKEN.findall(text)
 
 
-def split_nodes(text: str, metadata: dict, tokenizer=approx_tokens) -> list:
+def split_nodes(text: str, metadata: dict[str, Any], tokenizer: Callable[[str], list[str]] = approx_tokens) -> list[BaseNode]:
     from llama_index.core import Document
     from llama_index.core.ingestion import IngestionPipeline
     from llama_index.core.node_parser import SentenceSplitter
@@ -31,7 +41,7 @@ def split_nodes(text: str, metadata: dict, tokenizer=approx_tokens) -> list:
 
 
 class Ingestor:
-    def __init__(self, store, embedder, tokenizer=approx_tokens):
+    def __init__(self, store: RagNodeStore, embedder: EmbeddingPort, tokenizer: Callable[[str], list[str]] = approx_tokens):
         self.store = store
         self.embedder = embedder
         self.tokenizer = tokenizer
