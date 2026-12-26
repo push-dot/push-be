@@ -141,9 +141,10 @@ test("a code call that does not arrive gets one log line and no report", async (
   assert.match(String(warned.mock.calls[0]?.arguments[0]), /^code api not reached rid=req_route: /);
 });
 
+const down = async (): Promise<never> => { throw new Error(PERSON); };
+
 test("a stream slot that cannot be taken gets one log line", async (t) => {
   const warned = t.mock.method(console, "warn", () => undefined);
-  const down = async (): Promise<never> => { throw new Error(PERSON); };
   assert.equal(await openSharedStream({ query: down, slots: { acquire: down, renew: down, release: down } }, "hash"), "unavailable");
   assert.equal(warned.mock.calls.length, 1);
   assert.match(String(warned.mock.calls[0]?.arguments[0]), /^stream slot not taken: /);
