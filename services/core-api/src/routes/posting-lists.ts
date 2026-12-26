@@ -33,10 +33,10 @@ function plainList(url: URL, name: string, maxLen: number, field: string): Array
 }
 
 // Counts, facets and skill tallies read the same rows for every caller; $1 is only a placeholder, so the key leaves it out.
-// A free-text search is as varied as its text and is never cached.
+// A free-text search is as varied as its text and is never cached. An employer reads them as they are now.
 const sharedRows = (ctx: Ctx, sql: string, params: Array<unknown>): Promise<QueryResult> => {
   const run = (): Promise<QueryResult> => query(ctx.deps.query, sql, params);
-  if (!ctx.deps.cache || ctx.url.searchParams.get("q")) {return run();}
+  if (!ctx.deps.cache || ctx.user.accountType === "EMPLOYER" || ctx.url.searchParams.get("q")) {return run();}
   return ctx.deps.cache.get(`${sql}\u0000${JSON.stringify(params.slice(1))}`, ctx.now.getTime(), run);
 };
 
