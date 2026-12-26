@@ -79,7 +79,7 @@ test("one address, invited twice at the same moment, has one row and one mail", 
   const { mails, deps } = box();
   const email = address();
   const both = await Promise.all([invite(boss, email, deps), invite(boss, email.toUpperCase(), deps)]);
-  assert.deepEqual(both.map((r) => r.status).sort(), [201, 429]);
+  assert.deepEqual(both.map((r) => r.status).sort((a, b) => a - b), [201, 429]);
   assert.equal((await rowsFor(boss, email)).length, 1);
   assert.equal(mails.length, 1);
   assert.equal(await counted("owner", boss.companyId!), 1);
@@ -141,7 +141,7 @@ const contactCode = (user: Person, email: string, extra: Partial<Deps>) => db!.c
 const companyCode = (user: Person, email: string, extra: Partial<Deps>) => db!.call(user, "POST", "/me/company-verification/email", { email }, extra);
 
 /** The mail that fills the limit goes out, the next one is 429 until `opens`. */
-const edge = async (send: (time: number) => Promise<{ status: number; error: { details: Record<string, unknown> } | undefined }>, time: number, opens: number, reason: string) => {
+const edge = async (send: (time: number) => ReturnType<BotsPg["call"]>, time: number, opens: number, reason: string) => {
   assert.equal((await send(time)).status, 202);
   const next = await send(time + 2 * MINUTE);
   assert.equal(next.status, 429);
@@ -173,12 +173,12 @@ test("an address gets 10 codes in 24 hours from signed-in people, both kinds tog
   assert.equal((await contactCode(await person(), email, { ...box().deps, ...at(time + HOUR) })).status, 202);
 });
 
+const ip = (): string => `10.${randomInt(250)}.${randomInt(250)}.${randomInt(250)}`;
 const signup = (email: string, ip: string, extra: Partial<Deps>) => db!.call({ id: randomUUID(), plan: "FREE" }, "POST", "/auth/email/signup",
   { email, displayName: "Owner", accountType: "EMPLOYER", agreeTerms: true }, extra, { headers: { "cf-connecting-ip": ip } });
 
 test("a signup code: 10 in 24 hours to an address, 60 an hour and 200 a day from one IP", skip, async () => {
   const time = Date.now();
-  const ip = () => `10.${randomInt(250)}.${randomInt(250)}.${randomInt(250)}`;
   const email = address();
   await seed(9, { kind: "SIGNUP", address: email }, time, 23 * HOUR);
   await edge((now) => signup(email, ip(), { ...box().deps, ...at(now) }), time, time + HOUR, "MAIL_ADDRESS");
@@ -194,7 +194,7 @@ test("two code requests at the same moment send one mail, and a failed one count
   const email = address();
   const { mails, deps } = box();
   const both = await Promise.all([contactCode(user, email, deps), contactCode(user, email, deps)]);
-  assert.deepEqual(both.map((r) => r.status).sort(), [202, 429]);
+  assert.deepEqual(both.map((r) => r.status).sort((a, b) => a - b), [202, 429]);
   assert.equal(mails.length, 1);
   const other = await person();
   assert.equal((await contactCode(other, address(), broken)).status, 500);
