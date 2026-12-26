@@ -20,6 +20,11 @@ function authTtlMs(env: FrontEnv): number {
 }
 function rememberAuth(hash: string, user: User, expiresAtMs: number, nowMs: number, ttlMs: number): void {
   if (!hash || ttlMs <= 0) {return;}
+  // An employer without a company has a step before them: not kept, so joining one on any instance shows at once.
+  if (user.accountType === "EMPLOYER" && !user.companyId) {
+    isolate.dropAuth(hash);
+    return;
+  }
   const cached: CachedUser = {
     id: user.id,
     displayName: user.displayName,

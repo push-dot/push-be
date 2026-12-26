@@ -1,3 +1,4 @@
+import { hasStepBefore } from "../auth-cache.ts";
 import { boundTransaction } from "../billing/credits.ts";
 import { isLockTimeout, isMissingRelation, isUndefinedColumn, query, one } from "../db.ts";
 import type { Query, Row } from "../db.ts";
@@ -95,8 +96,8 @@ export async function resolveUser(ctx: Omit<Ctx, "user">, token: string): Promis
   }
   if (asBool(row.unused)) {await markFirstUse(ctx.deps.query, hash);}
   const user = userFrom(row);
-  if (reads) {cache?.put(hash, user, nowMs, expiresMs);}
-  else {cache?.dropUser(user.id);}
+  if (!reads) {cache?.dropUser(user.id);}
+  else if (!hasStepBefore(user, env, ctx.now)) {cache?.put(hash, user, nowMs, expiresMs);}
   return user;
 }
 

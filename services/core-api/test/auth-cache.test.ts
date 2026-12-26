@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { AUTH_CACHE_TTL_MS, AuthCache } from "../src/auth-cache.ts";
+import { AUTH_CACHE_TTL_MS, AuthCache, hasStepBefore } from "../src/auth-cache.ts";
 import { ctxFor } from "../test-support/recorder.ts";
+import type { Row } from "../src/db.ts";
 import type { Deps } from "../src/handler.ts";
 import { resolveUser } from "../src/routes/auth-session.ts";
 
@@ -43,6 +44,33 @@ test("a write always reads fresh and drops the caller's cached tokens", async ()
   await resolveUser(ctxOf("GET", cache, NOW, counter), "tok");
   assert.equal(counter.n, 3);
 });
+
+const STEPS = [
+  ["agreed to no terms", { consented_terms_version: null }, { consented_terms_version: "1.3" }],
+  ["agreed to terms that no longer count", { consented_terms_version: "1.0" }, { consented_terms_version: "1.3" }],
+  ["an employer without a company", { is_employer: true }, { is_employer: true, company_id: "c1" }],
+] as const;
+
+for (const [name, waiting, done] of STEPS) {
+  test(`a user who is ${name} is read again until the step is taken`, async () => {
+    const cache = new AuthCache();
+    let state: Row = waiting;
+    let reads = 0;
+    const query: Deps["query"] = async () => {
+      reads += 1;
+      return { rows: [{ ...userRow("u1"), ...state }], rowCount: 1 };
+    };
+    const read = () => resolveUser({ ...ctxFor({ query, authCache: cache }, {}, new Date(NOW)), request: new Request("https://core.test/api/v1/me") }, "tok");
+    await read();
+    await read();
+    assert.equal(reads, 2);
+    state = done;
+    const user = await read();
+    assert.equal(hasStepBefore(user, {}, new Date(NOW)), false);
+    await read();
+    assert.equal(reads, 3, "kept from then on");
+  });
+}
 
 test("an entry never outlives its token", () => {
   const cache = new AuthCache();
