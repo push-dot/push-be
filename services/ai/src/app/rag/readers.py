@@ -2,6 +2,7 @@ import asyncio
 import io
 import json
 import logging
+import re
 import zipfile
 from typing import Any, Final
 from uuid import UUID
@@ -18,19 +19,80 @@ _W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 MAX_DOCX_XML: Final = 10 << 20
 
 
+class DocxTooLarge(ValueError):
+    pass
+
+
+# Parts of a DOCX that hold no text of the person.
+_NO_TEXT_PART: Final = re.compile(r"word/(styles|settings|websettings|fonttable|numbering|theme/|fonts/)")
+_RUN_TAGS: Final = frozenset({"t", "delText", "instrText"})
+# Attributes that hold text: a simple field code and the description of a picture or a text box.
+_TEXT_ATTRIBUTES: Final = frozenset({"instr", "descr", "title"})
+# Elements whose text is a drawing measure.
+_MEASURES: Final = frozenset({"posOffset", "align", "pctWidth", "pctHeight", "pctPosHOffset", "pctPosVOffset"})
+
+
+def _part_root(archive: zipfile.ZipFile, info: zipfile.ZipInfo) -> ElementTree.Element:
+    # zipfile never inflates past the declared size (a forged one fails the CRC).
+    xml = archive.read(info)
+    # Word writes no DOCTYPE, and only a DOCTYPE can declare entities.
+    if b"<!DOCTYPE" in xml.replace(b"\0", b""):
+        raise ValueError("a docx part declares a document type")
+    return ElementTree.fromstring(xml)
+
+
+def _joined(paragraph: ElementTree.Element, *tags: str) -> str:
+    wanted = {_W + tag for tag in tags}
+    return "".join(node.text or "" for node in paragraph.iter() if node.tag in wanted)
+
+
+def _local(name: str) -> str:
+    return name.rsplit("}", 1)[-1]
+
+
 def docx_text(data: bytes) -> str:
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         info = archive.getinfo("word/document.xml")
         if info.file_size > MAX_DOCX_XML:
-            raise ValueError("docx body is too large")
-        # zipfile never inflates past the declared size (a forged one fails the CRC).
-        body = archive.read(info)
-    # Word writes no DOCTYPE, and only a DOCTYPE can declare entities.
-    if b"<!DOCTYPE" in body.replace(b"\0", b""):
-        raise ValueError("docx body declares a document type")
-    root = ElementTree.fromstring(body)
-    return "\n".join(
-        "".join(t.text or "" for t in p.iter(_W + "t")) for p in root.iter(_W + "p")).strip()
+            raise DocxTooLarge("docx body is too large")
+        root = _part_root(archive, info)
+    return "\n".join(_joined(p, "t") for p in root.iter(_W + "p")).strip()
+
+
+def _holds_text(name: str) -> bool:
+    lower = name.lower()
+    return lower.startswith(("word/", "docprops/")) and lower.endswith(".xml") and not _NO_TEXT_PART.match(lower)
+
+
+def docx_hidden_and_other_text(data: bytes) -> tuple[str, str]:
+    """What docx_text leaves in the file, as (the text a page shows, everything else). Every XML part below word/ and
+    docProps/ that can hold text of the person is read, and the size cap holds for all of them together."""
+    shown: list[str] = []
+    other: list[str] = []
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        body = archive.getinfo("word/document.xml")
+        rest = sorted((i for i in archive.infolist() if i.filename != body.filename and _holds_text(i.filename)),
+                      key=lambda i: i.filename)
+        if sum(info.file_size for info in (body, *rest)) > MAX_DOCX_XML:
+            raise DocxTooLarge("docx text is too large")
+        for info in (body, *rest):
+            root = _part_root(archive, info)
+            for node in root.iter():
+                tag = _local(node.tag)
+                if tag == "p":
+                    # Text boxes, drawings and formulas name their paragraphs and runs the same way.
+                    runs = [n for n in node.iter() if _local(n.tag) in _RUN_TAGS and n.text]
+                    visible = "".join(n.text or "" for n in runs if _local(n.tag) == "t")
+                    if info.filename != body.filename or node.tag != _W + "p":
+                        shown.append(visible)
+                    if any(_local(n.tag) == "delText" for n in runs):
+                        # As it read before the change, so a number with one deleted digit is whole.
+                        other.append("".join(n.text or "" for n in runs if _local(n.tag) != "instrText"))
+                    other.append("".join(n.text or "" for n in runs if _local(n.tag) == "instrText"))
+                elif tag not in _RUN_TAGS and tag not in _MEASURES and node.text and node.text.strip():
+                    other.append(node.text)
+                other.extend(value for key, value in node.attrib.items() if _local(key) in _TEXT_ATTRIBUTES)
+    return "\n".join(line for line in shown if line).strip(), "\n".join(line for line in other if line).strip()
 
 
 async def read_source(query: Any, source_id: UUID) -> dict[str, Any] | None:

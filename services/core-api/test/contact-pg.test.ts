@@ -92,7 +92,7 @@ test("a phone held by a phone-only account is found after the code, and moving c
   const versionId = crypto.randomUUID();
   await db!.pg.query("INSERT INTO documents (id, user_id, application_id, title, kind, template, latest_version_id) VALUES ($1, $2, NULL, '이력서', 'RESUME', 'MODERN', $3)", [docId, owner.id, versionId]);
   await db!.pg.query("INSERT INTO document_versions (id, user_id, document_id, application_id, number, content) VALUES ($1, $2, $3, NULL, 1, '{\"type\":\"doc\"}'::jsonb)", [versionId, owner.id, docId]);
-  await db!.pg.query("INSERT INTO sources (id, user_id, file_name, mime_type, size, sha256, path) VALUES (gen_random_uuid(), $1, 'a.pdf', 'application/pdf', 3, 'x', 'k/a.pdf')", [owner.id]);
+  await db!.pg.query("INSERT INTO sources (id, user_id, file_name, mime_type, size, sha256, path, text_quality) VALUES (gen_random_uuid(), $1, 'a.pdf', 'application/pdf', 3, 'x', 'k/a.pdf', 'READABLE')", [owner.id]);
 
   const user = await bare();
   const codes: Array<string> = [];
@@ -106,6 +106,9 @@ test("a phone held by a phone-only account is found after the code, and moving c
   assert.equal(moved.status, 200);
   assert.deepEqual(moved.data, { phone, moved: { documents: 1, files: 1 } });
 
+  // A copy of a looked-at file is a looked-at file: it can be downloaded and sent.
+  const copied = await db!.pg.query("SELECT text_quality FROM sources WHERE user_id = $1", [user.id]);
+  assert.deepEqual(copied.rows.map((row) => row.text_quality), ["READABLE"]);
   const mine = await db!.pg.query("SELECT d.title, d.application_id, v.content FROM documents d JOIN document_versions v ON v.id = d.latest_version_id WHERE d.user_id = $1", [user.id]);
   assert.equal(mine.rows.length, 1);
   assert.equal(mine.rows[0].title, "이력서");

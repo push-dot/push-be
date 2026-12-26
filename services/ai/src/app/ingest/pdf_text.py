@@ -16,6 +16,10 @@ _MEMORY_LIMIT: Final = 1 << 30
 _READ_SLOTS: Final = asyncio.Semaphore(2)
 
 
+class TooSlow(ValueError):
+    pass
+
+
 def extract_pdf_bytes(data: bytes, max_chars: int = MAX_CHARS, max_pages: int = MAX_PAGES) -> str:
     """Page texts joined by newlines; stops once ``max_chars`` or ``max_pages`` is reached."""
     import pdfplumber
@@ -55,7 +59,7 @@ async def run_child(script: str, data: bytes) -> bytes:
         try:
             out, _ = await asyncio.wait_for(child.communicate(data), READ_DEADLINE)
         except TimeoutError:
-            raise ValueError("the PDF took too long to read") from None
+            raise TooSlow("the PDF took too long to read") from None
         finally:
             if child.returncode is None:
                 child.kill()

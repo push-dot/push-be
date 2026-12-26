@@ -258,8 +258,8 @@ async function route(request: Request, url: URL, path: string, verified: Verifie
     const stored = await storeUpload(store, deps.bucket, verified.userId, verified.bodyBytes, request.headers.get("content-type") || "", now(), (pdf) => {
       if (!deps.tools) {throw new HttpError(503, "NOT_CONFIGURED", "PDF checks need the CORE binding");}
       return checkPdf(deps.tools, verified.userId, pdf);
-    });
-    return data(201, presentAttachment(stored), rid);
+    }, request.headers.get("accept-language"));
+    return data(201, { ...presentAttachment(stored), originalRemovedReason: stored.originalRemovedReason }, rid);
   }
   if (path === "/api/v1/code/sessions" && request.method === "GET") {
     const limit = limitOf(url);

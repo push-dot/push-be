@@ -9,7 +9,7 @@ from typing import Any, Final
 
 # A page with fewer readable characters than this may be a scan.
 MIN_PAGE_CHARS: Final = 20
-# Text of one PDF, bounded for the answer; more than this is refused as unreadable.
+# Text of one PDF, bounded for the answer; a PDF with more is not read whole.
 MAX_TEXT_CHARS: Final = 2_000_000
 
 
@@ -50,7 +50,7 @@ def inspect_pdf(data: bytes) -> dict[str, Any]:
             parts.append(text)
             size += len(text)
             if size > MAX_TEXT_CHARS:
-                raise ValueError("the PDF holds too much text")
+                return {"tooLong": True}
             scanned = scanned or _is_scan(page, text)
             page.close()
         return {"text": "\n".join(parts), "scannedPage": scanned}
@@ -58,22 +58,37 @@ def inspect_pdf(data: bytes) -> dict[str, Any]:
         pdf.close()
 
 
-async def check_pdf(data: bytes) -> dict[str, Any]:
-    """readable, scannedPage, residentNumber and, only with such a number, the masked text. A PDF that cannot be
-    opened in time is not readable."""
-    # Imported here: the child runs this file as a script and has no app package.
+def not_read(reason: str) -> dict[str, Any]:
+    return {"readable": False, "scannedPage": False, "residentNumber": False, "text": None, "notRead": reason}
+
+
+def looked_at(text: str, scanned_page: bool, shown: str | None = None) -> dict[str, Any]:
+    """The answer about a file that was read whole."""
     from app.domain.resident_number import mask_resident_numbers
-    from app.ingest.pdf_text import run_child
     from app.ingest.text_quality import READABLE, assess_text_quality
+
+    masked = mask_resident_numbers(text)
+    number = masked != text
+    read = masked if shown is None else mask_resident_numbers(shown)
+    return {"readable": assess_text_quality(read) == READABLE, "scannedPage": scanned_page,
+            "residentNumber": number, "text": masked if number else None, "notRead": None}
+
+
+async def check_pdf(data: bytes) -> dict[str, Any]:
+    """readable, scannedPage, residentNumber and, only with such a number, the masked text. notRead says why a PDF
+    was not read whole: LOCKED_OR_DAMAGED or TOO_LONG."""
+    # Imported here: the child runs this file as a script and has no app package.
+    from app.ingest.pdf_text import TooSlow, run_child
 
     try:
         found = json.loads(await run_child(__file__, data))
+    except TooSlow:
+        return not_read("TOO_LONG")
     except ValueError:
-        return {"readable": False, "scannedPage": False, "residentNumber": False, "text": None}
-    masked = mask_resident_numbers(found["text"])
-    number = masked != found["text"]
-    return {"readable": assess_text_quality(masked) == READABLE, "scannedPage": found["scannedPage"],
-            "residentNumber": number, "text": masked if number else None}
+        return not_read("LOCKED_OR_DAMAGED")
+    if found.get("tooLong"):
+        return not_read("TOO_LONG")
+    return looked_at(found["text"], found["scannedPage"])
 
 
 def _child_main(cpu_seconds: int) -> None:

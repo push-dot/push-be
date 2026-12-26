@@ -8,6 +8,7 @@
 import { attachmentKey } from "./blobs.ts";
 import type { BlobBucket } from "./blobs.ts";
 import { maskResidentNumbers } from "../../../packages/contracts/src/resident-number.ts";
+import { notReadMessage, scannedPageMessage } from "../../../packages/contracts/src/upload-messages.ts";
 import type { PdfCheck } from "./core-runs.ts";
 import { errorForLog } from "./error-log.ts";
 import { HttpError, fieldError, parseUuid } from "./http.ts";
@@ -100,13 +101,13 @@ async function readUpload(bytes: Uint8Array, contentType: string): Promise<{ nam
   return { name: displayName(file.name), declared: file.type || "", content };
 }
 
-type Attached = { name: string; kind: AttachmentKind; mediaType: string; content: Uint8Array };
+type Attached = { name: string; kind: AttachmentKind; mediaType: string; content: Uint8Array; originalRemovedReason?: "RESIDENT_NUMBER" };
 
 /**
  * What of the upload may reach a model. A PDF goes there with its page images, so one with a scanned page is refused and
  * one with a registration number becomes its masked text. The number is masked in a text file too.
  */
-async function checked(file: Attached, check: (pdf: Uint8Array) => Promise<PdfCheck>): Promise<Attached> {
+async function checked(file: Attached, check: (pdf: Uint8Array) => Promise<PdfCheck>, language: "ko" | "en"): Promise<Attached> {
   if (file.kind === "text") {
     const text = new TextDecoder().decode(file.content);
     const masked = maskResidentNumbers(text);
@@ -114,11 +115,20 @@ async function checked(file: Attached, check: (pdf: Uint8Array) => Promise<PdfCh
   }
   if (file.kind !== "pdf") {return file;}
   const pdf = await check(file.content);
-  if (pdf.scannedPage || !pdf.readable) {
-    throw new HttpError(422, "UNREADABLE_SOURCE", "the PDF has a page without readable text", { field: "file", textQuality: "UNREADABLE" });
+  if (pdf.notRead) {
+    throw new HttpError(422, "UNREADABLE_SOURCE", notReadMessage(pdf.notRead, language), { field: "file", textQuality: "UNREADABLE", reason: pdf.notRead });
+  }
+  if (pdf.scannedPage) {
+    throw new HttpError(422, "UNREADABLE_SOURCE", scannedPageMessage(language), { field: "file", textQuality: "UNREADABLE", reason: "SCANNED_PAGE" });
+  }
+  if (!pdf.readable) {
+    throw new HttpError(422, "UNREADABLE_SOURCE", "the PDF has no readable text", { field: "file", textQuality: "UNREADABLE" });
   }
   if (pdf.maskedText === null) {return file;}
-  return { name: file.name.replace(/\.pdf$/i, "") + ".txt", kind: "text", mediaType: "text/plain", content: new TextEncoder().encode(pdf.maskedText) };
+  return {
+    name: file.name.replace(/\.pdf$/i, "") + ".txt", kind: "text", mediaType: "text/plain", content: new TextEncoder().encode(pdf.maskedText),
+    originalRemovedReason: "RESIDENT_NUMBER",
+  };
 }
 
 /**
@@ -127,13 +137,14 @@ async function checked(file: Attached, check: (pdf: Uint8Array) => Promise<PdfCh
  */
 export async function storeUpload(
   store: SessionStore, bucket: BlobBucket | undefined, userId: string, bytes: Uint8Array, contentType: string, now: Date,
-  check: (pdf: Uint8Array) => Promise<PdfCheck>,
-): Promise<AttachmentMeta> {
+  check: (pdf: Uint8Array) => Promise<PdfCheck>, acceptLanguage: string | null,
+): Promise<AttachmentMeta & { originalRemovedReason: "RESIDENT_NUMBER" | null }> {
   if (!bucket) {throw new HttpError(503, "NOT_CONFIGURED", "attachment storage is not configured");}
   const sent = await readUpload(bytes, contentType);
   const type = classify(sent.content, sent.declared);
   if (!type) {throw new HttpError(415, "UNSUPPORTED_MEDIA_TYPE", "attach an image (png, jpeg, gif, webp), a PDF, or a text file");}
-  const upload = await checked({ name: maskResidentNumbers(sent.name), content: sent.content, ...type }, check);
+  const language = acceptLanguage?.trim().toLowerCase().startsWith("en") ? "en" : "ko";
+  const upload = await checked({ name: maskResidentNumbers(sent.name), content: sent.content, ...type }, check, language);
   await store.deleteUnusedAttachments(userId, new Date(now.getTime() - UNUSED_TTL_MS).toISOString());
   const usage = await store.attachmentUsage(userId);
   if (usage.files >= USER_QUOTA.files || usage.bytes + upload.content.byteLength > USER_QUOTA.bytes) {
@@ -144,7 +155,7 @@ export async function storeUpload(
   await store.queuePurge(objectKey, now.toISOString());
   await bucket.put(objectKey, upload.content, { httpMetadata: { contentType: upload.mediaType } });
   try {
-    return await store.insertAttachment({
+    const row = await store.insertAttachment({
       id,
       ownerUserId: userId,
       name: upload.name,
@@ -154,6 +165,7 @@ export async function storeUpload(
       objectKey,
       at: now.toISOString(),
     });
+    return { ...row, originalRemovedReason: upload.originalRemovedReason ?? null };
   } catch (error) {
     await bucket.delete(objectKey).catch((error_: unknown) => {
       console.error(`attachment cleanup failed: ${errorForLog(error_)}`);

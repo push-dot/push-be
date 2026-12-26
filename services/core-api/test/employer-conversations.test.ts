@@ -22,7 +22,8 @@ const env = (extra: Partial<CoreEnv> = {}): CoreEnv => ({
   ...extra,
 });
 
-const deps = (query: Deps["query"]): Deps => ({ query, now: () => NOW });
+const checked: typeof fetch = async () => Response.json({ data: { readable: true, scannedPage: false, residentNumber: false, text: null, notRead: null } });
+const deps = (query: Deps["query"]): Deps => ({ query, now: () => NOW, fetch: checked });
 
 const authRow = {
   id: USER,

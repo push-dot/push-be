@@ -1471,7 +1471,7 @@ export interface paths {
         put?: never;
         /**
          * Upload a file for a Code message
-         * @description multipart/form-data with a `file` part, max 10 MiB. Accepted: png, jpeg, gif and webp images, PDF, and UTF-8 text (code, markdown, json and so on); the type comes from the bytes. A PDF with a page that is a picture of text, or that cannot be read, is 422 UNREADABLE_SOURCE; 503 TEMPORARILY_UNAVAILABLE when the PDF could not be checked. A registration number in a text file is masked, and a PDF with one is stored as its masked text: the answer then has kind text, mediaType text/plain and a name ending in .txt. 415 UNSUPPORTED_MEDIA_TYPE otherwise, 413 PAYLOAD_TOO_LARGE over 10 MiB or over the per-user quota (300 files, 500 MiB; uploads no message used are removed after 24 hours). Pass the returned id in attachments on a message or session create.
+         * @description multipart/form-data with a `file` part, max 10 MiB. Accepted: png, jpeg, gif and webp images, PDF, and UTF-8 text (code, markdown, json and so on); the type comes from the bytes. A PDF with a page that is a picture of text is 422 UNREADABLE_SOURCE with details.reason SCANNED_PAGE; so is one without readable text, without a reason; so is one that cannot be read to the end, with details.reason LOCKED_OR_DAMAGED or TOO_LONG and a message for the person; 503 TEMPORARILY_UNAVAILABLE when the PDF could not be checked. A registration number in a text file is masked, and a PDF with one is stored as its masked text: the answer then has kind text, mediaType text/plain and a name ending in .txt. 415 UNSUPPORTED_MEDIA_TYPE otherwise, 413 PAYLOAD_TOO_LARGE over 10 MiB or over the per-user quota (300 files, 500 MiB; uploads no message used are removed after 24 hours). Pass the returned id in attachments on a message or session create.
          */
         post: operations["postCodeAttachments"];
         delete?: never;
@@ -2188,7 +2188,7 @@ export interface paths {
         put?: never;
         /**
          * Upload a PDF attachment
-         * @description Company members only. A personal conversation, or one the caller cannot see, is 404. An unverified company is 403 BUSINESS_NOT_VERIFIED. pdf_attachment requires ULTRA, else 403 PLAN_REQUIRED with details.requiredPlan. PDF only, else 400. Over 10 MiB is 413 PAYLOAD_TOO_LARGE.
+         * @description Company members only. A personal conversation, or one the caller cannot see, is 404. An unverified company is 403 BUSINESS_NOT_VERIFIED. pdf_attachment requires ULTRA, else 403 PLAN_REQUIRED with details.requiredPlan. PDF only, else 400. Over 10 MiB is 413 PAYLOAD_TOO_LARGE. The PDF is checked before it is stored, by the same rule as every upload: a page that is a picture of text is 422 UNREADABLE_SOURCE with details.reason SCANNED_PAGE, and so is no readable text at all, without a reason (details.field file); so is a PDF that cannot be read to the end, with details.reason LOCKED_OR_DAMAGED or TOO_LONG. 503 TEMPORARILY_UNAVAILABLE when it could not be checked. Nothing is stored on any of these. A PDF with a resident registration number is kept only as its masked text: mimeType text/plain, a name ending in .txt, originalRemovedReason RESIDENT_NUMBER. The fileName in the answer is the stored one, with a number in it masked.
          */
         post: operations["postConversationsByIdAttachments"];
         delete?: never;
@@ -5451,7 +5451,7 @@ export interface paths {
         put?: never;
         /**
          * Apply to a posting
-         * @description Archived documents cannot be attached: they are 404 like an unknown documentId. Open postings only; EMPLOYER accounts get 403. 409 POSTING_DEADLINE_PASSED after the last day of the deadline in Korea, unless the caller accepted an offer for this posting or already applied; nothing is stored. 409 SAMPLE_POSTING on an example posting (isSample). 409 FILE_ORIGINAL_REMOVED (details.sourceId) for a file with originalRemovedReason; 409 FILE_NOT_CHECKED (details.sourceId) while a file uploaded in the last two minutes still has textQuality UNKNOWN: try again. 403 CONTACT_REQUIRED (details.missing, a list of PHONE and EMAIL) until GET /me/contact has both a phone and an email. Creates a job, an application, document snapshots and file copies. If the caller already applied, returns the existing application with 201, or 409 APPLICATION_WITHDRAWN when the user withdrew it: nothing is stored then, companyConsent included. The same Idempotency-Key still returns its first answer. Every documentId / sourceId must belong to the caller (404 otherwise). fitScore on this response is always null. companyConsent is the user's own consent to give this application to the company: its version and the server time are stored with the application. An unknown version is 400 VALIDATION_ERROR (field companyConsent.version). 403 APPLY_CONSENT_REQUIRED (details.version is the version to ask for) when agreed is not true, or when it is missing and the server requires it. A Bot or Code request that carries it is refused with the same error.
+         * @description Archived documents cannot be attached: they are 404 like an unknown documentId. Open postings only; EMPLOYER accounts get 403. 409 POSTING_DEADLINE_PASSED after the last day of the deadline in Korea, unless the caller accepted an offer for this posting or already applied; nothing is stored. 409 SAMPLE_POSTING on an example posting (isSample). 409 FILE_ORIGINAL_REMOVED (details.sourceId) for a file with originalRemovedReason; 409 FILE_NOT_CHECKED (details.sourceId) for an uploaded file whose textQuality is UNKNOWN. 403 CONTACT_REQUIRED (details.missing, a list of PHONE and EMAIL) until GET /me/contact has both a phone and an email. Creates a job, an application, document snapshots and file copies. If the caller already applied, returns the existing application with 201, or 409 APPLICATION_WITHDRAWN when the user withdrew it: nothing is stored then, companyConsent included. The same Idempotency-Key still returns its first answer. Every documentId / sourceId must belong to the caller (404 otherwise). fitScore on this response is always null. companyConsent is the user's own consent to give this application to the company: its version and the server time are stored with the application. An unknown version is 400 VALIDATION_ERROR (field companyConsent.version). 403 APPLY_CONSENT_REQUIRED (details.version is the version to ask for) when agreed is not true, or when it is missing and the server requires it. A Bot or Code request that carries it is refused with the same error.
          */
         post: operations["postPostingsByIdApply"];
         delete?: never;
@@ -6142,7 +6142,7 @@ export interface paths {
         put?: never;
         /**
          * Upload a source file
-         * @description Max 20 MiB (413 PAYLOAD_TOO_LARGE). Allowed file types: application/pdf, DOCX, text/plain, text/markdown, application/octet-stream. Queues an ingest job. Every upload is its own entry with its own id, also when the same file was uploaded before; the same bytes are stored and counted once. A PDF without readable text, a damaged one or one with a password is 422 UNREADABLE_SOURCE (details.field file) and nothing is stored; 503 TEMPORARILY_UNAVAILABLE when the server could not check the PDF, nothing is stored either. A scan the phone has read comes as one multipart request with textSource DEVICE, text, fileName, pageCount, residentNumberFound and, unless a registration number was found, the PDF as file: the server masks the text again, and the answer already has textQuality READABLE. With a registration number in the text or in the PDF only the masked text is kept, as text/plain with a name ending in .txt and originalRemovedReason RESIDENT_NUMBER. Text with fewer than 20 readable characters is 422 UNREADABLE_SOURCE (details.field text). Also accepts a raw body: Content-Type is the file's MIME type, the body is the file bytes, the query kind is required and X-File-Name carries the file name as percent-encoded UTF-8 (optionally prefixed UTF-8''). A missing or malformed X-File-Name is 400 VALIDATION_ERROR with details.field X-File-Name. The limit, type check, quota and response are the same as multipart.
+         * @description Max 20 MiB (413 PAYLOAD_TOO_LARGE). Allowed file types: application/pdf, DOCX, text/plain, text/markdown, application/octet-stream. Queues an ingest job. Every upload is its own entry with its own id, also when the same file was uploaded before; the same bytes are stored and counted once. PDF and DOCX are checked before they are stored: a file without readable text is 422 UNREADABLE_SOURCE (details.field file); a PDF with a page that is a picture of text is refused with details.reason SCANNED_PAGE and a message for the person (a scan that the phone read, textSource DEVICE, stays accepted); so is one that cannot be read to the end, with details.reason LOCKED_OR_DAMAGED (a password or a broken file) or TOO_LONG and a message for the person. Nothing is stored; 503 TEMPORARILY_UNAVAILABLE when the server could not check the file, nothing is stored either. textQuality in the answer is final: READABLE for a stored PDF or DOCX, READABLE or UNREADABLE for plain text and markdown. A PDF or DOCX with a resident registration number is kept only as its masked text, as text/plain with a name ending in .txt and originalRemovedReason RESIDENT_NUMBER. In a DOCX the headers, footers, notes, comments, deleted text and field codes count too. A scan the phone has read comes as one multipart request with textSource DEVICE, text, fileName, pageCount, residentNumberFound and, unless a registration number was found, the PDF as file: the server masks the text again, and the answer already has textQuality READABLE. With a registration number in the text or in the PDF only the masked text is kept, as text/plain with a name ending in .txt and originalRemovedReason RESIDENT_NUMBER. Text with fewer than 20 readable characters is 422 UNREADABLE_SOURCE (details.field text). Also accepts a raw body: Content-Type is the file's MIME type, the body is the file bytes, the query kind is required and X-File-Name carries the file name as percent-encoded UTF-8 (optionally prefixed UTF-8''). A missing or malformed X-File-Name is 400 VALIDATION_ERROR with details.field X-File-Name. The limit, type check, quota and response are the same as multipart.
          */
         post: operations["postSources"];
         delete?: never;
@@ -6185,7 +6185,7 @@ export interface paths {
         };
         /**
          * Download source file bytes
-         * @description Content-Type is the stored mime type (text types get charset=utf-8).
+         * @description Content-Type is the stored mime type (text types get charset=utf-8). An uploaded PDF or DOCX whose textQuality is UNKNOWN is 409 FILE_NOT_CHECKED (details.sourceId).
          */
         get: operations["getSourcesByIdContent"];
         put?: never;
@@ -7851,6 +7851,19 @@ export interface components {
             name: string;
             sizeBytes: number;
         };
+        CodeAttachmentUpload: {
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            kind: "image" | "pdf" | "text";
+            mediaType: string;
+            name: string;
+            /** @description RESIDENT_NUMBER: the PDF held a registration number, so only its masked text is kept. */
+            originalRemovedReason: "RESIDENT_NUMBER" | null;
+            sizeBytes: number;
+        };
         CodeKey: {
             /** @enum {string} */
             company: "ANTHROPIC" | "OPENAI";
@@ -8686,10 +8699,10 @@ export interface components {
             /** @enum {string} */
             status: "STORED";
             /**
-             * @description READABLE at once for a scan the phone has read; else UNKNOWN until the ingest job is done.
+             * @description Final at the upload. UNKNOWN is not written for an upload any more.
              * @enum {string}
              */
-            textQuality: "UNKNOWN" | "READABLE";
+            textQuality: "UNKNOWN" | "READABLE" | "UNREADABLE";
         };
         DriveFile: {
             id: string;
@@ -12982,7 +12995,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        data: components["schemas"]["CodeAttachment"];
+                        data: components["schemas"]["CodeAttachmentUpload"];
                     };
                 };
             };
@@ -14341,8 +14354,10 @@ export interface operations {
                             /** Format: uuid */
                             id: string;
                             /** @enum {string} */
-                            mimeType: "application/pdf";
-                            /** @description Stored PDF size in bytes */
+                            mimeType: "application/pdf" | "text/plain";
+                            /** @description As on GET /sources. */
+                            originalRemovedReason: "RESIDENT_NUMBER" | null;
+                            /** @description Stored size in bytes */
                             size?: number;
                         };
                     };

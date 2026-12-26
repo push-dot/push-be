@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field, ValidationError
 from app.api.deps import data
 from app.api.errors import error_body, request_id_of
 from app.embedding.check import CHECKS
+from app.ingest.docx_check import check_docx
 from app.ingest.pdf_check import check_pdf
 from app.jobs import schedule_chat_job
 
@@ -130,6 +131,16 @@ async def check_uploaded_pdf(request: Request) -> JSONResponse:
             status_code=404,
             content=error_body("NOT_FOUND", "resource not found", request_id_of(request)))
     return data(200, await check_pdf(await request.body()))
+
+
+@router.post("/internal/docx/check")
+async def check_uploaded_docx(request: Request) -> JSONResponse:
+    """The body is the DOCX. Nothing is stored and nothing leaves the server."""
+    if request.headers.get("x-push-internal") != "1":
+        return JSONResponse(
+            status_code=404,
+            content=error_body("NOT_FOUND", "resource not found", request_id_of(request)))
+    return data(200, await check_docx(await request.body()))
 
 
 @router.post("/internal/events/classify")

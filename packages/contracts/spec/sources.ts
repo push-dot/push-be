@@ -18,7 +18,7 @@ export const routes: Array<Route> = [
   post("core", "/api/v1/sources", {
     tag: "sources",
     summary: "Upload a source file",
-    description: "Max 20 MiB (413 PAYLOAD_TOO_LARGE). Allowed file types: application/pdf, DOCX, text/plain, text/markdown, application/octet-stream. Queues an ingest job. Every upload is its own entry with its own id, also when the same file was uploaded before; the same bytes are stored and counted once. A PDF without readable text, a damaged one or one with a password is 422 UNREADABLE_SOURCE (details.field file) and nothing is stored; 503 TEMPORARILY_UNAVAILABLE when the server could not check the PDF, nothing is stored either. A scan the phone has read comes as one multipart request with textSource DEVICE, text, fileName, pageCount, residentNumberFound and, unless a registration number was found, the PDF as file: the server masks the text again, and the answer already has textQuality READABLE. With a registration number in the text or in the PDF only the masked text is kept, as text/plain with a name ending in .txt and originalRemovedReason RESIDENT_NUMBER. Text with fewer than 20 readable characters is 422 UNREADABLE_SOURCE (details.field text). Also accepts a raw body: Content-Type is the file's MIME type, the body is the file bytes, the query kind is required and X-File-Name carries the file name as percent-encoded UTF-8 (optionally prefixed UTF-8''). A missing or malformed X-File-Name is 400 VALIDATION_ERROR with details.field X-File-Name. The limit, type check, quota and response are the same as multipart.",
+    description: "Max 20 MiB (413 PAYLOAD_TOO_LARGE). Allowed file types: application/pdf, DOCX, text/plain, text/markdown, application/octet-stream. Queues an ingest job. Every upload is its own entry with its own id, also when the same file was uploaded before; the same bytes are stored and counted once. PDF and DOCX are checked before they are stored: a file without readable text is 422 UNREADABLE_SOURCE (details.field file); a PDF with a page that is a picture of text is refused with details.reason SCANNED_PAGE and a message for the person (a scan that the phone read, textSource DEVICE, stays accepted); so is one that cannot be read to the end, with details.reason LOCKED_OR_DAMAGED (a password or a broken file) or TOO_LONG and a message for the person. Nothing is stored; 503 TEMPORARILY_UNAVAILABLE when the server could not check the file, nothing is stored either. textQuality in the answer is final: READABLE for a stored PDF or DOCX, READABLE or UNREADABLE for plain text and markdown. A PDF or DOCX with a resident registration number is kept only as its masked text, as text/plain with a name ending in .txt and originalRemovedReason RESIDENT_NUMBER. In a DOCX the headers, footers, notes, comments, deleted text and field codes count too. A scan the phone has read comes as one multipart request with textSource DEVICE, text, fileName, pageCount, residentNumberFound and, unless a registration number was found, the PDF as file: the server masks the text again, and the answer already has textQuality READABLE. With a registration number in the text or in the PDF only the masked text is kept, as text/plain with a name ending in .txt and originalRemovedReason RESIDENT_NUMBER. Text with fewer than 20 readable characters is 422 UNREADABLE_SOURCE (details.field text). Also accepts a raw body: Content-Type is the file's MIME type, the body is the file bytes, the query kind is required and X-File-Name carries the file name as percent-encoded UTF-8 (optionally prefixed UTF-8''). A missing or malformed X-File-Name is 400 VALIDATION_ERROR with details.field X-File-Name. The limit, type check, quota and response are the same as multipart.",
     params: [query("kind", { type: "string", minLength: 1 }, "Required for a raw body upload; multipart sends it as a form field")],
     body: {
       required: true,
@@ -63,7 +63,7 @@ export const routes: Array<Route> = [
   get("core", "/api/v1/sources/{id}/content", {
     tag: "sources",
     summary: "Download source file bytes",
-    description: "Content-Type is the stored mime type (text types get charset=utf-8).",
+    description: "Content-Type is the stored mime type (text types get charset=utf-8). An uploaded PDF or DOCX whose textQuality is UNKNOWN is 409 FILE_NOT_CHECKED (details.sourceId).",
     params: [id],
     responses: { 200: { description: "File bytes", content: { "*/*": { schema: { type: "string", format: "binary" } } } } },
   }),
@@ -143,7 +143,7 @@ export const schemas = {
     size: int,
     sha256: str,
     status: enumOf("STORED"),
-    textQuality: { ...enumOf("UNKNOWN", "READABLE"), description: "READABLE at once for a scan the phone has read; else UNKNOWN until the ingest job is done." },
+    textQuality: { ...enumOf("UNKNOWN", "READABLE", "UNREADABLE"), description: "Final at the upload. UNKNOWN is not written for an upload any more." },
     originalRemovedReason: { ...nullable(enumOf("RESIDENT_NUMBER")), description: "As on GET /sources." },
     jobId: uuid,
   }),
