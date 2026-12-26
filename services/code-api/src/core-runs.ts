@@ -114,7 +114,7 @@ export interface PdfCheck {
   readable: boolean;
   /** At least one page is a picture of text. */
   scannedPage: boolean;
-  /** The text with its sensitive numbers masked; null when it holds none. */
+  /** The text to keep instead of the file, its numbers masked: with a sensitive number or a file inside, else null. */
   maskedText: string | null;
   kinds: Array<SensitiveKind>;
   /** Why the file was not read whole; null when it was. */
@@ -133,7 +133,7 @@ export async function checkPdf(tools: ToolEnv, userId: string, pdf: Uint8Array):
     throw new HttpError(503, "TEMPORARILY_UNAVAILABLE", "the PDF could not be checked right now", { retryAfterSec: 5 });
   }
   const maskedText = typeof answer.text === "string" ? answer.text : null;
-  const kinds = checkedKinds(answer.kinds, maskedText !== null);
+  const kinds = checkedKinds(answer.kinds, maskedText !== null && answer.holdsFiles !== true);
   return { readable: answer.readable, scannedPage: answer.scannedPage, maskedText, kinds, notRead: isNotRead(answer.notRead) ? answer.notRead : null };
 }
 

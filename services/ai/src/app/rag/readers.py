@@ -11,6 +11,7 @@ from xml.etree import ElementTree
 
 from app.domain.sensitive_numbers import mask_sensitive
 from app.infrastructure.files import stored_bytes
+from app.ingest.pdf_check import pdf_holds_files
 from app.ingest.pdf_text import read_pdf_raw
 from app.ingest.text_quality import assess_text_quality
 
@@ -58,6 +59,18 @@ def docx_text(data: bytes) -> str:
             raise DocxTooLarge("docx body is too large")
         root = _part_root(archive, info)
     return "\n".join(_joined(p, "t") for p in root.iter(_W + "p")).strip()
+
+
+# Parts that are files of their own. Printer settings are the printer's, not a file of the person.
+_HELD_PART: Final = re.compile(r"^word/(embeddings|activex)/|\.(bin|xlsx|docx|pptx|pdf)$", re.IGNORECASE)
+_PRINTER_PART: Final = re.compile(r"(^|/)printersettings\d*\.bin$", re.IGNORECASE)
+
+
+def docx_holds_files(data: bytes) -> bool:
+    """A file inside the document, which nobody reads."""
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        return any(_HELD_PART.search(name) and not _PRINTER_PART.search(name) and not name.endswith("/")
+                   for name in archive.namelist())
 
 
 def _holds_text(name: str) -> bool:
@@ -130,11 +143,14 @@ async def read_source(query: Any, source_id: UUID) -> dict[str, Any] | None:
                 "text_quality": assess_text_quality(str(ocr_text))}
     mime = row["mime_type"]
     data = await stored_bytes(row)
+    holds_files = False
     try:
         if mime == "application/pdf":
             raw = await read_pdf_raw(data)
+            holds_files = await pdf_holds_files(data)
         elif mime == DOCX:
             raw = await asyncio.to_thread(docx_text, data)
+            holds_files = await asyncio.to_thread(docx_holds_files, data)
         else:
             raw = data.decode("utf-8", errors="replace")
     except Exception as exc:
@@ -143,7 +159,8 @@ async def read_source(query: Any, source_id: UUID) -> dict[str, Any] | None:
         raw = ""
     text, kinds = mask_sensitive(raw)
     return {"user_id": row["user_id"], "text": text,
-            "text_quality": assess_text_quality(text), "resident_number": text != raw, "kinds": kinds}
+            "text_quality": assess_text_quality(text), "resident_number": text != raw, "kinds": kinds,
+            "holds_files": holds_files}
 
 
 async def read_posting(query: Any, posting_id: UUID) -> dict[str, Any] | None:

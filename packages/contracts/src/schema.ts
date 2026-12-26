@@ -1471,7 +1471,7 @@ export interface paths {
         put?: never;
         /**
          * Upload a file for a Code message
-         * @description multipart/form-data with a `file` part, max 10 MiB. Accepted: png, jpeg, gif and webp images, PDF, and UTF-8 text (code, markdown, json and so on); the type comes from the bytes. A PDF with a page that is a picture of text is 422 UNREADABLE_SOURCE with details.reason SCANNED_PAGE; so is one without readable text, without a reason; so is one that cannot be read to the end, with details.reason LOCKED_OR_DAMAGED or TOO_LONG and a message for the person; 503 TEMPORARILY_UNAVAILABLE when the PDF could not be checked. A registration number in a text file is masked, and a PDF with one is stored as its masked text: the answer then has kind text, mediaType text/plain and a name ending in .txt. 415 UNSUPPORTED_MEDIA_TYPE otherwise, 413 PAYLOAD_TOO_LARGE over 10 MiB or over the per-user quota (300 files, 500 MiB; uploads no message used are removed after 24 hours). Pass the returned id in attachments on a message or session create.
+         * @description multipart/form-data with a `file` part, max 10 MiB. Accepted: png, jpeg, gif and webp images, PDF, and UTF-8 text (code, markdown, json and so on); the type comes from the bytes. A PDF with a page that is a picture of text is 422 UNREADABLE_SOURCE with details.reason SCANNED_PAGE; so is one without readable text, without a reason; so is one that cannot be read to the end, with details.reason LOCKED_OR_DAMAGED or TOO_LONG and a message for the person; 503 TEMPORARILY_UNAVAILABLE when the PDF could not be checked. A registration number in a text file is masked, and a PDF with one is stored as its masked text: the answer then has kind text, mediaType text/plain and a name ending in .txt. So is a PDF with an attached file, with originalRemovedReason HOLDS_FILES. 415 UNSUPPORTED_MEDIA_TYPE otherwise, 413 PAYLOAD_TOO_LARGE over 10 MiB or over the per-user quota (300 files, 500 MiB; uploads no message used are removed after 24 hours). Pass the returned id in attachments on a message or session create.
          */
         post: operations["postCodeAttachments"];
         delete?: never;
@@ -2188,7 +2188,7 @@ export interface paths {
         put?: never;
         /**
          * Upload a PDF attachment
-         * @description Company members only. A personal conversation, or one the caller cannot see, is 404. An unverified company is 403 BUSINESS_NOT_VERIFIED. pdf_attachment requires ULTRA, else 403 PLAN_REQUIRED with details.requiredPlan. PDF only, else 400. Over 10 MiB is 413 PAYLOAD_TOO_LARGE. The PDF is checked before it is stored, by the same rule as every upload: a page that is a picture of text is 422 UNREADABLE_SOURCE with details.reason SCANNED_PAGE, and so is no readable text at all, without a reason (details.field file); so is a PDF that cannot be read to the end, with details.reason LOCKED_OR_DAMAGED or TOO_LONG. 503 TEMPORARILY_UNAVAILABLE when it could not be checked. Nothing is stored on any of these. A PDF with a resident registration number is kept only as its masked text: mimeType text/plain, a name ending in .txt, originalRemovedReason RESIDENT_NUMBER. The fileName in the answer is the stored one, with a number in it masked.
+         * @description Company members only. A personal conversation, or one the caller cannot see, is 404. An unverified company is 403 BUSINESS_NOT_VERIFIED. pdf_attachment requires ULTRA, else 403 PLAN_REQUIRED with details.requiredPlan. PDF only, else 400. Over 10 MiB is 413 PAYLOAD_TOO_LARGE. The PDF is checked before it is stored, by the same rule as every upload: a page that is a picture of text is 422 UNREADABLE_SOURCE with details.reason SCANNED_PAGE, and so is no readable text at all, without a reason (details.field file); so is a PDF that cannot be read to the end, with details.reason LOCKED_OR_DAMAGED or TOO_LONG. 503 TEMPORARILY_UNAVAILABLE when it could not be checked. Nothing is stored on any of these. A PDF with a resident registration number is kept only as its masked text: mimeType text/plain, a name ending in .txt, originalRemovedReason RESIDENT_NUMBER. So is a PDF with an attached file, with originalRemovedReason HOLDS_FILES. The fileName in the answer is the stored one, with a number in it masked.
          */
         post: operations["postConversationsByIdAttachments"];
         delete?: never;
@@ -6142,7 +6142,7 @@ export interface paths {
         put?: never;
         /**
          * Upload a source file
-         * @description Max 20 MiB (413 PAYLOAD_TOO_LARGE). Allowed file types: application/pdf, DOCX, text/plain, text/markdown, application/octet-stream. Queues an ingest job. Every upload is its own entry with its own id, also when the same file was uploaded before; the same bytes are stored and counted once. PDF and DOCX are checked before they are stored: a file without readable text is 422 UNREADABLE_SOURCE (details.field file); a PDF with a page that is a picture of text is refused with details.reason SCANNED_PAGE and a message for the person (a scan that the phone read, textSource DEVICE, stays accepted); so is one that cannot be read to the end, with details.reason LOCKED_OR_DAMAGED (a password or a broken file) or TOO_LONG and a message for the person. Nothing is stored; 503 TEMPORARILY_UNAVAILABLE when the server could not check the file, nothing is stored either. textQuality in the answer is final: READABLE for a stored PDF or DOCX, READABLE or UNREADABLE for plain text and markdown. A PDF or DOCX with a sensitive number is kept only as its masked text, as text/plain with a name ending in .txt, with originalRemovedReason and maskedKinds. In a DOCX the headers, footers, notes, comments, deleted text, field codes, properties, custom XML and link addresses count too; in a PDF the properties, XMP, form fields, annotations, link addresses and embedded files. A scan the phone has read comes as one multipart request with textSource DEVICE, text, fileName, pageCount, residentNumberFound and, unless a registration number was found, the PDF as file: the server masks the text again, and the answer already has textQuality READABLE. With a sensitive number in the text or in the PDF only the masked text is kept, as text/plain with a name ending in .txt, with originalRemovedReason and maskedKinds. residentNumberFound true means that the phone masked something: maskedKinds says what, and without it a registration number. Text with fewer than 20 readable characters is 422 UNREADABLE_SOURCE (details.field text). Also accepts a raw body: Content-Type is the file's MIME type, the body is the file bytes, the query kind is required and X-File-Name carries the file name as percent-encoded UTF-8 (optionally prefixed UTF-8''). A missing or malformed X-File-Name is 400 VALIDATION_ERROR with details.field X-File-Name. The limit, type check, quota and response are the same as multipart.
+         * @description Max 20 MiB (413 PAYLOAD_TOO_LARGE). Allowed file types: application/pdf, DOCX, text/plain, text/markdown, application/octet-stream. Queues an ingest job. Every upload is its own entry with its own id, also when the same file was uploaded before; the same bytes are stored and counted once. PDF and DOCX are checked before they are stored: a file without readable text is 422 UNREADABLE_SOURCE (details.field file); a PDF with a page that is a picture of text is refused with details.reason SCANNED_PAGE and a message for the person (a scan that the phone read, textSource DEVICE, stays accepted); so is one that cannot be read to the end, with details.reason LOCKED_OR_DAMAGED (a password or a broken file) or TOO_LONG and a message for the person. Nothing is stored; 503 TEMPORARILY_UNAVAILABLE when the server could not check the file, nothing is stored either. textQuality in the answer is final: READABLE for a stored PDF or DOCX, READABLE or UNREADABLE for plain text and markdown. A PDF or DOCX with a sensitive number is kept only as its masked text, as text/plain with a name ending in .txt, with originalRemovedReason and maskedKinds. So is a DOCX with an embedded file and a PDF with an attached file, with originalRemovedReason HOLDS_FILES and no maskedKinds unless a number was found too. In a DOCX the headers, footers, notes, comments, deleted text, field codes, properties, custom XML and link addresses count too; in a PDF the properties, XMP, bookmark titles, form fields, annotations, link addresses and embedded files. A scan the phone has read comes as one multipart request with textSource DEVICE, text, fileName, pageCount, residentNumberFound and, unless a registration number was found, the PDF as file: the server masks the text again, and the answer already has textQuality READABLE. With a sensitive number in the text or in the PDF only the masked text is kept, as text/plain with a name ending in .txt, with originalRemovedReason and maskedKinds. residentNumberFound true means that the phone masked something: maskedKinds says what, and without it a registration number. Text with fewer than 20 readable characters is 422 UNREADABLE_SOURCE (details.field text). Also accepts a raw body: Content-Type is the file's MIME type, the body is the file bytes, the query kind is required and X-File-Name carries the file name as percent-encoded UTF-8 (optionally prefixed UTF-8''). A missing or malformed X-File-Name is 400 VALIDATION_ERROR with details.field X-File-Name. The limit, type check, quota and response are the same as multipart.
          */
         post: operations["postSources"];
         delete?: never;
@@ -7862,8 +7862,8 @@ export interface components {
             maskedKinds: ("RESIDENT_NUMBER" | "PASSPORT" | "DRIVER_LICENCE" | "CARD" | "CARD_CODE" | "ACCOUNT" | "HEALTH_INSURANCE")[];
             mediaType: string;
             name: string;
-            /** @description The PDF held a sensitive number, so only its masked text is kept: RESIDENT_NUMBER for registration numbers alone, else SENSITIVE_NUMBER. */
-            originalRemovedReason: ("RESIDENT_NUMBER" | "SENSITIVE_NUMBER") | null;
+            /** @description The PDF held a sensitive number, so only its masked text is kept: RESIDENT_NUMBER for registration numbers alone, else SENSITIVE_NUMBER. HOLDS_FILES: no number, but a file was attached inside the PDF. */
+            originalRemovedReason: ("RESIDENT_NUMBER" | "SENSITIVE_NUMBER" | "HOLDS_FILES") | null;
             sizeBytes: number;
         };
         CodeKey: {
@@ -8647,8 +8647,8 @@ export interface components {
             mimeType: string;
             /** @description UPLOAD, AI, or the stored source origin */
             origin: string;
-            /** @description The text read from the upload held a sensitive number, so the original was deleted: RESIDENT_NUMBER when only resident or foreigner registration numbers were found, else SENSITIVE_NUMBER. The file now is its masked text: same id, mimeType text/plain, a name ending in .txt. Known once textQuality is no longer UNKNOWN. Such a file cannot be sent with an application. */
-            originalRemovedReason: ("RESIDENT_NUMBER" | "SENSITIVE_NUMBER") | null;
+            /** @description The text read from the upload held a sensitive number, so the original was deleted: RESIDENT_NUMBER when only resident or foreigner registration numbers were found, else SENSITIVE_NUMBER. HOLDS_FILES: no number was found, but the file had another file inside it, which nobody reads. The file now is its masked text: same id, mimeType text/plain, a name ending in .txt. Known once textQuality is no longer UNKNOWN. Such a file cannot be sent with an application. */
+            originalRemovedReason: ("RESIDENT_NUMBER" | "SENSITIVE_NUMBER" | "HOLDS_FILES") | null;
             pageCount: number | null;
             /** @description Title of the application the AI document belongs to. Null for uploads. */
             postingTitle: string | null;
@@ -8700,7 +8700,7 @@ export interface components {
             maskedKinds: ("RESIDENT_NUMBER" | "PASSPORT" | "DRIVER_LICENCE" | "CARD" | "CARD_CODE" | "ACCOUNT" | "HEALTH_INSURANCE")[];
             mimeType: string;
             /** @description As on GET /sources. */
-            originalRemovedReason: ("RESIDENT_NUMBER" | "SENSITIVE_NUMBER") | null;
+            originalRemovedReason: ("RESIDENT_NUMBER" | "SENSITIVE_NUMBER" | "HOLDS_FILES") | null;
             sha256: string;
             size: number;
             /** @enum {string} */
@@ -8921,7 +8921,7 @@ export interface components {
             /** @enum {string} */
             origin: "UPLOAD" | "AI";
             /** @description As on GET /sources. */
-            originalRemovedReason: ("RESIDENT_NUMBER" | "SENSITIVE_NUMBER") | null;
+            originalRemovedReason: ("RESIDENT_NUMBER" | "SENSITIVE_NUMBER" | "HOLDS_FILES") | null;
             pageCount: number | null;
             size: number;
             title: string;
@@ -9573,8 +9573,8 @@ export interface components {
             /** @description What was hidden in the content; empty when nothing was. */
             maskedKinds: ("RESIDENT_NUMBER" | "PASSPORT" | "DRIVER_LICENCE" | "CARD" | "CARD_CODE" | "ACCOUNT" | "HEALTH_INSURANCE")[];
             mimeType: string;
-            /** @description The text read from the upload held a sensitive number, so the original was deleted: RESIDENT_NUMBER when only resident or foreigner registration numbers were found, else SENSITIVE_NUMBER. The file now is its masked text: same id, mimeType text/plain, a name ending in .txt. Known once textQuality is no longer UNKNOWN. Such a file cannot be sent with an application. */
-            originalRemovedReason: ("RESIDENT_NUMBER" | "SENSITIVE_NUMBER") | null;
+            /** @description The text read from the upload held a sensitive number, so the original was deleted: RESIDENT_NUMBER when only resident or foreigner registration numbers were found, else SENSITIVE_NUMBER. HOLDS_FILES: no number was found, but the file had another file inside it, which nobody reads. The file now is its masked text: same id, mimeType text/plain, a name ending in .txt. Known once textQuality is no longer UNKNOWN. Such a file cannot be sent with an application. */
+            originalRemovedReason: ("RESIDENT_NUMBER" | "SENSITIVE_NUMBER" | "HOLDS_FILES") | null;
             sha256: string;
             size: number;
             status: string;
@@ -14408,7 +14408,7 @@ export interface operations {
                             /** @enum {string} */
                             mimeType: "application/pdf" | "text/plain";
                             /** @description As on GET /sources. */
-                            originalRemovedReason: ("RESIDENT_NUMBER" | "SENSITIVE_NUMBER") | null;
+                            originalRemovedReason: ("RESIDENT_NUMBER" | "SENSITIVE_NUMBER" | "HOLDS_FILES") | null;
                             /** @description Stored size in bytes */
                             size?: number;
                         };

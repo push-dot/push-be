@@ -6,23 +6,23 @@ import asyncio
 from typing import Any
 
 from app.ingest.pdf_check import looked_at, not_read
-from app.rag.readers import DocxTooLarge, docx_hidden_and_other_text, docx_text
+from app.rag.readers import DocxTooLarge, docx_hidden_and_other_text, docx_holds_files, docx_text
 
 
-def _read(data: bytes) -> tuple[str, str]:
-    """(all text, body first; the text a page shows)."""
+def _read(data: bytes) -> tuple[str, str, bool]:
+    """(all text, body first; the text a page shows; whether a file is inside)."""
     # The other parts first: they hold the size cap over all parts together.
     shown, other = docx_hidden_and_other_text(data)
     body = docx_text(data)
-    return f"{body}\n{shown}\n{other}".strip(), f"{body}\n{shown}"
+    return f"{body}\n{shown}\n{other}".strip(), f"{body}\n{shown}", docx_holds_files(data)
 
 
 async def check_docx(data: bytes) -> dict[str, Any]:
     try:
-        text, shown = await asyncio.to_thread(_read, data)
+        text, shown, holds_files = await asyncio.to_thread(_read, data)
     except DocxTooLarge:
         return not_read("TOO_LONG")
     except Exception:  # A broken archive or XML raises many kinds; none of them may pass the file on.
         return not_read("LOCKED_OR_DAMAGED")
     # File properties alone do not make a file readable: a DOCX of pictures has them too.
-    return looked_at(text, False, shown)
+    return looked_at(text, False, shown, holds_files)

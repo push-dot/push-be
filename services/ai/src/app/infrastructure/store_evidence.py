@@ -101,7 +101,7 @@ class SourceStore(Store):
             id_, user_id, text)
 
     async def drop_original(self, user_id: UUID, id_: UUID, masked: str, kinds: list[str]) -> None:
-        """The original holds a sensitive number: every row and bin entry of the user that points at it now holds
+        """The original holds a sensitive number or a file: every row and bin entry of the user that points at it now holds
         its masked text as a .txt, and the original is deleted. A copy already sent with an application stays."""
         row = await self.one("SELECT object_key FROM sources WHERE id = $1 AND user_id = $2", id_, user_id)
         data = masked.encode()
@@ -110,7 +110,7 @@ class SourceStore(Store):
         await self.q().execute("DELETE FROM file_purges WHERE object_key = $1", key)
         await put_object(key, data, "text/plain")
         in_use = await self.q().fetchval(
-            _DROP_ORIGINAL, user_id, row["object_key"], key, sha, len(data), removal_reason(kinds), kinds)
+            _DROP_ORIGINAL, user_id, row["object_key"], key, sha, len(data), removal_reason(kinds), kinds or None)
         if not in_use:
             await delete_object(row["object_key"])
 
@@ -140,7 +140,7 @@ class AttachmentStore(Store):
     """Files a company attached to its chat."""
 
     async def drop_original(self, attachment_id: UUID, masked: str) -> None:
-        """The file holds a registration number: the row now holds its masked text as a .txt, the file is deleted."""
+        """The file holds a number or a file: the row now holds its masked text as a .txt, the file is deleted."""
         row = await self.q().fetchrow(
             "SELECT object_key, conversation_id FROM conversation_attachments WHERE id = $1",
             attachment_id)

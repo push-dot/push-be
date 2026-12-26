@@ -89,7 +89,7 @@ const maskedText = (bytes: Uint8Array<ArrayBuffer> | null): { bytes: Uint8Array<
 /** What a source row holds. text and pageCount: of a scan the phone read. */
 type NewSource = { fileName: string; mime: string; payload: Uint8Array<ArrayBuffer>; quality: string; text: string | null; pageCount: number | null; removed: string | null; kinds: Array<SensitiveKind> };
 
-/** What is kept of a file with a sensitive number: its masked text alone. */
+/** What is kept of a file with a sensitive number or a file inside: its masked text alone. */
 const asMaskedText = (fileName: string, text: string, kinds: Array<SensitiveKind>): NewSource => ({
   fileName: maskedTextName(fileName), mime: "text/plain", payload: new TextEncoder().encode(text),
   quality: "READABLE", text: null, pageCount: null, removed: removalReason(kinds), kinds,
@@ -107,7 +107,7 @@ const fromFile = async (ctx: Ctx, upload: SourceUpload): Promise<NewSource> => {
   const kind = documentKind(mime);
   if (!kind) {return { ...stored, quality: isReadableText(new TextDecoder().decode(payload)) ? "READABLE" : "UNREADABLE" };}
   const found = await checkUploadedDocument(ctx, kind, payload);
-  return found.text !== null && found.residentNumber ? asMaskedText(fileName, found.text, found.kinds) : { ...stored, quality: "READABLE" };
+  return found.text !== null && (found.residentNumber || found.holdsFiles) ? asMaskedText(fileName, found.text, found.kinds) : { ...stored, quality: "READABLE" };
 };
 
 /** The phone masked its text already; here it is masked again and the text inside the PDF is checked. With a number only the masked text is kept. */
@@ -117,7 +117,7 @@ const fromDevice = async (ctx: Ctx, upload: DeviceUpload): Promise<NewSource> =>
   if (!isReadableText(text)) {throw unreadable("text");}
   const fileName = maskSensitiveNumbers(upload.fileName);
   const inFile = upload.bytes !== null && text === upload.text ? await checkWholeDocument(ctx, "pdf", upload.bytes) : null;
-  if (upload.bytes !== null && inFile !== null && !inFile.residentNumber) {
+  if (upload.bytes !== null && inFile !== null && !inFile.residentNumber && !inFile.holdsFiles) {
     return { fileName, mime: "application/pdf", payload: upload.bytes, quality: "READABLE", text, pageCount: upload.pageCount, removed: null, kinds: [] };
   }
   return asMaskedText(fileName, text, joinKinds(upload.phoneKinds, masked.kinds, inFile?.kinds ?? []));

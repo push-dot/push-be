@@ -82,7 +82,7 @@ async def test_file_properties_alone_do_not_make_a_docx_readable_and_styles_are_
 @pytest.mark.parametrize("name", ["header1", "footer2", "footnotes", "endnotes", "comments"])
 async def test_a_number_in_another_part_is_found_and_the_body_comes_first(name):
     found = await check_docx(_docx(_part(_run(TEXT)), **{name: _part(_run(NUMBER))}))
-    assert found == {"readable": True, "scannedPage": False, "residentNumber": True, "kinds": ["RESIDENT_NUMBER"],
+    assert found == {"readable": True, "scannedPage": False, "residentNumber": True, "kinds": ["RESIDENT_NUMBER"], "holdsFiles": False,
                      "text": f"{TEXT}\n{MASKED}", "notRead": None}
 
 
@@ -102,7 +102,7 @@ async def test_a_number_in_the_body_is_found_also_when_it_is_deleted_or_a_field_
 
 async def test_a_docx_without_a_number_or_without_text():
     assert await check_docx(_docx(_part(_run(TEXT)))) == {
-        "readable": True, "scannedPage": False, "residentNumber": False, "kinds": [], "text": None, "notRead": None}
+        "readable": True, "scannedPage": False, "residentNumber": False, "kinds": [], "holdsFiles": False, "text": None, "notRead": None}
     short = await check_docx(_docx(_part(_run("short"))))
     assert (short["readable"], short["notRead"]) == (False, None)
 
@@ -128,7 +128,7 @@ async def test_a_pdf_that_cannot_be_read_whole_says_why(monkeypatch):
     locked = _pdf([TEXT]).replace(b"/Root 1 0 R", b"/Root 1 0 R/Encrypt<</Filter/Standard/V 1/R 2/P -4/O<" + b"0" * 64
                                   + b">/U<" + b"1" * 64 + b">>>/ID[<00><00>]")
     for found in (damaged, await check_pdf(locked)):
-        assert found == {"readable": False, "scannedPage": False, "residentNumber": False, "kinds": [], "text": None,
+        assert found == {"readable": False, "scannedPage": False, "residentNumber": False, "kinds": [], "holdsFiles": False, "text": None,
                          "notRead": "LOCKED_OR_DAMAGED"}
     monkeypatch.setattr(pdf_check, "MAX_TEXT_CHARS", 5)
     assert pdf_check.inspect_pdf(_pdf([TEXT])) == {"tooLong": True}

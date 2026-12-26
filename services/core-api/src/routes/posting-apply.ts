@@ -148,11 +148,16 @@ const applySql = ({ calendar, stamp, snapshot }: ApplyTier, withStatus: boolean)
   )
   SELECT id FROM app`;
 
-/** A file whose original held a registration number is not sent to a company, nor one that nobody has looked into yet. */
+/** A file whose original is gone is not sent to a company, nor one that nobody has looked into yet. */
 const refuseUncheckedFiles = (files: Array<Row>, language: string): void => {
   const refused = files.find((file) => file.original_removed) ?? files.find((file) => asBool(file.unchecked));
   if (!refused) {return;}
   const details = { sourceId: String(refused.id) };
+  if (refused.original_removed === "HOLDS_FILES") {
+    throw new HttpError(409, "FILE_ORIGINAL_REMOVED", language === "en"
+      ? "We deleted the original file because it had another file inside it. Please upload a file without one."
+      : "파일 안에 다른 파일이 들어 있어서 원본을 지웠어요. 그 파일을 빼고 다시 올려 주세요.", details);
+  }
   if (refused.original_removed) {
     throw new HttpError(409, "FILE_ORIGINAL_REMOVED", language === "en"
       ? "We deleted the original file because it contained a resident registration number. Please upload a file with the number hidden."

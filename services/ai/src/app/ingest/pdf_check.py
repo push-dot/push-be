@@ -106,9 +106,36 @@ def _annotation_text(page: Any) -> Iterator[str]:
             yield unquote(address)
 
 
+def _outline_text(root: Any) -> Iterator[str]:
+    """The titles of the bookmarks and where they lead."""
+    waiting, seen = [_at(_dict(_at(root, "/Outlines")), "/First")], set()
+    while waiting:
+        item = waiting.pop()
+        key = getattr(getattr(item, "indirect_reference", None), "idnum", id(item))
+        if not isinstance(item, dict) or key in seen:
+            continue
+        seen.add(key)
+        yield from _strings(_at(item, "/Title"))
+        for address in _strings(_at(_dict(_at(item, "/A")), "/URI")):
+            yield unquote(address)
+        waiting += [_at(item, "/Next"), _at(item, "/First")]
+
+
+def has_attached_file(data: bytes) -> bool:
+    """A file in the name tree, or one pinned to a page. Nobody reads what is in it."""
+    from pypdf import PdfReader
+
+    reader = PdfReader(io.BytesIO(data))
+    tree = _dict(_at(_dict(_at(reader.trailer["/Root"], "/Names")), "/EmbeddedFiles"))
+    if _list(_at(tree, "/Names")) or _list(_at(tree, "/Kids")):
+        return True
+    return any(_at(_dict(note.get_object()), "/Subtype") == "/FileAttachment"
+               for page in reader.pages for note in _list(_at(page, "/Annots")))
+
+
 def other_text(data: bytes) -> Iterator[str]:
-    """Text of the file that is on no page: properties, XMP, form fields, annotations, names and text of embedded
-    files."""
+    """Text of the file that is on no page: properties, XMP, bookmarks, form fields, annotations, names and text of
+    embedded files."""
     from pypdf import PdfReader
 
     reader = PdfReader(io.BytesIO(data))
@@ -120,6 +147,7 @@ def other_text(data: bytes) -> Iterator[str]:
         metadata = _at(holder, "/Metadata")
         if hasattr(metadata, "get_data"):
             yield from _xml_text(metadata.get_data())
+    yield from _outline_text(root)
     form = _dict(_at(root, "/AcroForm"))
     yield from _field_values(_at(form, "/Fields"))
     for packet in _list(_at(form, "/XFA")):
@@ -160,17 +188,19 @@ def inspect_pdf(data: bytes) -> dict[str, Any]:
                 size += len(text)
                 if size > MAX_TEXT_CHARS:
                     return {"tooLong": True}
-        return {"text": "\n".join(parts), "other": "\n".join(other), "scannedPage": scanned}
+        return {"text": "\n".join(parts), "other": "\n".join(other), "scannedPage": scanned,
+                "holdsFiles": has_attached_file(data)}
     finally:
         pdf.close()
 
 
 def not_read(reason: str) -> dict[str, Any]:
-    return {"readable": False, "scannedPage": False, "residentNumber": False, "kinds": [], "text": None, "notRead": reason}
+    return {"readable": False, "scannedPage": False, "residentNumber": False, "kinds": [], "holdsFiles": False,
+            "text": None, "notRead": reason}
 
 
-def looked_at(text: str, scanned_page: bool, shown: str | None = None) -> dict[str, Any]:
-    """The answer about a file that was read whole."""
+def looked_at(text: str, scanned_page: bool, shown: str | None = None, holds_files: bool = False) -> dict[str, Any]:
+    """The answer about a file that was read whole. With a number or a file inside, `text` is what may be kept."""
     from app.domain.sensitive_numbers import mask_sensitive, mask_sensitive_numbers
     from app.ingest.text_quality import READABLE, assess_text_quality
 
@@ -178,12 +208,13 @@ def looked_at(text: str, scanned_page: bool, shown: str | None = None) -> dict[s
     number = masked != text
     read = masked if shown is None else mask_sensitive_numbers(shown)
     return {"readable": assess_text_quality(read) == READABLE, "scannedPage": scanned_page,
-            "residentNumber": number, "kinds": kinds, "text": masked if number else None, "notRead": None}
+            "residentNumber": number, "kinds": kinds, "holdsFiles": holds_files,
+            "text": masked if number or holds_files else None, "notRead": None}
 
 
 async def check_pdf(data: bytes) -> dict[str, Any]:
-    """readable, scannedPage, residentNumber and, only with such a number, the masked text. notRead says why a PDF
-    was not read whole: LOCKED_OR_DAMAGED or TOO_LONG."""
+    """readable, scannedPage, residentNumber, holdsFiles and, only with a number or a file, the masked text. notRead
+    says why a PDF was not read whole: LOCKED_OR_DAMAGED or TOO_LONG."""
     # Imported here: the child runs this file as a script and has no app package.
     from app.ingest.pdf_text import TooSlow, run_child
 
@@ -196,18 +227,33 @@ async def check_pdf(data: bytes) -> dict[str, Any]:
     if found.get("tooLong"):
         return not_read("TOO_LONG")
     # Text on no page counts for the number, not for whether the file can be read.
-    return looked_at("\n".join(filter(None, (found["text"], found["other"]))), found["scannedPage"], found["text"])
+    text = "\n".join(filter(None, (found["text"], found["other"])))
+    return looked_at(text, found["scannedPage"], found["text"], found["holdsFiles"])
 
 
-def _child_main(cpu_seconds: int) -> None:
+async def pdf_holds_files(data: bytes) -> bool:
+    """For a PDF that is stored already. One that cannot be read counts as holding none."""
+    from app.ingest.pdf_text import run_child
+
+    try:
+        return await run_child(__file__, data, "files") == b"1"
+    except ValueError:
+        return False
+
+
+def _child_main(cpu_seconds: int, files_only: bool) -> None:
     import resource
 
     resource.setrlimit(resource.RLIMIT_CPU, (cpu_seconds, cpu_seconds))
     if sys.platform == "linux":  # macOS does not enforce RLIMIT_AS
         resource.setrlimit(resource.RLIMIT_AS, (1 << 30, 1 << 30))
+    data = sys.stdin.buffer.read()
+    if files_only:
+        sys.stdout.buffer.write(b"1" if has_attached_file(data) else b"0")
+        return
     # ensure_ascii: a lone surrogate from a broken font stays valid JSON.
-    sys.stdout.buffer.write(json.dumps(inspect_pdf(sys.stdin.buffer.read())).encode())
+    sys.stdout.buffer.write(json.dumps(inspect_pdf(data)).encode())
 
 
 if __name__ == "__main__":
-    _child_main(int(sys.argv[1]))
+    _child_main(int(sys.argv[1]), sys.argv[2:] == ["files"])
