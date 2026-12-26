@@ -20,7 +20,7 @@ JSON 하나로만 답해요:
 {"decisions": {"이벤트 id": {"wake": true, "title": "짧은 제목", "reason": "이유"}}}"""
 
 
-def parse_decisions(raw: Any, wanted: set[str]) -> dict[str, dict]:
+def parse_decisions(raw: Any, wanted: set[str]) -> dict[str, dict[str, Any]]:
     payload = raw.get("decisions", raw.get("results", raw)) if isinstance(raw, dict) else raw
     entries: list[tuple[Any, Any]] = []
     if isinstance(payload, dict):
@@ -29,7 +29,7 @@ def parse_decisions(raw: Any, wanted: set[str]) -> dict[str, dict]:
         for entry in payload:
             if isinstance(entry, dict) and isinstance(entry.get("id"), str):
                 entries.append((entry["id"], entry))
-    found: dict[str, dict] = {}
+    found: dict[str, dict[str, Any]] = {}
     for event_id, value in entries:
         if event_id not in wanted or not isinstance(value, dict):
             continue
@@ -48,7 +48,7 @@ def parse_decisions(raw: Any, wanted: set[str]) -> dict[str, dict]:
 
 async def classify_events(
     deps: Any, user_id: str, events: list[dict[str, str]]
-) -> dict[str, dict] | None:
+) -> dict[str, dict[str, Any]] | None:
     """Return event id -> decision, or None when no managed light model is configured."""
     gate = getattr(getattr(deps, "ai", None), "gate", None)
     raw = with_managed_default(None)

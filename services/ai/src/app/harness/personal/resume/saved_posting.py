@@ -2,10 +2,13 @@ from __future__ import annotations
 
 import json
 import logging
-from typing import cast
+from typing import TYPE_CHECKING, Any, cast
 from uuid import UUID, uuid4
 
 from app.infrastructure.store_jobs import stored_source_text
+
+if TYPE_CHECKING:
+    from app.db import DB
 
 _log = logging.getLogger(__name__)
 
@@ -25,7 +28,7 @@ _INSERT_SQL = (
 )
 
 
-async def save_posting(db, user_id: str, pages: dict, body: dict) -> str | None:
+async def save_posting(db: DB | None, user_id: str, pages: dict[str, Any], body: dict[str, Any]) -> str | None:
     try:
         if db is None or not pages:
             return None

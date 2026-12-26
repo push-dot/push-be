@@ -97,10 +97,6 @@ python_version = "3.12"
 mypy_path = "src"
 packages = ["app", "push_bot", "push_agent"]
 strict = true
-# Missing hints follow folder by folder.
-disallow_untyped_defs = false
-disallow_incomplete_defs = false
-disallow_any_generics = false
 disallow_untyped_calls = false
 warn_return_any = false
 warn_unreachable = true

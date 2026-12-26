@@ -24,7 +24,7 @@ _AGREED = (
 
 
 def consent_required(
-    message: str = "AI overseas transfer acknowledgment is required", details: dict | None = None
+    message: str = "AI overseas transfer acknowledgment is required", details: dict[str, Any] | None = None
 ) -> DomainError:
     return DomainError(403, CONSENT_REQUIRED, message, details)
 

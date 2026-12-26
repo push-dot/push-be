@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 from typing_extensions import TypedDict
@@ -24,11 +24,11 @@ class ResumeState(BaseModel):
     ] = "mode_select"
     work_mode: Literal["resume_based", "experience_blueprint"] | None = None
     scenario: str | None = None
-    inputs: dict = Field(default_factory=dict)
-    analysis: dict = Field(default_factory=dict)
-    strategy: dict = Field(default_factory=dict)
-    drafts: dict = Field(default_factory=dict)
-    review: dict = Field(default_factory=dict)
+    inputs: dict[Any, Any] = Field(default_factory=dict)
+    analysis: dict[Any, Any] = Field(default_factory=dict)
+    strategy: dict[Any, Any] = Field(default_factory=dict)
+    drafts: dict[Any, Any] = Field(default_factory=dict)
+    review: dict[Any, Any] = Field(default_factory=dict)
     template: str | None = None
     profile_photo: bool = True
     draft_version: int = 1
@@ -39,7 +39,7 @@ class ResumeState(BaseModel):
     approach: str | None = None
     bottleneck_level: str | None = None
     prevention_categories: list[str] = Field(default_factory=list)
-    blueprints: dict = Field(default_factory=dict)
+    blueprints: dict[Any, Any] = Field(default_factory=dict)
     chosen_project: str = ""
     blueprint_id: str = ""
     access_path: str | None = None
@@ -63,18 +63,18 @@ class ResumeGraphState(TypedDict, total=False):
     phase: str
     work_mode: str | None
     scenario: str | None
-    inputs: dict
-    analysis: dict
-    strategy: dict
-    drafts: dict
-    review: dict
+    inputs: dict[str, Any]
+    analysis: dict[str, Any]
+    strategy: dict[str, Any]
+    drafts: dict[str, Any]
+    review: dict[str, Any]
     template: str | None
     profile_photo: bool
     draft_version: int
-    artifacts: dict
-    output_targets: list
+    artifacts: dict[str, Any]
+    output_targets: list[Any]
     tone: str | None
-    warnings: list
+    warnings: list[Any]
     access_mode: str
     goto: str
     conversation_id: str
@@ -88,16 +88,16 @@ class ResumeGraphState(TypedDict, total=False):
     job_file: str
     approach: str | None
     bottleneck_level: str | None
-    prevention_categories: list
+    prevention_categories: list[Any]
     chosen_project: str | None
-    blueprints: dict
+    blueprints: dict[str, Any]
     blueprint_id: str
     access_path: str | None
     validation_failures: int
-    scores: list
+    scores: list[Any]
     boost_acked: int
-    boost_parts: dict
-    boost_rounds: dict
+    boost_parts: dict[str, Any]
+    boost_rounds: dict[str, Any]
     boost_stopped: str
     profile_document_id: str
     profile_unsaved: bool

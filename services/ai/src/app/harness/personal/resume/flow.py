@@ -30,7 +30,7 @@ def _scenario_letter(state: Mapping[str, Any]) -> str:
     return letter if letter in "ABCDEF" else "A"
 
 
-def _after_analyze(state: dict) -> str:
+def _after_analyze(state: dict[str, Any]) -> str:
     if state.get("work_mode") == "experience_blueprint":
         return "approach"
     return {
@@ -42,7 +42,7 @@ def _after_analyze(state: dict) -> str:
     }.get(_scenario_letter(state), "strategy")
 
 
-def _next_phase(state: dict, phase: str) -> str | None:
+def _next_phase(state: dict[str, Any], phase: str) -> str | None:
     if phase == "present":
         return None
     if phase == "feedback":
@@ -83,7 +83,7 @@ def _must_stop(state: Mapping[str, Any], phase: str) -> bool:
     return phase in DECISION_GATES
 
 
-def _cancelled(answer: dict) -> bool:
+def _cancelled(answer: dict[str, Any]) -> bool:
     if answer.get("option_id") == "cancel":
         return True
     text = str(answer.get("text") or "").strip()
@@ -101,7 +101,7 @@ _INTAKE_NEXT = {
 }
 
 
-def _advance(merged: dict, gate_id: str, update: dict) -> dict:
+def _advance(merged: dict[str, Any], gate_id: str, update: dict[str, Any]) -> dict[str, Any]:
     if gate_id == "output_targets":
         goto = "g_intake" if merged.get("tone") else "g_tone"
         return {**update, "status": "active", "phase": "intake", "goto": goto}

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+from typing import Any
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 import httpx
@@ -14,7 +15,7 @@ def env_core() -> CoreClient:
     return CoreClient(os.environ.get("CORE_ORIGIN", ""), os.environ.get("INTERNAL_API_SECRET", ""))
 
 
-async def apply_edit(core: CoreClient, user_id, diff: dict, target: dict | None = None) -> dict:
+async def apply_edit(core: CoreClient, user_id: str, diff: dict[str, Any], target: dict[str, Any] | None = None) -> dict[str, Any]:
     """Apply chat diff hunks through core (POST /documents/{id}/edits), the only writer of document versions."""
     try:
         document_id = UUID(str(diff.get("documentId")))

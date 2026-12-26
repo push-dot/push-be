@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import asyncio
 import contextlib
 import hmac
@@ -5,11 +7,13 @@ import json
 import logging
 import os
 import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from datetime import datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
+import httpx
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
@@ -45,6 +49,12 @@ from app.queue.streams import StreamQueue
 from app.ratelimit import sweep
 from app.workers.shutdown import stop_on_signals
 
+if TYPE_CHECKING:
+    from app.harness.core_client import CoreClient
+    from app.queue.alerts import Alerts
+    from app.queue.notices import Mail, Push
+    from app.queue.pg_jobs import PgJobs
+
 logger = logging.getLogger(__name__)
 
 # The hourly pass is due when this key is gone. It lives in Redis, so a restart does not start the hour again,
@@ -67,9 +77,9 @@ class DispatchStats:
 
 
 class Dispatcher:
-    def __init__(self, queue: StreamQueue, open_db, secret: str, *,
-                 admin_token: str = "", admin_tokens: dict | None = None,
-                 now=utcnow, alerts=None, push=None, mail=None, client=None, core=None):
+    def __init__(self, queue: StreamQueue, open_db: Callable[[], Awaitable[PgJobs]], secret: str, *,
+                 admin_token: str = "", admin_tokens: dict[str, str] | None = None,
+                 now: Callable[[], datetime] = utcnow, alerts: Alerts | None = None, push: Push | None = None, mail: Mail | None = None, client: httpx.AsyncClient | None = None, core: CoreClient | None = None):
         # Core's client (worker.core_from_env), for due follow-ups. None: the hourly run of core alone does them.
         self.core = core
         self._warned_no_core = False
@@ -85,15 +95,15 @@ class Dispatcher:
             self.admin_tokens.setdefault(admin_token, "owner")
         self.now = now
         self.alerts = alerts
-        self.db_conditions: dict = {}
-        self.provider_conditions: dict = {}
+        self.db_conditions: dict[str, tuple[bool, str]] = {}
+        self.provider_conditions: dict[str, tuple[bool, str]] = {}
         # Requeues since the last maintenance pass: the light pass does most of them, and the alert reads the sum.
         self._requeued = 0
         self._pass = asyncio.Lock()
         # A kick does not wait for a whole pass, only for its outbox step: two readers would add a job twice.
         self._outbox = asyncio.Lock()
         # The kick pass that has not started reading yet: kicks that arrive until then share it.
-        self._next_kick: asyncio.Task | None = None
+        self._next_kick: asyncio.Task[int] | None = None
         self._kick_db: Any = None
         self._kick_idle: asyncio.TimerHandle | None = None
         # The fast tick runs the full Postgres pass only while jobs are in flight; idle, it reads just the outbox.
@@ -103,7 +113,7 @@ class Dispatcher:
         self._woken = 0
         self._outbox_read_at: datetime | None = None
 
-    async def run_once(self, now, *, maintain: bool = False) -> DispatchStats:
+    async def run_once(self, now: datetime, *, maintain: bool = False) -> DispatchStats:
         async with self._pass:
             return await self._run_once(now, maintain)
 
@@ -126,7 +136,7 @@ class Dispatcher:
                 POOL_IDLE_S, lambda: spawn(self.close_kick_db(), name="dispatcher.kick_idle"))
         logger.info(json.dumps({"event": "kick", "jobs": moved, "ms": int((time.perf_counter() - started) * 1000)}))
 
-    async def _kick_outbox(self, now) -> int:
+    async def _kick_outbox(self, now: datetime) -> int:
         if self._kick_db is not None:
             try:
                 return await asyncio.wait_for(self._move_outbox(self._kick_db, now), KICK_DB_TIMEOUT_S)
@@ -153,20 +163,20 @@ class Dispatcher:
         async with self._outbox:
             await self._drop_kick_db()
 
-    async def sweep_if_due(self, now) -> bool:
+    async def sweep_if_due(self, now: datetime) -> bool:
         if not await self.queue.redis.set(SWEEP_KEY, now.isoformat(), nx=True, px=int(SWEEP_S * 1000)):
             return False
         await self.run_once(now, maintain=True)
         return True
 
-    async def send_due_notices(self, now) -> list[dict]:
+    async def send_due_notices(self, now: datetime) -> list[dict[str, Any]]:
         db = await self.open_db()
         try:
             return await self._send_due(db, now)
         finally:
             await db.close()
 
-    async def _read_reports(self, db) -> None:
+    async def _read_reports(self, db: PgJobs) -> None:
         """Read whenever the database is read anyway, so it is never woken for this."""
         read = getattr(db, "new_reports", None)
         if read is not None and self.alerts is not None:
@@ -174,13 +184,13 @@ class Dispatcher:
             # Sent at once, with what is open now, and beside the pass: a slow channel holds no database work.
             spawn(self.alerts.announce(conditions, self.now(), redis=self.queue.redis), name="dispatcher.reports")
 
-    async def _send_due(self, db, now) -> list[dict]:
+    async def _send_due(self, db: PgJobs, now: datetime) -> list[dict[str, Any]]:
         send = getattr(db, "send_due_notices", None)
         if send is None:
             return []
         return await send(now, self.push, self.mail)
 
-    async def tick(self, now) -> None:
+    async def tick(self, now: datetime) -> None:
         """The fast pass: Redis every time, the full Postgres pass while work is in flight,
         and otherwise the pending outbox every IDLE_OUTBOX_S, which catches a lost kick."""
         async with self._pass:
@@ -191,13 +201,13 @@ class Dispatcher:
             elif self._outbox_read_at is None or (now - self._outbox_read_at).total_seconds() >= IDLE_OUTBOX_S:
                 await self._poll_outbox(now)
 
-    async def release_due(self, now) -> None:
+    async def release_due(self, now: datetime) -> None:
         """Start the parked jobs whose time has come. No lock: a pass waiting on Postgres must not hold them back."""
         if moved := await self.queue.promote_due(now):
             self._woken += moved
             self._busy = True
 
-    async def _poll_outbox(self, now) -> None:
+    async def _poll_outbox(self, now: datetime) -> None:
         self._outbox_read_at = now
         db = await self.open_db()
         try:
@@ -208,7 +218,7 @@ class Dispatcher:
         finally:
             await db.close()
 
-    async def _run_once(self, now, maintain: bool) -> DispatchStats:
+    async def _run_once(self, now: datetime, maintain: bool) -> DispatchStats:
         woken = self._woken
         db = await self.open_db()
         try:
@@ -248,7 +258,7 @@ class Dispatcher:
         finally:
             await db.close()
 
-    async def check_alerts(self, now) -> None:
+    async def check_alerts(self, now: datetime) -> None:
         if self.alerts is None:
             return
         try:
@@ -257,19 +267,19 @@ class Dispatcher:
         except LockBusy:
             return
 
-    async def _send_alerts(self, alerts, now) -> None:
+    async def _send_alerts(self, alerts: Alerts, now: datetime) -> None:
         await alerts.evaluate(
             {**await redis_conditions(self.queue, now), **self.db_conditions, **self.provider_conditions},
             now, redis=self.queue.redis)
 
-    async def check_provider(self, _now) -> None:
+    async def check_provider(self, _now: datetime) -> None:
         key = os.environ.get("OPENROUTER_API_KEY", "").strip()
         if self.alerts is None or self.client is None or not key:
             return
         base = os.environ.get("AI_BASE_URL", "").strip() or "https://openrouter.ai/api/v1"
         self.provider_conditions |= await provider_conditions(self.client, key, base)
 
-    async def run_followups(self, now) -> None:
+    async def run_followups(self, now: datetime) -> None:
         """Due follow-ups: one call to core, which starts all that are due. Postgres is not read here."""
         if self.core is None:
             if not self._warned_no_core and await self.queue.followup_due(now):
@@ -306,7 +316,7 @@ class Dispatcher:
             await self.stop_periodic(tasks)
             await self.close_kick_db()
 
-    async def stop_periodic(self, tasks) -> None:
+    async def stop_periodic(self, tasks: list[asyncio.Task[None]]) -> None:
         """Each step that is running finishes; one still running after STOP_WAIT_S is cancelled."""
         _, late = await asyncio.wait(tasks, timeout=STOP_WAIT_S)
         for task in late:
@@ -314,8 +324,8 @@ class Dispatcher:
             with contextlib.suppress(asyncio.CancelledError):  # cancelled just above
                 await task
 
-    def start_periodic(self, stop: asyncio.Event) -> list[asyncio.Task]:
-        async def every(seconds: float, fn, *, at_once: bool = False) -> None:
+    def start_periodic(self, stop: asyncio.Event) -> list[asyncio.Task[None]]:
+        async def every(seconds: float, fn: Callable[[datetime], Awaitable[object]], *, at_once: bool = False) -> None:
             wait = 0 if at_once else seconds
             while not stop.is_set():
                 try:
@@ -337,7 +347,7 @@ class Dispatcher:
             spawn(every(PROMOTE_S, self.run_followups), name="dispatcher.followups"),
         ]
 
-    async def _requeue_stale(self, db, running, now) -> int:
+    async def _requeue_stale(self, db: PgJobs, running: list[dict[str, Any]], now: datetime) -> int:
         ids = []
         beats = {}
         limits = heartbeat_limits()
@@ -360,15 +370,15 @@ class Dispatcher:
                 await self.queue.add(row["queue"], UUID(str(row["id"])))
         return len(ids)
 
-    async def _dispatch_outbox(self, db, now) -> int:
+    async def _dispatch_outbox(self, db: PgJobs, now: datetime) -> int:
         async with self._outbox:
             return await self._move_outbox(db, now)
 
-    async def _move_outbox(self, db, now) -> int:
+    async def _move_outbox(self, db: PgJobs, now: datetime) -> int:
         async with getattr(db, "transaction", contextlib.nullcontext)():
             return await self._move_rows(db, now)
 
-    async def _move_rows(self, db, now) -> int:
+    async def _move_rows(self, db: PgJobs, now: datetime) -> int:
         rows = await db.pending_outbox()
         for row in rows:
             job_id = UUID(str(row["job_id"]))
@@ -382,7 +392,7 @@ class Dispatcher:
             await db.mark_dispatched([row["id"] for row in rows], now)
         return len(rows)
 
-    async def _rehydrate(self, pending, now) -> int:
+    async def _rehydrate(self, pending: list[dict[str, Any]], now: datetime) -> int:
         delayed = await self.queue.delayed_job_ids()
         present: dict[str, set[str]] = {}
         limits = visibility_limits()
@@ -415,11 +425,11 @@ def kick_app(dispatcher: Dispatcher) -> FastAPI:
     app.include_router(admin_router(dispatcher))
 
     @app.get("/healthz")
-    async def healthz():
+    async def healthz() -> dict[str, bool]:
         return {"ok": True}
 
     @app.post("/internal/kick")
-    async def kick(request: Request):
+    async def kick(request: Request) -> JSONResponse:
         header = request.headers.get("x-push-dispatch-secret") or ""
         if not _secret_ok(header, dispatcher.secret):
             return JSONResponse(status_code=401, content={"error": {"code": "UNAUTHORIZED"}})
@@ -427,7 +437,7 @@ def kick_app(dispatcher: Dispatcher) -> FastAPI:
         return JSONResponse(status_code=200, content={"data": {"ok": True}})
 
     @app.post("/internal/followup")
-    async def followup(request: Request):
+    async def followup(request: Request) -> JSONResponse:
         header = request.headers.get("x-push-dispatch-secret") or ""
         if not _secret_ok(header, dispatcher.secret):
             return JSONResponse(status_code=401, content={"error": {"code": "UNAUTHORIZED"}})
@@ -441,7 +451,7 @@ def kick_app(dispatcher: Dispatcher) -> FastAPI:
         return JSONResponse(status_code=200, content={"data": {"ok": True}})
 
     @app.post("/internal/server-error")
-    async def server_error(request: Request):
+    async def server_error(request: Request) -> JSONResponse:
         header = request.headers.get("x-push-dispatch-secret") or ""
         if not _secret_ok(header, dispatcher.secret):
             return JSONResponse(status_code=401, content={"error": {"code": "UNAUTHORIZED"}})
@@ -449,7 +459,7 @@ def kick_app(dispatcher: Dispatcher) -> FastAPI:
         return JSONResponse(status_code=200, content={"data": {"ok": True}})
 
     @app.post("/internal/ai-balance")
-    async def ai_balance(request: Request):
+    async def ai_balance(request: Request) -> JSONResponse:
         """Core's hourly reading: {"usd": 12.3}, or {"error": "..."} when it could not read the balance."""
         if not _secret_ok(request.headers.get("x-push-dispatch-secret") or "", dispatcher.secret):
             return JSONResponse(status_code=401, content={"error": {"code": "UNAUTHORIZED"}})

@@ -4,10 +4,10 @@ import asyncio
 import contextlib
 import inspect
 import os
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterable
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass, field
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -71,6 +71,9 @@ from app.observability import (
     shutdown_observability,
 )
 
+if TYPE_CHECKING:
+    from fastapi import APIRouter
+
 
 @dataclass(slots=True, frozen=True)
 class ConfigView:
@@ -116,7 +119,7 @@ def _healthz() -> JSONResponse:
     return JSONResponse(content={"ok": True}, status_code=200)
 
 
-async def _maybe_await(value):
+async def _maybe_await(value: Any) -> Any:
     if inspect.isawaitable(value):
         return await value
     return value
@@ -290,7 +293,7 @@ API_ROUTERS = (
 
 
 def create_app(
-    cfg: Config | None = None, *, routers=API_ROUTERS, audience: str | None = None,
+    cfg: Config | None = None, *, routers: Iterable[APIRouter] = API_ROUTERS, audience: str | None = None,
 ) -> FastAPI:
     """`routers` are the /api/v1 routes this service answers. `audience` is whose chat jobs its
     in-process worker claims ("personal", "company"); None claims every one."""

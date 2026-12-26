@@ -84,7 +84,7 @@ from app.harness.turn import (
 )
 
 
-def _boost_detail(step: dict) -> str:
+def _boost_detail(step: dict[str, Any]) -> str:
     gain = step["gain"]
     signed = f"+{gain:.1f}" if gain >= 0 else f"{gain:.1f}"
     return f"적합도 {step['before']:.1f} → {step['after']:.1f} ({signed})"
@@ -93,7 +93,7 @@ def _boost_detail(step: dict) -> str:
 _NO_POSTING_ASK = "공고 링크와 이력서를 보내 주시면 이 초안을 공고에 맞춰 더 다듬어 드릴게요."
 
 
-async def score_text(run: ResumeRun, state: dict, text: str) -> dict:
+async def score_text(run: ResumeRun, state: dict[str, Any], text: str) -> dict[str, Any]:
     from app.framework.fit_judge import judge_fit
     from app.framework.permit import AiPermit
     from app.harness.binding import current_ai_gate
@@ -121,11 +121,11 @@ async def score_text(run: ResumeRun, state: dict, text: str) -> dict:
     )
 
 
-async def score_draft(run: ResumeRun, state: dict) -> dict:
+async def score_draft(run: ResumeRun, state: dict[str, Any]) -> dict[str, Any]:
     return await score_text(run, state, draft_text(state.get("drafts")))
 
 
-async def analyze_fit(run: ResumeRun, state: dict) -> float | None:
+async def analyze_fit(run: ResumeRun, state: dict[str, Any]) -> float | None:
     from app.harness.binding import current_ai_gate
 
     if current_ai_gate() is None or not _has_posting(state):
@@ -148,7 +148,7 @@ async def analyze_fit(run: ResumeRun, state: dict) -> float | None:
     return score
 
 
-async def report_analysis(run: ResumeRun, state: dict) -> float | None:
+async def report_analysis(run: ResumeRun, state: dict[str, Any]) -> float | None:
     analysis: Any = state.get("analysis") if isinstance(state.get("analysis"), dict) else {}
     inputs: Any = state.get("inputs") if isinstance(state.get("inputs"), dict) else {}
     company: Any = analysis.get("company") if isinstance(analysis.get("company"), dict) else {}
@@ -187,7 +187,7 @@ async def report_analysis(run: ResumeRun, state: dict) -> float | None:
     return fit_from
 
 
-async def boost(run: ResumeRun, state: ResumeGraphState) -> dict:
+async def boost(run: ResumeRun, state: ResumeGraphState) -> dict[str, Any]:
     if not _has_posting(state):
         emit({"token": _NO_POSTING_ASK})
         return {
@@ -199,7 +199,7 @@ async def boost(run: ResumeRun, state: ResumeGraphState) -> dict:
         }
     drafts = dict(state.get("drafts") or {})
     if not draft_text(drafts):
-        body = await resume_text_for(run.db, cast("dict", state))
+        body = await resume_text_for(run.db, cast("dict[str, Any]", state))
         if body:
             drafts = {"markdown": body}
     view_state: dict[str, Any] = {**state, "drafts": drafts}
@@ -244,7 +244,7 @@ async def boost(run: ResumeRun, state: ResumeGraphState) -> dict:
     }
 
 
-async def _finish_boost(run: ResumeRun, state: ResumeGraphState, outcome: dict, stopped: str) -> dict:
+async def _finish_boost(run: ResumeRun, state: ResumeGraphState, outcome: dict[str, Any], stopped: str) -> dict[str, Any]:
     artifacts = dict(state.get("artifacts") or {})
     artifacts["05_boost_history.json"] = await save_named(run,
         state,
@@ -269,7 +269,7 @@ async def _finish_boost(run: ResumeRun, state: ResumeGraphState, outcome: dict, 
     }
 
 
-async def boost_gate(run: ResumeRun, state: ResumeGraphState) -> dict:
+async def boost_gate(run: ResumeRun, state: ResumeGraphState) -> dict[str, Any]:
     if not _has_posting(state):
         return {
             "reply": _NO_POSTING_ASK,
@@ -310,7 +310,7 @@ async def boost_gate(run: ResumeRun, state: ResumeGraphState) -> dict:
         return await _finish_boost(run, state, outcome, "budget")
     if auto:
         _emit_auto(_choice(state, "boost", auto=True, cycle=pending["cycle"], detail=detail))
-        answer: dict = {"option_id": "continue"}
+        answer: dict[str, Any] = {"option_id": "continue"}
     else:
         event = _choice(state, "boost", auto=False, cycle=pending["cycle"], detail=detail)
         await _ask(run.db, state, event)

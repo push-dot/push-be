@@ -5,7 +5,7 @@ from uuid import UUID
 
 from app.db import NotFoundError
 from app.domain.entities import CareerEvidence, Source
-from app.domain.pagination import Cursor, Page
+from app.domain.pagination import Cursor, Page, PageRequest
 from app.infrastructure.files import delete_object, put_object, stored_bytes
 from app.infrastructure.store_common import Conds, Store, like_contains, list_page, to_model
 from app.jsonutil import dump
@@ -31,7 +31,7 @@ class EvidenceStore(Store):
             f"SELECT {_EVIDENCE_COLS} FROM career_evidence WHERE id = $1 AND user_id = $2",
             id_, user_id))
 
-    async def list(self, user_id: UUID, kind: str | None, query: str, page) -> Page:
+    async def list(self, user_id: UUID, kind: str | None, query: str, page: PageRequest) -> Page[CareerEvidence]:
         c = Conds()
         c.add("user_id = {}", user_id)
         c.add("NOT archived")

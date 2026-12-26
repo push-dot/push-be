@@ -1,6 +1,8 @@
 """What an answer to a gate changes."""
 from __future__ import annotations
 
+from typing import Any
+
 from app.harness.personal.resume.gates import (
     _APPROACH_IDS,
     _LEVEL_IDS,
@@ -17,7 +19,7 @@ _TEMPLATES = {"CLASSIC", "MODERN", "COMPACT", "ATS"}
 _ACCESS_PATHS = {"credit": "CREDIT", "byok": "BYOK"}
 
 
-def _option_ids(answer: dict) -> list[str]:
+def _option_ids(answer: dict[str, Any]) -> list[str]:
     raw = answer.get("option_ids")
     if raw is None:
         raw = answer.get("optionIds")
@@ -26,13 +28,13 @@ def _option_ids(answer: dict) -> list[str]:
     return [str(item) for item in raw if str(item)]
 
 
-def _has_submit(answer: dict) -> bool:
+def _has_submit(answer: dict[str, Any]) -> bool:
     if str(answer.get("option_id") or "") == "submit":
         return True
     return "submit" in _option_ids(answer)
 
 
-def _answer_ids(answer: dict) -> list[str]:
+def _answer_ids(answer: dict[str, Any]) -> list[str]:
     ids = _option_ids(answer)
     option_id = answer.get("option_id")
     if option_id:
@@ -42,7 +44,7 @@ def _answer_ids(answer: dict) -> list[str]:
     return ids
 
 
-def _section_answer(sections: list, answer: dict) -> dict[str, list[str]]:
+def _section_answer(sections: list[Any], answer: dict[str, Any]) -> dict[str, list[str]]:
     """Bucket picks with the card the server built. Do not trust a client section label."""
     submitted = _has_submit(answer)
     picked = [item for item in _answer_ids(answer) if item != "submit"]
@@ -74,8 +76,8 @@ def _section_answer(sections: list, answer: dict) -> dict[str, list[str]]:
     return out
 
 
-def _apply_answer(state: dict, phase: str, answer: dict) -> dict:
-    update: dict = {}
+def _apply_answer(state: dict[str, Any], phase: str, answer: dict[str, Any]) -> dict[str, Any]:
+    update: dict[str, Any] = {}
     option_id = answer.get("option_id")
     if phase == "mode_select" and option_id in {"resume_based", "experience_blueprint"}:
         update["work_mode"] = option_id

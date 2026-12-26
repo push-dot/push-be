@@ -2,18 +2,22 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
 from app.clock import utcnow
 from app.db import DB, NotFoundError
 from app.domain import entities as ent
 from app.domain.errors import integration_required, internal, unreadable_source, validation_field
-from app.domain.pagination import Page
+from app.domain.pagination import Page, PageRequest
 from app.domain.resident_number import mask_resident_numbers
 from app.domain.validators import code_point_len, hash_bytes, validate_https_url
 from app.infrastructure.store_evidence import EvidenceStore, SourceStore
 from app.infrastructure.store_operations import OperationStore
 from app.jsonutil import to_jsonable
+
+if TYPE_CHECKING:
+    from app.harness.core_client import CoreClient
 
 IMPORT_FORMATS = {"TEXT", "MARKDOWN", "PDF", "DOCX", "GITHUB"}
 INGEST_PATH = "/api/v1/internal/ingest"
@@ -23,7 +27,7 @@ INGEST_REQUEST_TIMEOUT_S = 3.0
 logger = logging.getLogger(__name__)
 
 
-async def request_ingest(core, user_id: UUID, target: dict) -> None:
+async def request_ingest(core: CoreClient | None, user_id: UUID, target: dict[str, Any]) -> None:
     if core is None:
         from app.queue.done_notices import core_from_env
         core = core_from_env()
@@ -63,7 +67,7 @@ class EvidenceService:
         self.ops = OperationStore(db)
         self.core = None
 
-    async def list(self, user_id: UUID, kind: str | None, query: str, page) -> Page:
+    async def list(self, user_id: UUID, kind: str | None, query: str, page: PageRequest) -> Page[ent.CareerEvidence]:
         try:
             return await self.evidence.list(user_id, kind, query, page)
         except Exception as err:
@@ -93,7 +97,7 @@ class EvidenceService:
         await self._progress_import(op)
         created = None
 
-        async def work():
+        async def work() -> None:
             nonlocal created
             created = await self._persist_import_result(op)
             await self.ops.create(op)
@@ -186,7 +190,7 @@ class EvidenceService:
         op.status = ent.OP_SUCCEEDED
         op.updated_at = now
 
-    async def complete_import_input(self, op: ent.Operation, fields: dict) -> UUID | None:
+    async def complete_import_input(self, op: ent.Operation, fields: dict[str, Any]) -> UUID | None:
         p = op.pending_payload if isinstance(op.pending_payload, dict) else {}
         allowed = {f.name for f in (op.input_request.fields if op.input_request else [])}
         for k, v in fields.items():

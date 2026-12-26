@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 
 from fastapi import APIRouter, Request
+from fastapi.responses import JSONResponse
 
 from app.api import schemas as s
 from app.api.deps import bind_json, current_user, data, deps, param_id
@@ -25,7 +26,7 @@ MAX_SOURCE_BYTES = 20 << 20
 
 
 @router.post("/career-evidence/import", status_code=202)
-async def import_evidence(request: Request):
+async def import_evidence(request: Request) -> JSONResponse:
     d = deps(request)
     req = await bind_json(request, s.ImportEvidenceReq)
     op = await d.evidence.import_(current_user(request).id, req.source_id,
@@ -35,7 +36,7 @@ async def import_evidence(request: Request):
 
 
 @router.get("/sources/{id}/profile-draft")
-async def get_source_profile_draft(id: str, request: Request):
+async def get_source_profile_draft(id: str, request: Request) -> JSONResponse:
     d = deps(request)
     user = current_user(request)
     sid = param_id(id, "id")

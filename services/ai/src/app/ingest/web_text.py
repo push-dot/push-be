@@ -43,7 +43,7 @@ class _TextExtractor(HTMLParser):
         self.size = 0
         self._skipping = 0
 
-    def handle_starttag(self, tag: str, attrs: list) -> None:
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if tag in self._SKIP:
             self._skipping += 1
 

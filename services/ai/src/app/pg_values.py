@@ -20,7 +20,7 @@ class UniqueViolationError(PgError):
     pass
 
 
-class Row(dict):
+class Row(dict[str, Any]):
     """asyncpg.Record stand-in: mapping access plus ``dict(row)``."""
 
 

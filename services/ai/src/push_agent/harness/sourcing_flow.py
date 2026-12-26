@@ -98,7 +98,7 @@ async def sc_draft_offers(run: FlowRun, state: Any) -> Any:
     posting = flow.get("posting") or ""
     generate = run.generate_for(state)
 
-    async def offer(profile_id: str) -> dict:
+    async def offer(profile_id: str) -> dict[str, Any]:
         person = people[profile_id]
         profile = profiles.get(profile_id, "")
         user = f"[공고]\n{posting}\n\n[사람]\n" + json.dumps(person, ensure_ascii=False)

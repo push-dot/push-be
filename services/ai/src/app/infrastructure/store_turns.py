@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import cast
+from typing import Any, cast
 from uuid import UUID
 
 from app.db import DB
@@ -43,7 +43,7 @@ _BOT_THREAD = (
 )
 
 
-def _uuid(raw) -> UUID | None:
+def _uuid(raw: object) -> UUID | None:
     try:
         return UUID(str(raw))
     except ValueError:
@@ -56,7 +56,7 @@ class TurnStore:
 
     async def jobs(
         self, conversation_id: UUID, user_id: UUID, shared: bool, page: PageRequest
-    ) -> list[dict]:
+    ) -> list[dict[str, Any]]:
         cursor = page.cursor
         rows = await self.db.q().fetch(
             _JOBS,
@@ -69,12 +69,12 @@ class TurnStore:
         )
         return [dict(row) for row in rows]
 
-    async def events(self, job_ids: list[UUID]) -> list[dict]:
+    async def events(self, job_ids: list[UUID]) -> list[dict[str, Any]]:
         if not job_ids:
             return []
         return [dict(row) for row in await self.db.q().fetch(_EVENTS, job_ids)]
 
-    async def cards(self, conversation_id: UUID | None, card_ids: list) -> list[dict]:
+    async def cards(self, conversation_id: UUID | None, card_ids: list[str]) -> list[dict[str, Any]]:
         ids = [found for found in map(_uuid, card_ids) if found is not None]
         if not ids:
             return []
@@ -87,12 +87,12 @@ class TurnStore:
         rows = await self.db.q().fetch(_MESSAGES, conversation_id, wanted)
         return {row["id"] if isinstance(row["id"], UUID) else UUID(str(row["id"])) for row in rows}
 
-    async def bot_thread(self, user_id: UUID, bot_id: UUID | None) -> dict | None:
+    async def bot_thread(self, user_id: UUID, bot_id: UUID | None) -> dict[str, Any] | None:
         """The caller's bot as {thread_id}, thread_id None before its first message. None: no such bot."""
         row = await self.db.q().fetchrow(_BOT_THREAD, user_id, bot_id)
         return None if row is None else dict(row)
 
-    async def turn_messages(self, conversation_id: UUID | None, job_ids: list[UUID]) -> dict[UUID, dict]:
+    async def turn_messages(self, conversation_id: UUID | None, job_ids: list[UUID]) -> dict[UUID, dict[str, Any]]:
         """The USER and ASSISTANT rows the jobs wrote, by message id."""
         wanted = [make(job) for job in job_ids for make in (user_message_id, assistant_message_id)]
         if not wanted:

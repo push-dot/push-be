@@ -2,13 +2,16 @@ from __future__ import annotations
 
 import hashlib
 import json
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
+if TYPE_CHECKING:
+    from app.db import DB
 
-def card_options(event: dict) -> list[dict]:
+
+def card_options(event: dict[str, Any]) -> list[dict[str, Any]]:
     """Ids the approval route will accept. The emitted event keeps its own options list."""
-    stored: list[dict] = []
+    stored: list[dict[str, Any]] = []
     seen: set[str] = set()
 
     def add(item: Any) -> None:
@@ -39,8 +42,8 @@ def card_options(event: dict) -> list[dict]:
     return stored
 
 
-async def insert_chat_approval(db, user_id, conversation_id, event: dict, document_id,
-                               tool_args: dict | None = None) -> None:
+async def insert_chat_approval(db: DB, user_id: UUID | str | None, conversation_id: UUID | str | None, event: dict[str, Any], document_id: UUID | str | None,
+                               tool_args: dict[str, Any] | None = None) -> None:
     options = json.dumps(card_options(event), ensure_ascii=False)
     try:
         target_id = UUID(str(document_id))

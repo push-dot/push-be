@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import AsyncIterator
 from fractions import Fraction
-from typing import Final
+from typing import TYPE_CHECKING, Any, Final, cast
 from uuid import UUID, uuid5
 
 import httpx
@@ -39,11 +40,15 @@ from app.infrastructure.store_ai import AiUsageStore
 from app.infrastructure.store_auth import UserStore
 from app.jobs import queue_backend
 
+if TYPE_CHECKING:
+    from app.config import Config
+    from app.infrastructure.openai_client import OpenAIClient
+
 _SEARCH_MODEL = "deepseek/deepseek-v4.1-flash-1017"
 # OpenRouter has the cost of a cut request on record about 5 seconds later (2026-12-23).
 _RECORD_DELAYS_S: Final = (5, 10, 30, 60)
 class AIGate:
-    def __init__(self, db: DB, managed_key: str, chat, config=None):
+    def __init__(self, db: DB, managed_key: str, chat: OpenAIClient | None, config: Config | None = None):
         self.db = db
         self.users = UserStore(db)
         self.usage = AiUsageStore(db)
@@ -51,18 +56,17 @@ class AIGate:
         self.chat = chat
         self.config = config
 
-    def _permit(self, user_id) -> AiPermit:
+    def _permit(self, user_id: UUID | None) -> AiPermit:
         return AiPermit(getattr(self.db, "q", None), user_id)
 
-    def _levers_config(self):
+    def _levers_config(self) -> Config:
         if self.config is not None:
             return self.config
         from app.config import Config
         return Config()
 
-    async def _meter(self, user_id: UUID | None, model: str,
-                     input_tokens: int, output_tokens: int,
-                     job_id=None, *, cost: Fraction | None = None) -> None:
+    async def _meter(self, user_id: UUID | None, model: str, input_tokens: int, output_tokens: int,
+            job_id: UUID | str | None = None, *, cost: Fraction | None = None) -> None:
         if user_id is None:
             return
         row = ent.AiUsage(
@@ -83,10 +87,8 @@ class AIGate:
             logging.getLogger(__name__).exception(
                 "usage metering failed user=%s model=%s", user_id, model)
 
-    async def company_research(self, company: str, model: str = "",
-                               context: str = "",
-                               user_id: UUID | None = None,
-                               job_id=None, purpose: str = "채용 지원을 돕기 위해") -> str:
+    async def company_research(self, company: str, model: str = "", context: str = "", user_id: UUID | None = None,
+            job_id: UUID | str | None = None, purpose: str = "채용 지원을 돕기 위해") -> str:
         if not self.managed_key or self.chat is None:
             return ""
         system = (
@@ -141,9 +143,8 @@ class AIGate:
         if not self.managed_key:
             raise not_configured("managed AI is not configured")
 
-    async def _reserve(self, user_id: UUID, ai: ent.AiOptions,
-                       system: str, user: str, job_id=None,
-                       purpose: str = "chat") -> UsageHold | None:
+    async def _reserve(self, user_id: UUID, ai: ent.AiOptions, system: str, user: str, job_id: UUID | str | None = None,
+            purpose: str = "chat") -> UsageHold | None:
         # Only queue jobs reserve against their job; a jobless call (e.g. /ai/generate) takes the locked path so the allowance still caps it.
         if queue_backend() == "redis" and job_id:
             now = utcnow()
@@ -159,7 +160,7 @@ class AIGate:
             return UsageHold(row.id, gen if isinstance(gen, int) else 1)
         out: UsageHold | None = None
 
-        async def work():
+        async def work() -> None:
             nonlocal out
             await self.usage.lock_user(user_id)
             await self.usage.expire_stale()
@@ -185,7 +186,7 @@ class AIGate:
         await self.db.run(work)
         return out
 
-    async def raise_hold(self, job_id, usage_id, total: int, least: int | None = None) -> str | None:
+    async def raise_hold(self, job_id: UUID | str | None, usage_id: UUID | str | None, total: int, least: int | None = None) -> str | None:
         """See queue/credits.py raise_hold. A busy owner row lets the call go: the close still writes off what the
         balance does not cover."""
         if queue_backend() != "redis" or not job_id:
@@ -194,7 +195,7 @@ class AIGate:
 
         short = None
 
-        async def work():
+        async def work() -> None:
             nonlocal short
             short = await raise_hold(self.db.q(), UUID(str(job_id)), usage_id, total, utcnow(), least=least)
 
@@ -206,8 +207,8 @@ class AIGate:
             logging.getLogger(__name__).warning("hold not raised, owner row busy: job %s", job_id)
         return short
 
-    async def charge_reported(self, user_id, job_id, request_id: str, model: str, usage: dict, *,
-                              usage_id=None, generation=None) -> None:
+    async def charge_reported(self, user_id: UUID, job_id: UUID | str | None, request_id: str, model: str, usage: dict[str, Any], *,
+                              usage_id: UUID | str | None = None, generation: int | None = None) -> None:
         """A usage that came after its stream was cut: charged now, or later when the job is still running."""
         if await self._charge_late(
                 user_id, job_id, request_id, model, usage, usage_id=usage_id, generation=generation):
@@ -215,7 +216,7 @@ class AIGate:
                     "unreported": {request_id: model}}
             spawn(self.charge_unreported(turn, known={request_id: usage}), name="ai.charge_unreported")
 
-    async def charge_unreported(self, turn: dict, transport=None, known: dict[str, dict] | None = None) -> None:
+    async def charge_unreported(self, turn: dict[str, Any], transport: httpx.AsyncBaseTransport | None = None, known: dict[str, dict[str, Any]] | None = None) -> None:
         """Charge the turn's requests that were cut before they reported their usage, at the cost OpenRouter has on
         record a few seconds later. One it never answers for stays free. `known` holds usages that need no record."""
         known = dict(known or {})
@@ -258,8 +259,8 @@ class AIGate:
                     return
         logging.getLogger(__name__).warning("%d cut requests were not charged and stay free", len(waiting))
 
-    async def _charge_late(self, user_id, job_id, request_id: str, model: str, usage: dict, *,
-                           usage_id=None, generation=None) -> bool | None:
+    async def _charge_late(self, user_id: UUID, job_id: UUID | str | None, request_id: str, model: str, usage: dict[str, Any], *,
+                           usage_id: UUID | str | None = None, generation: int | None = None) -> bool | None:
         from app.queue.credits import charge_late
 
         row = ent.AiUsage(
@@ -269,15 +270,14 @@ class AIGate:
             cost_micro_credits=ent.credits_for(ent.model_cost_micro(model, usage)),
             status=ent.USAGE_SETTLED, created_at=utcnow())
 
-        async def work():
-            tried = {"turn_row": usage_id, "generation": generation} if usage_id else {}
+        async def work() -> bool | None:
+            tried: dict[str, Any] = {"turn_row": usage_id, "generation": generation} if usage_id else {}
             return await charge_late(self.db.q(), self.usage, row, job_id, **tried)
 
         return await self.db.run(work)
 
-    async def _settle(self, usage_id: UUID | None, model: str,
-                      input_tokens: int, output_tokens: int,
-                      generation: int | None = None, *, cost: Fraction | None = None) -> None:
+    async def _settle(self, usage_id: UUID | None, model: str, input_tokens: int, output_tokens: int,
+            generation: int | None = None, *, cost: Fraction | None = None) -> None:
         if usage_id is None:
             return
         try:
@@ -310,9 +310,8 @@ class AIGate:
             logging.getLogger(__name__).exception(
                 "usage release failed id=%s", usage_id)
 
-    async def _fail_usage(self, usage_id: UUID | None, user_id: UUID | None,
-                          model: str, err: BaseException,
-                          generation: int | None = None) -> None:
+    async def _fail_usage(self, usage_id: UUID | None, user_id: UUID | None, model: str, err: BaseException,
+            generation: int | None = None) -> None:
         cause = category_of(err)
         request_id = provider_request_id(err)
         try:
@@ -325,7 +324,7 @@ class AIGate:
                 "usage failure record failed id=%s", usage_id)
 
     async def _search_context(self, user_id: UUID, ai: ent.AiOptions,
-                              user: str, job_id=None) -> str:
+                              user: str, job_id: UUID | str | None = None) -> str:
         if not ai.web_search:
             return ""
         if not self.managed_key or self.chat is None:
@@ -347,16 +346,16 @@ class AIGate:
                           c.input_tokens, c.output_tokens, job_id, cost=_cost_of(_SEARCH_MODEL, c))
         return "\n\n[웹 검색 결과]\n" + c.text
 
-    async def _route(self, user_id: UUID, ai: ent.AiOptions):
+    async def _route(self, user_id: UUID, ai: ent.AiOptions) -> tuple[OpenAIClient, str, str, None]:
         model = ai.model
         if ai.web_search:
             model += ":online"
-        return self.chat, self.managed_key, model, None
+        return cast("OpenAIClient", self.chat), self.managed_key, model, None
 
-    def _factory_config(self, chat):
+    def _factory_config(self, chat: OpenAIClient | None) -> Config:
         from dataclasses import replace
         config = self._levers_config()
-        updates = {}
+        updates: dict[str, Any] = {}
         if not getattr(config, "managed_ai_key", "") and self.managed_key:
             updates["managed_ai_key"] = self.managed_key
         if self.config is None:
@@ -365,8 +364,8 @@ class AIGate:
                 updates["ai_base_url"] = base
         return replace(config, **updates) if updates else config
 
-    def _factory_call(self, ai: ent.AiOptions, user_id, job_id, usage_id, chat,
-                      generation: int | None = None):
+    def _factory_call(self, ai: ent.AiOptions, user_id: UUID | None, job_id: UUID | str | None, usage_id: UUID | str | None, chat: OpenAIClient | None,
+                      generation: int | None = None) -> dict[str, Any]:
         from app.framework.llm import AiUsageCallback
         web = bool(ai.web_search)
         return {
@@ -378,7 +377,7 @@ class AIGate:
         }
 
     async def _langchain_text(self, model_name: str, system: str, user: str, *,
-                              user_id, job_id, web_search: bool):
+                              user_id: UUID | None, job_id: UUID | str | None, web_search: bool) -> ent.AICompletion | None:
         from app.framework.flag import use_langchain
         from app.framework.models import complete_langchain, openai_compatible
         if self.chat is None or not use_langchain() or not openai_compatible(self.chat):
@@ -398,7 +397,7 @@ class AIGate:
     async def complete(self, user_id: UUID, ai: ent.AiOptions,
                        system: str, user: str,
                        search_query: str = "",
-                       job_id=None) -> ent.AICompletion:
+                       job_id: UUID | str | None = None) -> ent.AICompletion:
         await self.check(user_id, ai)
         if self.chat is None:
             raise not_configured("AI provider " + ai.provider + " is not supported")
@@ -434,9 +433,9 @@ class AIGate:
         return c.model_copy(update={"usage_id": usage_id})
 
     async def stream(self, user_id: UUID, ai: ent.AiOptions,
-                     system: str, user: str, usage: dict,
+                     system: str, user: str, usage: dict[str, Any],
                      search_query: str = "",
-                     assistant_prefix: str = "", job_id=None):
+                     assistant_prefix: str = "", job_id: UUID | str | None = None) -> AsyncIterator[str]:
         await self.check(user_id, ai)
         if self.chat is None:
             raise not_configured("AI provider " + ai.provider + " is not supported")

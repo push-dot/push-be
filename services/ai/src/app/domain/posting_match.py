@@ -1,13 +1,15 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
+from typing import Any
 
 SCORE_CAP = 20
 CANDIDATE_CAP = 60
 FIT_FLOOR = 7.0
 
 
-def cosine_similarity(left, right) -> float:
+def cosine_similarity(left: Sequence[float], right: Sequence[float]) -> float:
     if not left or len(left) != len(right):
         return 0.0
     dot = 0.0
@@ -23,7 +25,7 @@ def cosine_similarity(left, right) -> float:
     return dot / denom
 
 
-def _vectors(embedding) -> list[list[float]]:
+def _vectors(embedding: Any) -> list[list[float]]:
     if not embedding:
         return []
     first = embedding[0]
@@ -32,7 +34,7 @@ def _vectors(embedding) -> list[list[float]]:
     return [[float(value) for value in vector] for vector in embedding]
 
 
-def _best(user_vectors, embedding) -> float:
+def _best(user_vectors: list[list[float]], embedding: Any) -> float:
     best = 0.0
     found = False
     for posting in _vectors(embedding):
@@ -42,13 +44,13 @@ def _best(user_vectors, embedding) -> float:
     return best if found else 0.0
 
 
-def _open(posting: dict) -> bool:
+def _open(posting: dict[str, Any]) -> bool:
     if posting.get("status") not in (None, "OPEN"):
         return False
     return not posting.get("closed_at")
 
 
-def _skill_set(value) -> set[str]:
+def _skill_set(value: Any) -> set[str]:
     if isinstance(value, str):
         text = value.strip()
         return {text.casefold()} if text else set()
@@ -62,7 +64,7 @@ def _skill_set(value) -> set[str]:
     return found
 
 
-def posting_matches(posting: dict, conditions: dict) -> bool:
+def posting_matches(posting: dict[str, Any], conditions: dict[str, Any]) -> bool:
     category = conditions.get("category")
     if category and posting.get("job_category") != category:
         return False
@@ -88,7 +90,7 @@ def posting_matches(posting: dict, conditions: dict) -> bool:
     return not needed or needed <= _skill_set(posting.get("skills"))
 
 
-def rank_postings(postings, user_vectors, conditions) -> list[dict]:
+def rank_postings(postings: list[dict[str, Any]], user_vectors: list[list[float]] | None, conditions: dict[str, Any]) -> list[dict[str, Any]]:
     vectors = [list(item) for item in user_vectors or []]
     ranked = []
     for posting in postings:
@@ -106,7 +108,7 @@ def rank_postings(postings, user_vectors, conditions) -> list[dict]:
     return ranked
 
 
-def render_matches(items: list[dict], *, header: str | None = None) -> str:
+def render_matches(items: list[dict[str, Any]], *, header: str | None = None) -> str:
     if not items:
         return header or "조건에 맞는 공고가 없어요."
     lines = [header or "조건에 맞는 공고예요."]
@@ -119,7 +121,7 @@ def render_matches(items: list[dict], *, header: str | None = None) -> str:
     return "\n".join(lines)
 
 
-def present_match(row: dict, view: dict | None) -> dict:
+def present_match(row: dict[str, Any], view: dict[str, Any] | None) -> dict[str, Any]:
     return {
         "postingId": str(row["id"]),
         "company": row.get("company") or "",

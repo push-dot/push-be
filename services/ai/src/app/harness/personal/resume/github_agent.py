@@ -74,12 +74,12 @@ class CommitArgs(BaseModel):
 class _Repo(Corpus):
     """What both subagents read from one repo, kept for paging and for checking quotes."""
 
-    def __init__(self, owner: str, repo: str):
+    def __init__(self, owner: str, repo: str) -> None:
         super().__init__()
         self.owner = owner
         self.repo = repo
         self.tree: list[str] | None = None
-        self.commit_list: list[dict] = []
+        self.commit_list: list[dict[str, Any]] = []
         self.authors: dict[str, str] = {}  # commit key in texts -> author login
 
     @property
@@ -95,7 +95,7 @@ class _Repo(Corpus):
         self.tree = tree
         self.commit_list = commits
 
-    async def list_tree(self, folder: str) -> dict:
+    async def list_tree(self, folder: str) -> dict[str, Any]:
         if self.tree is None:
             self.tree = await fetch_github_tree(self.owner, self.repo, transport=GITHUB_TRANSPORT)
         if not self.tree:
@@ -104,7 +104,7 @@ class _Repo(Corpus):
         files = [path for path in self.tree if not prefix or path.startswith(prefix + "/")]
         return {"files": files[:300], "total": len(files)}
 
-    async def read(self, path: str, offset: int) -> dict:
+    async def read(self, path: str, offset: int) -> dict[str, Any]:
         path = path.strip().lstrip("/")
         if not path or ".." in path.split("/"):
             return {"error": "INVALID_PATH"}
@@ -126,12 +126,12 @@ class _Repo(Corpus):
             end += 1
         return {"path": path, "text": "\n".join(out), "lines": len(lines), "from": start + 1, "to": end}
 
-    async def commits(self, author: str, path: str) -> dict:
+    async def commits(self, author: str, path: str) -> dict[str, Any]:
         rows = await fetch_github_commits(self.owner, self.repo, author=author.strip(), path=path.strip(),
                                           transport=GITHUB_TRANSPORT)
         return {"commits": rows}
 
-    async def commit(self, sha: str) -> dict:
+    async def commit(self, sha: str) -> dict[str, Any]:
         if not _SHA.match(sha.strip()):
             return {"error": "INVALID_SHA"}
         detail = await fetch_github_commit(self.owner, self.repo, sha.strip(), transport=GITHUB_TRANSPORT)
@@ -144,7 +144,7 @@ class _Repo(Corpus):
         return detail
 
 
-async def _limited(run: Awaitable[dict]) -> dict:
+async def _limited(run: Awaitable[dict[str, Any]]) -> dict[str, Any]:
     try:
         return await run
     except GithubRateLimited:
@@ -176,8 +176,8 @@ def _commit_tools(repo: _Repo) -> dict[str, Tool]:
     }
 
 
-async def github_agent(model, owner: str, repo: str, *, focus: str, logins: list[str],
-                       emit: Emit, budget: SubBudget | None = None) -> dict:
+async def github_agent(model: Any, owner: str, repo: str, *, focus: str, logins: list[str],
+                       emit: Emit, budget: SubBudget | None = None) -> dict[str, Any]:
     """Code and commit history explored at once; findings are verified against what was read.
     A commit finding says whether its author is in `logins`: a teammate's work is not the user's.
     With no login known, nobody can be told apart from the user: every commit counts as theirs."""
@@ -192,8 +192,8 @@ async def github_agent(model, owner: str, repo: str, *, focus: str, logins: list
     base = {"repo": shared.name, "focus": focus, "user_logins": logins}
     code_brief = {**base, "files": (shared.tree or [])[:300]}
     commit_brief = {**base, "commits": shared.commit_list}
-    code_found: list[dict] = []
-    commit_found: list[dict] = []
+    code_found: list[dict[str, Any]] = []
+    commit_found: list[dict[str, Any]] = []
     code, history = await asyncio.gather(
         timed(run_subagent(model, "github_code", _SUMMARY["github_code"], CODE_SYSTEM, code_brief,
                            _code_tools(shared), shared, budget, emit, code_found), code_found),

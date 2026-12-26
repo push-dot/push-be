@@ -6,13 +6,16 @@ import asyncio
 import logging
 import os
 from datetime import datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
 
 from app.framework.tasks import spawn
 from app.harness.core_client import CoreError, idempotency_key
 from app.queue.completion import BACKGROUND_TYPES, doc_done_payload
+
+if TYPE_CHECKING:
+    from app.harness.core_client import CoreClient
 
 # The name the worker's lines have always had.
 logger = logging.getLogger("app.queue.worker")
@@ -37,7 +40,7 @@ def core_from_env() -> Any:
     return CoreClient(origin, secret, job_token=token)
 
 
-def _outcome(result) -> str | None:
+def _outcome(result: object) -> str | None:
     if not isinstance(result, dict):
         return None
     if result.get("awaiting"):
@@ -69,7 +72,7 @@ async def _retry_ai_done(core: Any, job: dict[str, Any], user_id: str,
         logger.warning("ai-done notify retry failed", extra={"job_id": str(job.get("id"))})
 
 
-async def notify_turn_done(core, job, result, outcome: str | None = None) -> None:
+async def notify_turn_done(core: CoreClient | None, job: dict[str, Any], result: object, outcome: str | None = None) -> None:
     outcome = outcome or _outcome(result)
     if core is None or outcome is None or job.get("type") not in _TURN:
         return

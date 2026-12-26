@@ -103,7 +103,7 @@ _BOTTLENECK_STEPS = (
 _POSTING_PROVIDED_NOTE = "공고는 이미 제공됐다. 공고 자료나 공고 URL을 다시 묻지 않는다."
 
 
-def phase_instructions(phase: str, state: dict) -> str:
+def phase_instructions(phase: str, state: dict[str, Any]) -> str:
     text = phase_prompt_for_harness(phase)
     inputs: Any = state.get("inputs") if isinstance(state.get("inputs"), dict) else {}
     steps, _added = analyze_steps(inputs)

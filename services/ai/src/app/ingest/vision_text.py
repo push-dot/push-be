@@ -127,7 +127,7 @@ async def _record_ocr_usage(
     from app.framework.models import _apply_usage
     from app.infrastructure.store_ai import AiUsageStore
 
-    usage: dict = {}
+    usage: dict[str, Any] = {}
     _apply_usage(reply, usage)
     tokens_in, tokens_out = usage.get("input_tokens", 0), usage.get("output_tokens", 0)
     try:

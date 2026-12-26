@@ -10,13 +10,17 @@ import json
 import logging
 import os
 import re
-from typing import Any, cast
+from collections.abc import Awaitable, Callable
+from typing import TYPE_CHECKING, Any, cast
 from uuid import UUID
 
 from app.harness.personal.resume.subject import own_material, turn_links
 from app.harness.reply_lang import named_document_language
 from app.ingest.web_page import fetch_page_text
 from app.rag.readers import DOCX
+
+if TYPE_CHECKING:
+    from app.db import DB
 
 _POSTING_TEXT_CAP = 6000
 _PAGES_PER_TURN = 2
@@ -62,7 +66,7 @@ def _json_list(raw: object) -> list[Any]:
     return raw if isinstance(raw, list) else []
 
 
-def _posting_of(row) -> dict[str, Any]:
+def _posting_of(row: Any) -> dict[str, Any]:
     posting = {
         "id": str(row["id"]),
         "company": row["company"],
@@ -76,7 +80,7 @@ def _posting_of(row) -> dict[str, Any]:
     return {"postingId": posting["id"], "posting": posting}
 
 
-async def _posting_row(db, sql: str, *args):
+async def _posting_row(db: DB | None, sql: str, *args: object) -> Any:
     if db is None:
         return None
     try:
@@ -86,9 +90,9 @@ async def _posting_row(db, sql: str, *args):
         return None
 
 
-async def _linked_postings(db, user_id: object, urls: list[str]) -> dict[str, dict]:
+async def _linked_postings(db: DB | None, user_id: object, urls: list[str]) -> dict[str, dict[str, Any]]:
     """The links that name a posting of Push that exists, read from the database."""
-    found: dict[str, dict] = {}
+    found: dict[str, dict[str, Any]] = {}
     for url in urls:
         match = _PUSH_POSTING.fullmatch(url.strip())
         if not match:
@@ -103,7 +107,7 @@ async def _linked_postings(db, user_id: object, urls: list[str]) -> dict[str, di
     return found
 
 
-async def _pages(urls: list[str], read: dict[str, str], fetch) -> dict[str, str]:
+async def _pages(urls: list[str], read: dict[str, str], fetch: Callable[..., Awaitable[Any]]) -> dict[str, str]:
     """Each link's page. One this turn already read is not read again."""
     wanted = [url for url in urls if url not in read]
     bodies = await asyncio.gather(*(fetch(url) for url in wanted), return_exceptions=True)
@@ -120,8 +124,8 @@ async def _pages(urls: list[str], read: dict[str, str], fetch) -> dict[str, str]
 
 
 async def turn_material(
-    db, payload: dict, posting_id: object = None, read: dict[str, str] | None = None,
-    fetch=None,
+    db: DB | None, payload: dict[str, Any], posting_id: object = None, read: dict[str, str] | None = None,
+    fetch: Callable[..., Awaitable[Any]] | None = None,
 ) -> dict[str, Any]:
     """The flow inputs of one turn. `read` is the pages the turn has read already, by link."""
     raw = payload.get("context")
@@ -171,7 +175,7 @@ async def turn_material(
     return incoming
 
 
-async def uploaded_resume(db, user_id: object) -> list[str]:
+async def uploaded_resume(db: DB | None, user_id: object) -> list[str]:
     """The id of the person's one uploaded résumé file, else nothing: with two, the flow asks."""
     if db is None:
         return []

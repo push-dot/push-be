@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 from uuid import UUID
 
 from pydantic import Field
@@ -55,5 +56,5 @@ class GapAnalysis(Model):
     fit_score: int | None = None
     method: str
     stale: bool = False
-    part_scores: dict = Field(default_factory=dict)
+    part_scores: dict[str, Any] = Field(default_factory=dict)
     created_at: datetime

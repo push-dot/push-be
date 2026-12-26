@@ -14,7 +14,7 @@ from app.domain.errors import (
 _USAGE_NS = UUID("6ba7b811-9dad-11d1-80b4-00c04fd430c8")
 
 
-def usage_row_id(job_id, purpose: str) -> UUID:
+def usage_row_id(job_id: UUID | str | None, purpose: str) -> UUID:
     """One ai_usage row per chat job and purpose, stable across retries."""
     if not job_id:
         return uuid4()

@@ -37,18 +37,18 @@ class Bind:
 EMPTY_VALUE = "비어 있음"  # a profile field with nothing in it (_profile_rows)
 
 
-def _text(cid: str, text: str, variant: str | None = None) -> dict:
+def _text(cid: str, text: str, variant: str | None = None) -> dict[str, Any]:
     component = {"id": cid, "component": "Text", "text": text}
     if variant:
         component["variant"] = variant
     return component
 
 
-def _column(children: list[dict]) -> dict:
+def _column(children: list[dict[str, Any]]) -> dict[str, Any]:
     return {"id": "root", "component": "Column", "children": [child["id"] for child in children]}
 
 
-def _list(raw) -> list:
+def _list(raw: Any) -> list[Any]:
     return raw if isinstance(raw, list) else []
 
 
@@ -56,7 +56,7 @@ def _close(label: str) -> str:
     return "닫기" if label in _CLOSERS else label
 
 
-def _answer_state(resolution: dict | None) -> dict:
+def _answer_state(resolution: dict[str, Any] | None) -> dict[str, Any]:
     """/open and /picked: open until the approvals row is answered, then the ids it stored."""
     if not resolution or resolution.get("status") == "PENDING":
         return {"open": True, "picked": []}
@@ -66,7 +66,7 @@ def _answer_state(resolution: dict | None) -> dict:
     return {"open": False, "picked": ids}
 
 
-def _choices(options: list, recommended=None) -> list[dict]:
+def _choices(options: list[Any], recommended: Any = None) -> list[dict[str, Any]]:
     out = []
     for option in options:
         if not isinstance(option, dict) or not option.get("id"):
@@ -86,7 +86,7 @@ def _choices(options: list, recommended=None) -> list[dict]:
     return out
 
 
-def _bound(component: dict) -> dict:
+def _bound(component: dict[str, Any]) -> dict[str, Any]:
     return {
         **component,
         "open": Bind("/open"),
@@ -95,13 +95,13 @@ def _bound(component: dict) -> dict:
     }
 
 
-def _buttons(options: list) -> list[dict]:
+def _buttons(options: list[Any]) -> list[dict[str, Any]]:
     """The approval panel's pair: the way out on the left, the action on the right."""
     ordered = sorted(options, key=lambda option: option.get("id") not in _WAY_OUT)
     return _choices(ordered)
 
 
-def _diff_lines(hunks: list) -> tuple[list[dict], int, int]:
+def _diff_lines(hunks: list[Any]) -> tuple[list[dict[str, Any]], int, int]:
     rows = [
         (str(hunk.get("sign") or ""), line)
         for hunk in hunks
@@ -124,7 +124,7 @@ def _diff_lines(hunks: list) -> tuple[list[dict], int, int]:
     return lines, sum(sign == "+" for sign, _ in rows), sum(sign == "-" for sign, _ in rows)
 
 
-def _diff(cid: str, hunks: list, document_id) -> dict:
+def _diff(cid: str, hunks: list[Any], document_id: Any) -> dict[str, Any]:
     lines, added, removed = _diff_lines(hunks)
     if added and removed:
         title = f"{added}줄을 더하고 {removed}줄을 뺐어요"
@@ -140,9 +140,9 @@ def _diff(cid: str, hunks: list, document_id) -> dict:
     return component
 
 
-def _row_text(row: dict, in_english: bool) -> str:
+def _row_text(row: dict[str, Any], in_english: bool) -> str:
     """Server words in the turn's language; the user's and the tool's own values as they are."""
-    def said(text) -> str:
+    def said(text: Any) -> str:
         return english_text(str(text)) if in_english else str(text)
 
     if "value" in row:
@@ -152,10 +152,10 @@ def _row_text(row: dict, in_english: bool) -> str:
     return Verbatim(f"{said(row.get('name', ''))} · {before} → {row.get('to', '')}")
 
 
-def _approval(p: dict, resolution):
+def _approval(p: dict[str, Any], resolution: dict[str, Any] | None) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     options = [option for option in _list(p.get("options")) if isinstance(option, dict)]
     ids = [option.get("id") for option in options]
-    parts: list[dict] = []
+    parts: list[dict[str, Any]] = []
     if p.get("kind") == "DOCUMENT_EDIT":
         parts.append(_text("title", str(p.get("title") or ""), "h3"))
         if _list(p.get("hunks")):
@@ -194,7 +194,7 @@ def _approval(p: dict, resolution):
     return [_column(parts), *parts], {**_answer_state(resolution), "selected": {"q": []}}
 
 
-def _section_question(section: dict, recommended) -> dict | None:
+def _section_question(section: dict[str, Any], recommended: Any) -> dict[str, Any] | None:
     kind = section.get("kind")
     if kind not in ("chips", "toggle", "thumbnails", "rows"):
         return None
@@ -213,14 +213,14 @@ def _section_question(section: dict, recommended) -> dict | None:
     return question if question["choices"] else None
 
 
-def _choice(p: dict, resolution):
+def _choice(p: dict[str, Any], resolution: dict[str, Any] | None) -> tuple[list[dict[str, Any]], dict[str, Any]] | None:
     if p.get("auto"):
         return None
     options = [option for option in _list(p.get("options")) if isinstance(option, dict)]
     cancel = next((option for option in options if option.get("id") == "cancel"), None)
     submit = p.get("submit") if isinstance(p.get("submit"), dict) else None
     sections = [section for section in _list(p.get("sections")) if isinstance(section, dict)]
-    picker: dict = {"id": "root", "component": "PushChoice"}
+    picker: dict[str, Any] = {"id": "root", "component": "PushChoice"}
     if sections:
         questions = [q for q in (_section_question(s, p.get("recommended")) for s in sections) if q]
         selected = {
@@ -231,7 +231,7 @@ def _choice(p: dict, resolution):
         picker.update(questions=questions, answer="submit")
         button: dict[str, Any] = {"label": str((submit or {}).get("label") or MULTI_PICK_SUBMIT)}
         if isinstance((submit or {}).get("optionLabels"), dict):
-            button["labels"] = {str(k): str(v) for k, v in cast("dict", submit)["optionLabels"].items()}
+            button["labels"] = {str(k): str(v) for k, v in cast("dict[str, Any]", submit)["optionLabels"].items()}
         picker["submit"] = button
     else:
         multiple = bool(p.get("multiple"))
@@ -261,7 +261,7 @@ def _choice(p: dict, resolution):
     return [_bound(picker)], data
 
 
-def _plan(p: dict, _resolution):
+def _plan(p: dict[str, Any], _resolution: dict[str, Any] | None) -> tuple[list[dict[str, Any]], dict[str, Any]] | None:
     rows = [
         {
             "tag": str(row.get("tag") or ""),
@@ -282,7 +282,7 @@ def _plan(p: dict, _resolution):
     return [plan], {}
 
 
-def _paper(p: dict, _resolution):
+def _paper(p: dict[str, Any], _resolution: dict[str, Any] | None) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     label = str(p.get("label") or "")
     document: dict[str, Any] = {
         "id": "root",
@@ -299,7 +299,7 @@ def _paper(p: dict, _resolution):
 _TODO_STATES = {"done": "done", "now": "running", "todo": "waiting"}
 
 
-def _todo(p: dict, _resolution):
+def _todo(p: dict[str, Any], _resolution: dict[str, Any] | None) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     items = [
         {
             "text": str(item.get("text") or "") + (" (새로 추가)" if item.get("added") else ""),
@@ -311,7 +311,7 @@ def _todo(p: dict, _resolution):
     return [{"id": "root", "component": "PushTodo", "items": Bind("/items")}], {"items": items}
 
 
-def _diff_card(p: dict, _resolution):
+def _diff_card(p: dict[str, Any], _resolution: dict[str, Any] | None) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     return [_diff("root", _list(p.get("hunks")), p.get("documentId"))], {}
 
 
@@ -320,7 +320,7 @@ def _ro(number: str) -> str:
     return "으로" if number[-1:] in "036" else "로"
 
 
-def _fit_sentence(p: dict) -> str:
+def _fit_sentence(p: dict[str, Any]) -> str:
     score = f"{float(p['score']):.1f}"
     if p.get("note") and p.get("from") is not None:
         start = float(p["from"])
@@ -330,10 +330,10 @@ def _fit_sentence(p: dict) -> str:
     return f"적합도는 {score}점이에요." + (f" {caption}" if caption else "")
 
 
-def _fit(p: dict, _resolution):
+def _fit(p: dict[str, Any], _resolution: dict[str, Any] | None) -> tuple[list[dict[str, Any]], dict[str, Any]] | None:
     if not isinstance(p.get("score"), (int, float)):
         return None
-    fit: dict = {
+    fit: dict[str, Any] = {
         "id": "root",
         "component": "PushFit",
         "score": f"{float(p['score']):.1f}",
@@ -367,12 +367,12 @@ def _fit(p: dict, _resolution):
     return [fit], {}
 
 
-def _save_failed(p: dict) -> bool:
+def _save_failed(p: dict[str, Any]) -> bool:
     """An external file with no savedLine was not saved to 내 서류."""
     return p.get("source") == "external" and not p.get("savedLine")
 
 
-def _result(p: dict, _resolution):
+def _result(p: dict[str, Any], _resolution: dict[str, Any] | None) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     external = p.get("source") == "external"
     failed = _save_failed(p)
     heading = p.get("heading")

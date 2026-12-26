@@ -3,9 +3,12 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from functools import partial
-from typing import Any, Final
+from typing import Any, Final, cast
+from uuid import UUID
 
+import httpx
 from langchain_core.messages import AIMessage
 from langchain_core.tools import StructuredTool
 
@@ -46,23 +49,23 @@ def _text_tokens(text: str) -> int:
     return wide + (len(text) - wide) // 3 + 1
 
 
-def _message_tokens(message) -> int:
+def _message_tokens(message: Any) -> int:
     content = getattr(message, "content", "")
     if isinstance(content, list):
         content = "".join(str(part.get("text", "")) if isinstance(part, dict) else str(part) for part in content)
     return _text_tokens(str(content)) + _text_tokens(str(getattr(message, "tool_calls", None) or ""))
 
 
-def _tool_tokens(tool) -> int:
+def _tool_tokens(tool: Any) -> int:
     name = str(getattr(tool, "name", ""))
     if name not in _TOOL_TOKENS:
         schema = _for_model(tool).tool_call_schema
-        schema = schema if isinstance(schema, dict) else schema.model_json_schema()
+        schema = schema if isinstance(schema, dict) else cast("Any", schema).model_json_schema()
         _TOOL_TOKENS[name] = _text_tokens(str(getattr(tool, "description", "")) + json.dumps(schema, ensure_ascii=False))
     return _TOOL_TOKENS[name]
 
 
-def _for_model(tool):
+def _for_model(tool: Any) -> StructuredTool:
     return tool if isinstance(tool, StructuredTool) else to_structured_tool(tool)
 
 
@@ -89,10 +92,10 @@ class StubModel:
     def __init__(self, text: str):
         self.text = text
 
-    def bind_tools(self, tools, **kwargs):
+    def bind_tools(self, tools: Any, **kwargs: Any) -> StubModel:
         return self
 
-    async def ainvoke(self, messages, **kwargs):
+    async def ainvoke(self, messages: Any, **kwargs: Any) -> Any:
         return AIMessage(content=stub_reply(self.text))
 
 
@@ -105,8 +108,8 @@ class GateModel:
     # The model of the latest request: the price table's key when its cost is missing.
     asked: str = ""
 
-    def __init__(self, gate, user_id, ai: ent.AiOptions, job_id, turn: dict,
-                 tools=(), cls=None, http_async_client=None):
+    def __init__(self, gate: Any, user_id: Any, ai: ent.AiOptions, job_id: UUID | str | None, turn: dict[str, Any],
+                 tools: Sequence[Any] = (), cls: Any = None, http_async_client: httpx.AsyncClient | None = None):
         self.gate = gate
         self.user_id = user_id
         self.ai = ai
@@ -116,14 +119,14 @@ class GateModel:
         self.cls = cls
         self.http_async_client = http_async_client
 
-    def bind_tools(self, tools, **kwargs):
+    def bind_tools(self, tools: Any, **kwargs: Any) -> GateModel:
         return GateModel(self.gate, self.user_id, self.ai, self.job_id, self.turn,
                          tools, self.cls, self.http_async_client)
 
     def permit(self) -> AiPermit:
         return AiPermit(getattr(getattr(self.gate, "db", None), "q", None), self.user_id)
 
-    def _least_thinking(self, tools=()):
+    def _least_thinking(self, tools: Sequence[Any] = ()) -> GateModel:
         # The least thinking each model takes: Claude refuses "none", DeepSeek thinks at length on "minimal".
         effort = "MINIMAL" if self.ai.model.startswith("anthropic/") else "NONE"
         model = GateModel(self.gate, self.user_id, self.ai.model_copy(update={"effort": effort}),
@@ -131,17 +134,17 @@ class GateModel:
         model.max_tokens = self.max_tokens
         return model
 
-    def continuing(self):
+    def continuing(self) -> GateModel:
         """The same model and tools with the least thinking, to go on with an answer that was cut."""
         return self._least_thinking(self.tools)
 
-    def closing(self):
+    def closing(self) -> GateModel:
         """The same model without tools for one short last answer; it runs on whatever balance is left."""
         model = self._least_thinking()
         model.max_tokens = CLOSING_MAX_TOKENS
         return model
 
-    async def _cover(self, messages, model: str, tools, config) -> None:
+    async def _cover(self, messages: Any, model: str, tools: Any, config: Any) -> None:
         """Before a call, grow the turn's hold to what it used plus the most its open calls can cost."""
         grow = getattr(self.gate, "raise_hold", None)
         if grow is None or not self.job_id or self.max_tokens is not None:
@@ -159,7 +162,7 @@ class GateModel:
                 calls.pop(asyncio.current_task(), None)
                 raise DomainError(402, INSUFFICIENT_CREDITS, "insufficient credits", {"reason": short})
 
-    async def _hold(self, messages, ai: ent.AiOptions) -> None:
+    async def _hold(self, messages: Any, ai: ent.AiOptions) -> None:
         """The turn's one plan check and one reservation, both under the turn's main model `ai`,
         whichever tier calls first. Parallel first calls (subagents in one gather) share them."""
         async with self.turn.setdefault("lock", asyncio.Lock()):
@@ -198,8 +201,8 @@ class GateModel:
         own, other = (set(provider_for(m)["only"] or []) for m in (self.ai.model, fallback))
         return fallback if other and other <= own else self.ai.model  # no known provider: not allowed
 
-    async def _open(self, messages, *, tools: bool = True, hold: bool = True,
-                    model: str | None = None):
+    async def _open(self, messages: Any, *, tools: bool = True, hold: bool = True,
+                    model: str | None = None) -> tuple[Any, dict[str, Any]]:
         if hold:
             await self._hold(messages, self.ai)
         config = self._config()
@@ -228,9 +231,9 @@ class GateModel:
         invoke = {"config": {"callbacks": [callback]}} if callback is not None else {}
         return runnable, invoke
 
-    def _add_usage(self, reply, model: str | None = None) -> None:
+    def _add_usage(self, reply: Any, model: str | None = None) -> None:
         self.turn.get("open_calls", {}).pop(asyncio.current_task(), None)
-        usage: dict = {}
+        usage: dict[str, Any] = {}
         _apply_usage(reply, usage)
         self.turn["spent"] = self.turn.get("spent", 0) + ent.model_cost_micro(model or self.asked or self.ai.model, usage)
         self.turn["input_tokens"] = self.turn.get("input_tokens", 0) + usage.get("input_tokens", 0)
@@ -238,7 +241,7 @@ class GateModel:
         self.turn["output_tokens"] = self.turn.get("output_tokens", 0) + added
         stats.record(self.turn, self.tier, usage.get("input_tokens", 0), added)
 
-    async def _call(self, runnable, messages, invoke, *, retry=None):
+    async def _call(self, runnable: Any, messages: Any, invoke: dict[str, Any], *, retry: Callable[[], Awaitable[Any]] | None = None) -> Any:
         try:
             async with asyncio.timeout(_CALL_TIMEOUT_SECONDS):
                 return await runnable.ainvoke(messages, **invoke)
@@ -254,16 +257,16 @@ class GateModel:
         if self.tier == "main":
             self.turn["model"] = model
 
-    async def _on_fallback(self, messages, *, tools: bool = True):
+    async def _on_fallback(self, messages: Any, *, tools: bool = True) -> tuple[Any, dict[str, Any]]:
         """One retry after a silent first chunk (see _fallback_model); billed on the answering model."""
         model = self._fallback_model()
         self._name_turn(model)
         return await self._open(messages, tools=tools, model=model)
 
-    async def ainvoke(self, messages, **kwargs):
+    async def ainvoke(self, messages: Any, **kwargs: Any) -> Any:
         runnable, invoke = await self._open(messages)
 
-        async def retry():
+        async def retry() -> Any:
             again, again_invoke = await self._on_fallback(messages)
             return await self._call(again, messages, again_invoke)
 
@@ -271,7 +274,7 @@ class GateModel:
         self._add_usage(reply)
         return reply
 
-    async def astructured(self, schema, messages):
+    async def astructured(self, schema: Any, messages: Any) -> Any:
         """Structured output on the turn model; usage joins the turn's reservation."""
         runnable, invoke = await self._open(messages, tools=False)
         try:
@@ -295,7 +298,7 @@ class GateModel:
             raise provider_error("AI provider returned an unreadable answer")
         return parsed
 
-    async def astream(self, messages, **kwargs):
+    async def astream(self, messages: Any, **kwargs: Any) -> AsyncIterator[Any]:
         model_name = None
         for attempt in (0, 1):
             runnable, invoke = await self._open(messages, model=model_name)
@@ -330,7 +333,7 @@ class GateModel:
             return
 
 
-async def settle_turn(gate, turn: dict, ok: bool) -> None:
+async def settle_turn(gate: Any, turn: dict[str, Any], ok: bool) -> None:
     if turn.get("unreported") and hasattr(gate, "charge_unreported"):
         # OpenRouter knows the cost of a request that was cut a few seconds later; the turn does not wait for it.
         spawn(gate.charge_unreported(turn), name="ai.charge_unreported")

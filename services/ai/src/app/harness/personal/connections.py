@@ -1,9 +1,16 @@
 """The outside services a user connected. Tools of the others are not offered: they could only fail."""
 
+from __future__ import annotations
+
 import logging
+from collections.abc import Iterable
+from typing import TYPE_CHECKING
 from uuid import UUID
 
 from app.domain.app_screens import SCREENS
+
+if TYPE_CHECKING:
+    from app.db import DB
 
 # The name the user knows, and the tools.
 _SERVICES = {
@@ -26,7 +33,7 @@ _CONNECTED = """SELECT
   EXISTS (SELECT 1 FROM github_installations WHERE user_id = $1 AND deleted_at IS NULL) AS github"""
 
 
-async def unconnected(db, user_id) -> list[str]:
+async def unconnected(db: DB, user_id: UUID | str | None) -> list[str]:
     """The services this user has not connected. A failed read hides nothing."""
     try:
         row = await db.q().fetchrow(_CONNECTED, UUID(str(user_id)))
@@ -36,11 +43,11 @@ async def unconnected(db, user_id) -> list[str]:
         return []
 
 
-def hidden_tools(services) -> set[str]:
+def hidden_tools(services: Iterable[str] | None) -> set[str]:
     return {tool for name in services or () for tool in _SERVICES[name][1]}
 
 
-def unconnected_note(services, enabled) -> str | None:
+def unconnected_note(services: Iterable[str] | None, enabled: Iterable[str]) -> str | None:
     """What the model says when asked about one of them. `enabled`: the tools this server has."""
     names = [_SERVICES[name][0] for name in services or () if _SERVICES[name][1] & set(enabled)]
     if not names:

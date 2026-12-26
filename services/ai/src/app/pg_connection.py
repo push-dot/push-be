@@ -10,6 +10,8 @@ import json
 import logging
 import os
 import struct
+from collections.abc import Iterable
+from typing import TYPE_CHECKING, Any
 
 from websockets.exceptions import ConnectionClosed
 
@@ -32,6 +34,9 @@ from app.pg_values import (
     _raise_first_error,
     _row_description,
 )
+
+if TYPE_CHECKING:
+    from types import TracebackType
 
 
 class PgConnection:
@@ -182,29 +187,29 @@ class PgConnection:
                 print(_parse_error_fields(payload).get("M", ""), flush=True)
         return _command_tag(replies)
 
-    async def execute(self, sql: str, *args) -> str:
+    async def execute(self, sql: str, *args: Any) -> str:
         _rows, tag = await self._extended(sql, args)
         return tag
 
-    async def executemany(self, sql: str, seq) -> None:
+    async def executemany(self, sql: str, seq: Iterable[Iterable[Any]]) -> None:
         for params in seq:
             await self.execute(sql, *params)
 
-    async def fetch(self, sql: str, *args) -> list[Row]:
+    async def fetch(self, sql: str, *args: Any) -> list[Row]:
         rows, _tag = await self._extended(sql, args)
         return rows
 
-    async def fetchrow(self, sql: str, *args) -> Row | None:
+    async def fetchrow(self, sql: str, *args: Any) -> Row | None:
         rows = await self.fetch(sql, *args)
         return rows[0] if rows else None
 
-    async def fetchval(self, sql: str, *args):
+    async def fetchval(self, sql: str, *args: Any) -> Any:
         row = await self.fetchrow(sql, *args)
         if row is None:
             return None
         return next(iter(row.values()))
 
-    def transaction(self):
+    def transaction(self) -> _Transaction:
         return _Transaction(self)
 
     async def _describe_params(self, sql: str, oids: list[int]) -> list[int]:
@@ -223,7 +228,7 @@ class PgConnection:
                             for i in range(n)]
         return inferred
 
-    async def _extended(self, sql: str, args: tuple) -> tuple[list[Row], str]:
+    async def _extended(self, sql: str, args: tuple[Any, ...]) -> tuple[list[Row], str]:
         bound = [_bind_param(a) for a in args]
         lists = [i for i, a in enumerate(args) if isinstance(a, (list, tuple))]
         if lists:
@@ -289,11 +294,11 @@ class _Transaction:
     def __init__(self, conn: PgConnection):
         self.conn = conn
 
-    async def __aenter__(self):
+    async def __aenter__(self) -> PgConnection:
         await self.conn.simple("BEGIN")
         return self.conn
 
-    async def __aexit__(self, exc_type, exc, tb):
+    async def __aexit__(self, exc_type: type[BaseException] | None, exc: BaseException | None, tb: TracebackType | None) -> bool:
         if exc_type is None:
             await self.conn.simple("COMMIT")
         else:

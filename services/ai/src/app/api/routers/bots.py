@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Any
+
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
@@ -20,7 +22,7 @@ _ACTIVE = frozenset({"PENDING", "RUNNING"})
 
 
 @router.get("/bots/{id}/transcript")
-async def bot_transcript(id: str, request: Request):
+async def bot_transcript(id: str, request: Request) -> JSONResponse:
     user = current_user(request)
     page = page_request(request)
     page.limit = page.limit or TRANSCRIPT_PAGE
@@ -37,7 +39,7 @@ async def bot_transcript(id: str, request: Request):
     cards = {str(card["id"]): bot_card(card) for card in await store.cards(thread, card_ids(rows))}
     messages = await store.turn_messages(thread, job_ids)
     version = version_of(request.headers.get("a2ui-version"))
-    rows_of: dict = {}
+    rows_of: dict[str, Any] = {}
     for row in rows:
         rows_of.setdefault(row["job_id"], []).append(row)
     turns = [

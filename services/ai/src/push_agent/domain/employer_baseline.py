@@ -6,12 +6,15 @@ company plan, and employer AI never repeats another person's wording.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from typing import Any
+
 from app.domain.reference_text import prompt_samples
 
 
 def baseline_stats(
-    samples: list[dict], category, tenure, score, tenure_window: str, score_window: str
-) -> dict:
+    samples: list[dict[str, Any]], category: str | None, tenure: Any, score: Any, tenure_window: str, score_window: str
+) -> dict[str, Any]:
     kept = prompt_samples(samples, category, tenure, score, tenure_window, score_window)
     if not kept:
         return {
@@ -24,7 +27,7 @@ def baseline_stats(
         }
     n = len(kept)
 
-    def ratio(pred) -> float:
+    def ratio(pred: Callable[[dict[str, Any]], object]) -> float:
         return round(sum(1 for s in kept if pred(s.get("features") or {})) / n, 2)
 
     return {
@@ -37,7 +40,7 @@ def baseline_stats(
     }
 
 
-def baseline_lines(stats: dict) -> list[str]:
+def baseline_lines(stats: dict[str, Any]) -> list[str]:
     """Prompt lines for the claim verifier. Numbers only; no sample text is ever included."""
     if not stats.get("used"):
         return []

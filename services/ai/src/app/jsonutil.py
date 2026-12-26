@@ -21,12 +21,12 @@ def to_jsonable(v: Any) -> Any:
     return _j(v)
 
 
-def dump(v):
+def dump(v: Any) -> Any:
     out = to_jsonable(v)
     return out if out is not None else {}
 
 
-def _j(v):
+def _j(v: Any) -> Any:
     if isinstance(v, BaseModel):
         return _j(v.model_dump(by_alias=True, mode="python"))
     if isinstance(v, datetime):

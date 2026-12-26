@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import datetime
+from typing import Any
 from uuid import UUID
 
 from app.db import unique_violation
@@ -22,7 +24,7 @@ class UserStore(Store):
 
 
 class SessionStore(Store):
-    async def get_user_by_access_token(self, token_hash: str):
+    async def get_user_by_access_token(self, token_hash: str) -> tuple[User, datetime]:
         """User plus access-token expiry, in one query."""
         row = await self.one(
             "SELECT u.id, u.provider, u.provider_subject, u.display_name, "
@@ -58,7 +60,7 @@ class IdempotencyStore(Store):
             user_id, method, path, key))
 
     async def complete(self, id_: UUID, status: int, body: bytes,
-                       headers: list | None = None) -> None:
+                       headers: list[Any] | None = None) -> None:
         await self.q().execute(
             "UPDATE idempotency_keys SET response_status = $2, response_body = $3, "
             "response_headers = $4 WHERE id = $1",

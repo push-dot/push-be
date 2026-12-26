@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from typing import Any
 from uuid import UUID
 
 from app.domain.entities import Experiment, ExperimentAssignment, ExperimentEvent
@@ -45,7 +46,7 @@ class ExperimentStore(Store):
             "ORDER BY key", group)
         return [r["key"] for r in rows]
 
-    async def result_counts(self, key: str) -> dict:
+    async def result_counts(self, key: str) -> dict[str, dict[str, Any]]:
         rows = await self.q().fetch(
             "SELECT variant, "
             "COUNT(DISTINCT user_id) FILTER (WHERE event = 'exposure') "

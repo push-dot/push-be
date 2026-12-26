@@ -1,9 +1,15 @@
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 from app.domain import posting_fit as fit
 from app.framework.fit_judge import judge_fit
 from app.framework.permit import AiPermit
 from app.jsonutil import dump
+
+if TYPE_CHECKING:
+    from app.domain.services.ai import AIGate
 
 _CACHED = (
     "SELECT c.fit_score, c.parts, c.top_gap, c.plan FROM posting_fit_cache c "
@@ -29,7 +35,7 @@ _COMPANY_POSTING = (
 _PLAN = "SELECT plan FROM users WHERE id = $1"
 
 
-async def read_plan(query, user_id) -> str:
+async def read_plan(query: Any, user_id: UUID | str | None) -> str:
     if query is None or user_id is None:
         return "FREE"
     row = await query.fetchrow(_PLAN, user_id)
@@ -38,16 +44,16 @@ async def read_plan(query, user_id) -> str:
     return fit.plan_name(row["plan"])
 
 
-async def company_posting(query, posting_id, company_id):
+async def company_posting(query: Any, posting_id: UUID | None, company_id: UUID | str | None) -> Any:
     if query is None or posting_id is None or company_id is None:
         return None
     return await query.fetchrow(_COMPANY_POSTING, posting_id, company_id)
 
 
 async def load_fit(
-    query, user_id: UUID, posting_id: UUID, document_id: UUID, *,
-    gate=None, job_id=None, cls=None,
-) -> dict | None:
+    query: Any, user_id: UUID, posting_id: UUID, document_id: UUID, *,
+    gate: AIGate | None = None, job_id: UUID | str | None = None, cls: Any = None,
+) -> dict[str, Any] | None:
     row = await query.fetchrow(_INPUTS, user_id, posting_id, document_id)
     if row is None:
         return None

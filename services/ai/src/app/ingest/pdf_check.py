@@ -35,7 +35,7 @@ def _is_scan(page: Any, text: str) -> bool:
     return _shows_something(page)
 
 
-def inspect_pdf(data: bytes) -> dict:
+def inspect_pdf(data: bytes) -> dict[str, Any]:
     import pypdfium2 as pdfium
 
     pdf = pdfium.PdfDocument(data)
@@ -58,7 +58,7 @@ def inspect_pdf(data: bytes) -> dict:
         pdf.close()
 
 
-async def check_pdf(data: bytes) -> dict:
+async def check_pdf(data: bytes) -> dict[str, Any]:
     """readable, scannedPage, residentNumber and, only with such a number, the masked text. A PDF that cannot be
     opened in time is not readable."""
     # Imported here: the child runs this file as a script and has no app package.

@@ -4,6 +4,10 @@ from __future__ import annotations
 
 import contextvars
 import re
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from app.db import DB
 
 turn_lang: contextvars.ContextVar[str] = contextvars.ContextVar("turn_lang", default="ko")
 # The language of the app that sent the job. Its own lines (waiting, thinking, a tool's line)
@@ -141,7 +145,7 @@ _RECENT = (
 )
 
 
-async def lang_of_turn(db, payload: dict) -> str:
+async def lang_of_turn(db: DB, payload: dict[str, Any]) -> str:
     """A card tap or a server-written note has no words of the user's: their last ones decide."""
     text = "" if payload.get("system_note") else str(payload.get("text") or "")
     if text.strip():

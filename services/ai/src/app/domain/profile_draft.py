@@ -12,7 +12,7 @@ _YEAR_MONTH = re.compile(r"^(\d{4})[.-](\d{1,2})$")
 _YEAR_MONTH_DAY = re.compile(r"^(\d{4})[.-](\d{1,2})[.-](\d{1,2})$")
 
 
-def parse_profile_draft(text: str) -> dict:
+def parse_profile_draft(text: str) -> dict[str, Any]:
     draft: dict[str, Any] = {
         "displayName": "",
         "headline": "",
@@ -83,20 +83,20 @@ def _skills(value: str) -> list[str]:
     return [item.strip() for item in value.split(",") if item.strip()]
 
 
-def _career(line: str) -> dict | None:
+def _career(line: str) -> dict[str, str] | None:
     if line.count("|") != 3:
         return None
     company, title, start, end = (part.strip() for part in line.split("|"))
     return {"company": company, "title": title, "start": start, "end": end}
 
 
-def _text(value) -> str:
+def _text(value: Any) -> str:
     if value is None:
         return ""
     return str(value).strip()
 
 
-def _period(value) -> str:
+def _period(value: Any) -> str:
     text = _text(value)
     if text == "현재":
         return ""
@@ -113,7 +113,7 @@ def _paragraphs(text: str) -> list[str]:
     return [line.strip() for line in text.splitlines() if line.strip()]
 
 
-def _career_line(career: dict) -> str:
+def _career_line(career: dict[str, Any]) -> str:
     company = _text(career.get("company"))
     title = _text(career.get("title"))
     start = _period(career.get("start"))
@@ -127,7 +127,7 @@ def _career_line(career: dict) -> str:
     return " | ".join(parts)
 
 
-def _project_line(project: dict) -> str:
+def _project_line(project: dict[str, Any]) -> str:
     name = _text(project.get("name"))
     description = _text(project.get("description"))
     if not name:
@@ -137,8 +137,8 @@ def _project_line(project: dict) -> str:
     return f"{name} — {description}"
 
 
-def draft_to_document(draft: dict, raw_text: str) -> tuple[dict, list[Block]]:
-    nodes: list[dict] = []
+def draft_to_document(draft: dict[str, Any], raw_text: str) -> tuple[dict[str, Any], list[Block]]:
+    nodes: list[dict[str, Any]] = []
     blocks: list[Block] = []
 
     def add(kind: str, text: str, level: int | None = None) -> None:

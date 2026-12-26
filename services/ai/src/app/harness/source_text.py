@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 from app.domain.resident_number import mask_resident_numbers
@@ -8,6 +9,9 @@ from app.infrastructure.files import stored_bytes
 from app.ingest.pdf_text import read_pdf_text
 from app.ingest.text_quality import UNREADABLE, assess_text_quality
 from app.rag.readers import DOCX, docx_text
+
+if TYPE_CHECKING:
+    from app.db import DB
 
 # Per-document and total caps for text injected into a plain chat turn. One place, so the runtime
 # and the resume flow cannot drift apart.
@@ -27,14 +31,14 @@ UNREAD_NOTES = {
 }
 
 
-def _uuid(value) -> UUID | None:
+def _uuid(value: object) -> UUID | None:
     try:
         return UUID(str(value))
     except (TypeError, ValueError, AttributeError):
         return None
 
 
-async def read_source_text(db, user_id, source_id) -> dict | None:
+async def read_source_text(db: DB | None, user_id: UUID | str | None, source_id: UUID | str | None) -> dict[str, Any] | None:
     """A stored source's text, or None when the id is not one of the user's sources.
 
     Readable: {"title", "text"}. A source that exists but cannot be read: {"error"}. A scan names why it was not

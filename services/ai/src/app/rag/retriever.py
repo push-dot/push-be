@@ -1,7 +1,18 @@
+from __future__ import annotations
+
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 from uuid import UUID
 
 from app.rag.tenant import Tenant
+
+if TYPE_CHECKING:
+    from llama_index.core.schema import NodeWithScore
+
+    from app.db import DB
+    from app.embedding.port import EmbeddingPort
+    from app.embedding.similarity import SimilarityReranker
+    from app.embedding.tei import TeiReranker
 
 CANDIDATES = 30
 
@@ -17,7 +28,7 @@ class Hit:
 
 
 class Retriever:
-    def __init__(self, db, embedder, reranker, candidates: int = CANDIDATES):
+    def __init__(self, db: DB, embedder: EmbeddingPort, reranker: TeiReranker | SimilarityReranker, candidates: int = CANDIDATES):
         self.db = db
         self.embedder = embedder
         self.reranker = reranker
@@ -29,7 +40,7 @@ class Retriever:
             raise ValueError("search requires a tenant")
         return await self._search_llamaindex(query, tenant, k, kinds)
 
-    async def _search_llamaindex(self, query: str, tenant: Tenant, k: int, kinds: list[str] | None):
+    async def _search_llamaindex(self, query: str, tenant: Tenant, k: int, kinds: list[str] | None) -> list[Hit]:
         from llama_index.core import VectorStoreIndex
         from llama_index.core.vector_stores.types import (
             FilterOperator,
@@ -60,7 +71,7 @@ class Retriever:
         return [_hit(item) for item in reranked]
 
 
-def _hit(item) -> Hit:
+def _hit(item: NodeWithScore) -> Hit:
     meta = item.node.metadata
     document_id = meta.get("document_id")
     return Hit(

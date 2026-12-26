@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+from typing import Any
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -51,5 +52,5 @@ class IdempotencyRecord(BaseModel):
     request_hash: str
     response_status: int | None = None
     response_body: bytes | None = None
-    response_headers: list | None = None
+    response_headers: list[Any] | None = None
     created_at: datetime

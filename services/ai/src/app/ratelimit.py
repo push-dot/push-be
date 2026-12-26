@@ -12,7 +12,7 @@ import logging
 import os
 import time
 from collections import deque
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from app.jobs import queue_backend
 
@@ -210,7 +210,7 @@ async def allow_redis(kind: str, key: str, limit: int,
     return hits <= limit
 
 
-async def allow(pool, kind: str, key: str, limit: int,
+async def allow(pool: Any, kind: str, key: str, limit: int,
                 now: float | None = None) -> bool:
     """Postgres shared counter (Workers parity tests, non-request callers)."""
     global _warned_missing
@@ -243,7 +243,7 @@ async def allow(pool, kind: str, key: str, limit: int,
         return _memory.allow(bucket, limit, moment)
 
 
-async def sweep(pool) -> None:
+async def sweep(pool: Any) -> None:
     """Drop expired minute buckets. Called from the existing cron."""
     if pool is None:
         return

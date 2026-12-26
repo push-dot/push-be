@@ -6,6 +6,7 @@ import asyncio
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from typing import Any
 
 from app.framework.tasks import spawn
 from app.harness.evidence_loop import stats
@@ -15,9 +16,9 @@ from app.harness.evidence_loop.subagent import timed
 @dataclass(frozen=True)
 class Task:
     name: str                                  # owns state entry "01_agent_<name>.json"
-    run: Callable[[], Awaitable[dict]]         # must return a dict
+    run: Callable[[], Awaitable[dict[str, Any]]]         # must return a dict[str, Any]
     seconds: float | None = None               # None: subagent.SUB_SECONDS, read when the stage runs
-    findings: list[dict] | None = None         # shared list, so a late task keeps what it verified
+    findings: list[dict[str, Any]] | None = None         # shared list, so a late task keeps what it verified
 
 
 def entry(name: str) -> str:
@@ -25,8 +26,8 @@ def entry(name: str) -> str:
 
 
 async def run_stage(tasks: list[Task], *,
-                    save: Callable[[str, dict], Awaitable[None]] | None = None,
-                    name: str | None = None) -> dict:
+                    save: Callable[[str, dict[str, Any]], Awaitable[None]] | None = None,
+                    name: str | None = None) -> dict[str, Any]:
     """{"out": {name: dict}, "late": [name], "failed": [name], "seconds": float}. `save(entry, out)` runs
     for each task that finished in time. The stage is marked on the bound turn as `name`, by default
     the task names joined with `+`."""

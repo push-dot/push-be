@@ -8,22 +8,27 @@ from __future__ import annotations
 
 import contextvars
 import re
+from typing import TYPE_CHECKING, Any
 from urllib.parse import unquote, urlsplit
+from uuid import UUID
 
 from langgraph.types import Command
 
 from app.harness.policy import Exposure
 
+if TYPE_CHECKING:
+    from app.db import DB
+
 _CAP = 8
 
-turn_model: contextvars.ContextVar = contextvars.ContextVar("harness_turn_model", default=None)
+turn_model: contextvars.ContextVar[Any] = contextvars.ContextVar("harness_turn_model", default=None)
 
 
-def enter_flow(name: str, **update) -> Command:
+def enter_flow(name: str, **update: Any) -> Command[Any]:
     return Command(update=update, goto=name)
 
 
-async def drop_flow_notes(db, conversation_id) -> None:
+async def drop_flow_notes(db: DB, conversation_id: UUID | str | None) -> None:
     """The notes ledger and stage entries live per conversation, a flow per posting: a flow that
     starts without the last flow's inputs must not read its evidence, ask slot or steer."""
     from app.harness.evidence_loop.workspace import NOTES_FILE

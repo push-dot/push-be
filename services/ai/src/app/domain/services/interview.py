@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from typing import TYPE_CHECKING, Any, cast
 from uuid import UUID, uuid4
 
 from app.clock import utcnow
@@ -16,6 +17,9 @@ from app.infrastructure.store_jobs import JobStore
 from app.infrastructure.store_operations import OperationStore
 from app.jsonutil import _ts
 
+if TYPE_CHECKING:
+    from langchain_core.language_models import BaseChatModel
+
 
 class InterviewService:
     def __init__(self, db: DB, ai: AIGate):
@@ -28,11 +32,11 @@ class InterviewService:
         self.ai = ai
 
     async def prepare(self, user_id: UUID, id_: UUID, expected: int,
-                      ai: ent.AiOptions | None, model=None) -> ent.Operation:
+                      ai: ent.AiOptions | None, model: BaseChatModel | None = None) -> ent.Operation:
         """``model`` is the chat turn's model; None (the REST path) keeps the rule-based output."""
         await self.ai.check(user_id, ai)
 
-        async def load():
+        async def load() -> tuple[ent.InterviewSession, ent.JobPosting, list[ent.CareerEvidence], dict[str, Any]]:
             try:
                 v = await self.interviews.get(user_id, id_)
             except NotFoundError:
@@ -66,7 +70,7 @@ class InterviewService:
             for cs in v.company_sources:
                 claim = cs.source_text
                 if code_point_len(claim) > 200:
-                    claim = code_point_slice(claim, 0, 200)
+                    claim = cast("str", code_point_slice(claim, 0, 200))
                 research.append({
                     "claim": claim, "sourceUrl": cs.source_url,
                     "accessedAt": _ts(cs.accessed_at),
@@ -75,7 +79,7 @@ class InterviewService:
                      "research": research}
             return v, job, rows, value
 
-        async def save(application_id, value):
+        async def save(application_id: UUID, value: dict[str, Any]) -> ent.Operation:
             now = utcnow()
             op = ent.Operation(
                 id=uuid4(), user_id=user_id, type=ent.OP_INTERVIEW_PREPARE,
@@ -87,7 +91,7 @@ class InterviewService:
             return op
 
         if model is None:
-            async def work():
+            async def work() -> ent.Operation:
                 v, _, _, value = await load()
                 return await save(v.application_id, value)
 

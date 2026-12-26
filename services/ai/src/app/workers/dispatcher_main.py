@@ -13,7 +13,7 @@ from app.queue.streams import StreamQueue
 ADMIN_TOKEN_NAME = re.compile(r"[a-z0-9-]{1,32}")
 
 
-def parse_admin_tokens(raw: str) -> dict:
+def parse_admin_tokens(raw: str) -> dict[str, str]:
     """ADMIN_TOKENS is name:token,name:token. Bad entries are skipped, never logged."""
     tokens = {}
     for number, entry in enumerate(raw.split(","), 1):
@@ -30,7 +30,7 @@ def parse_admin_tokens(raw: str) -> dict:
     return tokens
 
 
-async def open_db():
+async def open_db() -> PgJobs:
     import asyncpg
 
     from app.db import _init_conn

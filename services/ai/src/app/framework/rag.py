@@ -2,16 +2,17 @@ from __future__ import annotations
 
 import logging
 import os
+from typing import Any
 
 
-def format_section(hits: list[dict]) -> str:
+def format_section(hits: list[dict[str, Any]]) -> str:
     if not hits:
         return ""
     return "[관련 근거]\n" + "\n\n".join(
         "- " + hit["title"] + "\n" + hit["text"] for hit in hits)
 
 
-async def _index_evidence(svc, state) -> None:
+async def _index_evidence(svc: Any, state: dict[str, Any]) -> None:
     try:
         user_id = state["user_id"]
         store = svc.nodes
@@ -38,10 +39,10 @@ async def _index_evidence(svc, state) -> None:
             continue
 
 
-_shared: dict = {}
+_shared: dict[str, Any] = {}
 
 
-def _retriever(svc):
+def _retriever(svc: Any) -> Any:
     if "retriever" not in _shared:
         import httpx
 
@@ -57,7 +58,7 @@ def _retriever(svc):
     return _shared["retriever"]
 
 
-async def search_career_context(svc, state, seen: set) -> str:
+async def search_career_context(svc: Any, state: dict[str, Any], seen: set[str]) -> str:
     from app.rag.tenant import Tenant
 
     await _index_evidence(svc, state)
@@ -68,5 +69,5 @@ async def search_career_context(svc, state, seen: set) -> str:
         for hit in hits if str(hit.source_id) not in seen])
 
 
-async def collect_evidence(svc, state, seen: set) -> str:
+async def collect_evidence(svc: Any, state: dict[str, Any], seen: set[str]) -> str:
     return await search_career_context(svc, state, seen)

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import ClassVar
+from typing import Any, ClassVar
 from uuid import UUID
 
 from pydantic import Field
@@ -70,7 +70,7 @@ class Block(Model):
 
 
 class QualityIssue(OmitModel):
-    _omit_none: ClassVar[frozenset] = frozenset({"block_id"})
+    _omit_none: ClassVar[frozenset[str]] = frozenset({"block_id"})
     code: str
     severity: str
     block_id: str | None = None
@@ -92,7 +92,7 @@ class DocumentVersion(Model):
     document_id: UUID
     application_id: UUID | None = None
     number: int
-    content: dict
+    content: dict[str, Any]
     blocks: list[Block] = []
     change_note: str = ""
     quality: Quality = Field(default_factory=Quality)
@@ -126,7 +126,7 @@ class ExportValidation(Model):
 
 
 class ExportResult(OmitModel):
-    _omit_none: ClassVar[frozenset] = frozenset({"page_count", "error_code"})
+    _omit_none: ClassVar[frozenset[str]] = frozenset({"page_count", "error_code"})
     sha256: str
     byte_length: int
     page_count: int | None = None
@@ -142,7 +142,7 @@ class DocumentExport(Model):
     format: str
     template: str
     language: str = ""
-    content: dict
+    content: dict[str, Any]
     blocks: list[Block] = []
     content_hash: str
     status: str = "READY_TO_RENDER"

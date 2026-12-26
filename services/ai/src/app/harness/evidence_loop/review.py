@@ -3,6 +3,7 @@ tied to an item of the subject. They never rewrite; the main model decides."""
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
 from app.harness.evidence_loop.stage import Task, run_stage
 from app.harness.evidence_loop.subagent import Emit, line, single_call
@@ -19,15 +20,15 @@ class Reviewer:
     stance: str     # system prompt: who they are and what they object to
 
 
-async def run_reviewers(model, reviewers: list[Reviewer], subject: dict, emit: Emit, *,
-                        seconds: float = 45) -> dict:
+async def run_reviewers(model: Any, reviewers: list[Reviewer], subject: dict[str, Any], emit: Emit, *,
+                        seconds: float = 45) -> dict[str, Any]:
     """{"objections": [{"by", "target", "objection"}], "late": [name], "failed": [name]}. An
     objection whose target is not an id in subject["items"] is dropped. A reviewer whose answer has
     no objection list failed: an unreadable answer is not "no objections"."""
     ids = {str(item.get("id")) for item in subject.get("items") or [] if isinstance(item, dict)}
 
     def task(reviewer: Reviewer) -> Task:
-        async def run() -> dict:
+        async def run() -> dict[str, Any]:
             emit(line(reviewer.name, "run", reviewer.summary, ""))
             out = await single_call(model, reviewer.stance + "\n\n" + _FORMAT, {"subject": subject})
             if not isinstance(out.get("objections"), list):
