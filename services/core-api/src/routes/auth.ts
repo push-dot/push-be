@@ -1,7 +1,8 @@
 import { endAllConnections } from "../connections-off.ts";
 import { stopCalendarWatches } from "./google-calendar.ts";
 import { verifyPkce } from "../crypto.ts";
-import { isMissingRelation, isUndefinedColumn, isUnique, query, one } from "../db.ts";
+import { boundTransaction, lockOwner } from "../billing/credits.ts";
+import { isLockTimeout, isMissingRelation, isUndefinedColumn, isUnique, query, one } from "../db.ts";
 import type { Row } from "../db.ts";
 import { HttpError, asBool, data, sha256Hex } from "../http.ts";
 import { errorForLog } from "../error-log.ts";
@@ -27,7 +28,7 @@ const LOGOUT = "WITH target AS (SELECT t.id, t.user_id, t.revoked_reason, to_jso
   + "revoked AS (UPDATE refresh_tokens SET revoked_at = $2, revoked_reason = 'logout' WHERE id IN (SELECT id FROM ids) AND revoked_at IS NULL), devices AS (DELETE FROM user_devices WHERE user_id IN (SELECT user_id FROM target) AND ($3::text IS NULL AND $4::text = 'push' OR token = $3::text) AND app = $4::text) UPDATE access_tokens SET expires_at = $2 WHERE refresh_token_id IN (SELECT id FROM ids)";
 // The locks of a repeated refresh, in its order, so that LOGOUT starts after one in progress and sees its pair.
 const LOGOUT_OWNER = "SELECT u.id FROM users u JOIN refresh_tokens t ON t.user_id = u.id WHERE t.token_hash = $1 FOR SHARE OF u";
-const LOGOUT_BEFORE = "SELECT r.id FROM refresh_tokens t JOIN refresh_tokens r ON r.id::text = to_jsonb(t) ->> 'replaces' WHERE t.token_hash = $1 FOR UPDATE OF r";
+const LOGOUT_BEFORE = "SELECT r.id FROM refresh_tokens t JOIN refresh_tokens r ON r.id = (to_jsonb(t) ->> 'replaces')::uuid WHERE t.token_hash = $1 FOR UPDATE OF r";
 const LOGOUT_SENT = "SELECT id FROM refresh_tokens WHERE token_hash = $1 FOR UPDATE";
 const EXCHANGE_COLS = "code, user_id, code_challenge, expires_at, used_at, provider, provider_subject, email, email_verified, display_name, account_type";
 
@@ -126,12 +127,27 @@ export async function revokeAll(ctx: Ctx, userId: string, reason: RevokeReason):
 // Reasons of a token that was used up: sending it again ends every session, except the one repeat below.
 const USED_UP = new Set(["rotated", "reuse", "repeated"]);
 
+// The users row first: a pair being written for this user is committed before the ending reads which sessions there are.
+const endReused = async (ctx: Ctx, userId: string): Promise<void> => {
+  try {
+    await (ctx.deps.transaction ?? ((work) => work(ctx.deps.query)))(async (q) => {
+      await boundTransaction(q, "3s");
+      await lockOwner(q, "PERSONAL", userId);
+      await revokeAll({ ...ctx, deps: { ...ctx.deps, query: q } }, userId, "reuse");
+    });
+  } catch (error) {
+    if (!isLockTimeout(error)) {throw error;}
+    // Without the lock rather than not at all.
+    await revokeAll(ctx, userId, "reuse");
+  }
+};
+
 /** A used token sent again: a fresh pair if its replacement was never used, else all sessions end. */
 const sentAgain = async (ctx: Ctx, rec: Row, reason: string): Promise<Response> => {
   const session = reason === "rotated" ? await repeatRotated(ctx, String(rec.user_id), String(rec.id)) : null;
   if (session) {return data(200, session, ctx.rid);}
   console.warn("refresh reused: sessions ended");
-  await revokeAll(ctx, String(rec.user_id), "reuse");
+  await endReused(ctx, String(rec.user_id));
   throw new HttpError(401, "SESSION_REPLACED", "refresh token was already used");
 };
 

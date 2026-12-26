@@ -5,10 +5,12 @@ import { after, before, test } from "node:test";
 
 import type { Query } from "../src/db.ts";
 import { handle } from "../src/handler.ts";
+import type { Deps } from "../src/handler.ts";
 import { sha256Hex } from "../src/http.ts";
 import { queryToleratingCompany, AUTH_SQL, AUTH_RATE_SQL } from "../../gateway/src/middleware/ratelimit-sql.ts";
 import { botsPg } from "../test-support/bots-pg.ts";
 import type { BotsPg, Person } from "../test-support/bots-pg.ts";
+import { whileHeld } from "../test-support/held.ts";
 import { everyOrder } from "../test-support/orders.ts";
 import type { Side } from "../test-support/orders.ts";
 
@@ -23,14 +25,14 @@ const sql = async (text: string, params: Array<unknown> = []) => (await db!.pg.q
 
 const realQuery: Query = async (text, params) => (text.includes("rate_limits") ? { rows: [{ hits: 1 }], rowCount: 1 } : db!.pg.query(text, params));
 
-type Call = { body?: unknown; access?: string; on?: Side; query?: Query };
+type Call = { body?: unknown; access?: string; on?: Side; query?: Query; transaction?: Deps["transaction"] };
 type Answer = { error?: { code: string }; data?: { accessToken: string; refreshToken: string; user: { companyId: string | null } } };
-const call = async (method: string, path: string, { body, access, on, query }: Call = {}) => {
+const call = async (method: string, path: string, { body, access, on, query, transaction = db!.pg.transaction }: Call = {}) => {
   const headers = new Headers({ "content-type": "application/json", "idempotency-key": randomUUID() });
   if (access) {headers.set("authorization", `Bearer ${access}`);}
   const own = query ?? realQuery;
   const res = await handle(new Request("https://core.example/api/v1" + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) }),
-    { APP_ENV: "production" }, { transaction: db!.pg.transaction, now: () => new Date(), ...on?.deps, query: on ? on.wrap(own) : own });
+    { APP_ENV: "production" }, { transaction, now: () => new Date(), ...on?.deps, query: on ? on.wrap(own) : own });
   const text = await res.text();
   const json: Answer = text ? JSON.parse(text) : {};
   return { status: res.status, code: json.error?.code, data: json.data };
@@ -270,3 +272,44 @@ for (const [which, out] of Object.entries(outWith)) {
     }
   });
 }
+
+/** A refresh whose statements and transactions all run on `q`, so nothing it wrote is committed before the holder. */
+const refreshOn = (q: Query, refreshToken: string) => call("POST", "/auth/refresh", {
+  body: { refreshToken },
+  query: async (text, params) => (text.includes("rate_limits") ? { rows: [{ hits: 1 }], rowCount: 1 } : q(text, params)),
+  transaction: (work) => work(q),
+});
+
+const nothingLives = async (user: Person): Promise<void> => {
+  assert.equal(await living(user), 0, "refresh tokens");
+  const [row] = await sql("SELECT count(*)::int AS n FROM access_tokens WHERE user_id = $1 AND expires_at > now()", [user.id]);
+  assert.equal(row.n, 0, "access tokens");
+};
+
+/** `older` was rotated twice over: sending it ends all. `sent` may still be repeated. */
+const twice = async () => {
+  const { user, sent: older, first } = await rotated();
+  await pairOf(first.refreshToken);
+  return { user, older, sent: first.refreshToken };
+};
+
+for (const [first, held, waiting] of [["a repeat", "sent", "older"], ["the ending", "older", "sent"]] as const) {
+  test(`an older used token beside a repeat, ${first} first: nothing stays alive`, skip, async () => {
+    const made = await twice();
+    await whileHeld(db!.pg, async (q) => {
+      await refreshOn(q, made[held]);
+      return { rows: [], rowCount: 0 };
+    }, [() => refresh(made[waiting])]);
+    await nothingLives(made.user);
+  });
+}
+
+test("the sessions are ended also when the users row stays locked", skip, async () => {
+  const made = await twice();
+  await db!.pg.transaction!(async (q) => {
+    await q("SELECT id FROM users WHERE id = $1 FOR SHARE", [made.user.id]);
+    const res = await refresh(made.older);
+    assert.deepEqual([res.status, res.code], [401, "SESSION_REPLACED"]);
+    await nothingLives(made.user);
+  });
+});
