@@ -4,8 +4,10 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from collections.abc import Coroutine
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
+from uuid import UUID
 
 from app.domain import entities as ent
 from app.framework.tasks import spawn
@@ -18,10 +20,13 @@ from app.harness.runtime_state import (
 from app.harness.sources import listed
 from app.jsonutil import to_jsonable
 
+if TYPE_CHECKING:
+    from app.db import DB
+
 _PLACEHOLDER_TITLES = {"새 채팅", "New chat", ""}
 
 
-async def _shield_settle_turn(coro) -> None:
+async def _shield_settle_turn(coro: Coroutine[Any, Any, object]) -> None:
     """Finish usage settle/release when the stream generator is torn down on shutdown."""
     task = spawn(coro, name="runtime.settle_turn")
     try:
@@ -31,7 +36,7 @@ async def _shield_settle_turn(coro) -> None:
         raise
 
 
-async def _save_resume_state(db, conversation_id, values: dict) -> None:
+async def _save_resume_state(db: DB, conversation_id: UUID | str, values: dict[str, Any]) -> None:
     saved = {key: values.get(key) for key in _RESUME_KEYS if key in values}
     await db.q().execute(
         "UPDATE conversations SET resume_state = $2::jsonb WHERE id = $1",
@@ -40,7 +45,7 @@ async def _save_resume_state(db, conversation_id, values: dict) -> None:
     )
 
 
-async def _remember_turn(db, payload: dict, reply: str) -> None:
+async def _remember_turn(db: DB, payload: dict[str, Any], reply: str) -> None:
     from app.harness.personal.conversation_memory import (
         SAVE_TIMEOUT_S,
         note_failed_save,
@@ -60,7 +65,7 @@ async def _remember_turn(db, payload: dict, reply: str) -> None:
         note_failed_save()
 
 
-async def _persist_user_text(svc, payload: dict[str, Any]) -> None:
+async def _persist_user_text(svc: Any, payload: dict[str, Any]) -> None:
     if not _user_text(payload):
         return
     conversation = await svc.conversations.get(payload["user_id"], payload["conversation_id"])
@@ -68,7 +73,7 @@ async def _persist_user_text(svc, payload: dict[str, Any]) -> None:
     await svc.conversations.upsert_user_message(_user_message(payload, conversation, now))
 
 
-async def _persist(svc, payload: dict, reply: str, ai, turn: dict,
+async def _persist(svc: Any, payload: dict[str, Any], reply: str, ai: ent.AiOptions | None, turn: dict[str, Any],
     error: ent.OperationError | None = None) -> ent.Operation:
     from app.domain.services.ai_service import record_usage
     user_id = payload["user_id"]
@@ -98,7 +103,7 @@ async def _persist(svc, payload: dict, reply: str, ai, turn: dict,
 
     found = listed()
 
-    async def work():
+    async def work() -> None:
         if text:
             await svc.conversations.upsert_user_message(user_msg)
         await svc.conversations.create_message(assistant_msg)

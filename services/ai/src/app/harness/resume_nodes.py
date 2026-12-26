@@ -36,6 +36,8 @@ from app.harness.turn_context import _context, _human_text
 from app.jsonutil import to_jsonable
 
 if TYPE_CHECKING:
+    from langchain_core.runnables import RunnableConfig
+
     from app.harness.graph import PersonalState
 
 
@@ -102,7 +104,7 @@ async def route(deps: GraphDeps, state: PersonalState) -> dict[str, Any] | Comma
         thread=str(state.get("conversation_id") or "") or None,
     )
 
-    def finish(result):
+    def finish(result: Any) -> Any:
         return merge_memory(memory, result)
 
     if state.get("code_tap"):
@@ -160,7 +162,7 @@ async def route(deps: GraphDeps, state: PersonalState) -> dict[str, Any] | Comma
 
 
 async def resume_flow(
-    deps: GraphDeps, subgraph, state: PersonalState, config
+    deps: GraphDeps, subgraph: Any, state: PersonalState, config: RunnableConfig
 ) -> dict[str, Any] | Command[Any]:
     parent_config = get_config()
     writer = _stream_writer()

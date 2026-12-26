@@ -65,7 +65,7 @@ async def _read(deps: GraphDeps, state: dict[str, Any], background: bool) -> Rea
     lines: list[str] = []
     quick_block: SystemMessage | None = None
     kept: list[str] = []
-    titles: list = []
+    titles: list[Any] = []
     recalled: list[str] = []
     work = digest = asked = None
     if deps.spec.id == "personal" and not background:
@@ -79,7 +79,7 @@ async def _read(deps: GraphDeps, state: dict[str, Any], background: bool) -> Rea
     return Reads(lines, kept, titles, recalled, work, digest, asked, quick_block)
 
 
-def _prepare(deps: GraphDeps, state: dict[str, Any], messages: list[Any], chat) -> Call:
+def _prepare(deps: GraphDeps, state: dict[str, Any], messages: list[Any], chat: Any) -> Call:
     """The closing note of a turn over a limit, the offered tools and the messages as sent."""
     stopped = int(state.get("declines") or 0) >= rejection.MAX_DECLINES
     repeated = bool(state.get("force_text"))
@@ -127,7 +127,7 @@ async def _ask(state: dict[str, Any], turn: Call, run_messages: list[Any]) -> An
     )
 
 
-async def _call_model(state: dict[str, Any], turn: Call, chat, remembered: str) -> tuple[Any, str]:
+async def _call_model(state: dict[str, Any], turn: Call, chat: Any, remembered: str) -> tuple[Any, str]:
     """(the reply, why the credits ran short or ""); a too long context or short credits are answered."""
     short = ""
     try:
@@ -167,7 +167,7 @@ async def _call_model(state: dict[str, Any], turn: Call, chat, remembered: str) 
     return reply, short
 
 
-def _log_empty(state: dict[str, Any], over: bool, reply, attempt: int) -> None:
+def _log_empty(state: dict[str, Any], over: bool, reply: Any, attempt: int) -> None:
     meta = getattr(reply, "response_metadata", None) or {}
     log_event(
         TURN_EMPTY_REPLY,
@@ -181,7 +181,7 @@ def _log_empty(state: dict[str, Any], over: bool, reply, attempt: int) -> None:
     )
 
 
-async def _settle(state: dict[str, Any], turn: Call, reply, short: str) -> Any:
+async def _settle(state: dict[str, Any], turn: Call, reply: Any, short: str) -> Any:
     """The reply the turn keeps: a blank one retried, a question in text turned into its call."""
     if not turn.plan_only and _blank(reply):
         _log_empty(state, turn.over, reply, 1)
@@ -207,7 +207,7 @@ async def _settle(state: dict[str, Any], turn: Call, reply, short: str) -> Any:
 
 
 def _update(
-    deps: GraphDeps, state: dict[str, Any], reply, shortened: list[Any], lines: list[str]
+    deps: GraphDeps, state: dict[str, Any], reply: Any, shortened: list[Any], lines: list[str]
 ) -> dict[str, Any]:
     update = (
         {"others_in_prompt": bool(lines), "code_request": False}

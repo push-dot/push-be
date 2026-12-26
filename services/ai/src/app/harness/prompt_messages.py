@@ -3,8 +3,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Awaitable
 from datetime import UTC, datetime
-from typing import Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from langchain_core.messages import HumanMessage, SystemMessage
 
@@ -18,8 +19,11 @@ from app.harness.quick_start_resume import _resume_dict
 from app.harness.reply_lang import english_note, turn_lang
 from app.harness.turn_notes import ATTACHED_NOTE
 
+if TYPE_CHECKING:
+    from app.db import DB
 
-async def _or_nothing(read) -> list:
+
+async def _or_nothing(read: Awaitable[list[Any]]) -> list[Any]:
     """A read the prompt can do without."""
     try:
         return await read
@@ -28,7 +32,7 @@ async def _or_nothing(read) -> list:
         return []
 
 
-async def _prompt_reads(db, state: dict) -> list:
+async def _prompt_reads(db: DB, state: dict[str, Any]) -> list[Any]:
     """What a personal Bot's prompt is built from, in the order the agent node names it."""
     from app.harness.personal.conversation_memory import recall_lines
     from app.harness.personal.memories import memory_bot_id, memory_lines
@@ -148,7 +152,7 @@ def build_messages(
     state: dict[str, Any],
     reads: Reads,
     messages: list[Any],
-    chat,
+    chat: Any,
     background: bool,
 ) -> tuple[list[Any], str]:
     """(the fixed prompt, the variable blocks and the thread; the summary)."""

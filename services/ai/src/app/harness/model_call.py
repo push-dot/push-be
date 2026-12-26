@@ -38,12 +38,12 @@ class StreamStalled(RuntimeError):
         self.emitted = emitted
 
 
-def _finish_reason(message) -> str:
+def _finish_reason(message: Any) -> str:
     meta = getattr(message, "response_metadata", None) or {}
     return str(meta.get("finish_reason") or "").strip().lower()
 
 
-def _refused_reply(text: str, *, user_id: str, conversation_id: str, job_id: str):
+def _refused_reply(text: str, *, user_id: str, conversation_id: str, job_id: str) -> AIMessage:
     emit({"type": "notice", "text": REFUSAL_NOTICE})
     log_event(
         MODEL_REFUSED,
@@ -55,17 +55,17 @@ def _refused_reply(text: str, *, user_id: str, conversation_id: str, job_id: str
     return AIMessage(content=f"{text}\n\n{REFUSAL_NOTICE}" if text else REFUSAL_NOTICE)
 
 
-async def _complete(chat, messages, *, text_only: bool = False, quiet: bool = False,
+async def _complete(chat: Any, messages: Any, *, text_only: bool = False, quiet: bool = False,
                     user_id: str = "", conversation_id: str = "",
                     first_chunk_timeout: float | None = None,
-                    idle_chunk_timeout: float | None = None):
+                    idle_chunk_timeout: float | None = None) -> Any:
     job_id = str(getattr(chat, "job_id", "") or "")
     first_limit = FIRST_CHUNK_TIMEOUT_S if first_chunk_timeout is None else first_chunk_timeout
     idle_limit = CHUNK_IDLE_TIMEOUT_S if idle_chunk_timeout is None else idle_chunk_timeout
     streams = getattr(chat, "astream", None) is not None
     live = streams and not text_only and not quiet
 
-    async def run_once(source, run_messages, *, attempt: int, before: str, last: bool):
+    async def run_once(source: Any, run_messages: Any, *, attempt: int, before: str, last: bool) -> tuple[Any, str, str]:
         """One call; returns its reply, its finish reason and the text it adds after `before`."""
         part = AnswerPart(before, sentences=last)
         if not streams:
@@ -121,7 +121,7 @@ async def _complete(chat, messages, *, text_only: bool = False, quiet: bool = Fa
             show(rest)
         return reply, finish, part.text
 
-    async def run(source, run_messages, *, before: str = "", last: bool = False):
+    async def run(source: Any, run_messages: Any, *, before: str = "", last: bool = False) -> tuple[Any, str, str]:
         try:
             return await run_once(source, run_messages, attempt=1, before=before, last=last)
         except StreamStalled as first:
@@ -182,7 +182,7 @@ async def _complete(chat, messages, *, text_only: bool = False, quiet: bool = Fa
     return reply
 
 
-def _continued(messages, said: str) -> list[Any]:
+def _continued(messages: Any, said: str) -> list[Any]:
     """The request that goes on after `said`. Without visible text it is the same request again: a provider can
     refuse an empty assistant message."""
     if not said.strip():
@@ -190,13 +190,13 @@ def _continued(messages, said: str) -> list[Any]:
     return [*messages, AIMessage(content=said), SystemMessage(content=CONTINUATION_NOTE)]
 
 
-def _continuing(chat):
+def _continuing(chat: Any) -> Any:
     """The same model with the least thinking: going on needs none, and thinking takes room from the text."""
     make = getattr(chat, "continuing", None)
     return chat if make is None else make()
 
 
-def _asks_in_text(state: dict, reply) -> bool:
+def _asks_in_text(state: dict[str, Any], reply: Any) -> bool:
     if reply is None or getattr(reply, "tool_calls", None):
         return False
     if (state.get("access_mode") or AccessMode.AUTO) != AccessMode.ALWAYS_ASK.value:

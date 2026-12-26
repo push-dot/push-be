@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
-from typing import Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from langchain_core.messages import (
     AIMessage,
@@ -87,19 +88,24 @@ from app.harness.turn import drop_flow_notes, turn_model
 from app.harness.write_gate import _seen_text
 from app.jsonutil import to_jsonable
 
+if TYPE_CHECKING:
+    from app.db import DB
+    from app.harness.runtime import HarnessRuntime
+    from app.harness.tools import HarnessSpec
+
 _TEXT_GATES = ("RESUME_GATE", "EMPLOYER_GATE")
 # The save runs after the answer, so this holds no one up; after this long it is given up.
 _INPUT_KEYS = ("pages", "attachments", "documentId", "postingId", "github", "links")
 
 
-def _final_text(values: dict) -> str:
+def _final_text(values: dict[str, Any]) -> str:
     for message in reversed(values.get("messages") or []):
         if isinstance(message, AIMessage):
             return _content(message)
     return ""
 
 
-def _flow_reply(snapshot) -> tuple[str, str]:
+def _flow_reply(snapshot: Any) -> tuple[str, str]:
     for task in getattr(snapshot, "tasks", ()) or ():
         values = getattr(getattr(task, "state", None), "values", None) or {}
         if not values.get("reply") and isinstance(values.get("flow"), dict):
@@ -127,7 +133,7 @@ class Sent:
 
 
 async def _read_message(
-    db, spec, payload: dict[str, Any], waiting, snapshot, resume: dict[str, Any], text: str
+    db: DB, spec: HarnessSpec, payload: dict[str, Any], waiting: Any, snapshot: Any, resume: dict[str, Any], text: str
 ) -> Reading:
     code_request = (spec.id == "personal" and bool(text.strip()) and not payload.get("system_note")
                     and code_session_request(text))
@@ -158,7 +164,7 @@ async def _read_message(
     return Reading(code_request, other, open_card, closing)
 
 
-async def _account_reads(runtime, payload: dict[str, Any], conversation: dict[str, Any], state: dict[str, Any]) -> None:
+async def _account_reads(runtime: HarnessRuntime, payload: dict[str, Any], conversation: dict[str, Any], state: dict[str, Any]) -> None:
     asked = (state["messages"]
              and str(state.get("origin") or "user_turn") == "user_turn")
     (state["unconnected"], state["memory_on"], state["terms_new"],
@@ -185,7 +191,7 @@ async def _account_reads(runtime, payload: dict[str, Any], conversation: dict[st
 
 
 async def _leave_waiting(
-    db, spec, payload: dict[str, Any], conversation: dict[str, Any], snapshot, waiting, closing: bool, state: dict[str, Any]
+    db: DB, spec: HarnessSpec, payload: dict[str, Any], conversation: dict[str, Any], snapshot: Any, waiting: Any, closing: bool, state: dict[str, Any]
 ) -> tuple[dict[str, Any], Any]:
     """Cards the message passes by, rejects or closes; the conversation and thread as it goes on."""
     if waiting is not None:
@@ -204,7 +210,7 @@ async def _leave_waiting(
     return conversation, snapshot
 
 
-def _heal(spec, payload: dict[str, Any], conversation: dict[str, Any], snapshot, waiting, state: dict[str, Any]) -> None:
+def _heal(spec: HarnessSpec, payload: dict[str, Any], conversation: dict[str, Any], snapshot: Any, waiting: Any, state: dict[str, Any]) -> None:
     # Heal calls a crashed turn left open too, or the provider rejects every later turn.
     crashed = None if waiting is not None else {"error": "TOOL_FAILED"}
     rerun = _already_ran(snapshot, payload.get("job_id"))
@@ -220,7 +226,7 @@ def _heal(spec, payload: dict[str, Any], conversation: dict[str, Any], snapshot,
             state["start_flow"] = start
 
 
-async def _seed_flow(runtime, payload: dict[str, Any], conversation: dict[str, Any], text: str, state: dict[str, Any]) -> None:
+async def _seed_flow(runtime: HarnessRuntime, payload: dict[str, Any], conversation: dict[str, Any], text: str, state: dict[str, Any]) -> None:
     """The context of a turn outside a flow, and the flow a saved state or a quick start opens."""
     saved = _saved_resume(conversation.get("resume_state"))
     context: Any = payload.get("context") if isinstance(payload.get("context"), dict) else {}
@@ -282,7 +288,7 @@ async def _seed_flow(runtime, payload: dict[str, Any], conversation: dict[str, A
 
 
 async def _new_turn(
-    runtime, spec, payload: dict[str, Any], conversation: dict[str, Any], snapshot, waiting, text: str,
+    runtime: HarnessRuntime, spec: HarnessSpec, payload: dict[str, Any], conversation: dict[str, Any], snapshot: Any, waiting: Any, text: str,
     reading: Reading, code_tap: str | None,
 ) -> dict[str, Any]:
     state = _state(payload, conversation)
@@ -316,7 +322,7 @@ async def _new_turn(
     return state
 
 
-async def _run_graph(runtime, graph, state, config: dict[str, Any], stream_mode, sent: Sent):
+async def _run_graph(runtime: HarnessRuntime, graph: Any, state: Any, config: dict[str, Any] | None, stream_mode: Any, sent: Sent) -> AsyncIterator[Any]:
     """The graph's events, the done event held back for the end of the turn."""
     try:
         async for item in runtime._stream_graph(graph, state, config, stream_mode):
@@ -334,9 +340,9 @@ async def _run_graph(runtime, graph, state, config: dict[str, Any], stream_mode,
 
 
 async def _close_turn(
-    runtime, graph, spec, payload: dict[str, Any], config: dict[str, Any], ai, turn: dict[str, Any], text: str, unasked: bool,
+    runtime: HarnessRuntime, graph: Any, spec: HarnessSpec, payload: dict[str, Any], config: dict[str, Any] | None, ai: Any, turn: dict[str, Any], text: str, unasked: bool,
     sent: Sent,
-):
+) -> AsyncIterator[tuple[str, Any]]:
     """Saves what the run left, says when it left nothing, and ends with the card and done events."""
     after = await graph.aget_state(config, subgraphs=True)
     stored = _saved_resume((after.values or {}).get("resume"))
@@ -389,7 +395,7 @@ async def _close_turn(
 
 
 async def _store_reply(
-    runtime, payload: dict[str, Any], after, ai, turn: dict[str, Any], sent: Sent
+    runtime: HarnessRuntime, payload: dict[str, Any], after: Any, ai: Any, turn: dict[str, Any], sent: Sent
 ) -> tuple[Any, str, str, str | None]:
     """(operation, reply, texts the model saw, what to say when there is no reply)."""
     operation = None
@@ -417,7 +423,7 @@ async def _store_reply(
     return operation, reply, seen, failed_said
 
 
-async def chat_turn(runtime, graph, payload, conversation, config, stream_mode, ai, turn, spec):
+async def chat_turn(runtime: HarnessRuntime, graph: Any, payload: dict[str, Any], conversation: dict[str, Any], config: dict[str, Any] | None, stream_mode: Any, ai: Any, turn: dict[str, Any], spec: HarnessSpec) -> AsyncIterator[Any]:
     """One turn: find where the thread stands, answer or close what waits, run, and close."""
     snapshot = await graph.aget_state(config)
     mark("state_read")

@@ -3,6 +3,8 @@
 One place for the wording, so every declined tool says the same thing.
 """
 
+from typing import Any
+
 DECLINED = "USER_DECLINED"
 # Two declines in one turn end tool use for the rest of that turn.
 MAX_DECLINES = 2
@@ -16,5 +18,5 @@ STOP_NOTE = (
 )
 
 
-def declined() -> dict:
+def declined() -> dict[str, Any]:
     return {"rejected": True, "reason": DECLINED, "instruction": NOTE}

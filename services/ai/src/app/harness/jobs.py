@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+from collections.abc import Awaitable, Callable
 from contextlib import aclosing
 from time import monotonic
 from typing import Any, Final, NoReturn, cast
@@ -177,7 +178,7 @@ async def _end_failed(
     raise JobFailed(error) from None
 
 
-async def run_queue_turn(svc, ctx, cancelled) -> dict:
+async def run_queue_turn(svc: Any, ctx: Any, cancelled: Callable[[Any], Awaitable[bool]]) -> dict[str, Any]:
     from app.domain.services.conversation import _live_event, done_payload
     from app.harness.model_call import StreamStalled
     from app.queue.worker import JobCancelled
@@ -191,7 +192,7 @@ async def run_queue_turn(svc, ctx, cancelled) -> dict:
     state = _turn_state(job, payload)
     # A card tap copies the origin of the run that showed the card, but the user is waiting for it.
     unasked = (payload.get("origin") or "user_turn") != "user_turn" and not payload.get("resume")
-    result: dict = {}
+    result: dict[str, Any] = {}
 
     english = resolve_lang(str(payload.get("text") or ""), payload.get("lang")) == "en"
     # Goes once before this run's first text, if the person already read part of an older answer.

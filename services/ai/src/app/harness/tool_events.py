@@ -16,7 +16,7 @@ if TYPE_CHECKING:
     from app.harness.graph import HarnessState
 
 
-def _parts(call: Any) -> tuple[str, dict, str]:
+def _parts(call: Any) -> tuple[str, dict[str, Any], str]:
     if isinstance(call, dict):
         return call["name"], call.get("args") or {}, call["id"]
     return call.name, call.args or {}, call.id
@@ -27,12 +27,12 @@ def _goto_after_tools(state: HarnessState, answered: set[str]) -> str:
     return "tools" if left else "agent"
 
 
-def _tool_command(state: HarnessState, messages: list, answered: set[str], **update) -> Command:
+def _tool_command(state: HarnessState, messages: list[Any], answered: set[str], **update: Any) -> Command[Any]:
     payload = {"messages": messages, **update}
     return Command(update=payload, goto=_goto_after_tools(state, answered))
 
 
-def _open_calls(state: Mapping[str, Any]) -> list:
+def _open_calls(state: Mapping[str, Any]) -> list[Any]:
     messages = state.get("messages") or []
     last_ai = None
     last_with_calls = None
@@ -57,7 +57,7 @@ def _utc_now() -> str:
     return now.strftime("%Y-%m-%dT%H:%M:%S.") + f"{now.microsecond // 1000:03d}Z"
 
 
-def _safe_result(result) -> dict | None:
+def _safe_result(result: object) -> dict[str, Any] | None:
     if not isinstance(result, dict):
         return None
     safe = {
@@ -72,9 +72,9 @@ def _safe_result(result) -> dict | None:
     return safe or None
 
 
-def _tool_event(name: str, state: str, summary: str, tier: str, result: dict | None = None,
+def _tool_event(name: str, state: str, summary: str, tier: str, result: dict[str, Any] | None = None,
                 retried: bool = False, started_at: str | None = None,
-                label: str | None = None, declined: bool = False) -> dict:
+                label: str | None = None, declined: bool = False) -> dict[str, Any]:
     now = _utc_now()
     text = finished_summary(summary) if state == "ok" else summary
     event: dict[str, Any] = {
@@ -99,5 +99,5 @@ def _tool_event(name: str, state: str, summary: str, tier: str, result: dict | N
     return event
 
 
-def _tool_chunk(chunk) -> bool:
+def _tool_chunk(chunk: Any) -> bool:
     return bool(getattr(chunk, "tool_call_chunks", None) or getattr(chunk, "tool_calls", None))

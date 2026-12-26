@@ -3,8 +3,11 @@ from __future__ import annotations
 import json
 import logging
 import time
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+import httpx
 
 from app.domain import entities as ent
 from app.domain.a2ui import CARD_KINDS
@@ -35,6 +38,9 @@ from app.harness.sources import TurnSources, current_sources
 from app.harness.status import THINKING, Run, current_run, wire_time
 from app.harness.turn import turn_model
 
+if TYPE_CHECKING:
+    from app.harness.tools import HarnessSpec
+
 # The app's own lines. What they say when live is also what is stored and read again.
 _APP_LINES = frozenset({"status", "tool"})
 
@@ -57,14 +63,14 @@ def _localized(mode: str, chunk: Any, lang: str) -> Any:
 
 
 class HarnessRuntime:
-    def __init__(self, svc, model_cls=None, http_async_client=None):
+    def __init__(self, svc: Any, model_cls: Any = None, http_async_client: httpx.AsyncClient | None = None):
         self.svc = svc
         self._core = env_core()
-        self._compiled: dict = {}
+        self._compiled: dict[str, Any] = {}
         self._model_cls = model_cls
         self._http_async_client = http_async_client
 
-    def _graph(self, spec):
+    def _graph(self, spec: HarnessSpec) -> Any:
         cached = self._compiled.get(spec.id)
         if cached is not None and cached[0] is spec:
             return cached[1]
@@ -78,11 +84,11 @@ class HarnessRuntime:
         self._compiled[spec.id] = (spec, graph)
         return graph
 
-    def get_graph(self):
+    def get_graph(self) -> Any:
         from app.harness.registry import REGISTRY
         return self._graph(REGISTRY["personal"]).get_graph()
 
-    async def _conversation(self, payload: dict) -> dict:
+    async def _conversation(self, payload: dict[str, Any]) -> dict[str, Any]:
         context: Any = payload.get("context") if isinstance(payload.get("context"), dict) else {}
         # company_id comes only from the conversation row: a payload or context value would let
         # whoever writes the job pick the company. A failed read runs no company harness.
@@ -130,7 +136,7 @@ class HarnessRuntime:
     async def _inputs(self, payload: dict[str, Any], posting_id: object = None) -> dict[str, Any]:
         return await _turn_inputs(payload, self.svc.db, posting_id)
 
-    async def _open(self, payload):
+    async def _open(self, payload: dict[str, Any]) -> tuple[dict[str, Any], HarnessSpec, Any, Any]:
         conversation = await self._conversation(payload)
         spec = select_harness(conversation)
         plan = None
@@ -138,7 +144,7 @@ class HarnessRuntime:
             plan = await self._company_plan(conversation)
         return conversation, spec, self._graph(spec), plan
 
-    async def _company_plan(self, conversation: dict):
+    async def _company_plan(self, conversation: dict[str, Any]) -> Any:
         company_id = conversation.get("company_id")
         if company_id is None:
             return None
@@ -148,7 +154,7 @@ class HarnessRuntime:
             logging.getLogger(__name__).warning("company plan not read: %s", type(exc).__name__)
             return None
 
-    def _ai(self, payload: dict, spec, plan) -> ent.AiOptions | None:
+    def _ai(self, payload: dict[str, Any], spec: HarnessSpec, plan: Any) -> ent.AiOptions | None:
         raw = payload.get("ai")
         if spec.id != "employer":
             from app.domain.managed_ai import with_managed_default
@@ -162,14 +168,14 @@ class HarnessRuntime:
             provider="OPENAI", model="managed", effort="LOW")
         return apply_employer_turn(base, plan, payload.get("intent"), cfg)
 
-    def _model(self, payload: dict, ai, turn: dict):
+    def _model(self, payload: dict[str, Any], ai: ent.AiOptions | None, turn: dict[str, Any]) -> StubModel | GateModel:
         gate = getattr(self.svc, "ai", None)
         if ai is None or gate is None:
             return StubModel(payload.get("text") or "")
         return GateModel(gate, payload.get("user_id"), ai, payload.get("job_id"), turn,
                          cls=self._model_cls, http_async_client=self._http_async_client)
 
-    async def astream(self, payload, config=None, stream_mode=None, **kwargs):
+    async def astream(self, payload: dict[str, Any], config: dict[str, Any] | None = None, stream_mode: Any = None, **kwargs: Any) -> AsyncIterator[Any]:
         conversation, spec, graph, plan = await self._open(payload)
         mark("opened")
         bot = conversation.get("bot")
@@ -178,7 +184,7 @@ class HarnessRuntime:
             await require_consent(self.svc.db, payload.get("user_id"))
         from app.domain.employer_chat import bind_employer_plan, reset_employer_plan
         ai = self._ai(payload, spec, plan)
-        turn: dict = {}
+        turn: dict[str, Any] = {}
         started = conversation.get("job_created_at") or datetime.now(UTC)
         run = Run(str(payload.get("job_id") or ""), wire_time(started),
                   announce=conversation.get("bot") is not None,
@@ -234,7 +240,7 @@ class HarnessRuntime:
             for var, token in reversed(tokens):
                 var.reset(token)
 
-    async def _stream_graph(self, graph, state, config, stream_mode):
+    async def _stream_graph(self, graph: Any, state: Any, config: dict[str, Any] | None, stream_mode: Any) -> AsyncIterator[tuple[str, Any]]:
         # Employer flows are subgraph nodes: their events stream one namespace down. Only the root's
         # values are the turn's state, and a child's __interrupt__ would add a second done.
         async for namespace, mode, chunk in graph.astream(
@@ -247,12 +253,12 @@ class HarnessRuntime:
                 yield "custom", {"type": "done", "awaiting": value.get("awaiting") or "approval"}
 
     async def _persist(
-        self, payload: dict, reply: str, ai, turn: dict,
+        self, payload: dict[str, Any], reply: str, ai: ent.AiOptions | None, turn: dict[str, Any],
         error: ent.OperationError | None = None) -> ent.Operation:
         return await _persist(self.svc, payload, reply, ai, turn, error)
 
-    async def ainvoke(self, payload, config=None, **kwargs):
-        result: dict = {}
+    async def ainvoke(self, payload: dict[str, Any], config: dict[str, Any] | None = None, **kwargs: Any) -> dict[str, Any]:
+        result: dict[str, Any] = {}
         async for mode, chunk in self.astream(payload, config):
             if mode == "values" and isinstance(chunk, dict) and chunk.get("operation") is not None:
                 result["operation"] = chunk["operation"]

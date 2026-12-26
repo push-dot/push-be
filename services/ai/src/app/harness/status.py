@@ -8,7 +8,7 @@ the AI service's.
 from __future__ import annotations
 
 import contextvars
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Literal
@@ -253,13 +253,13 @@ def running_job() -> str:
     return run.job_id if run is not None else ""
 
 
-def acting_user(state) -> str:
+def acting_user(state: Mapping[str, Any]) -> str:
     """The user a tool call acts as: the running job's, else the state's."""
     run = current_run.get()
     return (run.user_id if run is not None else "") or str(state.get("user_id") or "")
 
 
-def job_of(state) -> str:
+def job_of(state: Mapping[str, Any]) -> str:
     """The job to bill: the running one, since a gate answer resumes a state that keeps the job that opened the gate."""
     return running_job() or str(state.get("job_id") or "")
 
