@@ -103,8 +103,9 @@ export async function idempotent(ctx: Ctx, path: string, route: (ctx: Ctx, path:
     const existing = await one(ctx.deps.query,
       "SELECT id, request_hash, response_status, response_body, response_headers, created_at FROM idempotency_keys WHERE user_id = $1 AND method = 'POST' AND path = $2 AND key = $3",
       [ctx.user.id, path, key]);
+    // The first try failed and released the key in between.
     if (!existing) {
-      return errorResponse(500, "INTERNAL", "internal error", ctx.rid);
+      return errorResponse(409, "IDEMPOTENCY_CONFLICT", "idempotency key conflict", ctx.rid);
     }
     const pending = (existing.response_status === null || existing.response_status === undefined);
     const stale = pending && ctx.now.getTime() - Date.parse(String(existing.created_at)) > PENDING_MS;

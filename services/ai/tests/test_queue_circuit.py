@@ -224,3 +224,63 @@ async def test_open_providers_survives_a_db_read_failure():
     redis = FakeRedis(decode_responses=True)
     circuit = ProviderCircuit(redis, now=lambda: NOW, db=BrokenBlockDB())
     assert await circuit.open_providers() == []
+
+
+def ingest_job(id_, payload):
+    return {**queued(id_, queue="q:ingest"), "type": "ingest", "payload": payload}
+
+
+@pytest.mark.asyncio
+async def test_an_ingest_of_a_source_waits_a_day_without_a_try_and_runs_once():
+    redis = FakeRedis(decode_responses=True)
+    db = MemoryJobs()
+    job_id = IDS[0]
+    db.jobs[job_id] = ingest_job(job_id, {"sourceId": "s"})
+    circuit = circuit_on(redis)
+    for _ in range(5):
+        await circuit.record_failure("OPENAI", NOW)
+    runs = []
+
+    async def ingest(ctx):
+        runs.append(ctx.job["id"])
+        return {"nodes": 1}
+
+    clock = [NOW]
+    box = worker(redis, db, {"ingest": ingest}, queues=["q:ingest"])
+    box.circuit = circuit
+    box.now = lambda: clock[0]
+    await box.queue.add("q:ingest", job_id)
+    for _ in range(24):
+        msg = (await box.queue.read("ai", "worker-a", ["q:ingest"], 1, 0))[0]
+        assert await box.process(msg) == "delayed"
+        clock[0] += timedelta(hours=1)
+        assert await box.queue.promote_due(clock[0]) == 1
+    assert (db.jobs[job_id]["status"], db.jobs[job_id]["attempts"], runs) == ("QUEUED", 0, [])
+
+    await circuit.close("OPENAI")
+    msg = (await box.queue.read("ai", "worker-a", ["q:ingest"], 1, 0))[0]
+    assert await box.process(msg) == "done"
+    assert runs == [job_id]
+    assert await box.queue.promote_due(clock[0] + timedelta(days=1)) == 0
+    assert await box.queue.read("ai", "worker-a", ["q:ingest"], 1, 0) == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("payload", [{"jobId": "j"}, {"postingId": "p"}, {"documentId": "d"}, {"evidenceId": "e"},
+                                     {"attachmentId": "a"}])
+async def test_an_ingest_that_needs_no_provider_runs_while_the_circuit_is_open(payload):
+    redis = FakeRedis(decode_responses=True)
+    db = MemoryJobs()
+    db.jobs[IDS[0]] = ingest_job(IDS[0], payload)
+    circuit = circuit_on(redis)
+    for _ in range(5):
+        await circuit.record_failure("OPENAI", NOW)
+
+    async def ingest(_ctx):
+        return {"nodes": 1}
+
+    box = worker(redis, db, {"ingest": ingest}, queues=["q:ingest"])
+    box.circuit = circuit
+    await box.queue.add("q:ingest", IDS[0])
+    msg = (await box.queue.read("ai", "worker-a", ["q:ingest"], 1, 0))[0]
+    assert await box.process(msg) == "done"

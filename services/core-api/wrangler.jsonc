@@ -97,7 +97,7 @@
       ],
       "vars": {
         "APP_ENV": "development",
-        // Mails to push-test.invalid stay in test_mails (tools: test-mail.py). Core answers nothing with this outside development.
+        // Mails to push-test.invalid and codes to made-up phone numbers stay in test_mails (tools: test-mail.py); made-up business numbers need no NTS check. Core answers nothing with this outside development.
         "TEST_MAIL_KEEP": "true",
         // The company web origin that verify, reset and invite mail links open.
         "APP_WEB_ORIGIN": "https://company.staging.push.devcyjoon.tech",

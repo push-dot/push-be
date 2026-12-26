@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { randomInt } from "node:crypto";
 import { after, before, test } from "node:test";
 
-import { purgeTestMails } from "../src/mail/test-mail.ts";
+import { businessCheckDigit, purgeTestMails } from "../src/mail/test-mail.ts";
 import { botsPg } from "../test-support/bots-pg.ts";
 import type { BotsPg, Person } from "../test-support/bots-pg.ts";
 
@@ -13,6 +13,9 @@ const env = { APP_ENV: "development", TEST_MAIL_KEEP: "true", APP_WEB_ORIGIN: "h
 const domain = `${crypto.randomUUID().slice(0, 8)}.push-test.invalid`;
 const owner = `owner@${domain}`;
 const password = `pw-${crypto.randomUUID()}`;
+const madeUpPhone = `+82100000${String(randomInt(1e4)).padStart(4, "0")}`;
+const madeUpStem = `000${String(randomInt(1e6)).padStart(6, "0")}`;
+const madeUpBusiness = `${madeUpStem}${(businessCheckDigit(madeUpStem) + 1) % 10}`;
 
 let db: BotsPg | undefined;
 before(async () => { if (URL_) {db = await botsPg(URL_);} });
@@ -20,7 +23,7 @@ after(async () => {
   if (!db) {return;}
   await db.pg.query("DELETE FROM companies WHERE id IN (SELECT company_id FROM company_members m JOIN users u ON u.id = m.user_id WHERE u.email LIKE $1)", [`%@${domain}`]);
   await db.pg.query("DELETE FROM users WHERE email LIKE $1", [`%@${domain}`]);
-  await db.pg.query("DELETE FROM test_mails WHERE address LIKE $1", [`%${domain}`]);
+  await db.pg.query("DELETE FROM test_mails WHERE address LIKE $1 OR address = $2", [`%${domain}`, madeUpPhone]);
   await db.close();
 });
 
@@ -66,6 +69,36 @@ test("sign-up of a company account by mail code", { skip }, async () => {
   await call(anonymous, "/auth/email/signup/phone", { token, phone, code: texts[0] });
   await call(anonymous, "/auth/email/verify", { token, password });
   assert.ok((await userOf(owner)).companyId);
+});
+
+const unreachable = (async () => assert.fail("an outside service was called")) as typeof fetch;
+const noSms = { send: async () => assert.fail("the sms sender was called") };
+
+test("sign-up of a company account with made-up numbers needs no outside service", { skip }, async () => {
+  assert.ok(db);
+  const walk = async (email: string, path: string, body: unknown, status = 200) => {
+    assert.ok(db);
+    const answer = await db.call(anonymous, "POST", path, body, { fetch: unreachable, sms: noSms }, { env });
+    assert.equal(answer.status, status, `${email} ${path} ${JSON.stringify(answer.body)}`);
+    return answer;
+  };
+  const start = async (email: string): Promise<string> => {
+    await walk(email, "/auth/email/signup", { email, displayName: "Owner", accountType: "EMPLOYER", agreeTerms: true }, 202);
+    return String((await walk(email, "/auth/email/signup/code", { email, code: await kept(email, /(\d{6})/) })).data.token);
+  };
+  const business = { bNo: madeUpBusiness, startDt: "20200101", pNm: "김대표", bNm: "푸시 테스트" };
+  const email = `made-up@${domain}`;
+  const token = await start(email);
+  await walk(email, "/auth/email/signup/business", { token, ...business });
+  await walk(email, "/auth/email/signup/phone/send", { token, phone: madeUpPhone }, 202);
+  await walk(email, "/auth/email/signup/phone", { token, phone: madeUpPhone, code: await kept(madeUpPhone, /(\d{6})/) });
+  await walk(email, "/auth/email/verify", { token, password });
+  await walk(email, "/auth/email/login", { email, password });
+  const found = await db.pg.query("SELECT c.b_no, m.role FROM users u JOIN company_members m ON m.user_id = u.id JOIN companies c ON c.id = m.company_id WHERE u.email = $1", [email]);
+  assert.deepEqual(found.rows, [{ b_no: madeUpBusiness, role: "ADMIN" }]);
+  const second = `made-up-2@${domain}`;
+  const refused = await walk(second, "/auth/email/signup/business", { token: await start(second), ...business }, 409);
+  assert.match(JSON.stringify(refused.body), /COMPANY_EXISTS/);
 });
 
 test("password reset by link and sign-in with the new password", { skip }, async () => {

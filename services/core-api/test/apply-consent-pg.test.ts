@@ -40,8 +40,9 @@ test("the consent is stored with the application, and an older client without it
   assert.equal(again.status, 201);
   assert.deepEqual(again.data.companyConsent, applied.data.companyConsent);
 
-  const old = await db!.call(user, "POST", `/postings/${second}/apply`, {});
-  assert.equal(old.status, 201);
+  const errors: Array<string> = [];
+  const old = await db!.call(user, "POST", `/postings/${second}/apply`, {}, { capture: (error) => { errors.push(String(error)); } });
+  assert.equal(old.status, 201, `${old.status} ${old.error?.code}; server: ${errors.join(" | ") || "no error"}`);
   assert.equal(old.data.companyConsent, null);
 });
 

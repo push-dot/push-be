@@ -21,7 +21,7 @@ export interface CoreEnv {
   /** Same value as the VPS AI_SHARED_SECRET. Sent on the wake request. */
   AI_SHARED_SECRET?: string;
   APP_ENV?: string;
-  /** "true" on staging only: mails to made-up addresses are kept in test_mails (mail/test-mail.ts). */
+  /** "true" on staging only: mails to made-up addresses and codes to made-up phone numbers are kept in test_mails, and made-up business numbers skip the NTS check (mail/test-mail.ts). */
   TEST_MAIL_KEEP?: string;
   // Optional observability. Empty leaves Sentry and Datadog off.
   SENTRY_DSN?: string;
