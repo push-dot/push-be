@@ -1,3 +1,4 @@
+import { FRESH_PATHS, hasStepBefore } from "../auth-cache.ts";
 import { boundTransaction } from "../billing/credits.ts";
 import { isLockTimeout, isMissingRelation, isUndefinedColumn, query, one } from "../db.ts";
 import type { Query, Row } from "../db.ts";
@@ -85,7 +86,7 @@ export async function resolveUser(ctx: Omit<Ctx, "user">, token: string): Promis
   const cache = ctx.deps.authCache;
   const nowMs = ctx.now.getTime();
   const reads = ctx.request.method === "GET";
-  const cached = reads ? cache?.get(hash, nowMs) : undefined;
+  const cached = reads && !FRESH_PATHS.has(ctx.url.pathname) ? cache?.get(hash, nowMs) : undefined;
   if (cached) {return { ...cached };}
   const row = await userBy(ctx, USER_BY_TOKEN, USER_BY_TOKEN_BASE, [hash]);
   if (!row) {throw new HttpError(401, "UNAUTHENTICATED", "invalid access token");}
@@ -95,8 +96,8 @@ export async function resolveUser(ctx: Omit<Ctx, "user">, token: string): Promis
   }
   if (asBool(row.unused)) {await markFirstUse(ctx.deps.query, hash);}
   const user = userFrom(row);
-  if (reads) {cache?.put(hash, user, nowMs, expiresMs);}
-  else {cache?.dropUser(user.id);}
+  if (!reads) {cache?.dropUser(user.id);}
+  else if (!hasStepBefore(user, env, ctx.now)) {cache?.put(hash, user, nowMs, expiresMs);}
   return user;
 }
 
