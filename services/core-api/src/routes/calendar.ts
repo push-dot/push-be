@@ -1,4 +1,5 @@
 import { isUndefinedColumn, one, query } from "../db.ts";
+import type { Query } from "../db.ts";
 import { HttpError, data, pageBody, requireUuid } from "../http.ts";
 import { pageOf, pageResult, revisionUpdate, ts } from "../page.ts";
 import type { Ctx } from "../types.ts";
@@ -9,11 +10,21 @@ type Row = NonNullable<Awaited<ReturnType<typeof one>>>;
 const TYPES = new Set(["INTERVIEW", "DEADLINE", "FOLLOW_UP", "CUSTOM", "COFFEE_CHAT"]);
 
 export const DEADLINE_EVENT_COLS = "id, user_id, revision, application_id, type, title, starts_at, ends_at, time_zone, source, external_id, notes, posting_id, created_at, updated_at";
+/** The time of a deadline day's entry: its last minute in Korea. */
+const deadlineAt = (day: string): string => `((${day} + time '23:59') AT TIME ZONE 'Asia/Seoul')`;
 export const deadlineEventSelect = (user: string, application: string, now: string): string => {
-  const at = "((p.deadline + time '23:59') AT TIME ZONE 'Asia/Seoul')";
+  const at = deadlineAt("p.deadline");
   return `SELECT gen_random_uuid(), ${user}, 1, ${application}, 'DEADLINE', left(p.company || ' ' || p.title, 300), ${at}, ${at} + interval '1 minute', 'Asia/Seoul', 'POSTING', NULL, '', p.id, ${now}, ${now}`;
 };
 export const ON_DEADLINE_EVENT = "ON CONFLICT (user_id, posting_id) WHERE posting_id IS NOT NULL";
+
+// Only an entry still at the old day follows: one the user moved stays. A reminder that would land in the past is dropped.
+const REMIND_MOVED = "e.remind_at + make_interval(days => $3::date - $2::date)";
+const MOVE_DEADLINE_EVENTS = `UPDATE calendar_events e SET starts_at = ${deadlineAt("$3::date")}, ends_at = ${deadlineAt("$3::date")} + interval '1 minute',
+  remind_at = CASE WHEN ${REMIND_MOVED} > $4::timestamptz THEN ${REMIND_MOVED} END, revision = e.revision + 1, updated_at = $4::timestamptz
+  WHERE e.posting_id = $1 AND e.source = 'POSTING' AND e.starts_at = ${deadlineAt("$2::date")}`;
+export const moveDeadlineEvents = (q: Query, postingId: string, from: string, to: string, now: string) =>
+  query(q, MOVE_DEADLINE_EVENTS, [postingId, from, to, now]);
 
 export function validTz(tz: string): boolean {
   try {
