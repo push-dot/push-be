@@ -295,7 +295,7 @@ export function preflight(request: Request, env: FrontEnv): Response {
   }
   headers.set("access-control-allow-methods", "GET, POST, PATCH, PUT, DELETE, OPTIONS");
   headers.set("access-control-allow-headers", [...allow].join(", "));
-  headers.set("access-control-max-age", "600");
+  headers.set("access-control-max-age", "7200");
   return new Response(null, { status: 204, headers });
 }
 export function jsonRows(value: unknown): Array<Row> {

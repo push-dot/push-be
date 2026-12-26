@@ -1,4 +1,3 @@
-import { FRESH_PATHS, hasStepBefore } from "../auth-cache.ts";
 import { boundTransaction } from "../billing/credits.ts";
 import { isLockTimeout, isMissingRelation, isUndefinedColumn, query, one } from "../db.ts";
 import type { Query, Row } from "../db.ts";
@@ -83,22 +82,13 @@ export async function resolveUser(ctx: Omit<Ctx, "user">, token: string): Promis
     return userFrom(row);
   }
   const hash = await sha256Hex(token);
-  const cache = ctx.deps.authCache;
-  const nowMs = ctx.now.getTime();
-  const reads = ctx.request.method === "GET";
-  const cached = reads && !FRESH_PATHS.has(ctx.url.pathname) ? cache?.get(hash, nowMs) : undefined;
-  if (cached) {return { ...cached };}
   const row = await userBy(ctx, USER_BY_TOKEN, USER_BY_TOKEN_BASE, [hash]);
   if (!row) {throw new HttpError(401, "UNAUTHENTICATED", "invalid access token");}
-  const expiresMs = Date.parse(String(row.token_expires_at));
-  if (nowMs > expiresMs) {
+  if (ctx.now.getTime() > Date.parse(String(row.token_expires_at))) {
     throw new HttpError(401, "TOKEN_EXPIRED", "access token expired");
   }
   if (asBool(row.unused)) {await markFirstUse(ctx.deps.query, hash);}
-  const user = userFrom(row);
-  if (!reads) {cache?.dropUser(user.id);}
-  else if (!hasStepBefore(user, env, ctx.now)) {cache?.put(hash, user, nowMs, expiresMs);}
-  return user;
+  return userFrom(row);
 }
 
 function sessionBody(access: string, refresh: string, user: UserRow) {

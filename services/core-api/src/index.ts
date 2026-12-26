@@ -8,7 +8,6 @@ import type { CoreEnv } from './handler.ts';
 import { requestIdOf, traceIdOf } from './http.ts';
 import { copyAccessLog, expireAccessLog } from "./access-log.ts";
 import { reportAiBalance } from "./ai-balance.ts";
-import { AuthCache } from "./auth-cache.ts";
 import { ReadCache } from "./read-cache.ts";
 import { handleInboundEmail } from "./email-handler.ts";
 import type { InboundEmailMessage } from "./email-handler.ts";
@@ -35,7 +34,6 @@ types.setTypeParser(1114, (value: string) => value);
 types.setTypeParser(1184, (value: string) => value);
 
 const readCache = new ReadCache<QueryResult>();
-const authCache = new AuthCache();
 
 const SERVICE = "core-api";
 /** The three crons of wrangler.jsonc; test/scheduled.test.ts keeps both sides the same. */
@@ -71,7 +69,6 @@ const worker = {
       response = await handle(request, env, {
         query: queryOf(env),
         cache: readCache,
-        authCache,
         ...(env.DATABASE_URL ? { transaction: neonTransaction(env.DATABASE_URL) } : undefined),
         ...(waitUntil ? { waitUntil: (promise: Promise<unknown>) => waitUntil.call(ctx, promise) } : undefined),
       });

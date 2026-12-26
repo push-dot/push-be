@@ -10,7 +10,7 @@ import { resetLimits } from "../src/ratelimit.ts";
 import { livePg } from "../test/parity/pg.ts";
 import type { LivePg } from "../test/parity/pg.ts";
 
-export type Reply = { status: number; code: string | undefined; data: Row };
+export type Reply = { status: number; code: string | undefined; data: Row; body: Row };
 
 export const liveApi = async (url: string, env: CoreEnv) => {
   const pg: LivePg = await livePg(url, 20);
@@ -27,7 +27,7 @@ export const liveApi = async (url: string, env: CoreEnv) => {
     const text = await res.text();
     const parsed: unknown = JSON.parse(text || "{}");
     const json = isJsonObject(parsed) ? parsed : {};
-    return { status: res.status, code: isJsonObject(json.error) ? String(json.error.code) : undefined, data: isJsonObject(json.data) ? json.data : {} };
+    return { status: res.status, code: isJsonObject(json.error) ? String(json.error.code) : undefined, data: isJsonObject(json.data) ? json.data : {}, body: json };
   };
 
   /** A signed-in device of this user: the two tokens, stored as the sign-in stores them. */
