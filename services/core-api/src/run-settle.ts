@@ -25,7 +25,7 @@ const FINAL_AFTER_MS = 5 * 60_000;
 /** Long enough for a first look at the spend, which only sizes the hold. */
 const LOOK_AFTER_MS = 8000;
 /** A Code run is capped at 30 minutes. A reservation older than this belongs to a run whose runner died. */
-const STALE_MS = 45 * 60_000;
+export const STALE_MS = 45 * 60_000;
 /** A cost still missing this long after the end counts as missing. */
 const MISSING_AFTER_MS = 10 * 60_000;
 /** A dead run told no token count, so there is no estimate either: wait longer for its cost. */

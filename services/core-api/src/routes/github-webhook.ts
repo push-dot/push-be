@@ -11,7 +11,7 @@ import { projectRunCostMicro } from "../code-run-prices.ts";
 import { disableRunKey } from "../openrouter-keys.ts";
 import { managedKeyOf, releaseRunCredits } from "../project-run-credits.ts";
 import { dropRunKey, endRun, closeSoon } from "../run-settle.ts";
-import type { Ctx } from "../types.ts";
+import type { Ctx, JobCtx } from "../types.ts";
 import { asObject, installationIdOf, installationToken, notConfigured, unauthenticated } from "./github-app.ts";
 
 const WEBHOOK = "/api/v1/webhooks/github";
@@ -39,7 +39,7 @@ const handleInstallation = async (ctx: Ctx, payload: JsonObject): Promise<void> 
   }
 };
 
-const artifactOf = async (ctx: Ctx, userId: string, repo: string, workflowRunId: number): Promise<{ artifact: Row | null; token: string | null }> => {
+const artifactOf = async (ctx: JobCtx, userId: string, repo: string, workflowRunId: number): Promise<{ artifact: Row | null; token: string | null }> => {
   try {
     const installation = await one(ctx.deps.query, "SELECT installation_id FROM github_installations WHERE user_id = $1 AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1", [userId]);
     const installationId = installationIdOf(installation?.installation_id);
@@ -63,7 +63,7 @@ const artifactOf = async (ctx: Ctx, userId: string, repo: string, workflowRunId:
 };
 
 /** Deletes the run Secret; records a failed deletion on the run and logs without the key. */
-const deleteRunSecretFor = async (ctx: Ctx, run: Row, repo: string): Promise<void> => {
+export const deleteRunSecretFor = async (ctx: JobCtx, run: Row, repo: string): Promise<void> => {
   const failed = async (): Promise<void> => {
     await query(ctx.deps.query,
       "UPDATE cli_runs SET secret_delete_failed = true, updated_at = $3 WHERE id = $1 AND user_id = $2",
@@ -81,7 +81,7 @@ const deleteRunSecretFor = async (ctx: Ctx, run: Row, repo: string): Promise<voi
   }
 };
 
-const handleWorkflowRun = async (ctx: Ctx, payload: JsonObject): Promise<void> => {
+export const handleWorkflowRun = async (ctx: JobCtx, payload: JsonObject): Promise<void> => {
   if (String(payload.action ?? "") !== "completed") {return;}
   const workflow = asObject(payload.workflow_run);
   const workflowRunId = Number(workflow.id);
@@ -115,7 +115,8 @@ const handleWorkflowRun = async (ctx: Ctx, payload: JsonObject): Promise<void> =
   if (liveKey) {await disableRunKey(ctx, liveKey);}
   const free = async (): Promise<void> => {
     await releaseRunCredits(ctx, String(run.id));
-    if (liveKey) {await dropRunKey(ctx, "project_run", String(run.id), liveKey);}
+    // A hold another delivery ended is charged from its key, which the charge then deletes.
+    if (liveKey && !await one(ctx.deps.query, "SELECT 1 FROM project_run_credits WHERE run_id = $1 AND status = 'RESERVED'", [run.id])) {await dropRunKey(ctx, "project_run", String(run.id), liveKey);}
   };
   if (!succeeded) {
     if (run.key_mode === "CREDIT") {await free();}

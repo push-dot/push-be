@@ -190,3 +190,37 @@ test("a refused dispatch leaves the run failed, the approval used and no credits
   assert.ok(fake.calls.some((call) => call.startsWith("DELETE ") && call.includes("/actions/secrets/")), "the secret is taken back");
   assert.ok(fake.calls.some((call) => call.startsWith("DELETE ") && call.endsWith("/api/v1/keys/h1")), "the run key is taken back");
 });
+
+/** A released hold with everything a finished first try can leave on it. */
+const releasedHold = async ({ user, runId }: Waiting) => {
+  await db!.pg.query(
+    `INSERT INTO project_run_credits (run_id, user_id, amount_micro, settled_micro, status, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
+       managed_key_hash, key_revoked, ended_at, limit_micro, table_micro, container_micro, charge_rule, created_at, updated_at)
+     VALUES ($1, $2, 5, 5, 'RELEASED', 1, 1, 1, 1, 'old', true, '2020-01-01', 5, 5, 5, 1, '2020-01-01', '2020-01-01')`,
+    [runId, user.id]);
+};
+const retaken = async ({ runId }: Waiting) => (await rows(
+  `SELECT status, managed_key_hash, key_revoked, created_at > '2021-01-01' AS fresh,
+     num_nulls(settled_micro, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, ended_at, limit_micro, table_micro, container_micro) AS empty
+   FROM project_run_credits WHERE run_id = $1`, [runId]));
+const TAKEN = [{ status: "RESERVED", managed_key_hash: "h1", key_revoked: false, fresh: true, empty: 9 }];
+
+test("a run whose hold was released starts again, with nothing left of the first hold", { skip }, async () => {
+  const waiting = await waitingRun();
+  await releasedHold(waiting);
+  const fake = outsideFake();
+  assert.equal((await start(waiting, fake)).status, 200);
+  assert.deepEqual(await retaken(waiting), TAKEN);
+});
+
+test("two starts at once of a released run give one hold", { skip }, async () => {
+  const waiting = await waitingRun();
+  await releasedHold(waiting);
+  const fake = outsideFake();
+  const together = barrier(2);
+  const answers = await Promise.all([start(waiting, fake, together()), start(waiting, fake, together())]);
+  assert.deepEqual(answers.map((answer) => answer.status).sort((a, b) => a - b), [200, 409]);
+  assert.equal(answers.find((answer) => answer.status === 409)?.error?.code, "RUN_ALREADY_RESERVED");
+  assert.equal(fake.dispatches(), 1);
+  assert.deepEqual(await retaken(waiting), TAKEN);
+});

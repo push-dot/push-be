@@ -222,6 +222,9 @@ export interface UserRow {
   termsVersion?: string | null;
 }
 
+/** What work without a request and a user needs: the hourly jobs. */
+export type JobCtx = Pick<Ctx, "env" | "deps" | "now" | "traceId">;
+
 export interface Ctx {
   request: Request;
   env: CoreEnv;
