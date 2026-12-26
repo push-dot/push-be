@@ -65,9 +65,8 @@ class AIGate:
         from app.config import Config
         return Config()
 
-    async def _meter(self, user_id: UUID | None, model: str,
-                     input_tokens: int, output_tokens: int,
-                     job_id: UUID | str | None = None, *, cost: Fraction | None = None) -> None:
+    async def _meter(self, user_id: UUID | None, model: str, input_tokens: int, output_tokens: int,
+            job_id: UUID | str | None = None, *, cost: Fraction | None = None) -> None:
         if user_id is None:
             return
         row = ent.AiUsage(
@@ -88,10 +87,8 @@ class AIGate:
             logging.getLogger(__name__).exception(
                 "usage metering failed user=%s model=%s", user_id, model)
 
-    async def company_research(self, company: str, model: str = "",
-                               context: str = "",
-                               user_id: UUID | None = None,
-                               job_id: UUID | str | None = None, purpose: str = "채용 지원을 돕기 위해") -> str:
+    async def company_research(self, company: str, model: str = "", context: str = "", user_id: UUID | None = None,
+            job_id: UUID | str | None = None, purpose: str = "채용 지원을 돕기 위해") -> str:
         if not self.managed_key or self.chat is None:
             return ""
         system = (
@@ -146,9 +143,8 @@ class AIGate:
         if not self.managed_key:
             raise not_configured("managed AI is not configured")
 
-    async def _reserve(self, user_id: UUID, ai: ent.AiOptions,
-                       system: str, user: str, job_id: UUID | str | None = None,
-                       purpose: str = "chat") -> UsageHold | None:
+    async def _reserve(self, user_id: UUID, ai: ent.AiOptions, system: str, user: str, job_id: UUID | str | None = None,
+            purpose: str = "chat") -> UsageHold | None:
         # Only queue jobs reserve against their job; a jobless call (e.g. /ai/generate) takes the locked path so the allowance still caps it.
         if queue_backend() == "redis" and job_id:
             now = utcnow()
@@ -280,9 +276,8 @@ class AIGate:
 
         return await self.db.run(work)
 
-    async def _settle(self, usage_id: UUID | None, model: str,
-                      input_tokens: int, output_tokens: int,
-                      generation: int | None = None, *, cost: Fraction | None = None) -> None:
+    async def _settle(self, usage_id: UUID | None, model: str, input_tokens: int, output_tokens: int,
+            generation: int | None = None, *, cost: Fraction | None = None) -> None:
         if usage_id is None:
             return
         try:
@@ -315,9 +310,8 @@ class AIGate:
             logging.getLogger(__name__).exception(
                 "usage release failed id=%s", usage_id)
 
-    async def _fail_usage(self, usage_id: UUID | None, user_id: UUID | None,
-                          model: str, err: BaseException,
-                          generation: int | None = None) -> None:
+    async def _fail_usage(self, usage_id: UUID | None, user_id: UUID | None, model: str, err: BaseException,
+            generation: int | None = None) -> None:
         cause = category_of(err)
         request_id = provider_request_id(err)
         try:

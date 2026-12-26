@@ -464,15 +464,8 @@ class Worker:
             scopes.append((f"slots:company:{job['company_id']}", self.company_slots))
         return scopes
 
-    async def _beat(
-        self,
-        job: dict[str, Any],
-        renew_lock: Renew,
-        slots: list[str],
-        member: str,
-        lost: asyncio.Event,
-        runner: asyncio.Task[Any],
-    ) -> None:
+    async def _beat(self, job: dict[str, Any], renew_lock: Renew, slots: list[str], member: str, lost: asyncio.Event,
+            runner: asyncio.Task[Any]) -> None:
         """Keep the job, its conversation lock and its fairness slots alive while it runs.
 
         Stops the turn when the job row or the lock is gone, or after two failed beats in a row.
