@@ -851,7 +851,7 @@ test("diff events cut large patches and cap the file count", () => {
 test("plugin bundles install under one folder per plugin; unsafe paths are skipped", () => {
   const files = pluginFiles([
     plugin("pstack", [{ path: "skills/poteto-mode/SKILL.md", body: "a" }, { path: "agents/x.md", body: "b" }, { path: "skills/../../etc/passwd", body: "c" }]),
-    plugin("push-app", []),
+    plugin("no-parts", []),
   ]);
   assert.deepEqual(files, [
     { path: "skills/pstack/poteto-mode/SKILL.md", body: "a" },

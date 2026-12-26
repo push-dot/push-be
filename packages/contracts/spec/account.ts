@@ -4,6 +4,15 @@ import {
   body, ok, okList, noContent, raw, pathParam,
 } from "./shared.ts";
 
+/** What a sign-in step says is open to the person, so the app does not have to ask. Left out when the server could not
+ *  read it: ask GET /me/consents and GET /me/bot-access then. */
+export const signedInState = {
+  terms: { ...nullable(ref("ConsentTerms")), description: "Personal accounts: the terms of GET /me/consents. Null for a company account." },
+  botAccess: { ...nullable(ref("BotAccess")), description: "Personal accounts: the answer of GET /me/bot-access. Null for a company account." },
+};
+
+export const profilePublic: Schema = { ...bool, description: "Counts only when this request makes a new personal account: whether its profile is public. An existing account is not changed." };
+
 export const notModified: Schema = { description: "Not Modified (If-None-Match matched the ETag)" };
 export const accepted =ok(obj({ accepted: { type: "boolean", const: true } }), "Accepted");
 const messageReportBody = closed({
@@ -83,13 +92,13 @@ export const routes: Array<Route> = [
   post("core", "/api/v1/me/contact/phone", {
     tag: "auth",
     summary: "Verify the contact phone",
-    description: "Send the code with POST /auth/phone/send. Open before the terms are agreed, for the phone step; moveDocuments=true then answers 403 TERMS_REQUIRED before the code is looked at, so no attempt is taken and the code stays open. The number is checked against other accounts only after the code matches, so a wrong code never says whether a number is registered. 409 PHONE_TAKEN (details.conflict PHONE, details.provider phone, details.canMoveDocuments) when another personal account has the number. The code stays open, and the same code again with moveDocuments=true moves the number and its phone login to this account. canMoveDocuments true: that account logs in by phone only, so its live documents (latest version, no application) and files are copied here first. canMoveDocuments false: it has another login, so only the number moves and moved is {documents: 0, files: 0}. The other account keeps its own rows. Same 400/429 code errors as /auth/phone/verify.",
+    description: "Send the code with POST /auth/phone/send. Open before the terms are agreed, for the phone step; moveDocuments=true then answers 403 TERMS_REQUIRED before the code is looked at, so no attempt is taken and the code stays open. The number is checked against other accounts only after the code matches, so a wrong code never says whether a number is registered. 409 PHONE_TAKEN (details.conflict PHONE, details.provider phone, details.canMoveDocuments) when another personal account has the number. The code stays open, and the same code again with moveDocuments=true moves the number and its phone login to this account. canMoveDocuments true: that account logs in by phone only, so its live documents (latest version, no application) and files are copied here first. canMoveDocuments false: it has another login, so only the number moves and moved is {documents: 0, files: 0}. The other account keeps its own rows. Same 400/429 code errors as /auth/phone/verify. The answer also has terms and botAccess, read after the number is saved.",
     body: body(obj({
       phone: { type: "string", pattern: String.raw`^\+[1-9]\d{7,14}$` },
       code: { type: "string", pattern: String.raw`^\d{6}$` },
       moveDocuments: bool,
     }, ["phone", "code"])),
-    responses: { 200: ok(obj({ phone: str, moved: obj({ documents: int, files: int }) }, ["phone"])) },
+    responses: { 200: ok(obj({ phone: str, moved: obj({ documents: int, files: int }), ...signedInState }, ["phone"])) },
   }),
   post("core", "/api/v1/me/contact/email/send", {
     tag: "auth",
@@ -245,7 +254,7 @@ export const routes: Array<Route> = [
   put("core", "/api/v1/me/consents/terms", {
     tag: "consents",
     summary: "Store signup terms",
-    description: "Unknown keys are rejected. The body needs marketing, or all three of age14, serviceTerms, and privacy. Those three flags are accepted only as true and cannot be cleared. termsVersion is accepted only with those three, max 64 UTF-16 code units. It is stored on the first agreement. The same version again keeps the stored version and timestamps. A newer version copies the previous agreement into user_consent_history and then stores the new version and timestamps; an older one keeps the stored version and timestamps. 400 VALIDATION_ERROR (details.field termsVersion) for a version that cannot be agreed to now: not published yet, already replaced by a newer version in force, or unknown. Read GET /legal again then. Omitted version is 1.3. Each marketing value sent is recorded in marketing_consent_events.",
+    description: "Unknown keys are rejected. The body needs marketing, or all three of age14, serviceTerms, and privacy. Those three flags are accepted only as true and cannot be cleared. termsVersion is accepted only with those three, max 64 UTF-16 code units. It is stored on the first agreement. The same version again keeps the stored version and timestamps. A newer version copies the previous agreement into user_consent_history and then stores the new version and timestamps; an older one keeps the stored version and timestamps. 400 VALIDATION_ERROR (details.field termsVersion) for a version that cannot be agreed to now: not published yet, already replaced by a newer version in force, or unknown. Read GET /legal again then. Omitted version is 1.3. Each marketing value sent is recorded in marketing_consent_events. joinBot true: after the consent is saved the account joins push-bot as POST /me/bot-access does, and the answer also has botAccess. When the join is refused the consent stays, the answer is 200 with botAccess null and botAccessError.code (the code that route answers, such as PHONE_REQUIRED or TERMS_REQUIRED): send only the join again. Sending it twice takes one seat.",
     body: body({
       ...obj({
         age14: bool,
@@ -253,10 +262,11 @@ export const routes: Array<Route> = [
         privacy: bool,
         marketing: bool,
         termsVersion: { type: "string", minLength: 1, maxLength: 64 },
+        joinBot: bool,
       }, []),
       additionalProperties: false,
     }),
-    responses: { 200: ok(ref("Consents")) },
+    responses: { 200: ok(ref("TermsConsents")) },
   }),
 
   post("core", "/api/v1/uploads/images", {
@@ -336,18 +346,19 @@ export const schemas = {
   }),
   LegalDocument: obj({ version: str, effectiveOn: date, url: str }),
   ConnectionConsent: obj({ service: enumOf("calendar", "drive", "notion", "anthropic", "openai"), version: str, language: enumOf("ko", "en"), agreedAt: dateTime }),
+  ConsentTerms: obj({
+    version: nullable(str),
+    age14At: nullable(dateTime),
+    serviceTermsAt: nullable(dateTime),
+    privacyAt: nullable(dateTime),
+    marketing: bool,
+    marketingAt: nullable(dateTime),
+    termsValid: { ...bool, description: "False when the user must agree to the terms again (also when there is no agreement, version null). True while the stored version is at least the newest version whose effective day has come, in Korean time: 1.1 until 2027-01-20, then 1.3, then 1.4 from its effective day (GET /legal). A version that is published but not in force yet is never required." },
+  }),
   Consents: obj({
     referenceData: bool,
     updatedAt: nullable(dateTime),
-    terms: obj({
-      version: nullable(str),
-      age14At: nullable(dateTime),
-      serviceTermsAt: nullable(dateTime),
-      privacyAt: nullable(dateTime),
-      marketing: bool,
-      marketingAt: nullable(dateTime),
-      termsValid: { ...bool, description: "False when the user must agree to the terms again (also when there is no agreement, version null). True while the stored version is at least the newest version whose effective day has come, in Korean time: 1.1 until 2027-01-20, then 1.3, then 1.4 from its effective day (GET /legal). A version that is published but not in force yet is never required." },
-    }),
+    terms: ref("ConsentTerms"),
     referenceConsent: obj({
       available: { ...bool, description: "True on a server that neither stores nor uses sentences of a document. While false, do not show the question or offer turning it on; turning it off always works." },
       version: nullable(str),
@@ -367,6 +378,12 @@ export const schemas = {
       at: { ...nullable(dateTime), description: "Last time the user turned it on or off" },
     }),
   }),
+  TermsConsents: {
+    allOf: [ref("Consents"), obj({
+      botAccess: { ...nullable(ref("BotAccess")), description: "Only with joinBot true" },
+      botAccessError: obj({ code: str }),
+    }, [])],
+  },
   UploadedImage: obj({
     key: { type: "string", pattern: String.raw`^[0-9a-f]{32}\.(jpg|png|webp|heic)$` },
     url: { type: "string", description: "/api/v1/uploads/images/<key>" },

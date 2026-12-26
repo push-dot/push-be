@@ -89,15 +89,19 @@ const admitDirect = async (ctx: Ctx, phone: string): Promise<boolean> => {
 };
 
 /** Judges a waitlisted account again, so a plan bought or the open switch turned on admits it without a join. Never-joined accounts stay NONE. Before valid terms it only reads. */
+export const currentAccess = async (ctx: Ctx) => {
+  const state = await stateOf(ctx);
+  if (state.status !== "WAITLISTED" || !state.phone || !termsValid(ctx.user.termsVersion ?? null, ctx.env, ctx.now)) {return accessDto(state);}
+  return (await admitDirect(ctx, state.phone)) ? accessDto(await stateOf(ctx)) : accessDto(state);
+};
+
 const getAccess = async (ctx: Ctx): Promise<Response> => {
   personal(ctx);
-  const state = await stateOf(ctx);
-  if (state.status === "WAITLISTED" && state.phone && termsValid(ctx.user.termsVersion ?? null, ctx.env, ctx.now)) {await admitDirect(ctx, state.phone);}
-  return reply(ctx);
+  return data(200, await currentAccess(ctx), ctx.rid);
 };
 
 /** Admits staff, live paid plans and (with BOT_ACCESS_OPEN) everyone without a seat; others take an open seat while they last or wait. Admission outlives the plan. Repeating it is safe. */
-const join = async (ctx: Ctx): Promise<Response> => {
+export const join = async (ctx: Ctx): Promise<Response> => {
   personal(ctx);
   const state = await stateOf(ctx);
   const phone = verifiedPhone(state);

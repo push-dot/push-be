@@ -8,6 +8,7 @@ import type { Claim } from "../sign-in-repeat.ts";
 import type { Ctx } from "../types.ts";
 import { issueEmailToken } from "./email-auth.ts";
 import { issue } from "./auth-session.ts";
+import { signedInState } from "./signed-in-state.ts";
 
 // A first try still "running" after this is taken to be gone.
 const RUNNING_MS = 60 * 1000;
@@ -33,7 +34,7 @@ const REPLAYS = new Map<string, Replay>([
   }],
   ["/api/v1/auth/phone/verify", async (ctx, row) => {
     const body = await session(ctx, row);
-    return body ? data(200, { ...body, created: row.created === true }, ctx.rid) : null;
+    return body ? data(200, { ...body, created: row.created === true, ...await signedInState(ctx, String(row.user_id)) }, ctx.rid) : null;
   }],
   ["/api/v1/auth/email/signup/code", async (ctx, row) =>
     (row.signup_id ? data(200, { token: await issueEmailToken(ctx, "VERIFY", null, String(row.signup_id)) }, ctx.rid) : null)],

@@ -44,7 +44,7 @@ test("apply waits for a checked phone and email, then goes through", { skip: URL
   assert.equal((await db!.call(user, "POST", "/auth/phone/send", { phone }, smsTo(codes))).status, 202);
   const verified = await db!.call(user, "POST", "/me/contact/phone", { phone, code: codes[0] });
   assert.equal(verified.status, 200);
-  assert.deepEqual(verified.data, { phone });
+  assert.equal(verified.data.phone, phone);
 
   // The verified login email is saved without a code.
   const mails: Array<Mail> = [];
@@ -104,7 +104,7 @@ test("a phone held by a phone-only account is found after the code, and moving c
 
   const moved = await db!.call(user, "POST", "/me/contact/phone", { phone, code: codes[0], moveDocuments: true });
   assert.equal(moved.status, 200);
-  assert.deepEqual(moved.data, { phone, moved: { documents: 1, files: 1 } });
+  assert.deepEqual([moved.data.phone, moved.data.moved], [phone, { documents: 1, files: 1 }]);
 
   // A copy of a looked-at file is a looked-at file: it can be downloaded and sent.
   const copied = await db!.pg.query("SELECT text_quality FROM sources WHERE user_id = $1", [user.id]);
@@ -144,7 +144,7 @@ test("a phone held by an account with another login moves without its documents"
 
   const moved = await db!.call(user, "POST", "/me/contact/phone", { phone, code: codes[0], moveDocuments: true });
   assert.equal(moved.status, 200);
-  assert.deepEqual(moved.data, { phone, moved: { documents: 0, files: 0 } });
+  assert.deepEqual([moved.data.phone, moved.data.moved], [phone, { documents: 0, files: 0 }]);
   assert.equal((await db!.pg.query("SELECT 1 FROM sources WHERE user_id = $1", [user.id])).rows.length, 0);
   assert.equal((await db!.pg.query("SELECT phone FROM users WHERE id = $1", [owner.id])).rows[0].phone, null);
   await db!.pg.query("DELETE FROM sources WHERE user_id = $1", [owner.id]);

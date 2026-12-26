@@ -5,10 +5,9 @@
 
 import type { Action, ActionDraft } from "./actions.ts";
 import type { PublishedAs } from "./core-runs.ts";
-import type { Json, JsonObject } from "./http.ts";
+import type { JsonObject } from "./http.ts";
 import type { ResolvedPlugin } from "./plugins.ts";
 import type { Publish, PublishDraft } from "./publish.ts";
-import type { ToolCallContext } from "./push-app.ts";
 import type { AttachmentFile, EventKind } from "./types.ts";
 
 export interface RunnerEvent {
@@ -57,13 +56,6 @@ export interface RunInput {
   proposeAction?: (draft: ActionDraft) => Promise<Proposal>;
   /** Files the user attached to this message, with their bytes. */
   attachments?: Array<AttachmentFile>;
-  /**
-   * Present when Push App is enabled and core calls are configured. Bound to the session user.
-   * READ tools run immediately. Writes need `context.approvalId` or they fail with APPROVAL_REQUIRED.
-   * Not connected to the coding agent (agent.ts does not read it). Before anyone connects it, the privacy policy and the
-   * agreement for own API keys must change: both say that Code sends no other Push data to an AI company.
-   */
-  callTool?: (name: string, args: JsonObject, context?: ToolCallContext) => Promise<Json>;
 }
 
 /** A stored proposal (created false: it repeated a pending action), or the code of why it was refused. */
@@ -104,7 +96,6 @@ export function pluginSnapshot(plugins: Array<ResolvedPlugin>): Array<JsonObject
     if (plugin.bundle) {
       item.parts = plugin.bundle.parts.map((part) => ({ kind: part.kind, name: part.name }));
     }
-    if (plugin.tools) {item.tools = plugin.tools.map((tool) => tool.name);}
     return item;
   });
 }

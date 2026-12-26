@@ -9,7 +9,7 @@ import type { NotRead } from "../../../packages/contracts/src/upload-messages.ts
 import { errorForLog } from "./error-log.ts";
 import { HttpError, base64Of, isJsonObject } from "./http.ts";
 import type { Json, JsonObject } from "./http.ts";
-import { sendCore } from "./push-app.ts";
+import { sendCore } from "./core-call.ts";
 import type { Instance } from "./sandbox.ts";
 import type { ToolEnv } from "./session-values.ts";
 

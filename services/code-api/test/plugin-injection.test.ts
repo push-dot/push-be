@@ -64,7 +64,6 @@ test("pstack and superpowers content is injected only while installed and enable
 
   const none = await run(store);
   assert.equal(none.some((plugin) => plugin.id === "pstack" || plugin.id === "superpowers"), false);
-  assert.equal(none.some((plugin) => plugin.id === "push-app"), true);
 
   await installPlugin(store, USER, "pstack", {}, AT);
   await installPlugin(store, USER, "superpowers", {}, AT);
@@ -89,13 +88,11 @@ test("pstack and superpowers content is injected only while installed and enable
   const agent = pstack?.bundle?.parts.find((item) => item.path === "agents/poteto-agent.md");
   assert.equal(agent?.kind, "agent");
   assert.match(agent?.body ?? "", /Poteto subagent/);
-  assert.equal(both.some((plugin) => plugin.id === "push-app"), true);
 
   await disablePlugin(store, USER, "superpowers", AT);
   await uninstallPlugin(store, USER, "pstack", AT);
   const removed = await run(store);
   assert.equal(removed.some((plugin) => plugin.id === "pstack" || plugin.id === "superpowers"), false);
-  assert.equal(removed.find((plugin) => plugin.id === "push-app")?.tools?.some((tool) => tool.name === "get_my_profile"), true);
 });
 
 test("a version that needs permissions the user has not granted waits for re-approval", async () => {
@@ -117,13 +114,4 @@ test("a version that needs permissions the user has not granted waits for re-app
   assert.deepEqual(enabled.addedPermissions, []);
   const after = await run(store);
   assert.match(part(after.find((plugin) => plugin.id === "pstack"), "poteto-mode")?.body ?? "", /poteto's agent style/);
-});
-
-test("turning Push App off removes its tools and leaves an enabled skill bundle", async () => {
-  const store = new MemoryStore();
-  await installPlugin(store, USER, "superpowers", {}, AT);
-  await disablePlugin(store, USER, "push-app", AT);
-  const plugins = await run(store);
-  assert.equal(plugins.some((plugin) => plugin.id === "push-app"), false);
-  assert.match(part(plugins.find((plugin) => plugin.id === "superpowers"), "test-driven-development")?.body ?? "", /Write the test first/);
 });

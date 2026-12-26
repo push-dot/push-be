@@ -6,6 +6,9 @@ import { ts } from "../page.ts";
 import { agreedTermsVersion, compareVersions, termsValid } from "../terms-versions.ts";
 import type { Ctx } from "../types.ts";
 import { readObject } from "./recruiting-shared.ts";
+import { join } from "./bot-access.ts";
+import { errorForLog } from "../error-log.ts";
+import { isJsonObject } from "../json.ts";
 
 type Row = NonNullable<Awaited<ReturnType<typeof one>>>;
 
@@ -126,6 +129,9 @@ const view = (row: Row | null, ctx: Ctx) => ({
 const load = async (ctx: Ctx): Promise<Row | null> =>
   one(ctx.deps.query, SELECT, [ctx.user.id]);
 
+/** The terms part of GET me/consents. */
+export const termsState = async (ctx: Ctx) => termsOf(await load(ctx), ctx);
+
 const getConsents = async (ctx: Ctx): Promise<Response> => {
   const row = await load(ctx);
   return data(200, view(row, ctx), ctx.rid);
@@ -193,9 +199,26 @@ const putConsents = async (ctx: Ctx): Promise<Response> => {
   return data(200, view(row, ctx), ctx.rid);
 };
 
+/** The join of POST me/bot-access after the consent is saved. A failed join keeps the consent and names the code that
+ *  route would have answered, so the app sends only the join again. */
+const joinWithTerms = async (ctx: Ctx, agreed: string | null) => {
+  try {
+    // The session was read before this request saved the agreement.
+    const user = { ...ctx.user, termsVersion: agreed ?? ctx.user.termsVersion };
+    // POST me/bot-access is closed before valid terms.
+    if (!termsValid(user.termsVersion ?? null, ctx.env, ctx.now)) {throw new HttpError(403, "TERMS_REQUIRED", "terms and age confirmation are required");}
+    const response = await join({ ...ctx, user });
+    const answer: unknown = await response.json();
+    return { botAccess: isJsonObject(answer) ? answer.data : null };
+  } catch (error) {
+    if (!(error instanceof HttpError)) {console.error(`join with terms failed: ${errorForLog(error)}`);}
+    return { botAccess: null, botAccessError: { code: error instanceof HttpError ? error.code : "INTERNAL" } };
+  }
+};
+
 const putTerms = async (ctx: Ctx): Promise<Response> => {
   const body = await readObject(ctx.request);
-  const allowed = new Set(["age14", "serviceTerms", "privacy", "marketing", "termsVersion"]);
+  const allowed = new Set(["age14", "serviceTerms", "privacy", "marketing", "termsVersion", "joinBot"]);
   for (const key of Object.keys(body)) {
     if (!allowed.has(key)) {throw new HttpError(400, "VALIDATION_ERROR", "invalid request body");}
   }
@@ -213,6 +236,7 @@ const putTerms = async (ctx: Ctx): Promise<Response> => {
   if (agree && version === null) {throw fieldError("termsVersion", "is not a version that can be agreed to now");}
   const marketingSet = "marketing" in body;
   if (marketingSet && typeof body.marketing !== "boolean") {throw fieldError("marketing", "must be a boolean");}
+  if (body.joinBot !== undefined && typeof body.joinBot !== "boolean") {throw fieldError("joinBot", "must be a boolean");}
   if (!agree && !marketingSet) {throw new HttpError(400, "VALIDATION_ERROR", "request body required");}
   const now = ctx.now.toISOString();
   const marketing = marketingSet ? body.marketing : false;
@@ -232,7 +256,9 @@ const putTerms = async (ctx: Ctx): Promise<Response> => {
   if (marketingSet) {
     await query(ctx.deps.query, MARKETING_EVENT, [crypto.randomUUID(), ctx.user.id, body.marketing, "terms", now]);
   }
-  return getConsents(ctx);
+  if (body.joinBot !== true) {return getConsents(ctx);}
+  const row = await load(ctx);
+  return data(200, { ...view(row, ctx), ...await joinWithTerms(ctx, version) }, ctx.rid);
 };
 
 export const dispatchConsents = async (ctx: Ctx, path: string): Promise<Response | null> => {

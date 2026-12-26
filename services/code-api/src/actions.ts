@@ -6,7 +6,7 @@
 
 import { HttpError, isJsonObject } from "./http.ts";
 import type { Json, JsonObject } from "./http.ts";
-import { sendCore } from "./push-app.ts";
+import { sendCore } from "./core-call.ts";
 import type { ToolEnv } from "./session-values.ts";
 
 export type ActionType = "merge" | "issue" | "comment";

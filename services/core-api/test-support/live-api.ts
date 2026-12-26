@@ -17,11 +17,11 @@ export const liveApi = async (url: string, env: CoreEnv) => {
   const query: Query = (sql, params) => (sql.includes("rate_limits") ? Promise.resolve({ rows: [{ hits: 1 }], rowCount: 1 }) : pg.query(sql, params));
   const run = async (sql: string, params: Array<unknown> = []): Promise<Array<Row>> => (await pg.query(sql, params)).rows;
 
-  const call = async (method: string, path: string, { body, token, deps }: { body?: unknown; token?: string; deps?: Partial<Deps> } = {}): Promise<Reply> => {
+  const call = async (method: string, path: string, { body, token, deps, key }: { body?: unknown; token?: string; deps?: Partial<Deps>; key?: string } = {}): Promise<Reply> => {
     resetLimits();
     const headers = new Headers({ "content-type": "application/json", "cf-connecting-ip": `10.${randomInt(250)}.${randomInt(250)}.${randomInt(250)}` });
     if (token) {headers.set("authorization", `Bearer ${token}`);}
-    if (method === "POST") {headers.set("idempotency-key", randomUUID());}
+    if (method === "POST") {headers.set("idempotency-key", key ?? randomUUID());}
     const res = await handle(new Request("https://core.example/api/v1" + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) }), env,
       { query, transaction: pg.transaction, fetch: async () => new Response(null, { status: 204 }), ...deps });
     const text = await res.text();

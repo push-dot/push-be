@@ -6,6 +6,7 @@ import { revokeAll, userById } from "./auth.ts";
 import { bindIdentity, checkPhoneCode, codeOf, consumePhoneCode, hasSocial, phoneOf, taken } from "./phone-auth.ts";
 import { MAIL_COOLDOWN_SEC, checkMailCode, emailOf, sendMailCode } from "./mail-code.ts";
 import { readObject } from "./recruiting-shared.ts";
+import { signedInState } from "./signed-in-state.ts";
 
 // Where an employer reaches a personal applicant: a phone checked by SMS and an email checked by a mail code.
 const CONTACT_PATH = "/api/v1/me/contact";
@@ -115,7 +116,7 @@ const verifyPhone = async (ctx: Ctx): Promise<Response> => {
   if (!other) {
     await consumePhoneCode(ctx, codeId);
     await setPhone(ctx, phone);
-    return data(200, { phone }, ctx.rid);
+    return data(200, { phone, ...await signedInState(ctx, ctx.user.id) }, ctx.rid);
   }
   // Not a security boundary (phone login already opens that account): copy only when the SMS proves the same login, so documents never land in a different person's account.
   const merged = canMoveDocuments ? await userById(ctx, other) : null;
@@ -133,7 +134,8 @@ const verifyPhone = async (ctx: Ctx): Promise<Response> => {
     await setPhone(tx, phone);
     return rows;
   });
-  return data(200, { phone, moved: { documents: Number(copied?.documents ?? 0), files: Number(copied?.files ?? 0) } }, ctx.rid);
+  const moved = { documents: Number(copied?.documents ?? 0), files: Number(copied?.files ?? 0) };
+  return data(200, { phone, moved, ...await signedInState(ctx, ctx.user.id) }, ctx.rid);
 };
 
 const sendEmail = async (ctx: Ctx): Promise<Response> => {

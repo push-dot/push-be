@@ -12,6 +12,7 @@ import { backToClient } from "./auth-oauth.ts";
 import { PLACEHOLDER_NAME, personName } from "./provider-profile.ts";
 import { readObject } from "./recruiting-shared.ts";
 import { completePersonalSocial } from "./social-sign-in.ts";
+import { profilePublicOf } from "./profile-choice.ts";
 
 const CALLBACK_PATH = "/api/v1/auth/apple/callback";
 const NATIVE_PATH = "/api/v1/auth/apple/native";
@@ -275,6 +276,7 @@ const appleNative = async (ctx: Ctx): Promise<Response> => {
   const body = await readObject(ctx.request);
   const identityToken = requireText(body, "identityToken");
   const nonce = requireText(body, "nonce");
+  const profilePublic = profilePublicOf(body);
   const fullName = typeof body.fullName === "object" && body.fullName !== null && !Array.isArray(body.fullName) ? body.fullName : {};
   const identity = await verifyIdentity(ctx, identityToken, bundleIds, nonce);
   // The client picks the nonce, so a captured request replays until the token expires; one token signs in once.
@@ -289,7 +291,7 @@ const appleNative = async (ctx: Ctx): Promise<Response> => {
     email_verified: identity.emailVerified,
     display_name: personName(fullName.givenName, fullName.familyName) || PLACEHOLDER_NAME,
     account_type: "PERSONAL",
-  });
+  }, profilePublic);
 };
 
 const postForm = async (ctx: Pick<Ctx, "deps" | "traceId" | "rid">, url: string, form: Record<string, string>): Promise<Response> =>

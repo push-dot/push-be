@@ -291,7 +291,7 @@ export const schemas = {
     installedVersion: nullable(str),
     config: { type: "object", additionalProperties: true },
     ready: bool,
-    permissions: { ...arr(enumOf("skills", "agents", "hooks", "commands", "rules", "tools:push-app")), description: "What the current version declares" },
+    permissions: { ...arr(enumOf("skills", "agents", "hooks", "commands", "rules")), description: "What the current version declares" },
     addedPermissions: { ...arr(str), description: "permissions the user has not granted yet" },
     reapprovalRequired: { ...bool, description: "Installed and addedPermissions is not empty. The plugin stays out of runs until POST .../enable." },
   }),

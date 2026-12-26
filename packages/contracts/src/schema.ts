@@ -4161,7 +4161,7 @@ export interface paths {
         get?: never;
         /**
          * Store signup terms
-         * @description Unknown keys are rejected. The body needs marketing, or all three of age14, serviceTerms, and privacy. Those three flags are accepted only as true and cannot be cleared. termsVersion is accepted only with those three, max 64 UTF-16 code units. It is stored on the first agreement. The same version again keeps the stored version and timestamps. A newer version copies the previous agreement into user_consent_history and then stores the new version and timestamps; an older one keeps the stored version and timestamps. 400 VALIDATION_ERROR (details.field termsVersion) for a version that cannot be agreed to now: not published yet, already replaced by a newer version in force, or unknown. Read GET /legal again then. Omitted version is 1.3. Each marketing value sent is recorded in marketing_consent_events.
+         * @description Unknown keys are rejected. The body needs marketing, or all three of age14, serviceTerms, and privacy. Those three flags are accepted only as true and cannot be cleared. termsVersion is accepted only with those three, max 64 UTF-16 code units. It is stored on the first agreement. The same version again keeps the stored version and timestamps. A newer version copies the previous agreement into user_consent_history and then stores the new version and timestamps; an older one keeps the stored version and timestamps. 400 VALIDATION_ERROR (details.field termsVersion) for a version that cannot be agreed to now: not published yet, already replaced by a newer version in force, or unknown. Read GET /legal again then. Omitted version is 1.3. Each marketing value sent is recorded in marketing_consent_events. joinBot true: after the consent is saved the account joins push-bot as POST /me/bot-access does, and the answer also has botAccess. When the join is refused the consent stays, the answer is 200 with botAccess null and botAccessError.code (the code that route answers, such as PHONE_REQUIRED or TERMS_REQUIRED): send only the join again. Sending it twice takes one seat.
          */
         put: operations["putMeConsentsTerms"];
         post?: never;
@@ -4246,7 +4246,7 @@ export interface paths {
         put?: never;
         /**
          * Verify the contact phone
-         * @description Send the code with POST /auth/phone/send. Open before the terms are agreed, for the phone step; moveDocuments=true then answers 403 TERMS_REQUIRED before the code is looked at, so no attempt is taken and the code stays open. The number is checked against other accounts only after the code matches, so a wrong code never says whether a number is registered. 409 PHONE_TAKEN (details.conflict PHONE, details.provider phone, details.canMoveDocuments) when another personal account has the number. The code stays open, and the same code again with moveDocuments=true moves the number and its phone login to this account. canMoveDocuments true: that account logs in by phone only, so its live documents (latest version, no application) and files are copied here first. canMoveDocuments false: it has another login, so only the number moves and moved is {documents: 0, files: 0}. The other account keeps its own rows. Same 400/429 code errors as /auth/phone/verify.
+         * @description Send the code with POST /auth/phone/send. Open before the terms are agreed, for the phone step; moveDocuments=true then answers 403 TERMS_REQUIRED before the code is looked at, so no attempt is taken and the code stays open. The number is checked against other accounts only after the code matches, so a wrong code never says whether a number is registered. 409 PHONE_TAKEN (details.conflict PHONE, details.provider phone, details.canMoveDocuments) when another personal account has the number. The code stays open, and the same code again with moveDocuments=true moves the number and its phone login to this account. canMoveDocuments true: that account logs in by phone only, so its live documents (latest version, no application) and files are copied here first. canMoveDocuments false: it has another login, so only the number moves and moved is {documents: 0, files: 0}. The other account keeps its own rows. Same 400/429 code errors as /auth/phone/verify. The answer also has terms and botAccess, read after the number is saved.
          */
         post: operations["postMeContactPhone"];
         /**
@@ -7973,7 +7973,7 @@ export interface components {
             kind: "skill" | "tools";
             name: string;
             /** @description What the current version declares */
-            permissions: ("skills" | "agents" | "hooks" | "commands" | "rules" | "tools:push-app")[];
+            permissions: ("skills" | "agents" | "hooks" | "commands" | "rules")[];
             ready: boolean;
             /** @description Installed and addedPermissions is not empty. The plugin stays out of runs until POST .../enable. */
             reapprovalRequired: boolean;
@@ -8167,6 +8167,16 @@ export interface components {
             service: "calendar" | "drive" | "notion" | "anthropic" | "openai";
             version: string;
         };
+        ConsentTerms: {
+            age14At: string | null;
+            marketing: boolean;
+            marketingAt: string | null;
+            privacyAt: string | null;
+            serviceTermsAt: string | null;
+            /** @description False when the user must agree to the terms again (also when there is no agreement, version null). True while the stored version is at least the newest version whose effective day has come, in Korean time: 1.1 until 2027-01-20, then 1.3, then 1.4 from its effective day (GET /legal). A version that is published but not in force yet is never required. */
+            termsValid: boolean;
+            version: string | null;
+        };
         Consents: {
             aiTransfer: {
                 /** @description True when the agreement covers the current notice (version 2.0 or newer, or web-employer-1.0). False with a version means: show the current notice. */
@@ -8195,16 +8205,7 @@ export interface components {
                 version: string | null;
             };
             referenceData: boolean;
-            terms: {
-                age14At: string | null;
-                marketing: boolean;
-                marketingAt: string | null;
-                privacyAt: string | null;
-                serviceTermsAt: string | null;
-                /** @description False when the user must agree to the terms again (also when there is no agreement, version null). True while the stored version is at least the newest version whose effective day has come, in Korean time: 1.1 until 2027-01-20, then 1.3, then 1.4 from its effective day (GET /legal). A version that is published but not in force yet is never required. */
-                termsValid: boolean;
-                version: string | null;
-            };
+            terms: components["schemas"]["ConsentTerms"];
             updatedAt: string | null;
         };
         Contact: {
@@ -9501,6 +9502,28 @@ export interface components {
         };
         /** @description Posting for type=postings, Profile for type=people, Post for type=posts. */
         SearchResult: components["schemas"]["Posting"] | components["schemas"]["Profile"] | components["schemas"]["Post"];
+        SignInState: {
+            accessToken: string;
+            /** @description Personal accounts: the answer of GET /me/bot-access. Null for a company account. */
+            botAccess?: components["schemas"]["BotAccess"] | null;
+            /** @description Access token lifetime in seconds (900) */
+            expiresIn: number;
+            refreshToken: string;
+            /** @description True when this sign-in canceled a requested account deletion; stays true for sign-ins in the 10 minutes after it. */
+            restored: boolean;
+            /** @description Personal accounts: the terms of GET /me/consents. Null for a company account. */
+            terms?: components["schemas"]["ConsentTerms"] | null;
+            user: {
+                /** @enum {string} */
+                accountType: "PERSONAL" | "EMPLOYER";
+                companyId: string | null;
+                companyRole: ("ADMIN" | "MEMBER") | null;
+                displayName: string;
+                /** Format: uuid */
+                id: string;
+                locale: string;
+            };
+        };
         SignInTokens: {
             accessToken: string;
             /** @description Access token lifetime in seconds (900) */
@@ -9829,6 +9852,13 @@ export interface components {
             turn: string;
             /** @enum {string} */
             type: "cancelled";
+        };
+        TermsConsents: components["schemas"]["Consents"] & {
+            /** @description Only with joinBot true */
+            botAccess?: components["schemas"]["BotAccess"] | null;
+            botAccessError?: {
+                code: string;
+            };
         };
         Transcript: {
             data: components["schemas"]["BotTurn"][];
@@ -10819,6 +10849,8 @@ export interface operations {
                     };
                     identityToken: string;
                     nonce: string;
+                    /** @description Counts only when this request makes a new personal account: whether its profile is public. An existing account is not changed. */
+                    profilePublic?: boolean;
                 };
             };
         };
@@ -10830,7 +10862,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        data: components["schemas"]["SignInTokens"];
+                        data: components["schemas"]["SignInState"];
                     };
                 };
             };
@@ -11241,6 +11273,8 @@ export interface operations {
                 "application/json": {
                     code: string;
                     codeVerifier: string;
+                    /** @description Counts only when this request makes a new personal account: whether its profile is public. An existing account is not changed. */
+                    profilePublic?: boolean;
                 };
             };
         };
@@ -11252,7 +11286,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        data: components["schemas"]["SignInTokens"];
+                        data: components["schemas"]["SignInState"];
                     };
                 };
             };
@@ -11365,6 +11399,8 @@ export interface operations {
                 "application/json": {
                     code: string;
                     phone: string;
+                    /** @description Counts only when this request makes a new personal account: whether its profile is public. An existing account is not changed. */
+                    profilePublic?: boolean;
                 };
             };
         };
@@ -11378,11 +11414,15 @@ export interface operations {
                     "application/json": {
                         data: {
                             accessToken: string;
+                            /** @description Personal accounts: the answer of GET /me/bot-access. Null for a company account. */
+                            botAccess?: components["schemas"]["BotAccess"] | null;
                             created: boolean;
                             expiresIn: number;
                             refreshToken: string;
                             /** @description True when this sign-in canceled a requested account deletion; stays true for sign-ins in the 10 minutes after it. */
                             restored: boolean;
+                            /** @description Personal accounts: the terms of GET /me/consents. Null for a company account. */
+                            terms?: components["schemas"]["ConsentTerms"] | null;
                             user: {
                                 /** @enum {string} */
                                 accountType: "PERSONAL" | "EMPLOYER";
@@ -18397,6 +18437,7 @@ export interface operations {
             content: {
                 "application/json": {
                     age14?: boolean;
+                    joinBot?: boolean;
                     marketing?: boolean;
                     privacy?: boolean;
                     serviceTerms?: boolean;
@@ -18412,7 +18453,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        data: components["schemas"]["Consents"];
+                        data: components["schemas"]["TermsConsents"];
                     };
                 };
             };
@@ -18583,11 +18624,15 @@ export interface operations {
                 content: {
                     "application/json": {
                         data: {
+                            /** @description Personal accounts: the answer of GET /me/bot-access. Null for a company account. */
+                            botAccess?: components["schemas"]["BotAccess"] | null;
                             moved?: {
                                 documents: number;
                                 files: number;
                             };
                             phone: string;
+                            /** @description Personal accounts: the terms of GET /me/consents. Null for a company account. */
+                            terms?: components["schemas"]["ConsentTerms"] | null;
                         };
                     };
                 };

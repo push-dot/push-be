@@ -177,7 +177,7 @@ test("a taken number: nothing moves before the terms, and the same code moves af
   await agree(token);
   const moved = await verify({ code, moveDocuments: true });
   assert.equal(moved.status, 200, moved.code);
-  assert.deepEqual(moved.data, { phone, moved: { documents: 1, files: 0 } });
+  assert.deepEqual([moved.data?.phone, moved.data?.moved], [phone, { documents: 1, files: 0 }]);
   assert.equal(await documentsOf(id), 1);
 });
 

@@ -3,8 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { Action } from "../src/actions.ts";
-import { HttpError } from "../src/http.ts";
-import type { AgentRunner, RunInput, RunnerEvent } from "../src/runner.ts";
+import type { AgentRunner, RunnerEvent } from "../src/runner.ts";
 import { pluginSnapshot } from "../src/runner.ts";
 import { MockRunner } from "./mock-runner.ts";
 import { SessionRuntime } from "../src/session.ts";
@@ -93,15 +92,12 @@ test("a mock run streams plugin input, tool, diff, and done, then can be read ba
   assert.equal(res.status, 200);
   const body = await textOf(res);
   assert.match(body, /"phase":"plugins"/);
-  assert.match(body, /"id":"push-app"/);
-  assert.match(body, /get_my_profile/);
   assert.doesNotMatch(body, /"id":"pstack"/);
   assert.match(body, /edit_file/);
   assert.match(body, /"type":"diff"/);
   assert.match(body, /"type":"done"/);
   const saved = await store.getSession(id);
   assert.equal(saved?.status, "completed");
-  assert.equal(mock.seen[0]?.plugins.some((plugin) => plugin.id === "push-app"), true);
   assert.equal(mock.seen[0]?.plugins.some((plugin) => plugin.id === "pstack"), false);
   const messages = await store.listMessages(id);
   assert.equal(messages[0]?.role, "user");
@@ -122,7 +118,7 @@ test("the mock reply does not quote a long request", async () => {
   assert.equal(answer.includes(longRequest.slice(0, 80)), false);
 });
 
-test("installed skills are injected and a disabled Push App is not", async () => {
+test("installed skills are injected and a stored Push App row is ignored", async () => {
   const store = new MemoryStore();
   const mock = new MockRunner();
   const rt = runtime(store, mock);
@@ -131,7 +127,7 @@ test("installed skills are injected and a disabled Push App is not", async () =>
     userId: USER, pluginId: "pstack", enabled: true, version: "1", config: {}, grantedPermissions: ["agents", "commands", "rules"], at: AT,
   });
   await store.insertInstall({
-    userId: USER, pluginId: "push-app", enabled: false, version: "1", config: {}, grantedPermissions: ["tools:push-app"], at: AT,
+    userId: USER, pluginId: "push-app", enabled: true, version: "1", config: {}, grantedPermissions: ["tools:push-app"], at: AT,
   });
   const res = await call(rt, "/message", "POST", USER, id, JSON.stringify({ text: "plan it" }));
   await textOf(res);
@@ -196,33 +192,6 @@ test("[[wait]] leaves the session waiting for input and [[fail]] marks it failed
   const failed = await sessionId(store);
   await textOf(await call(rt, "/message", "POST", USER, failed, JSON.stringify({ text: "[[fail]]" })));
   assert.equal((await store.getSession(failed))?.status, "failed");
-});
-
-test("Push App tools are called as the session user when the plugin is enabled", async () => {
-  const store = new MemoryStore();
-  const seen: Array<string> = [];
-  const toolEnv: ToolEnv = {
-    secret: "internal-secret",
-    origin: "https://gateway.example",
-    fetchImpl: async (input, init) => {
-      seen.push(new Request(input, init).headers.get("x-push-act-as") || "");
-      return new Response(JSON.stringify({ data: { displayName: "Ada" } }), { status: 200, headers: { "content-type": "application/json" } });
-    },
-    nowMs: () => Date.parse(AT),
-  };
-  const runner: AgentRunner = {
-    async run(input: RunInput, emit) {
-      const profile = await input.callTool?.("get_my_profile", {}) ?? null;
-      await emit({ kind: "tool", payload: { name: "get_my_profile", result: profile } });
-      await emit({ kind: "done", payload: { summary: "ok" } });
-      return "completed";
-    },
-  };
-  const rt = new SessionRuntime(store, runner, () => new Date(AT), toolEnv);
-  const id = await sessionId(store);
-  const body = await textOf(await call(rt, "/message", "POST", USER, id, JSON.stringify({ text: "who am I" })));
-  assert.deepEqual(seen, [USER]);
-  assert.match(body, /Ada/);
 });
 
 class PauseStore extends MemoryStore {
@@ -497,37 +466,6 @@ test("a later message stream starts after the previous run", async () => {
   assert.equal(seqs.some((seq) => seq <= previous), false);
   assert.match(third, /요청을 반영하고 있어요\./);
   assert.doesNotMatch(third, /first run/);
-});
-
-test("a risky Push App write is not sent without approval", async () => {
-  const store = new MemoryStore();
-  let calls = 0;
-  const toolEnv: ToolEnv = {
-    secret: "internal-secret",
-    origin: "https://gateway.example",
-    fetchImpl: async () => {
-      calls += 1;
-      return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
-    },
-    nowMs: () => Date.parse(AT),
-  };
-  const runner: AgentRunner = {
-    async run(input, emit) {
-      const code = await input.callTool?.("follow_user", { user_id: USER }).then(
-        () => "",
-        (error: unknown) => (error instanceof HttpError ? error.code : "other"),
-      );
-      await emit({ kind: "tool", payload: { name: "follow_user", code: code ?? "" } });
-      await emit({ kind: "done", payload: { summary: "held" } });
-      return "completed";
-    },
-  };
-  const rt = new SessionRuntime(store, runner, () => new Date(AT), toolEnv);
-  const id = await sessionId(store);
-  const body = await textOf(await call(rt, "/message", "POST", USER, id, JSON.stringify({ text: "follow them" })));
-  assert.equal(calls, 0);
-  assert.match(body, /APPROVAL_REQUIRED/);
-  assert.equal((await store.getSession(id))?.status, "completed");
 });
 
 test("cancel after done, failed, or waiting_input is 200, changes nothing, and writes no cancelled event", async () => {
