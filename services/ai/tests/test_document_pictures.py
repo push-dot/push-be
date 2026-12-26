@@ -6,11 +6,13 @@ from typing import ClassVar
 
 import pytest
 from PIL import Image, ImageDraw
+from pypdf import PdfWriter
 
 from app.ingest import document_pictures, picture_paint, picture_reader
 from app.ingest.docx_check import check_docx
 from app.ingest.pdf_check import check_pdf
 from app.ingest.picture_reader import PictureRead
+from tests.test_files_inside import CARD, SHEET, _xlsx
 
 CLEAN = PictureRead(True, text="clean words on a page of a resume with enough readable text to pass")
 NUMBER = PictureRead(True, text="card **** **** **** 1111", kinds=("CARD",), boxes=((10, 10, 90, 10, 90, 30, 10, 30),))
@@ -51,7 +53,7 @@ def scan(pages=1) -> bytes:
     return out.getvalue()
 
 
-def docx(*images: Image.Image, text: str = BODY) -> bytes:
+def docx(*images: Image.Image, text: str = BODY, files: dict[str, bytes] | None = None) -> bytes:
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w") as archive:
         archive.writestr("word/document.xml",
@@ -61,6 +63,8 @@ def docx(*images: Image.Image, text: str = BODY) -> bytes:
             data = io.BytesIO()
             image.save(data, "PNG")
             archive.writestr(f"word/media/image{index}.png", data.getvalue())
+        for name, content in (files or {}).items():
+            archive.writestr(name, content)
     return out.getvalue()
 
 
@@ -163,3 +167,32 @@ async def test_a_picture_of_code_is_painted_and_read_again(monkeypatch, answers,
         # The box (10,10)-(90,30), four pixels wider on every side.
         assert painted.getpixel((7, 7)) == painted.getpixel((93, 33)) == (0, 0, 0)
         assert painted.getpixel((97, 7)) == (255, 255, 255)
+
+
+# ---- a file inside and a picture in one document
+
+
+@pytest.mark.parametrize("card", [CARD, "1200"])
+async def test_a_number_in_a_file_inside_is_not_forgotten_beside_a_picture(reader, card):
+    found = await check_docx(docx(picture(), files={SHEET: _xlsx(card)}))
+    assert reader.asked == [1] and found["holdsFiles"] is False
+    if card == CARD:
+        assert (found["residentNumber"], found["kinds"]) == (True, ["CARD"])
+        assert BODY in found["text"] and CARD not in found["text"] and "sales" not in found["text"]
+    else:
+        assert (found["residentNumber"], found["text"]) == (False, None)
+
+
+@pytest.mark.parametrize("card", [CARD, "1200"])
+async def test_a_number_in_a_file_attached_to_a_scan_is_not_forgotten(reader, card):
+    writer = PdfWriter(clone_from=io.BytesIO(scan()))
+    writer.add_attachment("list.txt", f"sales {card}".encode())
+    out = io.BytesIO()
+    writer.write(out)
+    found = await check_pdf(out.getvalue())
+    assert reader.asked == [1] and (found["holdsFiles"], found["scannedPage"]) == (False, False)
+    if card == CARD:
+        assert (found["residentNumber"], found["kinds"]) == (True, ["CARD"])
+        assert "clean words" in found["text"] and CARD not in found["text"] and "sales" not in found["text"]
+    else:
+        assert (found["residentNumber"], found["text"], "scanText" in found) == (False, None, True)

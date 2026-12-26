@@ -219,3 +219,12 @@ def test_the_reason_without_a_number_is_the_files():
     assert removal_reason([]) == "HOLDS_FILES"
     assert removal_reason(["RESIDENT_NUMBER"]) == "RESIDENT_NUMBER"
     assert removal_reason(["ACCOUNT"]) == "SENSITIVE_NUMBER"
+
+
+@pytest.mark.parametrize(("name", "content"), [
+    ("word/embeddings/letter.docx", _zip({"word/document.xml": BODY, "word/media/image1.png": b"a picture"})),
+    ("word/embeddings/sales.xlsx", _xlsx("1200", **{"xl/media/image1.png": "a picture"})),
+])
+async def test_a_file_inside_with_pictures_is_not_read(name, content):
+    found = await check_docx(_resume(name, content))
+    assert (found["holdsFiles"], found["residentNumber"]) == (True, False) and found["text"]
