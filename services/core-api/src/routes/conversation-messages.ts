@@ -17,6 +17,7 @@ import { rejectArchived } from "./document-rows.ts";
 import { readObject } from "./recruiting-shared.ts";
 import { isJsonObject, forbidExtra, memberOfCaller, optionalUuid } from "./conversation-shared.ts";
 import { langOf } from "../reply-lang.ts";
+import { errorForLog } from "../error-log.ts";
 
 const AI_PROVIDERS = new Set(["OPENAI", "OPENROUTER", "CLAUDE", "GEMINI", "GROK"]);
 const EFFORTS = new Set(["LOW", "MEDIUM", "HIGH", "MAX"]);
@@ -121,8 +122,8 @@ export async function allowChat(ctx: Ctx, ai: JsonObject | null): Promise<void> 
 const noteSecretInChat = async (ctx: Ctx, jobId: string, messageId: string): Promise<void> => {
   try {
     await query(ctx.deps.query, "INSERT INTO chat_events (job_id, type, payload) VALUES ($1, 'secret_in_chat', $2::jsonb)", [jobId, JSON.stringify({ messageId })]);
-  } catch {
-    // The text is already scrubbed; only the notice is lost.
+  } catch (error) {
+    console.error(`secret in chat notice not stored: ${errorForLog(error)}`);
   }
 };
 

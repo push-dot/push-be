@@ -11,6 +11,7 @@ import { EVENT_COLS, persistSync } from "./google-store.ts";
 import type { GoogleEvent } from "./google-store.ts";
 import { getJson, rowList, objectOf, http, configured, loadIntegration, accessTokenFor, routerCheck, requireConnection, SCOPE_CALENDAR, integrationRequired, providerError } from "./google-client.ts";
 import type { Row } from "./google-client.ts";
+import { errorForLog } from "../error-log.ts";
 
 /** The only part of a Google calendar that is kept. The Bot names the same days (AI: tools.py GOOGLE_DAYS_BACK/AHEAD). */
 const CALENDAR_DAYS_BACK = 30;
@@ -35,10 +36,10 @@ const eventDto = (row: Row) => ({
 
 const googleTime = (dateTime: string, date: string): string => {
   if (dateTime) {
-    try { return parseTimeField(dateTime, "dateTime"); } catch { /* fall through */ }
+    try { return parseTimeField(dateTime, "dateTime"); } catch (error) { console.error(`calendar dateTime not read: ${errorForLog(error)}`); }
   }
   if (/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-    try { return parseTimeField(date, "date"); } catch { /* fall through */ }
+    try { return parseTimeField(date, "date"); } catch (error) { console.error(`calendar date not read: ${errorForLog(error)}`); }
   }
   return formatJsonTimestamp(new Date(0));
 };

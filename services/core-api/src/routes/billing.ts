@@ -10,6 +10,7 @@ import { pageOf, pageResult, ts } from "../page.ts";
 import type { CoreEnv, Ctx } from "../types.ts";
 import { allow } from "../ratelimit.ts";
 import { TOSS_PRICES } from "../billing/toss.ts";
+import { ignored } from "../ignored.ts";
 
 export const EMPLOYER_PLANS = new Set(["BASIC", "PRO", "ULTRA"]);
 export const PACK_MICRO = 1500 * DISPLAY_MICRO;
@@ -151,7 +152,7 @@ const STORE_REFRESH_MS = 2500;
 const within = <T>(work: Promise<T>, ms: number): Promise<T> => {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<never>((_resolve, reject) => { timer = setTimeout(() => { reject(new Error("store timeout")); }, ms); });
-  work.catch(() => undefined);
+  work.catch(() => ignored("the race below gets the rejection, unless the time limit was first"));
   return Promise.race([work, late]).finally(() => { clearTimeout(timer); });
 };
 

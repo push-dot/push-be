@@ -7,6 +7,7 @@ import type { Query } from "./db.ts";
 import { HttpError } from "./http.ts";
 import { planTier } from "./jobs/config.ts";
 import { employerPlanOf } from "./routes/billing.ts";
+import { ignored } from "./ignored.ts";
 
 /** Sources and employer conversation attachments. */
 export const DOCUMENT_MAX_BYTES = 20 << 20;
@@ -75,7 +76,7 @@ const decodeText = (b: Uint8Array): DecodedText | null => {
   try {
     return { text: UTF8.decode(b), utf8: true };
   } catch {
-    // WHATWG euc-kr is Windows-949, so it covers CP949/UHC as well.
+    ignored("not UTF-8: euc-kr is next, which in WHATWG is Windows-949 and covers CP949/UHC");
   }
   try {
     return { text: EUCKR.decode(b), utf8: false };

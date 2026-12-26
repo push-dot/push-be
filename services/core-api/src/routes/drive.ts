@@ -26,6 +26,7 @@ import {
   listDriveFiles,
   loadDriveConnection,
 } from "./drive-files.ts";
+import { errorForLog } from "../error-log.ts";
 
 const AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 const APP_REDIRECT = "push://integrations/drive/callback";
@@ -238,8 +239,8 @@ const driveExchange = async (ctx: Ctx): Promise<Response> => {
   await inBatches(fileIds, IMPORT_CONCURRENCY, async (fileId) => {
     try {
       await importOneDriveFile(ctx, fileId);
-    } catch {
-      // One failed file never fails the others or the request; the row is FAILED.
+    } catch (error) {
+      console.error(`drive file not imported: ${errorForLog(error)}`);
     }
   });
   return data(200, { files: await listDriveFiles(ctx, fileIds) }, ctx.rid);
