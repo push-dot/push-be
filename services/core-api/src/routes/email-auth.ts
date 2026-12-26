@@ -11,6 +11,7 @@ import type { JsonObject } from "../json.ts";
 import type { Ctx } from "../types.ts";
 import { finishSignInStep } from "../sign-in-repeat.ts";
 import { revokeAll } from "./auth.ts";
+import { COMMON_PASSWORDS } from "../mail/common-passwords.ts";
 import { TERMS_VERSION, agreedTermsVersion } from "../terms-versions.ts";
 import { SIGNUP_COLUMNS, createEmployer, dispatchEmployerSignup, missingStep } from "./employer-signup.ts";
 import { consumeMailCode, matchMailCode, sendMailCode } from "./mail-code.ts";
@@ -57,7 +58,16 @@ export const requirePassword = (value: unknown): string => {
   if (typeof value !== "string" || length < PASSWORD_MIN || length > PASSWORD_MAX) {
     throw fieldError("password", "must be 8 to 128 characters");
   }
+  if (COMMON_PASSWORDS.has(value.toLowerCase())) {throw new HttpError(400, "PASSWORD_COMMON", "password is too common", { field: "password" });}
   return value;
+};
+
+/** Refuses the account's address, or the part before the @, as its password. */
+export const refuseEmailAsPassword = (password: string, email: string): void => {
+  const address = email.toLowerCase();
+  if ([address, address.split("@")[0]].includes(password.toLowerCase())) {
+    throw new HttpError(400, "PASSWORD_IS_EMAIL", "password is the email address", { field: "password" });
+  }
 };
 
 export const requireDisplayName = (value: unknown): string => {
@@ -227,6 +237,7 @@ const verify = async (ctx: Ctx): Promise<Response> => {
   const wizard = row.email_verified_at !== null && row.email_verified_at !== undefined;
   const missing = wizard ? missingStep(row) : null;
   if (missing) {throw new HttpError(409, "SIGNUP_STEP_REQUIRED", "an earlier signup step is not done", { step: missing });}
+  if (chosen !== null) {refuseEmailAsPassword(chosen, String(row.email));}
   const passwordHash = chosen === null ? String(row.password_hash) : await hashPassword(chosen);
   const email = String(row.email).toLowerCase();
   const { userId } = await finishSignInStep(ctx, async (inner) => {
@@ -285,6 +296,8 @@ const confirmReset = async (ctx: Ctx): Promise<Response> => {
   const password = requirePassword(body.password);
   const row = await resetRow(ctx, token);
   const userId = String(row.user_id);
+  const user = await one(ctx.deps.query, "SELECT email FROM users WHERE id = $1", [userId]);
+  refuseEmailAsPassword(password, String(user?.email ?? ""));
   const passwordHash = await hashPassword(password);
   await finishSignInStep(ctx, async (inner) => {
     if (!(await consumeToken(inner, String(row.id)))) {throw new HttpError(401, "UNAUTHENTICATED", "invalid token");}

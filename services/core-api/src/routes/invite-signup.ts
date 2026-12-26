@@ -6,7 +6,7 @@ import { finishSignInStep } from "../sign-in-repeat.ts";
 import type { Ctx } from "../types.ts";
 import { issue } from "./auth-session.ts";
 import { notFound } from "./company-shared.ts";
-import { limitEmail, requireAgreedTerms, requireDisplayName, requirePassword, requireString } from "./email-auth.ts";
+import { limitEmail, refuseEmailAsPassword, requireAgreedTerms, requireDisplayName, requirePassword, requireString } from "./email-auth.ts";
 import { readObject } from "./recruiting-shared.ts";
 import { emailTaken } from "./social-sign-in.ts";
 
@@ -47,6 +47,7 @@ export const signupByInvite = async (ctx: Ctx): Promise<Response> => {
   // Only the holder of the link sees this, and the invitation stays open: they sign in and accept it.
   const existing = await one(ctx.deps.query, USER_BY_EMAIL, [email]);
   if (existing) {throw emailTaken(existing);}
+  refuseEmailAsPassword(password, email);
   const passwordHash = await hashPassword(password);
   const { userId } = await finishSignInStep(ctx, async (inner) => {
     let joined;
