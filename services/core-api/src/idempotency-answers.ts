@@ -70,7 +70,7 @@ export function bodyOf(value: unknown): Uint8Array | string {
 
 const PENDING_MS = 5 * 60 * 1000;
 
-export async function idempotent(ctx: Ctx, path: string, route: (ctx: Ctx, path: string) => Promise<Response> = dispatch, tookOver = false): Promise<Response> {
+export async function idempotent(ctx: Ctx, path: string, route: (ctx: Ctx, path: string) => Promise<Response> = dispatch, tookOver = false, unrecorded?: () => Promise<void>): Promise<Response> {
   const key = parseUuid(ctx.request.headers.get("idempotency-key") || "");
   if (!key) {
     return errorResponse(400, "VALIDATION_ERROR", "must be a UUID", ctx.rid, { field: "Idempotency-Key" });
@@ -100,7 +100,8 @@ export async function idempotent(ctx: Ctx, path: string, route: (ctx: Ctx, path:
     inserted = Boolean(row);
   } catch (error) {
     if (!isUnique(error)) {
-      return errorResponse(500, "INTERNAL", "internal error", ctx.rid);
+      await unrecorded?.();
+      throw error;
     }
   }
   if (!inserted) {
@@ -115,7 +116,7 @@ export async function idempotent(ctx: Ctx, path: string, route: (ctx: Ctx, path:
     const stale = pending && ctx.now.getTime() - Date.parse(String(existing.created_at)) > PENDING_MS;
     if (stale) {
       await query(ctx.deps.query, "DELETE FROM idempotency_keys WHERE id = $1 AND response_status IS NULL", [String(existing.id)]);
-      return idempotent(live, path, route, true);
+      return idempotent(live, path, route, true, unrecorded);
     }
     if (String(existing.request_hash) !== requestHash || pending) {
       return errorResponse(409, "IDEMPOTENCY_CONFLICT", "idempotency key conflict", ctx.rid);
@@ -145,8 +146,9 @@ export async function idempotent(ctx: Ctx, path: string, route: (ctx: Ctx, path:
       return refusal;
     }
     await query(ctx.deps.query, "DELETE FROM idempotency_keys WHERE id = $1 AND response_status IS NULL", [id]);
-    if (error instanceof HttpError) {return errorOf(error, ctx.rid);}
-    return errorResponse(500, "INTERNAL", "internal error", ctx.rid);
+    // A 5xx goes on to handle(), which answers it and leaves its trace.
+    if (error instanceof HttpError && error.status < 500) {return errorOf(error, ctx.rid);}
+    throw error;
   }
   if (response.status < 200 || response.status >= 300) {
     await query(ctx.deps.query, "DELETE FROM idempotency_keys WHERE id = $1 AND response_status IS NULL", [id]);

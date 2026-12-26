@@ -19,7 +19,7 @@ import { dispatchVaultInternal, isVaultInternal, skipsIdempotency } from "./rout
 import { dispatchBrowserInternal, isBrowserInternal } from "./routes/browser.ts";
 import { termsValid } from "./terms-versions.ts";
 import type { CoreEnv, Ctx, Deps, UserRow } from "./types.ts";
-import { observabilityConfig, reportError } from "./observability.ts";
+import { logRefusal, observabilityConfig, reportError } from "./observability.ts";
 import { giveRefreshCookie, takeRefreshCookie } from "./web-session.ts";
 import { isPublic, isGuestRead, termsOpen } from "./routes/open-paths.ts";
 import { idempotent } from "./idempotency-answers.ts";
@@ -156,14 +156,10 @@ async function route(request: Request, env: CoreEnv, deps: Deps, rid: string): P
         return errorOf(rateLimited(now.getTime()), rid);
       }
       const ctx = base(request, env, deps, rid, url, now, user);
-      let routed = false;
-      const route = (c: Ctx, p: string): Promise<Response> => {
-        routed = true;
-        return dispatch(c, p);
-      };
-      const res = request.method !== "POST" || path.endsWith("/stream") ? await route(ctx, path) : await idempotent(ctx, path, route);
-      // A 5xx before the route ran (the idempotency record failed) wrote nothing either.
-      if ((res.status >= 400 && res.status < 500) || (res.status >= 500 && !routed)) {await releaseApproval(deps.query, acted);}
+      const res = request.method !== "POST" || path.endsWith("/stream") ? await dispatch(ctx, path)
+        // The idempotency record failed: the route did not run, so nothing was written.
+        : await idempotent(ctx, path, dispatch, false, () => releaseApproval(deps.query, acted));
+      if (res.status >= 400 && res.status < 500) {await releaseApproval(deps.query, acted);}
       return res;
     }
     if (isPublic(request.method, path, authz)) {
@@ -192,10 +188,16 @@ async function route(request: Request, env: CoreEnv, deps: Deps, rid: string): P
     if (request.method !== "POST" || path.endsWith("/stream") || skipsIdempotency(request.method, path)) {return await dispatch(ctx, path);}
     return await idempotent(await withApprovalAnswerKey(ctx, path), path);
   } catch (error) {
-    if (error instanceof HttpError) {return errorOf(error, rid);}
-    reportError(error, observabilityConfig(env, SERVICE), request, rid,
-      { capture: deps.capture, waitUntil: deps.waitUntil }, traceIdOf(request) || rid);
-    return errorResponse(500, "INTERNAL", "internal error", rid);
+    if (error instanceof HttpError && error.status < 500) {return errorOf(error, rid);}
+    const config = observabilityConfig(env, SERVICE);
+    const traceId = traceIdOf(request) || rid;
+    // A named refusal (an outside service, a missing setting) gets a line. INTERNAL and the unexpected are reported.
+    if (error instanceof HttpError && error.code !== "INTERNAL") {
+      logRefusal(error, config, request, rid, deps.waitUntil, traceId);
+    } else {
+      reportError(error, config, request, rid, { capture: deps.capture, waitUntil: deps.waitUntil }, traceId);
+    }
+    return error instanceof HttpError ? errorOf(error, rid) : errorResponse(500, "INTERNAL", "internal error", rid);
   }
 }
 
