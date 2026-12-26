@@ -1,11 +1,13 @@
 import { isUnique, one, query } from "./db.ts";
-import { HttpError, errorOf, errorResponse, parseUuid } from "./http.ts";
+import { HttpError, errorOf, errorResponse, parseUuid, uuid5Url } from "./http.ts";
 import type { Ctx } from "./types.ts";
 import { errorForLog } from "./error-log.ts";
 import { SOURCE_UPLOAD_BODY_CAP } from "./routes/sources.ts";
 import { isMultipart, rawUploadFingerprint, readCapped } from "./upload-body.ts";
 import { dispatch } from "./dispatch.ts";
 import { ignored } from "./ignored.ts";
+
+const notKept = (rid: string): Response => errorResponse(409, "IDEMPOTENCY_CONFLICT", "the request was carried out, its answer was not kept", rid);
 
 /**
  * Stores the answer of a request that was carried out. A key left pending runs again after PENDING_MS, so
@@ -28,7 +30,7 @@ export async function keepAnswer(ctx: Ctx, id: string, status: number, body: Uin
   } catch (error) {
     console.error(`idempotency answer not kept: ${errorForLog(error)}`);
   }
-  const refusal = errorResponse(409, "IDEMPOTENCY_CONFLICT", "the request was carried out, its answer was not kept", ctx.rid);
+  const refusal = notKept(ctx.rid);
   try {
     await write(refusal.status, new Uint8Array(await refusal.arrayBuffer()), [...refusal.headers.entries()]);
   } catch (error) {
@@ -68,7 +70,7 @@ export function bodyOf(value: unknown): Uint8Array | string {
 
 const PENDING_MS = 5 * 60 * 1000;
 
-export async function idempotent(ctx: Ctx, path: string, route: (ctx: Ctx, path: string) => Promise<Response> = dispatch): Promise<Response> {
+export async function idempotent(ctx: Ctx, path: string, route: (ctx: Ctx, path: string) => Promise<Response> = dispatch, tookOver = false): Promise<Response> {
   const key = parseUuid(ctx.request.headers.get("idempotency-key") || "");
   if (!key) {
     return errorResponse(400, "VALIDATION_ERROR", "must be a UUID", ctx.rid, { field: "Idempotency-Key" });
@@ -81,6 +83,7 @@ export async function idempotent(ctx: Ctx, path: string, route: (ctx: Ctx, path:
     : await sha256Bytes(requestBytes);
   const live: Ctx = {
     ...ctx,
+    rowId: await uuid5Url(`push:row:${ctx.user.id}:${path}:${key}`),
     request: new Request(ctx.request.url, {
       method: ctx.request.method,
       headers: ctx.request.headers,
@@ -112,7 +115,7 @@ export async function idempotent(ctx: Ctx, path: string, route: (ctx: Ctx, path:
     const stale = pending && ctx.now.getTime() - Date.parse(String(existing.created_at)) > PENDING_MS;
     if (stale) {
       await query(ctx.deps.query, "DELETE FROM idempotency_keys WHERE id = $1 AND response_status IS NULL", [String(existing.id)]);
-      return idempotent(live, path, route);
+      return idempotent(live, path, route, true);
     }
     if (String(existing.request_hash) !== requestHash || pending) {
       return errorResponse(409, "IDEMPOTENCY_CONFLICT", "idempotency key conflict", ctx.rid);
@@ -135,6 +138,12 @@ export async function idempotent(ctx: Ctx, path: string, route: (ctx: Ctx, path:
   try {
     response = await route(live, path);
   } catch (error) {
+    // The run whose pending key this one took over had already written the row.
+    if (tookOver && isUnique(error)) {
+      const refusal = notKept(ctx.rid);
+      await keepAnswer(ctx, id, refusal.status, new Uint8Array(await refusal.clone().arrayBuffer()), [...refusal.headers.entries()]);
+      return refusal;
+    }
     await query(ctx.deps.query, "DELETE FROM idempotency_keys WHERE id = $1 AND response_status IS NULL", [id]);
     if (error instanceof HttpError) {return errorOf(error, ctx.rid);}
     return errorResponse(500, "INTERNAL", "internal error", ctx.rid);

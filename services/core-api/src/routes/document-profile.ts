@@ -245,7 +245,7 @@ const insertProfileDocument = async (
   ctx: Ctx, title: string, version: { id: string; content: unknown; blocks: Array<Block> } | null,
 ): Promise<string> => {
   const now = ts(ctx.now);
-  const docId = crypto.randomUUID();
+  const docId = ctx.rowId ?? crypto.randomUUID();
   const versionId = version?.id ?? null;
   if (!version) {
     await query(ctx.deps.query,

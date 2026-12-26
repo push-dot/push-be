@@ -40,7 +40,7 @@ export const createProjectEvidence = async (ctx: Ctx, idRaw: string): Promise<Re
   const now = ts(ctx.now);
   const testResults = { testCommand: String(values.testCommand), testOutput: String(values.testOutput), exitCode: Number(values.exitCode) };
   const row = {
-    id: crypto.randomUUID(), revision: 1, project_id: projectId, run_id: runId, commit_url: commitUrl, commit_sha: run.commit_sha ?? null,
+    id: ctx.rowId ?? crypto.randomUUID(), revision: 1, project_id: projectId, run_id: runId, commit_url: commitUrl, commit_sha: run.commit_sha ?? null,
     test_results: testResults, metrics, summary: String(values.summary), status: "PENDING", verification_method: "SELF_REPORTED",
     verified_at: null, career_evidence_id: null, created_at: now, updated_at: now,
   };

@@ -1,4 +1,4 @@
-import { one, query } from "../db.ts";
+import { isUnique, one, query } from "../db.ts";
 import type { Query } from "../db.ts";
 import { imageObjectKey, objectKeyOf, readFile, requireFilesBucket } from "../files.ts";
 import type { FilesBucket } from "../files.ts";
@@ -23,14 +23,15 @@ const mediaType = (key: string): string => {
 const INSERT_IMAGE = "INSERT INTO upload_images (key, user_id, mime_type, created_at, object_key, size) VALUES ($1, $2, $3, $4, $5, $6)";
 
 // The bytes go to R2; the row keeps only the key and size.
-const insertImage = async (q: Query, bucket: FilesBucket, userId: string, mime: string, bytes: Uint8Array, at: string): Promise<string> => {
-  const key = crypto.randomUUID().replaceAll("-", "") + EXT.get(mime);
+const insertImage = async (q: Query, bucket: FilesBucket, userId: string, mime: string, bytes: Uint8Array, at: string, rowId: string = crypto.randomUUID()): Promise<string> => {
+  const key = rowId.replaceAll("-", "") + EXT.get(mime);
   const objectKey = imageObjectKey(key);
   await bucket.put(objectKey, bytes, { httpMetadata: { contentType: mime } });
   try {
     await query(q, INSERT_IMAGE, [key, userId, mime, at, objectKey, bytes.length]);
   } catch (error) {
-    await bucket.delete(objectKey).catch(() => ignored("the storage sweep removes an object without a row"));
+    // A key that ran again has the first run's object key.
+    if (!isUnique(error)) {await bucket.delete(objectKey).catch(() => ignored("the storage sweep removes an object without a row"));}
     throw error;
   }
   return key;
@@ -58,7 +59,7 @@ const uploadImage = async (ctx: Ctx): Promise<Response> => {
   if (mime === null) {throw fieldError("file", "unsupported image type");}
   const clean = stripImageMetadata(bytes, mime);
   await assertStorageRoom(ctx.deps.query, ctx.user.id, clean.length);
-  const key = await insertImage(ctx.deps.query, requireFilesBucket(ctx.env.IMAGES), ctx.user.id, mime, clean, ctx.now.toISOString());
+  const key = await insertImage(ctx.deps.query, requireFilesBucket(ctx.env.IMAGES), ctx.user.id, mime, clean, ctx.now.toISOString(), ctx.rowId);
   return data(201, { key, url: "/api/v1/uploads/images/" + key }, ctx.rid);
 };
 

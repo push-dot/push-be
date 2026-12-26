@@ -115,7 +115,7 @@ async function createPost(ctx: Ctx): Promise<Response> {
   const text = postBodyOf(body.body);
   const keys = imageKeysOf(body.imageKeys);
   const fields = searchFields(`${title}\n${text}`);
-  const id = crypto.randomUUID();
+  const id = ctx.rowId ?? crypto.randomUUID();
   const now = ctx.now.toISOString();
   await query(ctx.deps.query,
     `INSERT INTO posts (id, user_id, category, title, body, image_keys, view_count, search_text, search_choseong, search_jamo, created_at)
