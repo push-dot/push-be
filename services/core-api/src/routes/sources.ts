@@ -1,4 +1,5 @@
-import { SENSITIVE_KINDS, joinKinds, maskSensitive, maskSensitiveNumbers, removalReason } from "../../../../packages/contracts/src/sensitive-numbers.ts";
+import { SENSITIVE_KINDS, maskSensitive, maskSensitiveNumbers } from "../../../../packages/contracts/src/sensitive-numbers.ts";
+import { joinKinds, removalReason } from "../../../../packages/contracts/src/sensitive-kinds.ts";
 import type { SensitiveKind } from "../../../../packages/contracts/src/sensitive-numbers.ts";
 import { isUndefinedColumn, one, query } from "../db.ts";
 import { objectKeyOf, readFile, requireFilesBucket } from "../files.ts";

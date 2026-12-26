@@ -4,7 +4,7 @@
  * answers carry a model key and a repository token that must not cross it.
  */
 
-import { checkedKinds } from "../../../packages/contracts/src/sensitive-numbers.ts";
+import { checkedKinds } from "../../../packages/contracts/src/sensitive-kinds.ts";
 import type { SensitiveKind } from "../../../packages/contracts/src/sensitive-numbers.ts";
 import { isNotRead } from "../../../packages/contracts/src/upload-messages.ts";
 import type { NotRead } from "../../../packages/contracts/src/upload-messages.ts";

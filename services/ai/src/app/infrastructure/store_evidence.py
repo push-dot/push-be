@@ -7,7 +7,7 @@ from uuid import UUID
 from app.db import NotFoundError
 from app.domain.entities import CareerEvidence, Source
 from app.domain.pagination import Cursor, Page, PageRequest
-from app.domain.sensitive_numbers import removal_reason
+from app.domain.sensitive_values import removal_reason
 from app.infrastructure.files import delete_object, put_object, stored_bytes
 from app.infrastructure.store_common import Conds, Store, like_contains, list_page, to_model
 from app.jsonutil import dump

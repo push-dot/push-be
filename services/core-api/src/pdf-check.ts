@@ -1,6 +1,6 @@
 import { isNotRead, notReadMessage, scannedPageMessage } from "../../../packages/contracts/src/upload-messages.ts";
 import type { NotRead } from "../../../packages/contracts/src/upload-messages.ts";
-import { checkedKinds } from "../../../packages/contracts/src/sensitive-numbers.ts";
+import { checkedKinds } from "../../../packages/contracts/src/sensitive-kinds.ts";
 import type { SensitiveKind } from "../../../packages/contracts/src/sensitive-numbers.ts";
 import { HttpError, data } from "./http.ts";
 import { langOf } from "./reply-lang.ts";

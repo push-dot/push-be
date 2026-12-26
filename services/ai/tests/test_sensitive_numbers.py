@@ -11,8 +11,8 @@ import pytest
 from app.domain.sensitive_numbers import (
     mask_sensitive,
     mask_sensitive_numbers,
-    mask_sensitive_numbers_in,
 )
+from app.domain.sensitive_values import mask_sensitive_numbers_in
 
 VECTORS = json.loads((Path(__file__).resolve().parents[3] / "packages/contracts/sensitive-number-vectors.json").read_text(encoding="utf-8"))
 NOW = datetime.fromisoformat(VECTORS["today"]).replace(tzinfo=UTC)

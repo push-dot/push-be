@@ -14,7 +14,7 @@ from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
 from pydantic import BaseModel, Field
 
 from app.claimctx import ends_the_run
-from app.domain.sensitive_numbers import mask_sensitive_numbers_in
+from app.domain.sensitive_values import mask_sensitive_numbers_in
 from app.framework.models import _content
 from app.framework.untrusted import DATA_RULE, as_data
 from app.harness.evidence_loop.ledger import quoted_in
