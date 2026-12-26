@@ -13,7 +13,7 @@ import type { JobCtx } from "./types.ts";
 // GitHub Actions runs that nothing else closes: the start died halfway, or GitHub's report never arrived.
 
 const PASS = 20;
-/** GitHub not knowing a run this long after its start means it is gone. */
+/** A run GitHub still cannot be asked about this long after its start is given up. */
 const GONE_AFTER_MS = 7 * 24 * 60 * 60_000;
 
 const STRANDED = `SELECT r.id, r.user_id, r.state, r.workflow_run_id::text AS workflow_run_id, r.repo_full_name, r.started_at
@@ -80,9 +80,14 @@ const close = async (ctx: JobCtx, run: Row): Promise<void> => {
     await fail(ctx, run, FAIL_UNDISPATCHED, "workflow start failed");
     return;
   }
-  const workflow = await workflowRunOf(ctx, run);
+  const old = ctx.now.getTime() - new Date(String(run.started_at)).getTime() > GONE_AFTER_MS;
+  // GitHub may refuse for good (a repository taken from the installation), and such a run would fill every pass.
+  const workflow = await workflowRunOf(ctx, run).catch((error: unknown) => {
+    console.error(`stranded run ${String(run.id)} not read: ${errorForLog(error)}`);
+    return null;
+  });
   if (!workflow) {
-    if (ctx.now.getTime() - new Date(String(run.started_at)).getTime() > GONE_AFTER_MS) {await fail(ctx, run, FAIL_UNKNOWN, "workflow run not found");}
+    if (old) {await fail(ctx, run, FAIL_UNKNOWN, "workflow run not found");}
     return;
   }
   if (workflow.status !== "completed") {return;}

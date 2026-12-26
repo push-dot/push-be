@@ -32,9 +32,9 @@ beforeEach(async () => { await db?.pg.query("DELETE FROM cli_runs WHERE runner =
 const rows = async (sql: string, params: Array<unknown>) => (await db!.pg.query(sql, params)).rows;
 const ago = (ms: number): string => new Date(Date.now() - ms).toISOString();
 
-type Seed = { state?: string; workflow?: boolean; hold?: "open" | "ended" | null; age?: number; key?: string };
+type Seed = { state?: string; workflow?: boolean; hold?: "open" | "ended" | null; age?: number; key?: string; repo?: string };
 
-const seeded = async ({ state = "RUNNING", workflow = false, hold = "open", age = HOUR, key }: Seed = {}) => {
+const seeded = async ({ state = "RUNNING", workflow = false, hold = "open", age = HOUR, key, repo = "ada/proj" }: Seed = {}) => {
   const user = await db!.person("PRO");
   const [project, id] = [randomUUID(), randomUUID()];
   const workflowRunId = workflow ? Math.floor(Math.random() * 1e12) : null;
@@ -45,8 +45,8 @@ const seeded = async ({ state = "RUNNING", workflow = false, hold = "open", age 
     [project, user.id]);
   await db!.pg.query(
     `INSERT INTO cli_runs (id, user_id, project_id, provider, prompt, payload_hash, state, runner, repo_full_name, workflow_run_id, started_at, key_mode)
-     VALUES ($1, $2, $3, 'PUSH', 'p', 'h', $4, 'GITHUB_ACTIONS', 'ada/proj', $5, $6, $7)`,
-    [id, user.id, project, state, workflowRunId, state === "APPROVAL_REQUIRED" ? null : ago(age), workflow ? "CREDIT" : null]);
+     VALUES ($1, $2, $3, 'PUSH', 'p', 'h', $4, 'GITHUB_ACTIONS', $8, $5, $6, $7)`,
+    [id, user.id, project, state, workflowRunId, state === "APPROVAL_REQUIRED" ? null : ago(age), workflow ? "CREDIT" : null, repo]);
   if (hold) {
     await db!.pg.query(
       `INSERT INTO project_run_credits (run_id, user_id, amount_micro, status, managed_key_hash, ended_at, created_at, updated_at)
@@ -66,7 +66,7 @@ const read = async ({ id }: Seeded) => {
 type Github = { status?: string; conclusion?: string; http?: number };
 
 /** GitHub and OpenRouter. `dieAfter` ends the process once a call or a statement with that text is done. */
-const world = (runs: (workflowRunId: number) => Github = () => ({ status: "completed", conclusion: "failure" }), dieAfter = "") => {
+const world = (runs: (workflowRunId: number) => Github = () => ({ status: "completed", conclusion: "failure" }), dieAfter = "", refused: Array<number> = []) => {
   const calls: Array<string> = [];
   let dead = false;
   const step = <T>(what: string, done: T): T => {
@@ -78,7 +78,11 @@ const world = (runs: (workflowRunId: number) => Github = () => ({ status: "compl
   const fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const url = input instanceof Request ? input.url : String(input);
     const what = `${init?.method ?? "GET"} ${url}`;
-    if (url.includes("/access_tokens")) {return step(what, Response.json({ token: "installation-token" }));}
+    if (url.includes("/access_tokens")) {
+      return step(what, refused.some((id) => url.includes(`/installations/${id}/`))
+        ? new Response(null, { status: 422 })
+        : Response.json({ token: "installation-token" }));
+    }
     if (url.includes("/actions/secrets/") || url.includes("/api/v1/keys/")) {return step(what, new Response(null, { status: 204 }));}
     if (url.endsWith("/artifacts")) {return step(what, Response.json({ artifacts: [] }));}
     const id = Number(url.split("/actions/runs/")[1]);
@@ -111,7 +115,8 @@ test("a held run that never started gets its hold released and its key deleted",
 for (const hold of ["open", null] as const) {
   test(`a run without a workflow id is failed, ${hold ? "with" : "without"} a hold`, { skip }, async () => {
     const run = await seeded({ hold });
-    const young = await seeded({ hold, age: 60_000 });
+    // Its own repository: a run going in the same one would keep the secret.
+    const young = await seeded({ hold, age: 60_000, repo: "ada/other" });
     const fake = world();
     await fake.close();
     assert.deepEqual(await read(run), ["FAILED", "workflow start failed", hold && "RELEASED", hold && true, 0]);
@@ -157,7 +162,7 @@ test("a run GitHub ended is closed as its report would have", { skip }, async ()
 test("a run GitHub does not know is failed after seven days, and another error waits", { skip }, async () => {
   const young = await seeded({ workflow: true, age: 6 * DAY });
   const old = await seeded({ workflow: true, age: 8 * DAY });
-  const broken = await seeded({ workflow: true, age: 9 * DAY });
+  const broken = await seeded({ workflow: true, age: 2 * DAY });
   const gone = await seeded({ workflow: true, age: 8 * DAY });
   await db!.pg.query("UPDATE github_installations SET deleted_at = now() WHERE user_id = $1", [gone.user.id]);
   await world((id) => ({ http: id === broken.workflowRunId ? 500 : 404 })).close();
@@ -212,3 +217,33 @@ test("a second report without the artifact leaves an ended hold and its key for 
   assert.deepEqual((await read(run)).slice(2, 4), ["RESERVED", false]);
   assert.equal(fake.said("DELETE https://openrouter.ai"), 0);
 });
+
+const installationOf = async (run: Seeded) => Number((await rows("SELECT installation_id::text AS id FROM github_installations WHERE user_id = $1", [run.user.id]))[0].id);
+
+test("a run whose token GitHub refuses is given up after seven days, and a younger one holds up no other", { skip }, async () => {
+  const old = await seeded({ workflow: true, age: 8 * DAY });
+  const young = await seeded({ workflow: true, age: DAY });
+  const after_ = await seeded({ workflow: true, age: 2 * HOUR });
+  await world(undefined, "", [await installationOf(old), await installationOf(young)]).close();
+  assert.deepEqual(await read(old), ["FAILED", "workflow run not found", "RELEASED", true, 0]);
+  assert.deepEqual(await read(young), ["RUNNING", null, "RESERVED", false, 0]);
+  assert.deepEqual(await read(after_), ["FAILED", "failure", "RELEASED", true, 0]);
+});
+
+for (const [name, newer] of [["keeps the secret a newer run of the repository uses", true], ["deletes the secret when no other run is going", false]] as const) {
+  test(`the end of a run ${name}, from the job and from the webhook`, { skip }, async () => {
+    const byJob = await seeded({ workflow: true });
+    const byHook = await seeded({ workflow: true, age: 60_000 });
+    await db!.pg.query("UPDATE cli_runs SET state = 'VERIFIED' WHERE id = $1", [byHook.id]);
+    // Young, so the job leaves it alone.
+    if (newer) {await seeded({ age: 60_000, hold: null });}
+    const job = world();
+    await job.close();
+    const hook = world();
+    assert.equal((await report(byHook, hook.deps)).status, 202);
+    assert.equal(job.said("/actions/secrets/"), newer ? 0 : 1);
+    assert.equal(hook.said("/actions/secrets/"), newer ? 0 : 1);
+    const failed = await rows("SELECT secret_delete_failed FROM cli_runs WHERE id = ANY($1::uuid[])", [[byJob.id, byHook.id]]);
+    assert.ok(failed.every((row) => row.secret_delete_failed !== true));
+  });
+}

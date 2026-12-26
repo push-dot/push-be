@@ -71,6 +71,10 @@ export const deleteRunSecretFor = async (ctx: JobCtx, run: Row, repo: string): P
     console.error("project run secret deletion failed", { runId: String(run.id), repo });
   };
   try {
+    // One name for every run of a repository: a run still going needs it, and deletes it at its own end.
+    if (await one(ctx.deps.query,
+      "SELECT 1 FROM cli_runs WHERE repo_full_name = $1 AND runner = 'GITHUB_ACTIONS' AND state = 'RUNNING' AND id <> $2 LIMIT 1",
+      [repo, run.id])) {return;}
     const installation = await one(ctx.deps.query, "SELECT installation_id FROM github_installations WHERE user_id = $1 AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1", [run.user_id]);
     const installationId = installationIdOf(installation?.installation_id);
     if (installationId === null) {await failed(); return;}
