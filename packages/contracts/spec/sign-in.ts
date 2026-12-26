@@ -103,7 +103,7 @@ export const routes: Array<Route> = [
     tag: "auth",
     summary: "Email signup (sends a 6-digit code)",
     auth: "public",
-    description: "Employer accounts only. Mails a 6-digit code (10 minutes, 5 tries) and answers when the next code can be sent. Send it again with the same body to resend: the new code closes the older one. Inside the 60-second cooldown for that email it is 429 RATE_LIMITED (details.retryAfterSec, the seconds left) and nothing is stored or mailed. The password is chosen after the code (POST /auth/email/signup/code, then POST /auth/email/verify), not here; a password field in the body is ignored. 422 FREE_MAIL_DOMAIN (details.field email) when the email domain is free mail (gmail.com, naver.com, ...), before anything is stored or mailed. 429 RATE_LIMITED (details.retryAfterSec 60) after 3 mails per minute for that email (shared with password reset) or 10 signups per minute from one IP. 409 EMAIL_TAKEN (details.accountType) if a user already has the email.",
+    description: "Employer accounts only. Mails a 6-digit code (10 minutes, 5 tries) and answers when the next code can be sent. Send it again with the same body to resend: the new code closes the older one. Inside the 60-second cooldown for that email it is 429 RATE_LIMITED (details.retryAfterSec, the seconds left) and nothing is stored or mailed. The password is chosen after the code (POST /auth/email/signup/code, then POST /auth/email/verify), not here; a password field in the body is ignored. 422 FREE_MAIL_DOMAIN (details.field email) when the email domain is free mail (gmail.com, naver.com, ...), before anything is stored or mailed. 429 RATE_LIMITED (details.retryAfterSec 60) after 3 mails per minute for that email (shared with password reset) or 10 signups per minute from one IP. Signup codes are limited to 10 in 24 hours per address and 60 an hour and 200 in 24 hours per IP (429 RATE_LIMITED at a mail limit, with details.retryAfterSec, details.retryAt and details.reason MAIL_ADDRESS or MAIL_ACCOUNT). 409 EMAIL_TAKEN (details.accountType) if a user already has the email.",
     body: body(obj({
       email,
       accountType: enumOf("EMPLOYER"),
@@ -194,7 +194,7 @@ export const routes: Array<Route> = [
     tag: "auth",
     summary: "Request password reset link",
     auth: "public",
-    description: "202 whether or not the email exists, while the shared mail bucket (3 per minute per email, also used by signup) has room. Over that bucket is 429 RATE_LIMITED (details.retryAfterSec 60). A mail provider failure is 500 INTERNAL.",
+    description: "202 whether or not the email exists, while the shared mail bucket (3 per minute per email, also used by signup) has room. Over that bucket is 429 RATE_LIMITED (details.retryAfterSec 60). An address also gets at most 5 reset requests an hour, with or without an account (429 RATE_LIMITED at a mail limit, with details.retryAfterSec, details.retryAt and details.reason MAIL_ADDRESS). A mail provider failure is 500 INTERNAL.",
     body: body(obj({ email })),
     responses: { 202: accepted },
   }),

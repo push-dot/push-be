@@ -444,7 +444,7 @@ export interface paths {
         put?: never;
         /**
          * Request password reset link
-         * @description 202 whether or not the email exists, while the shared mail bucket (3 per minute per email, also used by signup) has room. Over that bucket is 429 RATE_LIMITED (details.retryAfterSec 60). A mail provider failure is 500 INTERNAL.
+         * @description 202 whether or not the email exists, while the shared mail bucket (3 per minute per email, also used by signup) has room. Over that bucket is 429 RATE_LIMITED (details.retryAfterSec 60). An address also gets at most 5 reset requests an hour, with or without an account (429 RATE_LIMITED at a mail limit, with details.retryAfterSec, details.retryAt and details.reason MAIL_ADDRESS). A mail provider failure is 500 INTERNAL.
          */
         post: operations["postAuthEmailPasswordReset"];
         delete?: never;
@@ -504,7 +504,7 @@ export interface paths {
         put?: never;
         /**
          * Email signup (sends a 6-digit code)
-         * @description Employer accounts only. Mails a 6-digit code (10 minutes, 5 tries) and answers when the next code can be sent. Send it again with the same body to resend: the new code closes the older one. Inside the 60-second cooldown for that email it is 429 RATE_LIMITED (details.retryAfterSec, the seconds left) and nothing is stored or mailed. The password is chosen after the code (POST /auth/email/signup/code, then POST /auth/email/verify), not here; a password field in the body is ignored. 422 FREE_MAIL_DOMAIN (details.field email) when the email domain is free mail (gmail.com, naver.com, ...), before anything is stored or mailed. 429 RATE_LIMITED (details.retryAfterSec 60) after 3 mails per minute for that email (shared with password reset) or 10 signups per minute from one IP. 409 EMAIL_TAKEN (details.accountType) if a user already has the email.
+         * @description Employer accounts only. Mails a 6-digit code (10 minutes, 5 tries) and answers when the next code can be sent. Send it again with the same body to resend: the new code closes the older one. Inside the 60-second cooldown for that email it is 429 RATE_LIMITED (details.retryAfterSec, the seconds left) and nothing is stored or mailed. The password is chosen after the code (POST /auth/email/signup/code, then POST /auth/email/verify), not here; a password field in the body is ignored. 422 FREE_MAIL_DOMAIN (details.field email) when the email domain is free mail (gmail.com, naver.com, ...), before anything is stored or mailed. 429 RATE_LIMITED (details.retryAfterSec 60) after 3 mails per minute for that email (shared with password reset) or 10 signups per minute from one IP. Signup codes are limited to 10 in 24 hours per address and 60 an hour and 200 in 24 hours per IP (429 RATE_LIMITED at a mail limit, with details.retryAfterSec, details.retryAt and details.reason MAIL_ADDRESS or MAIL_ACCOUNT). 409 EMAIL_TAKEN (details.accountType) if a user already has the email.
          */
         post: operations["postAuthEmailSignup"];
         delete?: never;
@@ -1895,7 +1895,7 @@ export interface paths {
         put?: never;
         /**
          * Invite a member by email
-         * @description ADMIN only. Re-inviting a pending email resends the link. 422 FREE_MAIL_DOMAIN (details.field email) when the email domain is free mail. 403 SEAT_LIMIT when seats are full. 409 CONFLICT if already a member. 502 PROVIDER_ERROR when invite mail fails. A failed resend leaves the old token in place.
+         * @description ADMIN only. One open invitation per email: inviting an email that has one, pending or expired, sends it again. 429 RATE_LIMITED with details.retryAfterSec when it was sent less than 60 seconds ago. 20 mails an hour and 50 in 24 hours per company, resends included, and 3 in 24 hours per address over all companies (429 RATE_LIMITED at a mail limit, with details.retryAfterSec, details.retryAt and details.reason INVITE_COMPANY or MAIL_ADDRESS). 422 FREE_MAIL_DOMAIN (details.field email) when the email domain is free mail. 403 SEAT_LIMIT when seats are full. 409 CONFLICT if already a member. 502 PROVIDER_ERROR when invite mail fails. A failed resend leaves the old token in place.
          */
         post: operations["postCompaniesMeInvites"];
         delete?: never;
@@ -1935,7 +1935,7 @@ export interface paths {
         put?: never;
         /**
          * Resend an invite
-         * @description ADMIN only. Rotates the token and expiry (an expired invite is revived) and mails the new link. 404 NOT_FOUND when the invite is unknown, accepted or another company's. 403 SEAT_LIMIT when reviving an expired invite with seats full (checked in the same statement that rotates the token, so concurrent resends cannot overfill). 429 RATE_LIMITED with details.retryAfterSec when the invite was sent less than 60 seconds ago. 502 PROVIDER_ERROR when invite mail fails; the old token stays valid.
+         * @description ADMIN only. Rotates the token and expiry (an expired invite is revived) and mails the new link. 404 NOT_FOUND when the invite is unknown, accepted or another company's. 403 SEAT_LIMIT when reviving an expired invite with seats full (checked in the same statement that rotates the token, so concurrent resends cannot overfill). 429 RATE_LIMITED with details.retryAfterSec when the invite was sent less than 60 seconds ago. Sends and resends together are limited to 20 an hour and 50 in 24 hours per company, and 3 in 24 hours per address over all companies (429 RATE_LIMITED at a mail limit, with details.retryAfterSec, details.retryAt and details.reason INVITE_COMPANY or MAIL_ADDRESS). 502 PROVIDER_ERROR when invite mail fails; the old token stays valid.
          */
         post: operations["postCompaniesMeInvitesByIdResend"];
         delete?: never;
@@ -4101,7 +4101,7 @@ export interface paths {
         put?: never;
         /**
          * Send a company mail code
-         * @description Personal accounts only. Mails a 6-digit code (10 minutes, 5 tries). Resend cooldown 60 seconds (429 RATE_LIMITED, details.retryAfterSec), separate from the contact email code. 422 FREE_MAIL_DOMAIN for a free mail domain (gmail.com, naver.com and others). 409 EMAIL_IN_USE when another account holds a live verification with this email.
+         * @description Personal accounts only. Mails a 6-digit code (10 minutes, 5 tries). Resend cooldown 60 seconds (429 RATE_LIMITED, details.retryAfterSec), separate from the contact email code. At most 10 codes an hour and 20 in 24 hours per person, 10 in 24 hours per address, contact and company codes counted together (429 RATE_LIMITED at a mail limit, with details.retryAfterSec, details.retryAt and details.reason MAIL_ACCOUNT or MAIL_ADDRESS). 422 FREE_MAIL_DOMAIN for a free mail domain (gmail.com, naver.com and others). 409 EMAIL_IN_USE when another account holds a live verification with this email.
          */
         post: operations["postMeCompanyVerificationEmail"];
         delete?: never;
@@ -4226,7 +4226,7 @@ export interface paths {
         put?: never;
         /**
          * Send a contact email code
-         * @description Mails a 6-digit code (10 minutes, 5 tries). The verified login email needs no code: it is saved at once and the answer is 200 with verified=true. Resend cooldown 60 seconds (429 RATE_LIMITED, details.retryAfterSec). A new code closes the older one.
+         * @description Mails a 6-digit code (10 minutes, 5 tries). The verified login email needs no code: it is saved at once and the answer is 200 with verified=true. Resend cooldown 60 seconds (429 RATE_LIMITED, details.retryAfterSec). A new code closes the older one. At most 10 codes an hour and 20 in 24 hours per person, 10 in 24 hours per address, contact and company codes counted together (429 RATE_LIMITED at a mail limit, with details.retryAfterSec, details.retryAt and details.reason MAIL_ACCOUNT or MAIL_ADDRESS).
          */
         post: operations["postMeContactEmailSend"];
         delete?: never;
