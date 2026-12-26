@@ -114,7 +114,7 @@ test("availability follows MANAGED_AI only", async () => {
 
 test("a lease without cached auth revalidates, and a revoked token is 401", async () => {
   resetLimits();
-  const e = env({ AUTH_CACHE_TTL: "0" });
+  const e = env();
   await warm(USER_A, e);
   const seen: Seen = [];
   assert.equal((await handle(get(USER_A), e, deps(fake(seen, { user: USER_A })))).status, 200);

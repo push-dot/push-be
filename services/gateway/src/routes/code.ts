@@ -91,8 +91,7 @@ export async function proxyCode(
   request: Request, env: FrontEnv, deps: Deps, rid: string,
   limits: { user: number; windowMs: number }, now: () => Date,
 ): Promise<Response> {
-  // Nobody is refused for their plan from a kept copy: they may just have paid.
-  const user = await requireUser(request, env, deps, rid, limits, now, (kept) => !codePlan(kept.plan));
+  const user = await requireUser(request, env, deps, rid, limits, now);
   if (user instanceof Response) {return user;}
   const plan = codePlan(user.plan);
   if (!plan) {

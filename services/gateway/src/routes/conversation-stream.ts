@@ -1,7 +1,7 @@
 import type { Deps, FrontEnv, JsonObject } from "../types.ts";
 import { asBool, errorResponse, fieldError, jsonResponse, parseUuid } from "../http.ts";
 import { proxy } from "./proxy.ts";
-import { interpretAuth, rememberBag, revalidateAuth, requireUser, tokenContext } from "../middleware/auth.ts";
+import { interpretAuth, revalidateAuth, requireUser, tokenContext } from "../middleware/auth.ts";
 import { rateParams } from "../middleware/ratelimit.ts";
 import { queryToleratingCompany, STREAM_SQL } from "../middleware/ratelimit-sql.ts";
 import { SCOPED_FOUND, ACTIVE_JOB, BOT_FOUND, BOT_SEEN, present } from "./conversation-shared.ts";
@@ -111,8 +111,8 @@ export async function streamActive(request: Request, env: FrontEnv, deps: Deps, 
   if (ctx instanceof Response) {return ctx;}
   let active: Active;
   try {
-    if (ctx.user || ctx.revalidate) {
-      const user = ctx.user ?? await revalidateAuth(ctx, env, deps, rid);
+    if (ctx.revalidate) {
+      const user = await revalidateAuth(ctx, deps, rid);
       if (user instanceof Response) {return user;}
       const found = await activeJobFor(deps, user.id, id, user.companyId, rid);
       if (found instanceof Response) {return found;}
@@ -127,7 +127,7 @@ export async function streamActive(request: Request, env: FrontEnv, deps: Deps, 
       const rows = await queryToleratingCompany(deps.query, STREAM_SQL, [
         ...rateParams(ctx.hash, ctx.moment, limits.user, ctx.batch, ctx.release), id,
       ]);
-      const user = interpretAuth(rows, ctx.moment, limits.user, limits.windowMs, ctx.cacheKey, true, rid, deps, rememberBag(ctx, env));
+      const user = interpretAuth(rows, ctx.moment, limits.user, limits.windowMs, ctx.cacheKey, true, rid, deps);
       if (user instanceof Response) {return user;}
       const conversationId = rows[0]?.conversation_id;
       if ((conversationId === null || conversationId === undefined) || conversationId === "") {
@@ -136,7 +136,7 @@ export async function streamActive(request: Request, env: FrontEnv, deps: Deps, 
       active = activeOf(rows[0], user.id);
     }
   } catch (error) {
-    if (ctx.user || ctx.revalidate) {throw error;}
+    if (ctx.revalidate) {throw error;}
     const user = await requireUser(request, env, deps, rid, limits, now);
     if (user instanceof Response) {return user;}
     const found = await activeJobFor(deps, user.id, id, user.companyId, rid);

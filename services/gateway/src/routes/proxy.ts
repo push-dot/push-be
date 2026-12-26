@@ -1,6 +1,5 @@
 import type { Deps, FrontEnv } from "../types.ts";
 import { errorResponse, finishError, secretEquals, sha256Hex, unavailable } from "../http.ts";
-import { isolate } from "../middleware/ratelimit.ts";
 import { clearLease } from "../middleware/ratelimit-leases.ts";
 import { errorForLog } from "../error-log.ts";
 
@@ -166,7 +165,6 @@ export async function invalidateAfterWrite(request: Request, path: string, deps:
   if (!token) {return;}
   try {
     const hash = await sha256Hex(token);
-    isolate.dropAuth(hash);
     await clearLease(deps, hash);
   } catch {
     return;

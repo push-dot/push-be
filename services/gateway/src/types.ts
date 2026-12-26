@@ -44,7 +44,6 @@ export interface FrontEnv {
   SSE_MAX_POLLS?: string;
   MODEL_CACHE_TTL?: string;
   JOB_SITES_CACHE_TTL?: string;
-  AUTH_CACHE_TTL?: string;
   /** HTTPS origin of push-bot on the VPS. AI routes return 500 when this is empty. */
   AI_ORIGIN?: string;
   /** HTTPS origin of push-agent on the VPS. A company conversation's AI routes go here; empty sends them to AI_ORIGIN. */
