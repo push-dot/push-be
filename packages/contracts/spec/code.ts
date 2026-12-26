@@ -2,6 +2,7 @@ import type { Route } from "./shared.ts";
 import { get, post, put, del, noContent, ok, okList, obj, closed, arr, str, int, bool, nullable, ref, body, pathParam, query, enumOf, dateTime, uuid, any, sse } from "./shared.ts";
 
 // The gateway checks the user and the plan (PRO or ULTRA), then proxies these to the code-api worker.
+const maskedKinds = { type: "array", items: enumOf("RESIDENT_NUMBER", "PASSPORT", "DRIVER_LICENCE", "CARD", "CARD_CODE", "ACCOUNT", "HEALTH_INSURANCE"), description: "What was hidden in the content; empty when nothing was." };
 const codeModel = enumOf(
   "deepseek/deepseek-v4.1-flash-1017",
   "anthropic/claude-haiku-5-5",
@@ -209,7 +210,7 @@ const attachmentFields = {
 const attachment = obj(attachmentFields);
 const attachmentUpload = obj({
   ...attachmentFields,
-  originalRemovedReason: { ...nullable(enumOf("RESIDENT_NUMBER")), description: "RESIDENT_NUMBER: the PDF held a registration number, so only its masked text is kept." },
+  maskedKinds, originalRemovedReason: { ...nullable(enumOf("RESIDENT_NUMBER", "SENSITIVE_NUMBER")), description: "The PDF held a sensitive number, so only its masked text is kept: RESIDENT_NUMBER for registration numbers alone, else SENSITIVE_NUMBER." },
 });
 
 const LIMIT_NAMES = ["FIVE_HOURS", "WEEK"];

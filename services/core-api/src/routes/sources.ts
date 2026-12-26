@@ -1,4 +1,5 @@
-import { maskResidentNumbers } from "../../../../packages/contracts/src/resident-number.ts";
+import { SENSITIVE_KINDS, joinKinds, maskSensitive, maskSensitiveNumbers, removalReason } from "../../../../packages/contracts/src/sensitive-numbers.ts";
+import type { SensitiveKind } from "../../../../packages/contracts/src/sensitive-numbers.ts";
 import { isUndefinedColumn, one, query } from "../db.ts";
 import { objectKeyOf, readFile, requireFilesBucket } from "../files.ts";
 import { HttpError, codePoints, data, downloadHeaders, fieldError, noContent, pageBody, requireUuid } from "../http.ts";
@@ -23,7 +24,7 @@ const hex = (buf: ArrayBuffer): string => [...new Uint8Array(buf)].map((b) => b.
 
 type SourceUpload = { kind: string; fileName: string; mime: string; bytes: Uint8Array<ArrayBuffer> };
 /** A scan the phone read before the upload. No bytes: the file stayed on the phone because its text holds a number. */
-type DeviceUpload = { kind: string; fileName: string; bytes: Uint8Array<ArrayBuffer> | null; text: string; pageCount: number };
+type DeviceUpload = { kind: string; fileName: string; bytes: Uint8Array<ArrayBuffer> | null; text: string; pageCount: number; phoneKinds: Array<SensitiveKind> };
 
 const DEVICE_MAX_PAGES = 20;
 
@@ -41,13 +42,18 @@ const readDevice = async (form: FormData, kind: string): Promise<DeviceUpload> =
   if (!Number.isInteger(pageCount) || pageCount < 1 || pageCount > DEVICE_MAX_PAGES) {throw fieldError("pageCount", `must be 1-${DEVICE_MAX_PAGES}`);}
   const found = field("residentNumberFound");
   if (found !== "true" && found !== "false") {throw fieldError("residentNumberFound", "must be true or false");}
-  if (found === "true") {return { kind, fileName, bytes: null, text, pageCount };}
+  const listed = form.getAll("maskedKinds").map(String);
+  if (listed.some((name) => !(SENSITIVE_KINDS as ReadonlyArray<string>).includes(name))) {throw fieldError("maskedKinds", "unknown kind");}
+  if (listed.length && found === "false") {throw fieldError("maskedKinds", "needs residentNumberFound true");}
+  // A phone that sends no list found a registration number.
+  const phoneKinds: Array<SensitiveKind> = found === "false" ? [] : (listed.length ? joinKinds(listed) : ["RESIDENT_NUMBER"]);
+  if (found === "true") {return { kind, fileName, bytes: null, text, pageCount, phoneKinds };}
   const file = form.get("file");
   if (!(file instanceof File)) {throw fieldError("file", "required without a number in the text");}
   if (file.size > DOCUMENT_MAX_BYTES) {throw tooLarge();}
   const bytes = new Uint8Array(await file.arrayBuffer());
   if (!isPdf(bytes)) {throw fieldError("file", "must be a PDF");}
-  return { kind, fileName, bytes, text, pageCount };
+  return { kind, fileName, bytes, text, pageCount, phoneKinds };
 };
 
 const readMultipart = async (request: Request): Promise<SourceUpload | DeviceUpload> => {
@@ -71,51 +77,54 @@ const readRaw = async (request: Request): Promise<SourceUpload> => {
   return { kind, fileName, mime: rawMimeType(request), bytes: await readCapped(request, DOCUMENT_MAX_BYTES) };
 };
 
-/** The stored text file itself holds no registration number. */
-const maskedText = (bytes: Uint8Array<ArrayBuffer> | null): Uint8Array<ArrayBuffer> | null => {
+/** The stored text file itself holds no sensitive number. */
+const maskedText = (bytes: Uint8Array<ArrayBuffer> | null): { bytes: Uint8Array<ArrayBuffer>; kinds: Array<SensitiveKind> } | null => {
   if (bytes === null) {return null;}
   const text = new TextDecoder().decode(bytes);
-  const masked = maskResidentNumbers(text);
-  return masked === text ? bytes : new TextEncoder().encode(masked);
+  const masked = maskSensitive(text);
+  return { bytes: masked.text === text ? bytes : new TextEncoder().encode(masked.text), kinds: masked.kinds };
 };
 
 /** What a source row holds. text and pageCount: of a scan the phone read. */
-type NewSource = { fileName: string; mime: string; payload: Uint8Array<ArrayBuffer>; quality: string; text: string | null; pageCount: number | null; removed: string | null };
+type NewSource = { fileName: string; mime: string; payload: Uint8Array<ArrayBuffer>; quality: string; text: string | null; pageCount: number | null; removed: string | null; kinds: Array<SensitiveKind> };
 
-/** What is kept of a file with a registration number: its masked text alone. */
-const asMaskedText = (fileName: string, text: string): NewSource => ({
+/** What is kept of a file with a sensitive number: its masked text alone. */
+const asMaskedText = (fileName: string, text: string, kinds: Array<SensitiveKind>): NewSource => ({
   fileName: maskedTextName(fileName), mime: "text/plain", payload: new TextEncoder().encode(text),
-  quality: "READABLE", text: null, pageCount: null, removed: "RESIDENT_NUMBER",
+  quality: "READABLE", text: null, pageCount: null, removed: removalReason(kinds), kinds,
 });
 
 const fromFile = async (ctx: Ctx, upload: SourceUpload): Promise<NewSource> => {
   const mime = sniffDocument(upload.bytes, upload.mime);
   if (mime === null) {throw fieldError("file", "unsupported file type " + upload.mime);}
-  const payload = mime === "text/plain" || mime === "text/markdown" ? maskedText(normalizeText(upload.bytes)) : upload.bytes;
-  if (payload === null) {throw fieldError("file", "unsupported file type " + upload.mime);}
+  const read = mime === "text/plain" || mime === "text/markdown" ? maskedText(normalizeText(upload.bytes)) : { bytes: upload.bytes, kinds: [] };
+  if (read === null) {throw fieldError("file", "unsupported file type " + upload.mime);}
   if (mime.startsWith("text/") && claimsPdfOrWord(upload.fileName, upload.mime)) {throw unreadable("file");}
-  const fileName = maskResidentNumbers(upload.fileName);
-  const stored = { fileName, mime, payload, text: null, pageCount: null, removed: null };
+  const fileName = maskSensitiveNumbers(upload.fileName);
+  const payload = read.bytes;
+  const stored = { fileName, mime, payload, text: null, pageCount: null, removed: null, kinds: read.kinds };
   const kind = documentKind(mime);
   if (!kind) {return { ...stored, quality: isReadableText(new TextDecoder().decode(payload)) ? "READABLE" : "UNREADABLE" };}
   const found = await checkUploadedDocument(ctx, kind, payload);
-  return found.text !== null && found.residentNumber ? asMaskedText(fileName, found.text) : { ...stored, quality: "READABLE" };
+  return found.text !== null && found.residentNumber ? asMaskedText(fileName, found.text, found.kinds) : { ...stored, quality: "READABLE" };
 };
 
 /** The phone masked its text already; here it is masked again and the text inside the PDF is checked. With a number only the masked text is kept. */
 const fromDevice = async (ctx: Ctx, upload: DeviceUpload): Promise<NewSource> => {
-  const text = maskResidentNumbers(upload.text);
+  const masked = maskSensitive(upload.text);
+  const { text } = masked;
   if (!isReadableText(text)) {throw unreadable("text");}
-  const fileName = maskResidentNumbers(upload.fileName);
-  if (upload.bytes !== null && text === upload.text && !(await checkWholeDocument(ctx, "pdf", upload.bytes)).residentNumber) {
-    return { fileName, mime: "application/pdf", payload: upload.bytes, quality: "READABLE", text, pageCount: upload.pageCount, removed: null };
+  const fileName = maskSensitiveNumbers(upload.fileName);
+  const inFile = upload.bytes !== null && text === upload.text ? await checkWholeDocument(ctx, "pdf", upload.bytes) : null;
+  if (upload.bytes !== null && inFile !== null && !inFile.residentNumber) {
+    return { fileName, mime: "application/pdf", payload: upload.bytes, quality: "READABLE", text, pageCount: upload.pageCount, removed: null, kinds: [] };
   }
-  return asMaskedText(fileName, text);
+  return asMaskedText(fileName, text, joinKinds(upload.phoneKinds, masked.kinds, inFile?.kinds ?? []));
 };
 
-const insertSource = (q: Query, stored: Array<unknown>, docKind: string | null, { quality, text, pageCount, removed }: NewSource) => query(q,
-  "INSERT INTO sources (id, user_id, file_name, mime_type, size, sha256, path, status, created_at, object_key, doc_kind, text_quality, ocr_text, page_count, original_removed) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)",
-  [...stored, docKind, quality, text, pageCount, removed]);
+const insertSource = (q: Query, stored: Array<unknown>, docKind: string | null, { quality, text, pageCount, removed, kinds }: NewSource) => query(q,
+  "INSERT INTO sources (id, user_id, file_name, mime_type, size, sha256, path, status, created_at, object_key, doc_kind, text_quality, ocr_text, page_count, original_removed, masked_kinds) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,(SELECT array_agg(k) FROM jsonb_array_elements_text($16::jsonb) k))",
+  [...stored, docKind, quality, text, pageCount, removed, JSON.stringify(kinds)]);
 
 /**
  * The row of a new file and its ingest job, written together. When they cannot be, the object is queued for deletion,
@@ -150,7 +159,7 @@ const saveSource = async (ctx: Ctx, id: string, stored: Array<unknown>, objectKe
 const createSource = async (ctx: Ctx): Promise<Response> => {
   const upload = await (isMultipart(ctx.request) ? readMultipart(ctx.request) : readRaw(ctx.request));
   const source = await ("text" in upload ? fromDevice(ctx, upload) : fromFile(ctx, upload));
-  const { fileName, mime, payload, quality, removed } = source;
+  const { fileName, mime, payload, quality, removed, kinds } = source;
   const sha = hex(await crypto.subtle.digest("SHA-256", payload));
   const objectKey = `sources/${ctx.user.id}/sha256/${sha}`;
   const same = (await query(ctx.deps.query, "SELECT 1 FROM sources WHERE user_id = $1 AND object_key = $2 LIMIT 1", [ctx.user.id, objectKey])).rows;
@@ -166,28 +175,30 @@ const createSource = async (ctx: Ctx): Promise<Response> => {
   const { jobId } = await saveSource(ctx, id, stored, objectKey, docKind, source);
   return data(201, {
     id, fileName, mimeType: mime, size: payload.length, sha256: sha, status: "STORED",
-    textQuality: quality, originalRemovedReason: removed, jobId,
+    textQuality: quality, originalRemovedReason: removed, maskedKinds: kinds, jobId,
   }, ctx.rid);
 };
 
 const notFound = (): HttpError => new HttpError(404, "NOT_FOUND", "resource not found");
 
-type LibraryItem = { originalRemovedReason: string | null; id: string; fileName: string; mimeType: string; size: number; pageCount: number | null; textQuality: string; createdAt: string | null; origin: string; kind: string | null; company: string | null; postingTitle: string | null };
+type LibraryItem = { originalRemovedReason: string | null; maskedKinds: Array<string>; id: string; fileName: string; mimeType: string; size: number; pageCount: number | null; textQuality: string; createdAt: string | null; origin: string; kind: string | null; company: string | null; postingTitle: string | null };
 
 const kindOf = (value: unknown): string | null => (value === null || value === undefined) || value === "" ? null : String(value);
+
+const listOf = (value: unknown): Array<string> => (Array.isArray(value) ? value.map(String) : []);
 
 const sourceItem = (row: Row): LibraryItem => ({
   id: String(row.id), fileName: String(row.file_name), mimeType: String(row.mime_type), size: Number(row.size),
   pageCount: row.page_count === null || row.page_count === undefined ? null : Number(row.page_count),
   textQuality: row.text_quality === null || row.text_quality === undefined ? "UNKNOWN" : String(row.text_quality),
-  originalRemovedReason: kindOf(row.original_removed),
+  originalRemovedReason: kindOf(row.original_removed), maskedKinds: joinKinds(listOf(row.masked_kinds)),
   createdAt: ts(row.created_at),
   origin: row.origin ? String(row.origin) : "UPLOAD", kind: kindOf(row.doc_kind), company: null, postingTitle: null,
 });
 
 const documentLibraryItem = (row: Row): LibraryItem => ({
   id: String(row.id), fileName: String(row.title), mimeType: "application/json", size: 0, pageCount: null,
-  textQuality: "READABLE", originalRemovedReason: null, createdAt: ts(row.created_at), origin: "AI", kind: kindOf(row.kind),
+  textQuality: "READABLE", originalRemovedReason: null, maskedKinds: [], createdAt: ts(row.created_at), origin: "AI", kind: kindOf(row.kind),
   company: row.company === null || row.company === undefined ? null : String(row.company), postingTitle: row.posting_title === null || row.posting_title === undefined ? null : String(row.posting_title),
 });
 
@@ -214,7 +225,7 @@ const listSources = async (ctx: Ctx): Promise<Response> => {
   const tail = (a: string): string => `${page.cursor ? ` AND (${a}created_at, ${a}id) < ($2, $3)` : ""} ORDER BY ${a}created_at DESC, ${a}id DESC LIMIT $${params.length}`;
   const [uploads, documents] = await Promise.all([
     kind === "AI" ? null : query(ctx.deps.query,
-      "SELECT id, file_name, mime_type, size, page_count, origin, created_at, to_jsonb(sources)->>'doc_kind' AS doc_kind, COALESCE(to_jsonb(sources)->>'text_quality', 'UNKNOWN') AS text_quality, original_removed FROM sources WHERE user_id = $1" + tail(""), params),
+      "SELECT id, file_name, mime_type, size, page_count, origin, created_at, to_jsonb(sources)->>'doc_kind' AS doc_kind, COALESCE(to_jsonb(sources)->>'text_quality', 'UNKNOWN') AS text_quality, original_removed, to_jsonb(sources)->'masked_kinds' AS masked_kinds FROM sources WHERE user_id = $1" + tail(""), params),
     kind === "UPLOAD" ? null : query(ctx.deps.query,
       "SELECT d.id, d.title, d.created_at, to_jsonb(d)->>'kind' AS kind, a.company, a.title AS posting_title FROM documents d LEFT JOIN applications a ON a.id = d.application_id WHERE d.user_id = $1 AND d.status <> 'ARCHIVED'" + tail("d."), params),
   ]);
@@ -235,7 +246,7 @@ const listSources = async (ctx: Ctx): Promise<Response> => {
 
 const loadSource = async (ctx: Ctx, id: string): Promise<Row> => {
   const row = await one(ctx.deps.query,
-    "SELECT id, file_name, mime_type, size, sha256, status, created_at, COALESCE(to_jsonb(sources)->>'text_quality', 'UNKNOWN') AS text_quality, original_removed FROM sources WHERE id = $1 AND user_id = $2", [id, ctx.user.id]);
+    "SELECT id, file_name, mime_type, size, sha256, status, created_at, COALESCE(to_jsonb(sources)->>'text_quality', 'UNKNOWN') AS text_quality, original_removed, to_jsonb(sources)->'masked_kinds' AS masked_kinds FROM sources WHERE id = $1 AND user_id = $2", [id, ctx.user.id]);
   if (!row) {throw notFound();}
   return row;
 };
@@ -245,11 +256,11 @@ const getSource = async (ctx: Ctx, idRaw: string): Promise<Response> => {
   return data(200, {
     id: String(row.id), fileName: String(row.file_name), mimeType: String(row.mime_type), size: Number(row.size),
     sha256: String(row.sha256), status: String(row.status),
-    textQuality: String(row.text_quality ?? "UNKNOWN"), originalRemovedReason: kindOf(row.original_removed), createdAt: ts(row.created_at),
+    textQuality: String(row.text_quality ?? "UNKNOWN"), originalRemovedReason: kindOf(row.original_removed), maskedKinds: joinKinds(listOf(row.masked_kinds)), createdAt: ts(row.created_at),
   }, ctx.rid);
 };
 
-const LIBRARY_COLS = "id, file_name, mime_type, size, page_count, origin, created_at, to_jsonb(sources)->>'doc_kind' AS doc_kind, COALESCE(to_jsonb(sources)->>'text_quality', 'UNKNOWN') AS text_quality, original_removed";
+const LIBRARY_COLS = "id, file_name, mime_type, size, page_count, origin, created_at, to_jsonb(sources)->>'doc_kind' AS doc_kind, COALESCE(to_jsonb(sources)->>'text_quality', 'UNKNOWN') AS text_quality, original_removed, to_jsonb(sources)->'masked_kinds' AS masked_kinds";
 
 const renameSource = async (ctx: Ctx, idRaw: string): Promise<Response> => {
   const id = requireUuid(idRaw, "id");
@@ -257,7 +268,7 @@ const renameSource = async (ctx: Ctx, idRaw: string): Promise<Response> => {
   const fileName = textOf(typeof body.fileName === "string" ? body.fileName.trim() : body.fileName, "fileName", 1, 200);
   const row = await one(ctx.deps.query,
     `UPDATE sources SET file_name = $3 WHERE id = $1::uuid AND user_id = $2 RETURNING ${LIBRARY_COLS}`,
-    [id, ctx.user.id, maskResidentNumbers(fileName)]);
+    [id, ctx.user.id, maskSensitiveNumbers(fileName)]);
   if (!row) {throw notFound();}
   return data(200, sourceItem(row), ctx.rid);
 };

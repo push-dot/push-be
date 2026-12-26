@@ -99,7 +99,7 @@ test("source upload stores the bytes in R2, the key in postgres and enqueues an 
   assert.equal(res.status, 201);
   const body = await readJson<{ data: JsonObject }>(res);
   const sha = createHash("sha256").update(bytes).digest("hex");
-  assert.deepEqual(Object.keys(body.data), ["id", "fileName", "mimeType", "size", "sha256", "status", "textQuality", "originalRemovedReason", "jobId"]);
+  assert.deepEqual(Object.keys(body.data), ["id", "fileName", "mimeType", "size", "sha256", "status", "textQuality", "originalRemovedReason", "maskedKinds", "jobId"]);
   assert.equal(body.data.textQuality, "UNREADABLE", "12 characters are too few to read");
   assert.equal(body.data.originalRemovedReason, null);
   assert.equal(body.data.fileName, "cv.txt");
@@ -346,7 +346,7 @@ test("renaming a source trims the name, updates only the caller's upload and ret
   assert.equal(res.status, 200);
   assert.deepEqual((await readJson<{ data: unknown }>(res)).data, {
     id: E1, fileName: "김서준_이력서.pdf", mimeType: "application/pdf", size: 9, pageCount: 2,
-    textQuality: "UNKNOWN", originalRemovedReason: null, createdAt: "2026-10-04T00:00:00Z",
+    textQuality: "UNKNOWN", originalRemovedReason: null, maskedKinds: [], createdAt: "2026-10-04T00:00:00Z",
     origin: "UPLOAD", kind: "RESUME", company: null, postingTitle: null,
   });
   const update = calls.find((c) => c.sql.startsWith("UPDATE sources SET file_name"))!;
@@ -770,7 +770,7 @@ test("a scan the phone read is stored with its text and is readable at once", as
   assert.equal(out.body.data?.originalRemovedReason, null);
   assert.equal(out.body.data?.mimeType, "application/pdf");
   assert.equal(out.body.data?.fileName, "경력증명서.pdf");
-  assert.deepEqual(stored(out.seen)?.params.slice(10), ["RESUME", "READABLE", SCAN_TEXT, 2, null]);
+  assert.deepEqual(stored(out.seen)?.params.slice(10), ["RESUME", "READABLE", SCAN_TEXT, 2, null, "[]"]);
   assert.deepEqual([...out.bucket.objects.values()].map((item) => item.bytes), [PDF_BYTES]);
 });
 
@@ -790,7 +790,7 @@ test("a number found by the phone, in the text or in the PDF leaves only the mas
     assert.equal(out.body.data?.fileName, "경력증명서.txt");
     assert.equal(out.body.data?.textQuality, "READABLE");
     assert.equal(out.body.data?.originalRemovedReason, "RESIDENT_NUMBER");
-    assert.deepEqual(stored(out.seen)?.params.slice(10), ["RESUME", "READABLE", null, null, "RESIDENT_NUMBER"]);
+    assert.deepEqual(stored(out.seen)?.params.slice(10), ["RESUME", "READABLE", null, null, "RESIDENT_NUMBER", '["RESIDENT_NUMBER"]']);
     assert.deepEqual([...out.bucket.objects.values()].map((item) => new TextDecoder().decode(item.bytes)), [text]);
   }
 });

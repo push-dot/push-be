@@ -516,7 +516,7 @@ test("a password typed into the chat never reaches the message, the job or the A
   const bot = await call(s.user, "POST", "/bots/push/messages/stream", { text: "카드번호 4111 1111 1111 1111 pw: Hunter2!x-chat" });
   assert.equal(bot.status, 202, bot.text);
   const stored = await rows("SELECT text FROM messages WHERE user_id = $1::uuid", [s.user.id]);
-  assert.deepEqual(stored.map((row) => row.text), ["카드번호 •••• pw: ••••"]);
+  assert.deepEqual(stored.map((row) => row.text), ["카드번호 **** **** **** 1111 pw: ••••"]);
 });
 
 test("a failing save answers and reports without the value", async (t) => {

@@ -7,6 +7,7 @@ import { a2uiVersionHeader, chatEvents, stamped } from "./chat-events.ts";
 
 export const id =pathParam("id");
 
+const maskedKinds = { type: "array", items: enumOf("RESIDENT_NUMBER", "PASSPORT", "DRIVER_LICENCE", "CARD", "CARD_CODE", "ACCOUNT", "HEALTH_INSURANCE"), description: "What was hidden in the content; empty when nothing was." };
 const streamEvents = Object.fromEntries(Object.entries(chatEvents).map(([name, event]) => [name, stamped(event)]));
 
 const chatStreamDescription = "Frames are `id: <seq>` + `data: <json>` with no `event:` line; the event name is the JSON `type` field. "
@@ -213,7 +214,7 @@ export const routes: Array<Route> = [
         },
       },
     },
-    responses: { 201: ok(obj({ id: uuid, fileName: str, mimeType: enumOf("application/pdf", "text/plain"), size: { type: "integer", description: "Stored size in bytes" }, originalRemovedReason: { ...nullable(enumOf("RESIDENT_NUMBER")), description: "As on GET /sources." } }, ["id", "fileName", "mimeType", "originalRemovedReason"]), "Created") },
+    responses: { 201: ok(obj({ id: uuid, fileName: str, mimeType: enumOf("application/pdf", "text/plain"), size: { type: "integer", description: "Stored size in bytes" }, maskedKinds, originalRemovedReason: { ...nullable(enumOf("RESIDENT_NUMBER", "SENSITIVE_NUMBER")), description: "As on GET /sources." } }, ["id", "fileName", "mimeType", "originalRemovedReason"]), "Created") },
   }),
   post("core", "/api/v1/conversations/{id}/approvals/{approvalId}", {
     tag: "conversations",

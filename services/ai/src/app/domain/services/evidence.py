@@ -10,7 +10,7 @@ from app.db import DB, NotFoundError
 from app.domain import entities as ent
 from app.domain.errors import integration_required, internal, unreadable_source, validation_field
 from app.domain.pagination import Page, PageRequest
-from app.domain.resident_number import mask_resident_numbers
+from app.domain.sensitive_numbers import mask_sensitive_numbers
 from app.domain.validators import code_point_len, hash_bytes, validate_https_url
 from app.infrastructure.store_evidence import EvidenceStore, SourceStore
 from app.infrastructure.store_operations import OperationStore
@@ -129,12 +129,12 @@ class EvidenceService:
         from app.rag.readers import DOCX, docx_text
         if src.mime_type == DOCX:
             try:
-                return mask_resident_numbers(await asyncio.to_thread(docx_text, data))
+                return mask_sensitive_numbers(await asyncio.to_thread(docx_text, data))
             except Exception:
                 raise unreadable_source() from None
         if src.mime_type.startswith("text/") or src.file_name.lower().endswith(
                 (".txt", ".md", ".markdown")):
-            return mask_resident_numbers(data.decode("utf-8", errors="replace"))
+            return mask_sensitive_numbers(data.decode("utf-8", errors="replace"))
         raise validation_field(
             "sourceId", "cannot extract text from " + src.mime_type)
 

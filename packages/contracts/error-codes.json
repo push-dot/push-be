@@ -103,6 +103,7 @@
   "PHONE_IS_LOGIN": {"status":[409],"ko":"이 번호로만 로그인하고 있어서 지울 수 없어요. 다른 로그인 방법을 먼저 연결해 주세요.","en":"You sign in only with this number, so it can't be removed. Connect another sign-in method first."},
   "PHONE_REQUIRED": {"status":[403],"ko":"전화번호를 먼저 등록해야 해요. 등록한 뒤 다시 해 주세요.","en":"Add your phone number first."},
   "PHONE_TAKEN": {"status":[409],"ko":"이미 쓰고 있는 전화번호예요. 다른 번호로 해 주세요.","en":"This phone number is already in use. Use another one."},
+  "PICTURE_UPLOADS_OFF": {"status":[422],"ko":"지금은 사진을 올릴 수 없어요. 곧 다시 열게요.","en":"Photo uploads are off for now. We'll open them again soon."},
   "PLAN_REQUIRED": {"status":[403],"ko":"이 기능은 요금제가 필요해요. 요금제를 바꾼 뒤 다시 해 주세요.","en":"This feature needs a different plan. Change your plan and try again."},
   "POSTING_DEADLINE_PASSED": {"status":[409],"ko":"지원 기간이 끝났어요.","en":"The application period has ended."},
   "POSTINGS_NOT_AVAILABLE": {"status":[409],"ko":"공고 등록은 준비 중이에요. 지금은 초안으로 저장할 수 있어요.","en":"Publishing job postings isn't available yet. You can save a draft."},

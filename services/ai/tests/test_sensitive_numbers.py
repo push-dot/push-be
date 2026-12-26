@@ -8,34 +8,58 @@ from uuid import uuid4
 
 import pytest
 
-from app.domain.resident_number import mask_resident_numbers
+from app.domain.sensitive_numbers import (
+    mask_sensitive,
+    mask_sensitive_numbers,
+    mask_sensitive_numbers_in,
+)
 
-VECTORS = json.loads((Path(__file__).resolve().parents[3] / "packages/contracts/resident-number-vectors.json").read_text(encoding="utf-8"))
+VECTORS = json.loads((Path(__file__).resolve().parents[3] / "packages/contracts/sensitive-number-vectors.json").read_text(encoding="utf-8"))
 NOW = datetime.fromisoformat(VECTORS["today"]).replace(tzinfo=UTC)
 
 
-@pytest.mark.parametrize(("text", "masked"), VECTORS["masked"])
-def test_a_registration_number_keeps_seven_digits(text, masked):
-    assert mask_resident_numbers(text, NOW) == masked
-    assert mask_resident_numbers(masked, NOW) == masked
+@pytest.mark.parametrize("case", VECTORS["masked"], ids=[case["text"] for case in VECTORS["masked"]])
+def test_a_sensitive_number_is_masked(case):
+    assert mask_sensitive(case["text"], NOW) == (case["masked"], case["kinds"])
+    assert mask_sensitive_numbers(case["masked"], NOW) == case["masked"]
+    assert len(mask_sensitive_numbers(case["text"], NOW)) == len(case["masked"])
 
 
-@pytest.mark.parametrize("text", VECTORS["kept"])
+@pytest.mark.parametrize("text", VECTORS["kept"], ids=VECTORS["kept"])
 def test_other_numbers_stay(text):
-    assert mask_resident_numbers(text, NOW) == text
+    assert mask_sensitive(text, NOW) == (text, [])
 
 
-def test_a_millisecond_timestamp_stays():
-    now = datetime(2027, 1, 27, tzinfo=UTC)
-    assert mask_resident_numbers("1801011234567", now) == "1801011234567"
+@pytest.mark.parametrize("id_", ["d99e095f-0798-4570-8392-1765fd4189e8", "50110758-7583-4cb5-9979-5822c4c000cc", "7f2a9177-1019-4727-9758-cc9ce4cf538b"])
+def test_an_id_a_program_made_stays(id_):
+    assert mask_sensitive_numbers(f"문서 {id_}", NOW) == f"문서 {id_}"
 
 
-@pytest.mark.parametrize("text", ["9" * 200_000, "900101-" * 30_000, "https://" * 30_000], ids=["digits", "dates", "links"])
-def test_long_text_scans_in_linear_time(text):
+def test_a_lone_surrogate_does_not_break_it():
+    assert mask_sensitive_numbers("\ud800 900101-1234567 \udc00", NOW) == "\ud800 900101-1****** \udc00"
+
+
+def test_strings_inside_json_are_masked_and_numbers_stay_numbers():
+    value = {"a": ["줄\n9001011234567", 9001011234567, None], "b": {"c": True}}
+    assert mask_sensitive_numbers_in(value, NOW) == {"a": ["줄\n9001011******", 9001011234567, None], "b": {"c": True}}
+
+
+# Five times the limit a text of 1 MB must hold, so a busy runner is not a failure and square work still is.
+@pytest.mark.parametrize(
+    "unit",
+    ["900101-12-", "1 ", " " * 99 + "1", "경력 3년차 개발자예요. 2026년에 시작했어요. ", "https://a.example/?q=1&", "https://a.example/1 ", "1"],
+    ids=["digits and hyphens", "blanks", "long blanks", "Korean text", "one link", "many links", "digits only"])
+def test_1_mb_is_searched_in_linear_time(unit):
+    text = unit * (1_000_000 // len(unit) + 1)
     started = time.process_time()
-    mask_resident_numbers(text)
-    # CPU time, not wall time: a busy runner is not a failure, square work still is.
-    assert time.process_time() - started < 5
+    mask_sensitive_numbers(text)
+    assert time.process_time() - started < 7.5
+
+
+def test_the_outbound_guard_reads_full_width_digits():
+    from app.harness.outbound_guard import outbound_guard
+
+    assert "rrn" in outbound_guard({"text": "\uff19\uff10\uff10\uff11\uff10\uff11\uff0d\uff11\uff12\uff13\uff14\uff15\uff16\uff17"})
 
 
 async def test_a_tool_result_is_masked_before_the_bot_or_the_store_sees_it():
@@ -135,12 +159,12 @@ async def test_the_ingest_job_replaces_an_original_with_a_number_before_it_says_
     Db.raw = "900101-1234568\n" + page
     await run(SimpleNamespace(job=job))
     masked = "900101-1******\n" + page
-    assert done == [("drop", user, source, masked), ("quality", "READABLE"), ("index", masked)]
+    assert done == [("drop", user, source, masked, ["RESIDENT_NUMBER"]), ("quality", "READABLE"), ("index", masked)]
 
     done.clear()
     Db.raw = "900101-1234568"
     await run(SimpleNamespace(job=job))
-    assert done[0] == ("drop", user, source, "900101-1******")
+    assert done[0] == ("drop", user, source, "900101-1******", ["RESIDENT_NUMBER"])
 
     done.clear()
     Db.raw = page

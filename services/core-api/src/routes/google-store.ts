@@ -1,4 +1,4 @@
-import { maskResidentNumbers } from "../../../../packages/contracts/src/resident-number.ts";
+import { maskSensitiveNumbers } from "../../../../packages/contracts/src/sensitive-numbers.ts";
 import { query } from "../db.ts";
 import { formatJsonTimestamp } from "../time.ts";
 import type { Ctx } from "../types.ts";
@@ -36,7 +36,7 @@ const SYNC_SQL = `WITH msg AS (
 /** Every synced message and event in one round trip instead of one per row. `whole`: stored Google events that are not in `events` go. */
 export const persistSync = async (ctx: Ctx, messages: Array<MessageMeta>, events: Array<GoogleEvent>, now: string | null, whole: boolean): Promise<void> => {
   const rows = lastById(messages).map((m) => ({
-    id: crypto.randomUUID(), external_id: m.id, thread_id: m.threadId, sender: m.sender, subject: maskResidentNumbers(m.subject), snippet: maskResidentNumbers(m.snippet), received_at: m.receivedAt,
+    id: crypto.randomUUID(), external_id: m.id, thread_id: m.threadId, sender: m.sender, subject: maskSensitiveNumbers(m.subject), snippet: maskSensitiveNumbers(m.snippet), received_at: m.receivedAt,
   }));
   const latest = lastById(events);
   const upserts = [];
@@ -46,7 +46,7 @@ export const persistSync = async (ctx: Ctx, messages: Array<MessageMeta>, events
     if (ev.startsAt === null) {unread.push(ev.id); continue;}
     const start = Date.parse(ev.startsAt);
     upserts.push({
-      id: crypto.randomUUID(), title: maskResidentNumbers(ev.summary), starts_at: ev.startsAt, time_zone: ev.timeZone || "UTC", external_id: ev.id,
+      id: crypto.randomUUID(), title: maskSensitiveNumbers(ev.summary), starts_at: ev.startsAt, time_zone: ev.timeZone || "UTC", external_id: ev.id,
       ends_at: ev.endsAt !== null && Date.parse(ev.endsAt) > start ? ev.endsAt : formatJsonTimestamp(new Date(start + 3_600_000)),
     });
   }

@@ -1,6 +1,7 @@
 import type { Route, Schema } from "./shared.ts";
 import { get, post, del, ref, obj, arr, str, int, bool, uuid, dateTime, date, nullable, enumOf, ok, noContent, pathParam, query } from "./shared.ts";
 
+const maskedKinds = { type: "array", items: enumOf("RESIDENT_NUMBER", "PASSPORT", "DRIVER_LICENCE", "CARD", "CARD_CODE", "ACCOUNT", "HEALTH_INSURANCE"), description: "What was hidden in the content; empty when nothing was." };
 const kind = pathParam("kind", { ...enumOf("file", "document", "posting", "link"), description: "file is an uploaded or bot-made file, document a Push document, posting a bookmark, link a saved link." });
 const id = pathParam("id", uuid);
 const tag = (name: string): Schema => ({ type: "string", const: name });
@@ -12,7 +13,7 @@ const material = {
   oneOf: [
     obj({
       kind: tag("file"), id: uuid, title: str, mimeType: str, size: int, pageCount: nullable(int), origin, createdBy,
-      originalRemovedReason: { ...nullable(enumOf("RESIDENT_NUMBER")), description: "As on GET /sources." },
+      maskedKinds, originalRemovedReason: { ...nullable(enumOf("RESIDENT_NUMBER", "SENSITIVE_NUMBER")), description: "As on GET /sources." },
       updatedAt: { ...dateTime, description: "When the file was saved." },
     }),
     obj({

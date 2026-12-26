@@ -1,4 +1,4 @@
-import { maskResidentNumbers } from "../../../../packages/contracts/src/resident-number.ts";
+import { maskSensitiveNumbers, removalReason } from "../../../../packages/contracts/src/sensitive-numbers.ts";
 import { isUnique, one, query } from "../db.ts";
 import type { Query } from "../db.ts";
 import { attachmentObjectKey, objectKeyOf, readFile, requireFilesBucket } from "../files.ts";
@@ -38,7 +38,7 @@ export const postAttachment = async (ctx: Ctx, idRaw: string): Promise<Response>
   if (!isPdf(content)) {
     throw new HttpError(400, "VALIDATION_ERROR", "only pdf files are accepted", { field: "file" });
   }
-  // Nobody can look at a scanned page, so no such file is kept. With a registration number only the masked text is.
+  // Nobody can look at a scanned page, so no such file is kept. With a sensitive number only the masked text is.
   const found = await checkUploadedDocument(ctx, "pdf", content);
   const masked = found.residentNumber ? found.text : null;
   const mime = masked === null ? "application/pdf" : "text/plain";
@@ -53,7 +53,7 @@ export const postAttachment = async (ctx: Ctx, idRaw: string): Promise<Response>
     const work = async (q: Query): Promise<void> => {
       await query(q,
         "INSERT INTO conversation_attachments (id, conversation_id, company_id, file_name, mime_type, object_key, size, uploaded_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
-        [id, conversationId, String(row.company_id), maskResidentNumbers(fileName), mime, key, stored.byteLength, ctx.user.id]);
+        [id, conversationId, String(row.company_id), maskSensitiveNumbers(fileName), mime, key, stored.byteLength, ctx.user.id]);
       await enqueueIngest({ ...ctx, deps: { ...ctx.deps, query: q } }, { attachmentId: id }, true);
     };
     await kickAfterCommit(() => (ctx.deps.transaction ?? ((run: typeof work) => run(ctx.deps.query)))(work));
@@ -63,8 +63,8 @@ export const postAttachment = async (ctx: Ctx, idRaw: string): Promise<Response>
     throw error;
   }
   return data(201, {
-    id, fileName: maskResidentNumbers(fileName), mimeType: mime, size: stored.byteLength,
-    originalRemovedReason: masked === null ? null : "RESIDENT_NUMBER",
+    id, fileName: maskSensitiveNumbers(fileName), mimeType: mime, size: stored.byteLength,
+    originalRemovedReason: masked === null ? null : removalReason(found.kinds), maskedKinds: found.kinds,
   }, ctx.rid);
 };
 

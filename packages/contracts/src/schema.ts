@@ -6142,7 +6142,7 @@ export interface paths {
         put?: never;
         /**
          * Upload a source file
-         * @description Max 20 MiB (413 PAYLOAD_TOO_LARGE). Allowed file types: application/pdf, DOCX, text/plain, text/markdown, application/octet-stream. Queues an ingest job. Every upload is its own entry with its own id, also when the same file was uploaded before; the same bytes are stored and counted once. PDF and DOCX are checked before they are stored: a file without readable text is 422 UNREADABLE_SOURCE (details.field file); a PDF with a page that is a picture of text is refused with details.reason SCANNED_PAGE and a message for the person (a scan that the phone read, textSource DEVICE, stays accepted); so is one that cannot be read to the end, with details.reason LOCKED_OR_DAMAGED (a password or a broken file) or TOO_LONG and a message for the person. Nothing is stored; 503 TEMPORARILY_UNAVAILABLE when the server could not check the file, nothing is stored either. textQuality in the answer is final: READABLE for a stored PDF or DOCX, READABLE or UNREADABLE for plain text and markdown. A PDF or DOCX with a resident registration number is kept only as its masked text, as text/plain with a name ending in .txt and originalRemovedReason RESIDENT_NUMBER. In a DOCX the headers, footers, notes, comments, deleted text, field codes, properties, custom XML and link addresses count too; in a PDF the properties, XMP, form fields, annotations, link addresses and embedded files. A scan the phone has read comes as one multipart request with textSource DEVICE, text, fileName, pageCount, residentNumberFound and, unless a registration number was found, the PDF as file: the server masks the text again, and the answer already has textQuality READABLE. With a registration number in the text or in the PDF only the masked text is kept, as text/plain with a name ending in .txt and originalRemovedReason RESIDENT_NUMBER. Text with fewer than 20 readable characters is 422 UNREADABLE_SOURCE (details.field text). Also accepts a raw body: Content-Type is the file's MIME type, the body is the file bytes, the query kind is required and X-File-Name carries the file name as percent-encoded UTF-8 (optionally prefixed UTF-8''). A missing or malformed X-File-Name is 400 VALIDATION_ERROR with details.field X-File-Name. The limit, type check, quota and response are the same as multipart.
+         * @description Max 20 MiB (413 PAYLOAD_TOO_LARGE). Allowed file types: application/pdf, DOCX, text/plain, text/markdown, application/octet-stream. Queues an ingest job. Every upload is its own entry with its own id, also when the same file was uploaded before; the same bytes are stored and counted once. PDF and DOCX are checked before they are stored: a file without readable text is 422 UNREADABLE_SOURCE (details.field file); a PDF with a page that is a picture of text is refused with details.reason SCANNED_PAGE and a message for the person (a scan that the phone read, textSource DEVICE, stays accepted); so is one that cannot be read to the end, with details.reason LOCKED_OR_DAMAGED (a password or a broken file) or TOO_LONG and a message for the person. Nothing is stored; 503 TEMPORARILY_UNAVAILABLE when the server could not check the file, nothing is stored either. textQuality in the answer is final: READABLE for a stored PDF or DOCX, READABLE or UNREADABLE for plain text and markdown. A PDF or DOCX with a sensitive number is kept only as its masked text, as text/plain with a name ending in .txt, with originalRemovedReason and maskedKinds. In a DOCX the headers, footers, notes, comments, deleted text, field codes, properties, custom XML and link addresses count too; in a PDF the properties, XMP, form fields, annotations, link addresses and embedded files. A scan the phone has read comes as one multipart request with textSource DEVICE, text, fileName, pageCount, residentNumberFound and, unless a registration number was found, the PDF as file: the server masks the text again, and the answer already has textQuality READABLE. With a sensitive number in the text or in the PDF only the masked text is kept, as text/plain with a name ending in .txt, with originalRemovedReason and maskedKinds. residentNumberFound true means that the phone masked something: maskedKinds says what, and without it a registration number. Text with fewer than 20 readable characters is 422 UNREADABLE_SOURCE (details.field text). Also accepts a raw body: Content-Type is the file's MIME type, the body is the file bytes, the query kind is required and X-File-Name carries the file name as percent-encoded UTF-8 (optionally prefixed UTF-8''). A missing or malformed X-File-Name is 400 VALIDATION_ERROR with details.field X-File-Name. The limit, type check, quota and response are the same as multipart.
          */
         post: operations["postSources"];
         delete?: never;
@@ -6227,7 +6227,7 @@ export interface paths {
         put?: never;
         /**
          * Upload an image
-         * @description multipart/form-data with a `file` part, max 10 MiB. The part content type must match the sniffed bytes. image/jpg and image/pjpeg count as JPEG. image/heif counts as HEIC. 413 PAYLOAD_TOO_LARGE.
+         * @description multipart/form-data with a `file` part, max 10 MiB. The part content type must match the sniffed bytes. image/jpg and image/pjpeg count as JPEG. image/heif counts as HEIC. 413 PAYLOAD_TOO_LARGE. While the server takes no pictures: 422 PICTURE_UPLOADS_OFF (details.field file), and nothing is stored.
          */
         post: operations["postUploadsImages"];
         delete?: never;
@@ -7858,10 +7858,12 @@ export interface components {
             id: string;
             /** @enum {string} */
             kind: "image" | "pdf" | "text";
+            /** @description What was hidden in the content; empty when nothing was. */
+            maskedKinds: ("RESIDENT_NUMBER" | "PASSPORT" | "DRIVER_LICENCE" | "CARD" | "CARD_CODE" | "ACCOUNT" | "HEALTH_INSURANCE")[];
             mediaType: string;
             name: string;
-            /** @description RESIDENT_NUMBER: the PDF held a registration number, so only its masked text is kept. */
-            originalRemovedReason: "RESIDENT_NUMBER" | null;
+            /** @description The PDF held a sensitive number, so only its masked text is kept: RESIDENT_NUMBER for registration numbers alone, else SENSITIVE_NUMBER. */
+            originalRemovedReason: ("RESIDENT_NUMBER" | "SENSITIVE_NUMBER") | null;
             sizeBytes: number;
         };
         CodeKey: {
@@ -8640,11 +8642,13 @@ export interface components {
             id: string;
             /** @description Document kind given at upload, or the document kind for an AI row. Null when that kind was not stored. */
             kind: string | null;
+            /** @description What was hidden in the content; empty when nothing was. */
+            maskedKinds: ("RESIDENT_NUMBER" | "PASSPORT" | "DRIVER_LICENCE" | "CARD" | "CARD_CODE" | "ACCOUNT" | "HEALTH_INSURANCE")[];
             mimeType: string;
             /** @description UPLOAD, AI, or the stored source origin */
             origin: string;
-            /** @description RESIDENT_NUMBER: the text read from the upload held a resident or foreigner registration number, so the original was deleted. The file now is its masked text: same id, mimeType text/plain, a name ending in .txt. Known once textQuality is no longer UNKNOWN. Such a file cannot be sent with an application. */
-            originalRemovedReason: "RESIDENT_NUMBER" | null;
+            /** @description The text read from the upload held a sensitive number, so the original was deleted: RESIDENT_NUMBER when only resident or foreigner registration numbers were found, else SENSITIVE_NUMBER. The file now is its masked text: same id, mimeType text/plain, a name ending in .txt. Known once textQuality is no longer UNKNOWN. Such a file cannot be sent with an application. */
+            originalRemovedReason: ("RESIDENT_NUMBER" | "SENSITIVE_NUMBER") | null;
             pageCount: number | null;
             /** @description Title of the application the AI document belongs to. Null for uploads. */
             postingTitle: string | null;
@@ -8692,9 +8696,11 @@ export interface components {
             id: string;
             /** Format: uuid */
             jobId: string;
+            /** @description What was hidden in the content; empty when nothing was. */
+            maskedKinds: ("RESIDENT_NUMBER" | "PASSPORT" | "DRIVER_LICENCE" | "CARD" | "CARD_CODE" | "ACCOUNT" | "HEALTH_INSURANCE")[];
             mimeType: string;
             /** @description As on GET /sources. */
-            originalRemovedReason: "RESIDENT_NUMBER" | null;
+            originalRemovedReason: ("RESIDENT_NUMBER" | "SENSITIVE_NUMBER") | null;
             sha256: string;
             size: number;
             /** @enum {string} */
@@ -8726,7 +8732,7 @@ export interface components {
         };
         Error: {
             error: {
-                /** @description Stable code; the full list with user sentences is packages/contracts/error-codes.json: ACCESS_PATH_LOCKED, ACCESS_PATH_REQUIRED, ACCOUNT_DELETING, ACTION_NOT_PENDING, ADMIN_TRANSFER_REQUIRED, AI_TRANSFER_UPDATE_REQUIRED, APPLICATION_WITHDRAWN, APPLY_CONSENT_REQUIRED, APPROVAL_ALREADY_RESOLVED, APPROVAL_EXPIRED, APPROVAL_REQUIRED, APPROVAL_STALE, APPROVAL_SUPERSEDED, ATTACHMENT_GONE, ATTACHMENT_IN_USE, BAD_SITE, BILLING_MISCONFIGURED, BLOCKED, BOT_ACCESS_REQUIRED, BOT_LIMIT, BRANCH_PROTECTED, BUSINESS_NOT_VERIFIED, BYOK_DAILY_LIMIT, CHECKS_FAILING, CODE_BUSY, CODE_KEY_CALL_LIMIT, CODE_KEY_CHECK_FAILED, CODE_KEY_DELETED, CODE_KEY_INVALID, CODE_KEY_NOT_ALLOWED, CODE_KEY_NO_FUNDS, CODE_KEY_RATE_LIMITED, CODE_KEY_REFUSED, CODE_KEY_REQUIRED, CODE_LIMIT_REACHED, CODE_MACHINES_OFF, CODE_UNAVAILABLE, COMPANY_EXISTS, COMPANY_NOT_VERIFIED, PROFILE_CHANGED, PURCHASE_OTHER_ACCOUNT, CONFLICT, CONNECTION_CONSENT_REQUIRED, CONSENT_REQUIRED, CONTACT_REQUIRED, DEFAULT_BOT_PROTECTED, DOCUMENT_NOT_FINALIZED, EMAIL_CODE_EXPIRED, EMAIL_CODE_INVALID, EMAIL_IN_USE, EMAIL_NOT_VERIFIED, EMAIL_TAKEN, FEATURE_DISABLED, FILES_UNAVAILABLE, FILE_NOT_CHECKED, FILE_ORIGINAL_REMOVED, FOLLOWUP_LIMIT, FORBIDDEN, FREE_MAIL_DOMAIN, GITHUB_API_ERROR, GITHUB_CALL_FAILED, GITHUB_NOT_CONNECTED, GITHUB_PERMISSION_REQUIRED, GITHUB_PUSH_FAILED, GITHUB_REPO_NOT_ALLOWED, GOOGLE_COOKIE_REFUSED, HANDOVER_EXPIRED, IDEMPOTENCY_CONFLICT, IDENTITY_NOT_ACCEPTED, INSUFFICIENT_CREDITS, INTEGRATION_REQUIRED, INTERNAL, INVALID_CREDENTIALS, INVALID_TRANSITION, INVITE_EXHAUSTED, INVITE_USED, TURN_INTERRUPTED, JOB_FAILED, KEY_PROXY_UNAVAILABLE, MODEL_KEY_ERROR, MODEL_NOT_ALLOWED, MODEL_REQUIRED, NEEDS_PERSON, NEEDS_REAUTH, NOTION_RECONNECT_REQUIRED, NOT_CONFIGURED, NOT_CONNECTED, NOT_FOUND, NOT_INSTALLED, NOT_RUNNING, NO_ACTIVE_STREAM, NO_PUBLISH, PAGE_NOT_SELECTED, PAYLOAD_TOO_LARGE, PAYMENTS_DISABLED, PAYMENT_FAILED, PAYMENT_IN_PROGRESS, PASSWORD_COMMON, PASSWORD_IS_EMAIL, PHONE_CODE_EXPIRED, PHONE_CODE_INVALID, PHONE_IS_LOGIN, PHONE_REQUIRED, PHONE_TAKEN, PLAN_REQUIRED, POSTING_DEADLINE_PASSED, POSTINGS_NOT_AVAILABLE, PROVIDER_ERROR, PR_NOT_FROM_SESSION, PR_NOT_MERGEABLE, PUBLISH_NOT_PENDING, PUBLISH_UNAVAILABLE, QUEUE_BUSY, RATE_LIMITED, READ_ONLY, REAUTH_REQUIRED, REFRESH_EXPIRED, REFRESH_REVOKED, REPLAYED, REPO_LOCKED, REPO_REQUIRED, REQUEST_EXPIRED, REQUEST_NOT_FOUND, REQUEST_NOT_PENDING, REVISION_CONFLICT, RUN_ALREADY_RESERVED, RUN_IN_PROGRESS, RUN_KEY_ISSUED, RUN_LOST, RUN_NOT_RESERVED, RUN_START_FAILED, SAMPLE_POSTING, SEAT_LIMIT, SECRET_KIND_REFUSED, SECRET_NOT_FOUND, SESSION_BUSY, SESSION_NOT_FOUND, SESSION_REPLACED, SHARING_UNAVAILABLE, SIGNUP_STEP_REQUIRED, SITE_NOT_CONNECTED, STORAGE_QUOTA_EXCEEDED, TASK_BLOCKED, TASK_CLOSED, TEMPORARILY_UNAVAILABLE, TERMS_REQUIRED, TERMS_UPDATE_REQUIRED, TOKEN_EXPIRED, TOO_MANY_FAILURES, TURN_ANSWERED, TURN_CANCELLED, TURN_NOT_LATEST, UNAUTHENTICATED, UNAUTHORIZED, UNREADABLE_SOURCE, UNSUPPORTED_CLAIM, UNSUPPORTED_FILE, UNSUPPORTED_MEDIA_TYPE, UPGRADE_REQUIRED, UPSTREAM, VALIDATION_ERROR */
+                /** @description Stable code; the full list with user sentences is packages/contracts/error-codes.json: ACCESS_PATH_LOCKED, ACCESS_PATH_REQUIRED, ACCOUNT_DELETING, ACTION_NOT_PENDING, ADMIN_TRANSFER_REQUIRED, AI_TRANSFER_UPDATE_REQUIRED, APPLICATION_WITHDRAWN, APPLY_CONSENT_REQUIRED, APPROVAL_ALREADY_RESOLVED, APPROVAL_EXPIRED, APPROVAL_REQUIRED, APPROVAL_STALE, APPROVAL_SUPERSEDED, ATTACHMENT_GONE, ATTACHMENT_IN_USE, BAD_SITE, BILLING_MISCONFIGURED, BLOCKED, BOT_ACCESS_REQUIRED, BOT_LIMIT, BRANCH_PROTECTED, BUSINESS_NOT_VERIFIED, BYOK_DAILY_LIMIT, CHECKS_FAILING, CODE_BUSY, CODE_KEY_CALL_LIMIT, CODE_KEY_CHECK_FAILED, CODE_KEY_DELETED, CODE_KEY_INVALID, CODE_KEY_NOT_ALLOWED, CODE_KEY_NO_FUNDS, CODE_KEY_RATE_LIMITED, CODE_KEY_REFUSED, CODE_KEY_REQUIRED, CODE_LIMIT_REACHED, CODE_MACHINES_OFF, CODE_UNAVAILABLE, COMPANY_EXISTS, COMPANY_NOT_VERIFIED, PROFILE_CHANGED, PURCHASE_OTHER_ACCOUNT, CONFLICT, CONNECTION_CONSENT_REQUIRED, CONSENT_REQUIRED, CONTACT_REQUIRED, DEFAULT_BOT_PROTECTED, DOCUMENT_NOT_FINALIZED, EMAIL_CODE_EXPIRED, EMAIL_CODE_INVALID, EMAIL_IN_USE, EMAIL_NOT_VERIFIED, EMAIL_TAKEN, FEATURE_DISABLED, FILES_UNAVAILABLE, FILE_NOT_CHECKED, FILE_ORIGINAL_REMOVED, FOLLOWUP_LIMIT, FORBIDDEN, FREE_MAIL_DOMAIN, GITHUB_API_ERROR, GITHUB_CALL_FAILED, GITHUB_NOT_CONNECTED, GITHUB_PERMISSION_REQUIRED, GITHUB_PUSH_FAILED, GITHUB_REPO_NOT_ALLOWED, GOOGLE_COOKIE_REFUSED, HANDOVER_EXPIRED, IDEMPOTENCY_CONFLICT, IDENTITY_NOT_ACCEPTED, INSUFFICIENT_CREDITS, INTEGRATION_REQUIRED, INTERNAL, INVALID_CREDENTIALS, INVALID_TRANSITION, INVITE_EXHAUSTED, INVITE_USED, TURN_INTERRUPTED, JOB_FAILED, KEY_PROXY_UNAVAILABLE, MODEL_KEY_ERROR, MODEL_NOT_ALLOWED, MODEL_REQUIRED, NEEDS_PERSON, NEEDS_REAUTH, NOTION_RECONNECT_REQUIRED, NOT_CONFIGURED, NOT_CONNECTED, NOT_FOUND, NOT_INSTALLED, NOT_RUNNING, NO_ACTIVE_STREAM, NO_PUBLISH, PAGE_NOT_SELECTED, PAYLOAD_TOO_LARGE, PAYMENTS_DISABLED, PAYMENT_FAILED, PAYMENT_IN_PROGRESS, PASSWORD_COMMON, PASSWORD_IS_EMAIL, PHONE_CODE_EXPIRED, PHONE_CODE_INVALID, PHONE_IS_LOGIN, PHONE_REQUIRED, PHONE_TAKEN, PICTURE_UPLOADS_OFF, PLAN_REQUIRED, POSTING_DEADLINE_PASSED, POSTINGS_NOT_AVAILABLE, PROVIDER_ERROR, PR_NOT_FROM_SESSION, PR_NOT_MERGEABLE, PUBLISH_NOT_PENDING, PUBLISH_UNAVAILABLE, QUEUE_BUSY, RATE_LIMITED, READ_ONLY, REAUTH_REQUIRED, REFRESH_EXPIRED, REFRESH_REVOKED, REPLAYED, REPO_LOCKED, REPO_REQUIRED, REQUEST_EXPIRED, REQUEST_NOT_FOUND, REQUEST_NOT_PENDING, REVISION_CONFLICT, RUN_ALREADY_RESERVED, RUN_IN_PROGRESS, RUN_KEY_ISSUED, RUN_LOST, RUN_NOT_RESERVED, RUN_START_FAILED, SAMPLE_POSTING, SEAT_LIMIT, SECRET_KIND_REFUSED, SECRET_NOT_FOUND, SESSION_BUSY, SESSION_NOT_FOUND, SESSION_REPLACED, SHARING_UNAVAILABLE, SIGNUP_STEP_REQUIRED, SITE_NOT_CONNECTED, STORAGE_QUOTA_EXCEEDED, TASK_BLOCKED, TASK_CLOSED, TEMPORARILY_UNAVAILABLE, TERMS_REQUIRED, TERMS_UPDATE_REQUIRED, TOKEN_EXPIRED, TOO_MANY_FAILURES, TURN_ANSWERED, TURN_CANCELLED, TURN_NOT_LATEST, UNAUTHENTICATED, UNAUTHORIZED, UNREADABLE_SOURCE, UNSUPPORTED_CLAIM, UNSUPPORTED_FILE, UNSUPPORTED_MEDIA_TYPE, UPGRADE_REQUIRED, UPSTREAM, VALIDATION_ERROR */
                 code: string;
                 details: {
                     [key: string]: unknown;
@@ -8909,11 +8915,13 @@ export interface components {
             id: string;
             /** @constant */
             kind: "file";
+            /** @description What was hidden in the content; empty when nothing was. */
+            maskedKinds: ("RESIDENT_NUMBER" | "PASSPORT" | "DRIVER_LICENCE" | "CARD" | "CARD_CODE" | "ACCOUNT" | "HEALTH_INSURANCE")[];
             mimeType: string;
             /** @enum {string} */
             origin: "UPLOAD" | "AI";
             /** @description As on GET /sources. */
-            originalRemovedReason: "RESIDENT_NUMBER" | null;
+            originalRemovedReason: ("RESIDENT_NUMBER" | "SENSITIVE_NUMBER") | null;
             pageCount: number | null;
             size: number;
             title: string;
@@ -9562,9 +9570,11 @@ export interface components {
             fileName: string;
             /** Format: uuid */
             id: string;
+            /** @description What was hidden in the content; empty when nothing was. */
+            maskedKinds: ("RESIDENT_NUMBER" | "PASSPORT" | "DRIVER_LICENCE" | "CARD" | "CARD_CODE" | "ACCOUNT" | "HEALTH_INSURANCE")[];
             mimeType: string;
-            /** @description RESIDENT_NUMBER: the text read from the upload held a resident or foreigner registration number, so the original was deleted. The file now is its masked text: same id, mimeType text/plain, a name ending in .txt. Known once textQuality is no longer UNKNOWN. Such a file cannot be sent with an application. */
-            originalRemovedReason: "RESIDENT_NUMBER" | null;
+            /** @description The text read from the upload held a sensitive number, so the original was deleted: RESIDENT_NUMBER when only resident or foreigner registration numbers were found, else SENSITIVE_NUMBER. The file now is its masked text: same id, mimeType text/plain, a name ending in .txt. Known once textQuality is no longer UNKNOWN. Such a file cannot be sent with an application. */
+            originalRemovedReason: ("RESIDENT_NUMBER" | "SENSITIVE_NUMBER") | null;
             sha256: string;
             size: number;
             status: string;
@@ -14393,10 +14403,12 @@ export interface operations {
                             fileName: string;
                             /** Format: uuid */
                             id: string;
+                            /** @description What was hidden in the content; empty when nothing was. */
+                            maskedKinds?: ("RESIDENT_NUMBER" | "PASSPORT" | "DRIVER_LICENCE" | "CARD" | "CARD_CODE" | "ACCOUNT" | "HEALTH_INSURANCE")[];
                             /** @enum {string} */
                             mimeType: "application/pdf" | "text/plain";
                             /** @description As on GET /sources. */
-                            originalRemovedReason: "RESIDENT_NUMBER" | null;
+                            originalRemovedReason: ("RESIDENT_NUMBER" | "SENSITIVE_NUMBER") | null;
                             /** @description Stored size in bytes */
                             size?: number;
                         };
@@ -22555,9 +22567,11 @@ export interface operations {
                     file?: string;
                     fileName?: string;
                     kind: string;
+                    /** @description Only with residentNumberFound true: what the phone masked. Without it, a registration number. */
+                    maskedKinds?: ("RESIDENT_NUMBER" | "PASSPORT" | "DRIVER_LICENCE" | "CARD" | "CARD_CODE" | "ACCOUNT" | "HEALTH_INSURANCE")[];
                     pageCount?: number;
                     /**
-                     * @description true: the phone masked a registration number in the text.
+                     * @description true: the phone masked a sensitive number in the text; the original is not kept.
                      * @enum {string}
                      */
                     residentNumberFound?: "true" | "false";

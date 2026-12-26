@@ -29,6 +29,8 @@ export interface CoreEnv {
   DD_API_KEY?: string;
   DD_SITE?: string;
   PAYMENTS_ENABLED?: string;
+  /** "on": pictures are taken (uploads/images and the sign-in photo). Anything else refuses them. */
+  PICTURE_UPLOADS?: string;
   DEV_AUTH_TOKEN?: string;
   DEV_USER_ID?: string;
   MANAGED_AI?: string;
