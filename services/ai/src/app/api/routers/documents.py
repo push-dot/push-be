@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Request
+from fastapi.responses import JSONResponse, Response
 
 from app.api import schemas as s
 from app.api.deps import ai_options, bind_json, current_user, data, deps, param_id
@@ -29,7 +30,7 @@ async def _avatar_bytes(request: Request) -> bytes | None:
 
 
 @router.get("/documents/{id}/versions/{versionId}/export")
-async def export_version(id: str, versionId: str, request: Request):
+async def export_version(id: str, versionId: str, request: Request) -> Response:
     from fastapi.responses import Response
 
     from app.domain.errors import document_not_finalized, validation_field
@@ -79,7 +80,7 @@ async def export_version(id: str, versionId: str, request: Request):
 
 
 @router.post("/documents/{id}/revisions", status_code=202)
-async def create_revision(id: str, request: Request):
+async def create_revision(id: str, request: Request) -> JSONResponse:
     d = deps(request)
     req = await bind_json(request, s.ReviseReq)
     sel = ent.Selection(from_=req.selection.from_, to=req.selection.to,  # type: ignore[call-arg]  # pydantic alias "from"

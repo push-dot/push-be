@@ -9,6 +9,7 @@ import socket
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 from app.domain.storable import storable_json, storable_text
 from app.framework.turn_times import count_query
@@ -88,7 +89,7 @@ def neon_pool_max_size() -> int:
     return _env_pool_max_int("DB_POOL_MAX_SIZE", _DEFAULT_POOL_MAX_SIZE)
 
 
-async def _init_conn(conn) -> None:
+async def _init_conn(conn: Any) -> None:
     for t in ("json", "jsonb"):
         await conn.set_type_codec(
             t, encoder=storable_json, decoder=json.loads, schema="pg_catalog")
@@ -110,7 +111,7 @@ async def _init_conn(conn) -> None:
         return
 
 
-def checkpointer_pool_config() -> dict:
+def checkpointer_pool_config() -> dict[str, Any]:
     max_size = _env_pool_max_int(
         "CHECKPOINTER_POOL_MAX_SIZE", _DEFAULT_CHECKPOINTER_POOL_MAX_SIZE)
     return {
@@ -126,7 +127,7 @@ def checkpointer_pool_config() -> dict:
     }
 
 
-async def _checkpoints_ready(pool, steps: int) -> bool:
+async def _checkpoints_ready(pool: Any, steps: int) -> bool:
     async with pool.connection() as conn:
         found = await (await conn.execute(
             "SELECT to_regclass('checkpoint_migrations') IS NOT NULL AS made")).fetchone()
@@ -136,7 +137,7 @@ async def _checkpoints_ready(pool, steps: int) -> bool:
         return done["v"] is not None and done["v"] >= steps - 1
 
 
-async def open_chat_checkpointer(database_url: str):
+async def open_chat_checkpointer(database_url: str) -> tuple[Any, Any]:
     from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
     from psycopg.rows import dict_row
     from psycopg.types.json import set_json_dumps
@@ -146,7 +147,7 @@ async def open_chat_checkpointer(database_url: str):
     kwargs = dict(cfg["kwargs"])
     kwargs["row_factory"] = dict_row
 
-    async def configure(conn) -> None:
+    async def configure(conn: Any) -> None:
         set_json_dumps(storable_json, context=conn)
 
     pool = AsyncConnectionPool(
@@ -171,10 +172,10 @@ async def open_chat_checkpointer(database_url: str):
 
 
 class DB:
-    def __init__(self, pool):
+    def __init__(self, pool: Any):
         self.pool = pool
 
-    def q(self):
+    def q(self) -> Any:
         tx = _tx.get()
         return tx if tx is not None else self.pool
 
@@ -197,7 +198,7 @@ class DB:
             logger.exception("transaction failed")
             raise internal() from err
 
-    async def revision_guard(self, table: str, id_, user_id) -> None:
+    async def revision_guard(self, table: str, id_: UUID, user_id: UUID) -> None:
         row = await self.q().fetchrow(
             f"SELECT revision FROM {table} WHERE id = $1 AND user_id = $2", id_, user_id)
         if row is None:
@@ -224,7 +225,7 @@ def migration_file_names(dir_: str) -> list[str]:
         p.name for p in Path(dir_).iterdir() if p.suffix == ".sql" and p.is_file())
 
 
-async def pending_migration_names(pool, dir_: str) -> list[str]:
+async def pending_migration_names(pool: Any, dir_: str) -> list[str]:
     """Read-only: migration files on disk that are not in schema_migrations yet."""
     names = migration_file_names(dir_)
     async with pool.acquire() as conn:
@@ -239,7 +240,7 @@ async def pending_migration_names(pool, dir_: str) -> list[str]:
     return [name for name in names if name not in applied]
 
 
-async def run_migrations(pool, dir_: str, *, out_of_order: bool = False) -> None:
+async def run_migrations(pool: Any, dir_: str, *, out_of_order: bool = False) -> None:
     """Each file runs in one transaction of its own. A failed run can be started again and goes on
     with the file that failed.
 
@@ -266,7 +267,7 @@ async def run_migrations(pool, dir_: str, *, out_of_order: bool = False) -> None
         # asyncpg reports notices to a listener; pgproto prints them in simple().
         listen = getattr(lock_conn, "add_log_listener", None)
 
-        def notice(_conn, message):
+        def notice(_conn: object, message: Any) -> None:
             print(message.message, flush=True)
 
         if listen:
@@ -338,7 +339,7 @@ def pg_transport() -> str:
     return "tcp"
 
 
-async def create_pool(database_url: str):
+async def create_pool(database_url: str) -> Any:
     driver = database_driver(database_url)
     if driver == "neon":
         from app.pgproto import PgPool

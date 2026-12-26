@@ -1,3 +1,7 @@
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable
+from typing import TYPE_CHECKING, Any, cast
 from uuid import UUID
 
 from pydantic import ValidationError
@@ -8,9 +12,14 @@ from app.domain.errors import DomainError
 from app.jsonutil import to_jsonable
 from app.queue.worker import JobFailed
 
+if TYPE_CHECKING:
+    from app.domain import entities as ent
+    from app.domain.services.document import DocumentService
+    from app.queue.worker import JobContext
 
-def make_document(documents):
-    async def document(ctx) -> dict:
+
+def make_document(documents: DocumentService) -> Callable[[JobContext], Awaitable[Any]]:
+    async def document(ctx: JobContext) -> Any:
         payload = ctx.job["payload"]
         try:
             req = s.GenerateDocReq.model_validate(payload.get("body") or {})
@@ -22,5 +31,5 @@ def make_document(documents):
             raise JobFailed({"code": "VALIDATION_ERROR", "message": str(err.errors()[0]["msg"])}) from err
         except DomainError as err:
             raise JobFailed({"code": err.code, "message": err.message, "details": err.details}) from err
-        return to_jsonable({"operationId": op.id, **op.result.value})
+        return to_jsonable({"operationId": op.id, **cast("ent.OperationResult", op.result).value})
     return document

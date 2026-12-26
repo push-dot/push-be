@@ -89,7 +89,7 @@ class ProjectService:
         cap = blueprint_cap(user.plan)
         op = None
 
-        async def work():
+        async def work() -> None:
             nonlocal op
             try:
                 app = await self.applications.get(user_id, application_id)
@@ -128,7 +128,7 @@ class ProjectService:
                               evidence_id: UUID, expected: int) -> ent.Operation:
         op = None
 
-        async def work():
+        async def work() -> None:
             nonlocal op
             try:
                 e = await self.projects.get_evidence(user_id, project_id, evidence_id)

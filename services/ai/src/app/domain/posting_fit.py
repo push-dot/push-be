@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+from typing import Any
 
 from app.domain.content import node_text
 from app.domain.posting_text import posting_terms
@@ -16,18 +17,18 @@ _DIMS = (
 FIT_DIMENSIONS = _DIMS
 
 
-def plan_name(plan) -> str:
+def plan_name(plan: str | None) -> str:
     if plan is None:
         return "FREE"
     text = str(plan).strip()
     return text or "FREE"
 
 
-def _point(value) -> float:
+def _point(value: Any) -> float:
     return min(10.0, max(0.0, round(float(value), 1)))
 
 
-def _neutral_tech(parts: dict) -> float:
+def _neutral_tech(parts: dict[str, Any]) -> float:
     # Nothing to check: the weighted mean of the other four, which renormalises their weights.
     rest = [
         (_point(parts.get(key, 0)), weight)
@@ -35,7 +36,7 @@ def _neutral_tech(parts: dict) -> float:
     return sum(value * weight for value, weight in rest) / sum(weight for _value, weight in rest)
 
 
-def _scored(parts: dict):
+def _scored(parts: dict[str, Any]) -> tuple[tuple[tuple[float, int, str, int], ...], float, tuple[float, int, str, int]]:
     if parts.get("techStack") is None:
         parts = {**parts, "techStack": _neutral_tech(parts)}
     scored = tuple(
@@ -47,12 +48,12 @@ def _scored(parts: dict):
     return scored, score, gap
 
 
-def _reachable(score, gap) -> float:
+def _reachable(score: float, gap: tuple[float, int, str, int]) -> float:
     lifted = float(score) + (10.0 - gap[0]) * gap[3] / 100
     return min(10.0, max(0.0, round(lifted, 1)))
 
 
-def fit_view(parts: dict, plan) -> dict:
+def fit_view(parts: dict[str, Any], plan: str | None) -> dict[str, Any]:
     scored, score, gap = _scored(parts)
     return {
         "fitScore": score,
@@ -63,7 +64,7 @@ def fit_view(parts: dict, plan) -> dict:
     }
 
 
-def cached_view(row) -> dict:
+def cached_view(row: Any) -> dict[str, Any]:
     parts = row["parts"]
     if isinstance(parts, str):
         parts = json.loads(parts)
@@ -78,7 +79,7 @@ def cached_view(row) -> dict:
 
 
 def requirement_items(
-    requirements, keywords, description, preferred=None,
+    requirements: Any, keywords: Any, description: Any, preferred: Any = None,
 ) -> tuple[list[str], list[str]]:
     """Required and preferred items in prompt order.
 
@@ -94,7 +95,7 @@ def requirement_items(
 _DESCRIPTION_CAP = 1500
 
 
-def fit_inputs(requirements, keywords, description, content, preferred=None) -> tuple[str, str]:
+def fit_inputs(requirements: Any, keywords: Any, description: Any, content: Any, preferred: Any = None) -> tuple[str, str]:
     required, extra = requirement_items(requirements, keywords, description, preferred)
     lines = ["필수 요구사항:", *_numbered(required)]
     if extra:
@@ -120,7 +121,7 @@ def tech_ratio(required_met: list[bool], preferred_met: list[bool]) -> float | N
     return round(10 * met / total, 1)
 
 
-def keyword_ratio(keywords, document: str) -> float:
+def keyword_ratio(keywords: Any, document: str | None) -> float:
     """Share of distinct posting keywords found in the document (casefolded), x 10."""
     terms = list(dict.fromkeys(text.casefold() for text in _strings(keywords)))
     if not terms:
@@ -136,7 +137,7 @@ def _mentions(term: str, folded: str) -> bool:
     return re.search(rf"(?<![a-z0-9]){re.escape(term)}(?![a-z0-9])", folded) is not None
 
 
-def _source_text(content) -> str:
+def _source_text(content: Any) -> str:
     if isinstance(content, str):
         return content
     if isinstance(content, dict):
@@ -144,7 +145,7 @@ def _source_text(content) -> str:
     return ""
 
 
-def _strings(value) -> list[str]:
+def _strings(value: Any) -> list[str]:
     if isinstance(value, str):
         text = value.strip()
         return [text] if text else []

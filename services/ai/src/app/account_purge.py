@@ -8,7 +8,9 @@ import asyncio
 import logging
 import os
 from collections import Counter
+from collections.abc import Awaitable, Callable, Iterable
 from pathlib import Path
+from typing import Any
 
 from app.infrastructure.images import image_dir
 from app.workers.handlers.notify import ExpoUnavailable, data_for
@@ -185,7 +187,7 @@ UNHIDE_SQL = (
 UNHIDE_DEVICES_SQL = "SELECT token, app FROM user_devices WHERE user_id = $1 AND app = 'push'"
 
 
-async def unhide(pool, push) -> None:
+async def unhide(pool: Any, push: Callable[..., Awaitable[object]] | None) -> None:
     """Called from the existing cron, beside purge_deleted."""
     if pool is None:
         return
@@ -279,7 +281,7 @@ CONVERSATION_MEMORIES_SQL = (
 )
 
 
-def remove_images(storage_dir: str, keys) -> None:
+def remove_images(storage_dir: str, keys: Iterable[str]) -> None:
     """Removes the image files of deleted accounts. A file that stays is listed for the next pass,
     since nothing else names it once its account is gone."""
     # shortcut: only clears this host's disk; delete from R2 too when images move there.
@@ -310,7 +312,7 @@ def remove_images(storage_dir: str, keys) -> None:
         os.remove(waiting)
 
 
-async def _purge(pool, sql: str, period: str) -> list[str]:
+async def _purge(pool: Any, sql: str, period: str) -> list[str]:
     try:
         rows = await pool.fetch(sql, RETENTION[period])
     except Exception as exc:
@@ -319,7 +321,7 @@ async def _purge(pool, sql: str, period: str) -> list[str]:
     return [r["key"] for r in rows]
 
 
-async def _sweep(pool, sql: str, period: str) -> None:
+async def _sweep(pool: Any, sql: str, period: str) -> None:
     try:
         for _ in range(SWEEP_ROUNDS):
             tag = await pool.execute(sql, RETENTION[period], SWEEP_BATCH)
@@ -331,13 +333,13 @@ async def _sweep(pool, sql: str, period: str) -> None:
 
 
 # D6: 전자상거래법 5-year retention of payment records after the owner is gone
-async def sweep_payment_records(pool) -> None:
+async def sweep_payment_records(pool: Any) -> None:
     await _sweep(pool, IAP_PAYMENTS_SQL, "payment")
     await _sweep(pool, TOSS_PAYMENTS_SQL, "payment")
     await _sweep(pool, PAYMENTS_SQL, "payment")
 
 
-async def purge_deleted(pool, storage_dir: str | None) -> None:
+async def purge_deleted(pool: Any, storage_dir: str | None) -> None:
     """Called from the existing cron."""
     if pool is None:
         return

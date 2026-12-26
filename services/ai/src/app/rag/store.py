@@ -1,11 +1,17 @@
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
+
+if TYPE_CHECKING:
+    from app.db import DB
 
 
 def vector_literal(values: list[float]) -> str:
     return "[" + ",".join(repr(float(v)) for v in values) + "]"
 
 
-async def lock_source(db, key: str) -> None:
+async def lock_source(db: DB, key: str) -> None:
     await db.q().execute("SELECT pg_advisory_xact_lock(hashtext($1))", key)
 
 
@@ -19,11 +25,11 @@ _LIVE = {"document": _LIVE_DOCUMENT, "evidence": _LIVE_EVIDENCE, "job": _LIVE_JO
 
 
 class RagNodeStore:
-    def __init__(self, db):
+    def __init__(self, db: DB):
         self.db = db
 
-    async def replace(self, source_type: str, source_id: UUID, model: str, rows: list[dict]) -> None:
-        async def work():
+    async def replace(self, source_type: str, source_id: UUID, model: str, rows: list[dict[str, Any]]) -> None:
+        async def work() -> None:
             nonlocal rows
             q = self.db.q()
             await lock_source(self.db, f"{source_type}:{source_id}")
@@ -52,7 +58,7 @@ class RagNodeStore:
                     vector_literal(row["embedding"]), model)
         await self.db.run(work)
 
-    async def sources_missing(self, model: str, after: UUID | None = None, limit: int = 100) -> list[dict]:
+    async def sources_missing(self, model: str, after: UUID | None = None, limit: int = 100) -> list[dict[str, Any]]:
         rows = await self.db.q().fetch(
             "SELECT s.id, s.user_id FROM sources s WHERE NOT EXISTS ("
             "SELECT 1 FROM rag_nodes n WHERE n.source_type = 'source' AND n.source_id = s.id "
@@ -60,7 +66,7 @@ class RagNodeStore:
             model, after, limit)
         return [dict(r) for r in rows]
 
-    async def _missing(self, sql: str, model: str, after: UUID | None, limit: int) -> list[dict]:
+    async def _missing(self, sql: str, model: str, after: UUID | None, limit: int) -> list[dict[str, Any]]:
         rows = await self.db.q().fetch(sql, model, after, limit)
         return [dict(row) for row in rows]
 
@@ -79,7 +85,7 @@ class RagNodeStore:
 
     async def evidence_missing(
         self, model: str, after: UUID | None = None, limit: int = 100,
-    ) -> list[dict]:
+    ) -> list[dict[str, Any]]:
         return await self._missing(
             "SELECT e.id, e.user_id FROM career_evidence e WHERE e.archived = false AND NOT EXISTS ("
             "SELECT 1 FROM rag_nodes n WHERE n.source_type = 'evidence' AND n.source_id = e.id "
@@ -88,7 +94,7 @@ class RagNodeStore:
 
     async def documents_missing(
         self, model: str, after: UUID | None = None, limit: int = 100,
-    ) -> list[dict]:
+    ) -> list[dict[str, Any]]:
         return await self._missing(
             "SELECT d.id, d.user_id FROM documents d "
             "JOIN document_versions v ON v.id = COALESCE(d.finalized_version_id, d.latest_version_id) "
@@ -99,7 +105,7 @@ class RagNodeStore:
 
     async def jobs_missing(
         self, model: str, after: UUID | None = None, limit: int = 100,
-    ) -> list[dict]:
+    ) -> list[dict[str, Any]]:
         return await self._missing(
             "SELECT j.id, j.user_id FROM jobs j WHERE j.archived = false AND NOT EXISTS ("
             "SELECT 1 FROM rag_nodes n WHERE n.source_type = 'job' AND n.source_id = j.id "
@@ -108,7 +114,7 @@ class RagNodeStore:
 
     async def postings_missing(
         self, model: str, after: UUID | None = None, limit: int = 100,
-    ) -> list[dict]:
+    ) -> list[dict[str, Any]]:
         return await self._missing(
             "SELECT p.id, p.company_id FROM job_postings p WHERE NOT EXISTS ("
             "SELECT 1 FROM rag_nodes n WHERE n.source_type = 'posting' AND n.source_id = p.id "

@@ -1,7 +1,10 @@
+from __future__ import annotations
+
 import logging
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Final
+from typing import Any, Final
 from uuid import UUID
 
 from redis.exceptions import ResponseError
@@ -30,7 +33,7 @@ class Message:
 
 
 class StreamQueue:
-    def __init__(self, redis):
+    def __init__(self, redis: Any):
         self.redis = redis
         self._groups: set[tuple[str, str]] = set()
 
@@ -78,7 +81,7 @@ class StreamQueue:
                 out.append(msg)
         return out
 
-    async def delay(self, queue: str, job_id: UUID, run_at) -> None:
+    async def delay(self, queue: str, job_id: UUID, run_at: datetime) -> None:
         await self.redis.zadd(DELAYED_KEY, {self._member(queue, job_id): run_at.timestamp()})
 
     async def book_followup(self, followup_id: str, run_at: float, attempts: int = 0) -> None:
@@ -87,7 +90,7 @@ class StreamQueue:
     async def followup_due(self, now: datetime) -> bool:
         return bool(await self.redis.zcount(FOLLOWUP_KEY, "-inf", now.timestamp()))
 
-    async def take_followups(self, now) -> list[tuple[str, int]]:
+    async def take_followups(self, now: datetime) -> list[tuple[str, int]]:
         taken = []
         for member in await self.redis.zrangebyscore(
                 FOLLOWUP_KEY, "-inf", now.timestamp(), start=0, num=PROMOTE_BATCH):
@@ -97,7 +100,7 @@ class StreamQueue:
                 taken.append((followup_id, int(attempts or 0)))
         return taken
 
-    async def promote_due(self, now) -> int:
+    async def promote_due(self, now: datetime) -> int:
         due = await self.redis.zrangebyscore(
             DELAYED_KEY, "-inf", now.timestamp(), start=0, num=PROMOTE_BATCH)
         moved = 0
@@ -185,7 +188,7 @@ class StreamQueue:
     async def resume(self, queue: str) -> None:
         await self.redis.delete(PAUSE_PREFIX + queue)
 
-    async def stream_stats(self, queue: str, group: str, now) -> dict:
+    async def stream_stats(self, queue: str, group: str, now: datetime) -> dict[str, int]:
         length = await self.redis.xlen(queue)
         last, pending, oldest = "0-0", 0, []
         try:
@@ -204,7 +207,7 @@ class StreamQueue:
         age = max((now_ms - int(str(i).split("-")[0]) for i in oldest), default=0)
         return {"length": length, "oldestAgeSec": max(age // 1000, 0), "pending": pending}
 
-    async def expire(self, now, delete: bool) -> dict[str, dict]:
+    async def expire(self, now: datetime, delete: bool) -> dict[str, dict[str, Any]]:
         """Messages older than STREAM_KEEP per stream: how many, and the oldest day. Deletes them when asked. A job
         that still waits for one is queued again by the dispatcher (_rehydrate)."""
         before = int((now - STREAM_KEEP).timestamp() * 1000)
@@ -219,11 +222,11 @@ class StreamQueue:
                 await self.redis.xtrim(queue, minid=str(before), approximate=False)
         return found
 
-    async def dead_since(self, since) -> int:
+    async def dead_since(self, since: datetime) -> int:
         rows = await self.redis.xrange(DEAD_QUEUE, min=str(int(since.timestamp() * 1000)))
         return len(rows)
 
-    async def _with_groups(self, queues: list[str], group: str, call):
+    async def _with_groups(self, queues: list[str], group: str, call: Callable[[], Awaitable[Any]]) -> Any:
         """Create consumer groups once per process; recreate and retry once if they vanished."""
         for queue in queues:
             if (queue, group) not in self._groups:
@@ -243,7 +246,7 @@ class StreamQueue:
             if "BUSYGROUP" not in str(err):
                 raise
 
-    async def _parse(self, queue: str, group: str, msg_id: str, fields: dict) -> Message | None:
+    async def _parse(self, queue: str, group: str, msg_id: str, fields: dict[Any, Any]) -> Message | None:
         try:
             return Message(str(queue), str(msg_id), UUID(str(fields["jobId"])))
         except (KeyError, ValueError):

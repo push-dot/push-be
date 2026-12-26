@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from typing import Any
 from uuid import UUID, uuid4
 
 from app.clock import utcnow
@@ -17,7 +18,7 @@ from app.domain.errors import (
     revision_conflict,
     validation_field,
 )
-from app.domain.pagination import PageRequest
+from app.domain.pagination import Page, PageRequest
 from app.domain.validators import hash_bytes
 from app.framework.log_event import APPROVAL_CONSUMED, log_event
 from app.infrastructure.store_applications import ApplicationStore, SubmissionStore
@@ -28,7 +29,7 @@ from app.infrastructure.store_projects import ProjectStore
 from app.jsonutil import to_jsonable
 
 
-def hash_json(v) -> str:
+def hash_json(v: object) -> str:
     return hash_bytes(json.dumps(to_jsonable(v), separators=(",", ":"),
                                  sort_keys=True).encode())
 
@@ -44,13 +45,13 @@ class ApprovalService:
         self.projects = ProjectStore(db)
 
     async def list(self, user_id: UUID, application_id: UUID | None,
-                   status: str | None, page):
+                   status: str | None, page: PageRequest) -> Page[ent.Approval]:
         try:
             return await self.approvals.list(user_id, application_id, status, page)
         except Exception as err:
             raise internal() from err
 
-    async def get(self, user_id: UUID, id_: UUID) -> tuple[ent.Approval, dict]:
+    async def get(self, user_id: UUID, id_: UUID) -> tuple[ent.Approval, dict[str, Any]]:
         try:
             a = await self.approvals.get(user_id, id_)
         except NotFoundError:
@@ -59,7 +60,7 @@ class ApprovalService:
             raise internal() from err
         return a, await self._target_summary(user_id, a)
 
-    async def _target_summary(self, user_id: UUID, a: ent.Approval) -> dict:
+    async def _target_summary(self, user_id: UUID, a: ent.Approval) -> dict[str, Any]:
         try:
             if a.kind == ent.APPROVAL_EVIDENCE_USE:
                 e = await self.evidence.get(user_id, a.target_id)
@@ -156,7 +157,7 @@ class ApprovalService:
             raise validation_field("decision", "must be APPROVED or DENIED")
         out = None
 
-        async def work():
+        async def work() -> None:
             nonlocal out
             try:
                 a = await self.approvals.get(user_id, id_)

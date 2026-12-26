@@ -14,10 +14,14 @@ import sys
 import threading
 import traceback
 import warnings
-from typing import Any, Final, cast
+from typing import TYPE_CHECKING, Any, Final, cast
 from urllib.parse import urlsplit
 
 from app.framework.trace import current_trace_id
+
+if TYPE_CHECKING:
+    from types import TracebackType
+    from typing import TextIO
 
 _OWN: Final = frozenset({"app", "push_agent", "push_bot", "provider_check", "__main__"})
 _CODE: Final = re.compile(r"[A-Z][A-Z0-9_]{2,63}")
@@ -122,11 +126,11 @@ class _SafeRecord(logging.LogRecord):
         _clean(self)
 
 
-def _uncaught(kind, exc, tb) -> None:
-    logging.getLogger("app").critical("uncaught error", exc_info=(kind, exc, tb))
+def _uncaught(kind: type[BaseException], exc: BaseException | None, tb: TracebackType | None) -> None:
+    logging.getLogger("app").critical("uncaught error", exc_info=(kind, cast("BaseException", exc), tb))
 
 
-def _warned(_message, category, filename, lineno, file=None, line=None) -> None:
+def _warned(_message: Warning | str, category: type[Warning], filename: str, lineno: int, file: TextIO | None = None, line: str | None = None) -> None:
     logging.getLogger("app").warning("python warning %s at %s", category.__name__, _place(filename, lineno))
 
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Request
+from fastapi.responses import JSONResponse
 
 from app.api import schemas as s
 from app.api.deps import ai_options, bind_json, current_user, data, deps
@@ -13,7 +14,7 @@ router = APIRouter()
 
 
 @router.get("/ai/models")
-async def ai_models(request: Request):
+async def ai_models(request: Request) -> JSONResponse:
     d = deps(request)
     provider = request.query_params.get("provider", "")
     if provider and not ent.valid_ai_provider(provider):
@@ -30,7 +31,7 @@ async def ai_models(request: Request):
 
 
 @router.post("/ai/generate", status_code=202)
-async def ai_generate(request: Request):
+async def ai_generate(request: Request) -> JSONResponse:
     d = deps(request)
     req = await bind_json(request, s.AiGenerateReq)
     op = await d.ai.generate(current_user(request).id, ai_options(req.ai),

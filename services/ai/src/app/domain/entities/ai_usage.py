@@ -4,6 +4,7 @@ import logging
 import math
 from datetime import datetime
 from fractions import Fraction
+from typing import Any
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -31,7 +32,7 @@ class AiOptions(Model):
     effort: str
     ultra_resume: bool = False
     web_search: bool = False
-    models: dict = {}
+    models: dict[str, Any] = {}
 
 
 class AIModelInfo(BaseModel):
@@ -115,7 +116,7 @@ RUN_MODEL_MULTIPLIER = Fraction(3)
 RUN_CONTAINER_MULTIPLIER = Fraction(1)
 
 
-def _table_cost_micro(model: str, usage: dict) -> Fraction:
+def _table_cost_micro(model: str, usage: dict[str, Any]) -> Fraction:
     rates = MODEL_MICRO_PER_1M.get(model.removesuffix(":online"))
     if rates is None:
         # A priceless model is a CI failure; at run time bill the dearest rate rather than nothing.
@@ -127,7 +128,7 @@ def _table_cost_micro(model: str, usage: dict) -> Fraction:
     return Fraction(sum(n * rate for n, rate in zip(counts, rates, strict=True)), 1_000_000)
 
 
-def model_cost_micro(model: str, usage: dict) -> Fraction:
+def model_cost_micro(model: str, usage: dict[str, Any]) -> Fraction:
     """What one request cost, in micro-USD: the cost OpenRouter reported, else the price table and a log line.
 
     usage: input_tokens (all of them, cached ones too), output_tokens, cache_read, cache_write, cost_usd."""
@@ -177,7 +178,7 @@ class AiUsage(Model):
 class AICompletion(BaseModel):
     text: str
     # What model_cost_micro reads, for a caller that charges the call itself.
-    usage: dict = Field(default_factory=dict, exclude=True)
+    usage: dict[str, Any] = Field(default_factory=dict, exclude=True)
     input_tokens: int
     output_tokens: int
     usage_id: UUID | None = None

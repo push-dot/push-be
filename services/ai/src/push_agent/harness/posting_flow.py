@@ -49,7 +49,7 @@ async def pf_research(run: FlowRun, state: Any) -> Any:
     if not (cached and nodes.profile_is_fresh((company or {}).get("profile_refreshed_at"), now)):
         emit(line("research_company", "run", "회사 정보 찾기", name))
 
-        async def research() -> dict:
+        async def research() -> dict[str, Any]:
             text = await run.research_text(state, name)
             found = await nodes.research_company(run.generate_for(state), name, text)
             return {"profile": found.model_dump(by_alias=True)}
@@ -58,7 +58,7 @@ async def pf_research(run: FlowRun, state: Any) -> Any:
     ref_id = flow_of(state).get("reference_posting_id")
     if ref_id and run.store:
 
-        async def read_reference() -> dict:
+        async def read_reference() -> dict[str, Any]:
             return {"text": posting_text(await run.store.posting(ref_id))}
 
         tasks.append(Task("reference", read_reference))
@@ -146,7 +146,7 @@ async def pf_draft(run: FlowRun, state: Any) -> Any:
     return flow_update(state, step="review", draft=draft.model_dump(), request=None)
 
 
-async def _objections(run: FlowRun, state, draft: PostingDraft, flow: dict) -> tuple[list[dict], dict]:
+async def _objections(run: FlowRun, state: dict[str, Any], draft: PostingDraft, flow: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     count = budget_for(f"EMPLOYER:{run.plan_of(state) or ''}").reviewers
     chat = _chat(run, state)
     if not count or chat is None:
@@ -259,7 +259,7 @@ async def pf_confirm(run: FlowRun, state: Any) -> Any:
     )
 
 
-async def pf_save(state):
+async def pf_save(state: Any) -> dict[str, Any]:
     flow = flow_of(state)
     draft = PostingDraft.model_validate(flow["draft"])
     fence = _fence_text(draft)

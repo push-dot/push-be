@@ -77,7 +77,7 @@ def request_id_of(request: Request) -> str:
     return getattr(request.state, "request_id", "")
 
 
-async def domain_error_handler(request: Request, exc: DomainError):
+async def domain_error_handler(request: Request, exc: DomainError) -> JSONResponse:
     return JSONResponse(
         status_code=exc.status,
         content=error_body(exc.code, exc.message, request_id_of(request),
@@ -85,7 +85,7 @@ async def domain_error_handler(request: Request, exc: DomainError):
 
 
 async def validation_error_handler(request: Request,
-                                   exc: RequestValidationError):
+                                   exc: RequestValidationError) -> JSONResponse:
     details = [
         {"field": ".".join(str(p) for p in e.get("loc", [])),
          "message": e.get("msg", "")}
@@ -115,7 +115,7 @@ def _status_phrase(status: int) -> str:
         return "Error"
 
 
-async def http_error_handler(request: Request, exc: HTTPException):
+async def http_error_handler(request: Request, exc: HTTPException) -> JSONResponse:
     code = _STATUS_CODES.get(exc.status_code,
                              "INTERNAL" if exc.status_code >= 500
                              else "VALIDATION_ERROR")
@@ -125,7 +125,7 @@ async def http_error_handler(request: Request, exc: HTTPException):
         content=error_body(code, message, request_id_of(request)))
 
 
-async def unhandled_error_handler(request: Request, exc: Exception):
+async def unhandled_error_handler(request: Request, exc: Exception) -> JSONResponse:
     logger.error("unhandled error rid=%s %s %s",
                  request_id_of(request), request.method, redact(request.url.path), exc_info=exc)
     return JSONResponse(

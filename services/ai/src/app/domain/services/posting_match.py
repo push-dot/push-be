@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Awaitable, Callable
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 from app.claimctx import ends_the_run
@@ -13,10 +15,13 @@ from app.domain.posting_match import (
     render_matches,
 )
 
+if TYPE_CHECKING:
+    from app.db import DB
+
 _SCORING = 4
 
 
-def _uuid(value):
+def _uuid(value: object) -> UUID | None:
     if value in (None, ""):
         return None
     try:
@@ -25,12 +30,12 @@ def _uuid(value):
         return None
 
 
-async def find_matching_postings(postings, user_vectors, conditions, *, score_fit, cap=SCORE_CAP):
+async def find_matching_postings(postings: list[dict[str, Any]], user_vectors: list[list[float]] | None, conditions: dict[str, Any] | None, *, score_fit: Callable[[dict[str, Any], Any], Awaitable[dict[str, Any] | None]], cap: int = SCORE_CAP) -> dict[str, Any]:
     ranked = rank_postings(postings, user_vectors, conditions or {})
     chosen = ranked[:cap]
     limit = asyncio.Semaphore(_SCORING)
 
-    async def score(row):
+    async def score(row: dict[str, Any]) -> dict[str, Any]:
         async with limit:
             try:
                 view = await score_fit(row, (conditions or {}).get("documentId"))
@@ -61,7 +66,7 @@ async def find_matching_postings(postings, user_vectors, conditions, *, score_fi
     return {"items": items, "scored": len(chosen), "text": render_matches(items, header=header)}
 
 
-async def run_quick_match(db, user_id, inputs, job_id=None):
+async def run_quick_match(db: DB | None, user_id: UUID | str | None, inputs: dict[str, Any] | None, job_id: UUID | str | None = None) -> dict[str, Any]:
     from app.harness.binding import current_ai_gate
     from app.infrastructure.posting_fit_cache import load_fit
     from app.infrastructure.posting_match import (
@@ -83,7 +88,7 @@ async def run_quick_match(db, user_id, inputs, job_id=None):
     postings, user_vectors = await load_corpus(query, user, document_id)
     gate = current_ai_gate()
 
-    async def score_fit(row, doc):
+    async def score_fit(row: dict[str, Any], doc: Any) -> dict[str, Any] | None:
         parsed = _uuid(doc)
         if query is None or user is None or parsed is None:
             return None

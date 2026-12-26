@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import asyncio
 import json
 import logging
@@ -6,6 +8,7 @@ import time
 from collections import Counter
 from collections.abc import Awaitable, Callable
 from datetime import datetime
+from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 from uuid import UUID
 
@@ -13,6 +16,9 @@ import httpx
 
 from app.framework.log_event import PUSH_REFUSED, PUSH_UNDELIVERED, log_event
 from app.framework.trace import current_trace_id, trace_headers
+
+if TYPE_CHECKING:
+    from app.queue.worker import JobContext
 
 EXPO_PUSH = "https://exp.host/--/api/v2/push/send"
 EXPO_RECEIPTS = "https://exp.host/--/api/v2/push/getReceipts"
@@ -31,7 +37,7 @@ class ExpoUnavailable(Exception):
     """Expo could not take the push now; the job retries."""
 
 
-def dead_tokens(messages: list[dict], tickets: object) -> list[str]:
+def dead_tokens(messages: list[dict[str, Any]], tickets: object) -> list[str]:
     """Expo answers one ticket per message, in order. DeviceNotRegistered means the app is gone
     from that device, so its token will never take a push again."""
     if not isinstance(tickets, list):
@@ -58,7 +64,7 @@ def _log_refused(event: str, app: str, codes: Counter[str]) -> None:
         log_event(event, level=logging.WARNING, logger=logger, code=code, app=app, trace_id=None)
 
 
-def ticket_ids(messages: list[dict], tickets: object, app: str) -> list[tuple[str, str, str]]:
+def ticket_ids(messages: list[dict[str, Any]], tickets: object, app: str) -> list[tuple[str, str, str]]:
     if not isinstance(tickets, list):
         return []
     return [
@@ -67,7 +73,7 @@ def ticket_ids(messages: list[dict], tickets: object, app: str) -> list[tuple[st
         if isinstance(ticket, dict) and ticket.get("status") == "ok" and isinstance(ticket.get("id"), str)]
 
 
-def remember_tickets(redis):
+def remember_tickets(redis: Any) -> Callable[[list[tuple[str, str, str]]], Awaitable[None]]:
     async def remember(tickets: list[tuple[str, str, str]]) -> None:
         now = time.time()
         await redis.zadd(RECEIPTS_KEY, {
@@ -97,7 +103,7 @@ def _auth(token: str) -> dict[str, str]:
     return {"authorization": "Bearer " + token} if token else {}
 
 
-async def check_receipts(token: str, client: httpx.AsyncClient, redis,
+async def check_receipts(token: str, client: httpx.AsyncClient, redis: Any,
                          prune: Callable[[list[str]], Awaitable[object]], now: float | None = None) -> int:
     """A token can be gone only in the later receipt, not in the ticket. Returns the tokens pruned."""
     now = time.time() if now is None else now
@@ -141,7 +147,7 @@ async def check_receipts(token: str, client: httpx.AsyncClient, redis,
     return len(dead)
 
 
-async def receipt_loop(token: str, client: httpx.AsyncClient, redis, prune, every: float = 300) -> None:
+async def receipt_loop(token: str, client: httpx.AsyncClient, redis: Any, prune: Callable[[list[str]], Awaitable[object]], every: float = 300) -> None:
     while True:
         try:
             await check_receipts(token, client, redis, prune)
@@ -152,12 +158,12 @@ async def receipt_loop(token: str, client: httpx.AsyncClient, redis, prune, ever
 
 def expo_push(token: str, client: httpx.AsyncClient,
               prune: Callable[[list[str]], Awaitable[object]] | None = None,
-              remember: Callable[[list[tuple[str, str, str]]], Awaitable[object]] | None = None):
-    async def push(messages: list[dict], refused: Counter[str] | None = None) -> int:
+              remember: Callable[[list[tuple[str, str, str]]], Awaitable[object]] | None = None) -> Callable[..., Awaitable[int]]:
+    async def push(messages: list[dict[str, Any]], refused: Counter[str] | None = None) -> int:
         """Returns how many Expo took; adds the error codes of the others to `refused`. `app` of a message says which
         app the device has: Expo refuses a whole request that mixes projects, so each app gets its own request."""
         refused = Counter() if refused is None else refused
-        by_app: dict[str, list[dict]] = {app: [] for app in APPS}
+        by_app: dict[str, list[dict[str, Any]]] = {app: [] for app in APPS}
         for message in messages:
             app = message.get("app")
             if app in by_app:
@@ -182,7 +188,7 @@ def expo_push(token: str, client: httpx.AsyncClient,
             _log_refused(PUSH_REFUSED, app, Counter(unavailable=count))
         return taken
 
-    async def send(messages: list[dict], refused: Counter[str], app: str) -> int:
+    async def send(messages: list[dict[str, Any]], refused: Counter[str], app: str) -> int:
         trace_id = current_trace_id()
         if trace_id:
             logger.info(json.dumps(
@@ -235,7 +241,7 @@ def expo_push(token: str, client: httpx.AsyncClient,
 
 
 # Keep in step with services/core-api/src/push/notifier.ts: same table, same tests.
-def navigate_of(target: dict) -> str | None:
+def navigate_of(target: dict[str, Any]) -> str | None:
     """push-bot is an Exact iOS app: no app code runs when a push arrives, and a tap opens
     only data.navigate. The path is the app screen itself, so Exact quiet_push_when_shown
     can hide a push for the screen in use."""
@@ -251,19 +257,19 @@ def navigate_of(target: dict) -> str | None:
     return f"/notification/{quote(kind, safe='')}/{quote(target_id, safe='')}"
 
 
-def data_for(app: object, target: dict) -> dict:
+def data_for(app: object, target: dict[str, Any]) -> dict[str, Any]:
     navigate = navigate_of(target) if app == "push-bot" else None
     return {**target, "navigate": navigate} if navigate else target
 
 
-def prune_devices(query):
+def prune_devices(query: Callable[[], Any]) -> Callable[[list[str]], Awaitable[None]]:
     async def prune(tokens: list[str]) -> None:
         await query().execute("DELETE FROM user_devices WHERE token = ANY($1::text[])", tokens)
     return prune
 
 
-def make_notify(query, push):
-    async def notify(ctx) -> dict:
+def make_notify(query: Callable[[], Any], push: Callable[..., Awaitable[int]]) -> Callable[[JobContext], Awaitable[dict[str, Any]]]:
+    async def notify(ctx: JobContext) -> dict[str, Any]:
         payload = ctx.job["payload"]
         note_id = UUID(payload["notificationId"])
         user_id = UUID(payload["userId"])

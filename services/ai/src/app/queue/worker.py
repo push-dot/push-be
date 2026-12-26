@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import asyncio
 import json
 import logging
@@ -5,8 +7,9 @@ import random
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
-from datetime import timedelta
-from typing import Any, cast
+from datetime import datetime, timedelta
+from typing import TYPE_CHECKING, Any, cast
+from uuid import UUID
 
 from redis.exceptions import ConnectionError as RedisConnectionError
 from redis.exceptions import TimeoutError as RedisTimeoutError
@@ -33,6 +36,10 @@ from app.queue.load_log import load_loop
 from app.queue.locks import LockBusy, job_lock
 from app.queue.streams import Message, StreamQueue
 
+if TYPE_CHECKING:
+    from app.harness.core_client import CoreClient
+    from app.infrastructure.store_chat_jobs import QueueJobs
+
 logger = logging.getLogger(__name__)
 
 LOG_FIELDS = ("docIds", "promptHash", "tokensIn", "tokensOut")
@@ -49,13 +56,13 @@ class JobCancelled(Exception):
 
 
 class JobFailed(Exception):
-    def __init__(self, error: dict):
+    def __init__(self, error: dict[str, Any]) -> None:
         super().__init__(error.get("message", ""))
         self.error = error
 
 
 class JobContext:
-    def __init__(self, job, heartbeat, emit, log=None):
+    def __init__(self, job: dict[str, Any], heartbeat: Callable[[], Awaitable[None]], emit: Callable[[str, dict[str, Any]], Awaitable[None]], log: dict[str, Any] | None = None) -> None:
         self.job = job
         self.heartbeat = heartbeat
         self.emit = emit
@@ -66,14 +73,14 @@ class Worker:
     def __init__(
         self,
         queue: StreamQueue,
-        db,
+        db: QueueJobs,
         group: str,
         consumer: str,
         queues: list[str],
-        handlers: dict,
+        handlers: dict[str, Callable[[JobContext], Awaitable[Any]]],
         concurrency: int,
         *,
-        now=None,
+        now: Callable[[], datetime] | None = None,
         user_slots: int = 4,
         company_slots: int = 8,
         lock_ttl: int = 120,
@@ -81,9 +88,9 @@ class Worker:
         drain_s: float = 8,
         block_ms: int = 1000,
         min_idle_ms: int = 120_000,
-        settle=None,
-        release=None,
-        core=None,
+        settle: Callable[..., Awaitable[object]] | None = None,
+        release: Callable[..., Awaitable[object]] | None = None,
+        core: CoreClient | None = None,
         fair_queue: str | None = None,
         fair_every: int = 3,
         circuit: ProviderCircuit | None = None,
@@ -289,7 +296,7 @@ class Worker:
             logger.info(json.dumps({"jobId": str(job["id"]), "type": job["type"], "step": "forwarded", "queue": home}))
             return "forwarded"
         started = time.perf_counter()
-        log: dict = {}
+        log: dict[str, Any] = {}
         lost = asyncio.Event()
         with bind_trace_id(str(job["id"])), trace_span(
             f"queue.job/{job['type']}",
@@ -319,13 +326,13 @@ class Worker:
             }, ensure_ascii=False))
         return outcome
 
-    async def _release_cancelled(self, job_id) -> None:
+    async def _release_cancelled(self, job_id: UUID) -> None:
         """The hold of a turn stopped before it ran, or while its first call was being booked, goes back at once
         instead of at the dispatcher's next reconcile."""
         if await self.db.status(job_id) == "CANCELLED":
             await self.release(self.db, job_id)
 
-    def _home(self, job, msg: Message) -> str | None:
+    def _home(self, job: dict[str, Any], msg: Message) -> str | None:
         """The other service's stream for a turn this worker has no handler for.
 
         Core routes employer turns to q:agent*; a core deployed before the split, or rolled back, still
@@ -339,7 +346,7 @@ class Worker:
         home = base + ":priority" if msg.queue.endswith(":priority") else base
         return None if home in self.queues else home
 
-    async def _run(self, job, msg: Message, log: dict, renew_lock: Renew,
+    async def _run(self, job: dict[str, Any], msg: Message, log: dict[str, Any], renew_lock: Renew,
                    lost: asyncio.Event) -> str:
         slots: list[str] = []
         member = str(job["id"])
@@ -348,10 +355,10 @@ class Worker:
             if not await self._open(job, msg, member, slots):
                 return "delayed"
 
-            async def heartbeat():
+            async def heartbeat() -> None:
                 await self.db.touch(job["id"], self.now())
 
-            async def emit(kind, payload):
+            async def emit(kind: str, payload: dict[str, Any]) -> None:
                 if kind == "token":
                     streamed.set()
                 await self.db.emit(job["id"], kind, payload)
@@ -451,21 +458,14 @@ class Worker:
             })
         return await self.ends.retry(job, msg, err, delay)
 
-    def _slot_scopes(self, job) -> list[tuple[str, int]]:
+    def _slot_scopes(self, job: dict[str, Any]) -> list[tuple[str, int]]:
         scopes = [(f"slots:user:{job['user_id']}", self.user_slots)]
         if job.get("company_id"):
             scopes.append((f"slots:company:{job['company_id']}", self.company_slots))
         return scopes
 
-    async def _beat(
-        self,
-        job,
-        renew_lock: Renew,
-        slots: list[str],
-        member: str,
-        lost: asyncio.Event,
-        runner: asyncio.Task[Any],
-    ) -> None:
+    async def _beat(self, job: dict[str, Any], renew_lock: Renew, slots: list[str], member: str, lost: asyncio.Event,
+            runner: asyncio.Task[Any]) -> None:
         """Keep the job, its conversation lock and its fairness slots alive while it runs.
 
         Stops the turn when the job row or the lock is gone, or after two failed beats in a row.
@@ -490,13 +490,13 @@ class Worker:
                 runner.cancel()
                 return
 
-    async def _delay(self, job, msg: Message, now, delay_s: float | None = None) -> None:
+    async def _delay(self, job: dict[str, Any], msg: Message, now: datetime, delay_s: float | None = None) -> None:
         await self.db.release_claim(job["id"], now)
         when = now + timedelta(seconds=backoff_seconds(1) if delay_s is None else delay_s)
         await self.queue.delay(job["queue"], job["id"], when)
         await self.queue.ack(msg.queue, self.group, msg.id)
 
-    async def _wake_next(self, job) -> None:
+    async def _wake_next(self, job: dict[str, Any]) -> None:
         """After a normal unlock, put this conversation's oldest waiting job on the stream now."""
         conversation_id = job.get("conversation_id")
         if not conversation_id:
@@ -517,7 +517,7 @@ class Worker:
             logger.warning("next job wake failed for job %s", job.get("id"), exc_info=True)
 
     @asynccontextmanager
-    async def _lock(self, job) -> AsyncIterator[Renew]:
+    async def _lock(self, job: dict[str, Any]) -> AsyncIterator[Renew]:
         conversation_id = job.get("conversation_id")
         if not conversation_id:
             yield _noop
@@ -526,13 +526,13 @@ class Worker:
             yield renew
 
 
-async def _noop(*_args, **_kwargs):
+async def _noop(*_args: object, **_kwargs: object) -> None:
     return None
 
 
 async def _shield_bookkeeping(coro: Awaitable[object]) -> None:
     """Let claim release / settle finish even when the job task is cancelled."""
-    task = spawn(coro, name="worker.shield_bookkeeping")
+    task = spawn(cast("Any", coro), name="worker.shield_bookkeeping")
     try:
         await asyncio.shield(task)
     except asyncio.CancelledError:

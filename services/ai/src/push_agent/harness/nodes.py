@@ -12,7 +12,7 @@ import difflib
 import re
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta
-from typing import TypeVar, cast
+from typing import Any, TypeVar, cast
 
 from pydantic import BaseModel
 
@@ -50,7 +50,7 @@ def profile_is_fresh(refreshed_at: datetime | None, now: datetime) -> bool:
     return refreshed_at is not None and now - refreshed_at < PROFILE_TTL
 
 
-async def research_company(generate: Generate, company: str, search_text: str) -> CompanyProfile:
+async def research_company(generate: Generate[Any], company: str, search_text: str) -> CompanyProfile:
     user = f"[회사] {company}\n\n[검색 결과]\n{search_text[:12000]}"
     profile = await generate(CompanyProfile, node_prompt("pf_research"), user)
     # A fact counts only when its URL is one the search really returned, never one the model built.
@@ -60,7 +60,7 @@ async def research_company(generate: Generate, company: str, search_text: str) -
 
 
 async def draft_posting(
-    generate: Generate,
+    generate: Generate[Any],
     profile: CompanyProfile,
     role: RoleSpec,
     *,
@@ -108,12 +108,12 @@ def _numbers(draft: PostingDraft, sources: tuple[str, ...] | None) -> list[str]:
 
 
 async def review_posting(
-    generate: Generate,
+    generate: Generate[Any],
     draft: PostingDraft,
     *,
     reference_text: str | None = None,
     rounds: int = 2,
-    objections: list[dict] | None = None,
+    objections: list[dict[str, Any]] | None = None,
     number_sources: tuple[str, ...] | None = None,
     requests: list[str] | None = None,
 ) -> PostingReview:
@@ -210,11 +210,11 @@ def check_matches(matches: list[Match], documents_text: str) -> tuple[list[Match
 
 
 async def verify_claims(
-    generate: Generate,
+    generate: Generate[Any],
     documents_text: str,
     posting_text: str,
     matches_json: str,
-    baseline: dict,
+    baseline: dict[str, Any],
     *,
     ledger: str = "",
 ) -> list[Flag]:
@@ -247,7 +247,7 @@ def report_summary(flags: list[Flag]) -> str:
 
 
 async def design_interview(
-    generate: Generate, flags: list[Flag], posting_text: str, documents_text: str, rounds: int = 2
+    generate: Generate[Any], flags: list[Flag], posting_text: str, documents_text: str, rounds: int = 2
 ) -> InterviewKit:
     checks = [f for f in flags if f.level == "CHECK"]
     user = "\n\n".join(

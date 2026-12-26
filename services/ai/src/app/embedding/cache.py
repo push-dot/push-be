@@ -1,5 +1,6 @@
 import hashlib
 import json
+from typing import Any
 
 from app.embedding.port import EmbeddingPort
 
@@ -11,7 +12,7 @@ def cache_key(model: str, text: str) -> str:
 
 
 class CachedEmbedder:
-    def __init__(self, inner: EmbeddingPort, redis, ttl_s: int = TTL_S):
+    def __init__(self, inner: EmbeddingPort, redis: Any, ttl_s: int = TTL_S):
         self.inner = inner
         self.redis = redis
         self.ttl_s = ttl_s

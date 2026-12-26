@@ -1,3 +1,4 @@
+from collections.abc import Iterator
 from typing import Any
 from uuid import UUID
 
@@ -33,7 +34,7 @@ _TRIGRAM = (
     f"WHERE {_TENANT} AND $1 <% text ORDER BY word_similarity($1, text) DESC LIMIT $6")
 
 
-def _filters_of(filters: MetadataFilters | None):
+def _filters_of(filters: MetadataFilters | None) -> Iterator[Any]:
     if filters is None:
         return
     for item in filters.filters:
@@ -43,13 +44,13 @@ def _filters_of(filters: MetadataFilters | None):
             yield item
 
 
-def _uuid(value) -> UUID | None:
+def _uuid(value: object) -> UUID | None:
     if value in (None, ""):
         return None
     return UUID(str(value))
 
 
-def require_tenant(filters: MetadataFilters | None):
+def require_tenant(filters: MetadataFilters | None) -> tuple[UUID | None, UUID | None, str | None, list[str] | None]:
     users: list[UUID] = []
     companies: list[UUID] = []
     model = None
@@ -74,7 +75,7 @@ def require_tenant(filters: MetadataFilters | None):
     return (users[0] if users else None, companies[0] if companies else None, model, kinds)
 
 
-def _node(row: dict) -> tuple[TextNode, float]:
+def _node(row: dict[str, Any]) -> tuple[TextNode, float]:
     metadata: dict[str, Any] = {
         "source_type": row["source_type"],
         "source_id": str(row["source_id"]),
@@ -90,7 +91,7 @@ def _node(row: dict) -> tuple[TextNode, float]:
     return node, float(row["similarity"])
 
 
-def _fuse(dense: list[dict], keyword: list[dict]) -> list[tuple[TextNode, float]]:
+def _fuse(dense: list[dict[str, Any]], keyword: list[dict[str, Any]]) -> list[tuple[TextNode, float]]:
     nodes: dict[str, TextNode] = {}
     rankings: list[list[str]] = []
     for batch in (dense, keyword):
@@ -115,7 +116,7 @@ class RagNodesStore(BasePydanticVectorStore):
     def client(self) -> Any:
         return self._db
 
-    def add(self, nodes, **kwargs) -> list[str]:
+    def add(self, nodes: Any, **kwargs: Any) -> list[str]:
         raise NotImplementedError
 
     def delete(self, ref_doc_id: str, **delete_kwargs: Any) -> None:
@@ -128,10 +129,10 @@ class RagNodesStore(BasePydanticVectorStore):
         user_id, company_id, model, kinds = require_tenant(query.filters)
         limit = query.similarity_top_k
 
-        async def work():
+        async def work() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
             q = self._db.q()
-            dense: list[dict] = []
-            keyword: list[dict] = []
+            dense: list[dict[str, Any]] = []
+            keyword: list[dict[str, Any]] = []
             if query.query_embedding:
                 dense = await q.fetch(
                     _DENSE, vector_literal(list(query.query_embedding)),

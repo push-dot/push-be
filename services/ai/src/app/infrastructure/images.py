@@ -5,15 +5,19 @@ no key for the images bucket. Files under STORAGE_DIR/images are the pre-migrati
 from __future__ import annotations
 
 import os
+from typing import TYPE_CHECKING
 
 import httpx
+
+if TYPE_CHECKING:
+    from app.db import DB
 
 
 def image_dir(storage_dir: str) -> str:
     return os.path.join(storage_dir, "images")
 
 
-async def image_bytes(db, key: str) -> bytes | None:
+async def image_bytes(db: DB, key: str) -> bytes | None:
     if not _safe_key(key):
         return None
     row = await db.q().fetchrow("SELECT object_key FROM upload_images WHERE key = $1", key)

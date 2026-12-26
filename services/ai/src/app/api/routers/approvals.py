@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Request
+from fastapi.responses import JSONResponse
 
 from app.api import schemas as s
 from app.api.deps import (
@@ -23,7 +24,7 @@ APPROVAL_STATUSES = {"PENDING", "APPROVED", "DENIED", "EXPIRED", "CONSUMED"}
 
 
 @router.get("/approvals")
-async def list_approvals(request: Request):
+async def list_approvals(request: Request) -> JSONResponse:
     d = deps(request)
     status = request.query_params.get("status") or None
     if status is not None and status not in APPROVAL_STATUSES:
@@ -36,7 +37,7 @@ async def list_approvals(request: Request):
 
 
 @router.post("/approvals", status_code=201)
-async def create_approval(request: Request):
+async def create_approval(request: Request) -> JSONResponse:
     d = deps(request)
     req = await bind_json(request, s.CreateApprovalReq)
     a = await d.approvals.create(current_user(request).id, req.kind,
@@ -46,7 +47,7 @@ async def create_approval(request: Request):
 
 
 @router.get("/approvals/{id}")
-async def get_approval(id: str, request: Request):
+async def get_approval(id: str, request: Request) -> JSONResponse:
     d = deps(request)
     a, target = await d.approvals.get(current_user(request).id,
                                       param_id(id, "id"))
@@ -54,7 +55,7 @@ async def get_approval(id: str, request: Request):
 
 
 @router.post("/approvals/{id}/decision")
-async def decide_approval(id: str, request: Request):
+async def decide_approval(id: str, request: Request) -> JSONResponse:
     d = deps(request)
     req = await bind_json(request, s.DecisionReq)
     a = await d.approvals.decide(current_user(request).id, param_id(id, "id"),

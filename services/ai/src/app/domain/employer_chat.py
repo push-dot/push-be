@@ -1,9 +1,13 @@
 from __future__ import annotations
 
 from contextvars import ContextVar, Token
+from typing import TYPE_CHECKING, Any
 
 from app.domain.errors import validation_field
 from app.domain.plan_levers import levers_for
+
+if TYPE_CHECKING:
+    from app.domain import entities as ent
 
 INTENTS = frozenset({"posting", "review", "interview", "general"})
 PERSONAL_INTENTS = frozenset({
@@ -23,13 +27,13 @@ def known_intent(intent: str | None) -> str | None:
     return intent
 
 
-def turn_from_payload(payload: dict | None) -> dict:
+def turn_from_payload(payload: dict[str, Any] | None) -> dict[str, Any]:
     body = payload if isinstance(payload, dict) else {}
     intent = known_intent(body.get("intent"))
     application_id = body.get("application_id")
     if application_id is None:
         application_id = body.get("applicationId")
-    out: dict = {}
+    out: dict[str, Any] = {}
     if intent:
         out["intent"] = intent
     if application_id:
@@ -37,7 +41,7 @@ def turn_from_payload(payload: dict | None) -> dict:
     return out
 
 
-def apply_employer_turn(ai, plan: str | None, intent: str | None, config: object):
+def apply_employer_turn(ai: ent.AiOptions, plan: str | None, intent: str | None, config: object) -> ent.AiOptions:
     levers = levers_for("EMPLOYER", plan, config)
     ai.model = levers.model
     ai.effort = levers.effort
@@ -46,12 +50,12 @@ def apply_employer_turn(ai, plan: str | None, intent: str | None, config: object
     return ai
 
 
-def bind_employer_plan(plan: str | None) -> Token:
+def bind_employer_plan(plan: str | None) -> Token[object]:
     stored = "" if plan is None or str(plan).strip() == "" else str(plan)
     return _plan.set(stored)
 
 
-def reset_employer_plan(token: Token) -> None:
+def reset_employer_plan(token: Token[object]) -> None:
     _plan.reset(token)
 
 

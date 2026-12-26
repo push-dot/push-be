@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 from langgraph.types import interrupt
@@ -28,6 +28,9 @@ from push_agent.harness.schemas import (
     PostingDraft,
     RoleSpec,
 )
+
+if TYPE_CHECKING:
+    from app.db import DB
 
 _PLAN_RANK = {"": 0, "BASIC": 1, "PRO": 2, "ULTRA": 3}
 _MAX_REWRITES = 3
@@ -76,19 +79,19 @@ class Shortlist(BaseModel):
     people: list[Person]
 
 
-def _profiles(found) -> list[dict]:
+def _profiles(found: Any) -> list[dict[str, Any]]:
     data = found.get("data") if isinstance(found, dict) else found
     items = data.get("items") if isinstance(data, dict) else data
     return [p for p in items or [] if isinstance(p, dict)]
 
 
-def _notes(flow: dict):
+def _notes(flow: dict[str, Any]) -> Any:
     notes = empty_notes()
     notes.update(cast("Notes", {k: v for k, v in (flow.get("notes") or {}).items() if k in notes}))
     return notes
 
 
-def _values(value) -> list[str]:
+def _values(value: object) -> list[str]:
     if isinstance(value, dict):
         return [text for item in value.values() for text in _values(item)]
     if isinstance(value, list):
@@ -96,7 +99,7 @@ def _values(value) -> list[str]:
     return [] if value is None else [squash(str(value))]
 
 
-def _grounded(reason: str, profile: dict, size: int = 4) -> bool:
+def _grounded(reason: str, profile: dict[str, Any], size: int = 4) -> bool:
     """The reason comes from the profile's values (never its keys): it is in them whole, or
     each of its numbers is and so is one run of ``size`` letters. A shorter reason must be a
     whole value."""
@@ -112,7 +115,7 @@ def _grounded(reason: str, profile: dict, size: int = 4) -> bool:
     return any(flat[i : i + size] in plain for i in range(len(flat) - size + 1))
 
 
-def _cut_asks(before: PostingDraft, after: PostingDraft, role: RoleSpec, need: str) -> list:
+def _cut_asks(before: PostingDraft, after: PostingDraft, role: RoleSpec, need: str) -> list[Any]:
     """Skills the 담당자 named in the role answer that review took out of the requirements."""
     was = " ".join(before.requirements).lower()
     kept = " ".join(after.requirements).lower()
@@ -128,7 +131,7 @@ def _cut_asks(before: PostingDraft, after: PostingDraft, role: RoleSpec, need: s
     return needs_ask(items)
 
 
-def _unfinished(flow: dict) -> list[str]:
+def _unfinished(flow: dict[str, Any]) -> list[str]:
     """Stages dropped from the flow: a late one ran out of time, a failed one raised."""
     return [*late_lines(flow.get("late") or [], _LABELS),
             *(f"{_LABELS.get(name, name)}: 끝내지 못해 빼고 진행했어요"
@@ -158,13 +161,13 @@ def _career_line(draft: PostingDraft) -> str:
     return "경력 조건은 두지 않았어요"
 
 
-def _baseline_line(stats: dict) -> str:
+def _baseline_line(stats: dict[str, Any]) -> str:
     if stats.get("used"):
         return f"같은 직군·연차 참고 서류 {stats.get('sample_count')}건의 통계와 비교했어요"
     return "비교할 참고 서류가 모자라 다른 서류와 비교하지 않았어요"
 
 
-async def _read_claims(model, documents: str) -> dict:
+async def _read_claims(model: Any, documents: str) -> dict[str, Any]:
     summary = "서류에서 확인할 주장을 골라요"
     emit(line("claim_reader", "run", summary, ""))
     out = await single_call(model, CLAIM_READER, {"documents": documents[:DOC_LIMIT]})
@@ -174,12 +177,12 @@ async def _read_claims(model, documents: str) -> dict:
     return {"claims": claims}
 
 
-def flow_of(state: dict) -> dict:
+def flow_of(state: dict[str, Any]) -> dict[str, Any]:
     raw = state.get("flow") or {}
     return raw if isinstance(raw, dict) else {}
 
 
-def flow_update(state: dict, **changes) -> dict:
+def flow_update(state: dict[str, Any], **changes: Any) -> dict[str, Any]:
     return {"flow": {**flow_of(state), **changes}}
 
 
@@ -187,28 +190,28 @@ def plan_allows(plan: str | None, need: str) -> bool:
     return _PLAN_RANK.get((plan or "").upper(), 0) >= _PLAN_RANK[need]
 
 
-def sent_offers(drafts: list) -> dict:
+def sent_offers(drafts: list[dict[str, Any]]) -> dict[str, Any]:
     """What the send gate shows: each person and the exact message they will get."""
     return {"offers": [{"profile_id": str(d["profile_id"]), "message": d["message"]}
                        for d in drafts]}
 
 
-def gate_card_id(state: dict, gate_id: str) -> str:
+def gate_card_id(state: dict[str, Any], gate_id: str) -> str:
     seed = f"push:employer-gate:{state.get('conversation_id')}:{state.get('job_id')}:{gate_id}"
     return str(uuid5(NAMESPACE_URL, seed))
 
 
 async def gate(
-    state: dict,
-    db,
+    state: dict[str, Any],
+    db: DB,
     gate_id: str,
     title: str,
-    options: list[dict],
+    options: list[dict[str, Any]],
     *,
     recommended: str | None = None,
     multiple: bool = False,
-    shown: dict | None = None,
-) -> dict:
+    shown: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """Ask one EMPLOYER_GATE question and wait. Returns {"option_id"} or {"text"}.
     shown: the exact writes this card asks about, stored with it so a write can be checked
     against what the employer saw."""
@@ -249,12 +252,12 @@ async def gate(
     return answer if isinstance(answer, dict) else {"text": str(answer)}
 
 
-def cancelled(answer: dict) -> bool:
+def cancelled(answer: dict[str, Any]) -> bool:
     text = str(answer.get("text") or "")
     return answer.get("option_id") == "cancel" or text.startswith(("그만", "취소", "중단"))
 
 
-def _done(state: dict, status: str, **data) -> dict:
+def _done(state: dict[str, Any], status: str, **data: Any) -> dict[str, Any]:
     return flow_update(state, status=status, **data)
 
 
@@ -262,7 +265,7 @@ _MATCH_TAGS = {"MET": "통과", "PARTIAL": "조건부", "MISSING": "보완"}
 _FLAG_TAGS = {"CHECK": "확인", "SUPPORTED": "근거 있음", "UNKNOWN": "판단 못 해요"}
 
 
-def review_plan(report: dict, attachment_name: str | None) -> dict:
+def review_plan(report: dict[str, Any], attachment_name: str | None) -> dict[str, Any]:
     """The review as a plan card: what to check in the interview first, then each requirement."""
     rows = []
     for flag in report.get("flags") or []:
@@ -311,7 +314,7 @@ def _fence_text(draft: PostingDraft) -> str:
     return "```posting-draft\n" + json.dumps(_fence(draft), ensure_ascii=False, indent=2) + "\n```"
 
 
-def _fence(draft: PostingDraft) -> dict:
+def _fence(draft: PostingDraft) -> dict[str, Any]:
     return {
         "title": draft.title,
         "description": "\n".join(draft.description),
@@ -326,7 +329,7 @@ def _fence(draft: PostingDraft) -> dict:
     }
 
 
-def flow_summary(flow: dict) -> str:
+def flow_summary(flow: dict[str, Any]) -> str:
     status = flow.get("status")
     name = flow.get("name")
     if status == "cancelled":

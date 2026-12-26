@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
 from app.domain.entities import PLAN_CREDITS_MICRO, PLAN_FREE, PLAN_PRO, PLAN_ULTRA
 
@@ -72,7 +73,7 @@ _US_PROVIDERS = (
 _VISION_PROVIDERS = ("deepinfra",)
 
 
-def provider_for(model: str, *, vision: bool = False) -> dict:
+def provider_for(model: str, *, vision: bool = False) -> dict[str, Any]:
     """OpenRouter provider preferences; a model without a pinned list is refused before any call."""
     base = model.removesuffix(":online")
     if vision and base == _DEFAULT_FREE:
@@ -91,9 +92,9 @@ def provider_for(model: str, *, vision: bool = False) -> dict:
     raise not_configured("model " + base + " has no approved provider")
 
 
-def openrouter_route(model: str, *, vision: bool = False) -> dict:
+def openrouter_route(model: str, *, vision: bool = False) -> dict[str, Any]:
     """Request fields every OpenRouter chat call carries. Web search always runs on Exa."""
-    route: dict = {"provider": provider_for(model, vision=vision)}
+    route: dict[str, Any] = {"provider": provider_for(model, vision=vision)}
     if model.endswith(":online"):
         route["plugins"] = [{"id": "web", "engine": "exa"}]
     return route

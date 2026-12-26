@@ -89,7 +89,7 @@ def _env_int(name: str, default: int) -> int:
     return int(raw)
 
 
-def _resolve(defaults: dict) -> dict[str, int]:
+def _resolve(defaults: dict[str, tuple[str, int]]) -> dict[str, int]:
     return {key: _env_int(env, value) for key, (env, value) in defaults.items()}
 
 

@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+from typing import Any
 from uuid import UUID
 
 from app.domain.entities import GapAnalysis, JobPosting
-from app.domain.pagination import Cursor, Page
+from app.domain.pagination import Cursor, Page, PageRequest
 from app.infrastructure.store_common import Conds, Store, like_contains
 from app.jsonutil import dump
 
@@ -23,7 +24,7 @@ def stored_source_text(source_kind: str, source_text: str) -> str:
     return source_text
 
 
-def _job(row) -> JobPosting:
+def _job(row: Any) -> JobPosting:
     j = dict(row)
     for k in ("requirements", "preferred", "keywords", "risks"):
         j[k] = j.get(k) or []
@@ -43,7 +44,7 @@ class JobStore(Store):
         return _job(await self.one(
             f"SELECT {_JOB_COLS} FROM jobs WHERE id = $1 AND user_id = $2", id_, user_id))
 
-    async def list(self, user_id: UUID, archived: bool | None, query: str, page) -> Page:
+    async def list(self, user_id: UUID, archived: bool | None, query: str, page: PageRequest) -> Page[JobPosting]:
         c = Conds()
         c.add("user_id = {}", user_id)
         if archived is not None:
@@ -72,7 +73,7 @@ class JobStore(Store):
             j.deadline.date() if j.deadline else None, j.language, j.archived, j.updated_at, expected)
 
 
-def _analysis(row) -> GapAnalysis:
+def _analysis(row: Any) -> GapAnalysis:
     g = dict(row)
     for k in ("evidence_ids", "matched", "missing", "preferred_missing", "risks"):
         g[k] = g.get(k) or []
@@ -105,7 +106,7 @@ REFERENCE_AVAILABLE = False
 class ReferenceSampleStore(Store):
     # Only an agreement to the 2.0 text counts (core-api consents.ts REFERENCE_VERSION).
     # connected: the user has or had Calendar, Drive or Notion connected. The row stays after a disconnect.
-    async def context(self, user_id: UUID):
+    async def context(self, user_id: UUID) -> Any:
         return await self.q().fetchrow(
             "SELECT u.plan AS plan, p.job_category AS job_category, "
             "p.tenure_years AS tenure_years, "
@@ -117,8 +118,8 @@ class ReferenceSampleStore(Store):
             "WHERE u.id = $1",
             user_id, REFERENCE_AVAILABLE)
 
-    async def insert(self, sample_id, source_user_id, job_category, tenure_years,
-                     fit_score, band, plan, features, part_scores) -> None:
+    async def insert(self, sample_id: UUID, source_user_id: UUID, job_category: str | None, tenure_years: int | None,
+                     fit_score: float | None, band: int | None, plan: str, features: dict[str, Any], part_scores: dict[str, Any]) -> None:
         await self.q().execute(
             "INSERT INTO reference_samples ("
             "id, source_user_id, job_category, tenure_years, fit_score, score_band, "
@@ -127,13 +128,13 @@ class ReferenceSampleStore(Store):
             sample_id, source_user_id, job_category, tenure_years, fit_score, band,
             dump(part_scores), plan, dump(features))
 
-    async def latest_fit(self, application_id):
+    async def latest_fit(self, application_id: UUID) -> Any:
         return await self.q().fetchval(
             "SELECT fit_score FROM gap_analyses WHERE application_id = $1 "
             "ORDER BY created_at DESC, id DESC LIMIT 1",
             application_id)
 
-    async def list_for_prompt(self, job_category):
+    async def list_for_prompt(self, job_category: str | None) -> list[dict[str, Any]]:
         if not REFERENCE_AVAILABLE:
             return []
         rows = await self.q().fetch(
@@ -143,7 +144,7 @@ class ReferenceSampleStore(Store):
             job_category)
         return [dict(row) for row in rows]
 
-    async def conversation_application(self, user_id, conversation_id):
+    async def conversation_application(self, user_id: UUID, conversation_id: UUID) -> Any:
         return await self.q().fetchval(
             "SELECT application_id FROM conversations WHERE id = $1 AND user_id = $2",
             conversation_id, user_id)

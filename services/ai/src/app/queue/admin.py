@@ -1,10 +1,17 @@
+from __future__ import annotations
+
 import json
 import time
-from datetime import timedelta
+from datetime import datetime, timedelta
+from typing import TYPE_CHECKING, Any
+from uuid import UUID
 
 from app.domain.chat_turns import compaction
 from app.queue.credits import ShortBalance, available_micro, lock_owner, release_job, unless_busy
 from app.queue.notices import DUE_NOTICE_BATCH, notice_payload
+
+if TYPE_CHECKING:
+    from app.queue.notices import Notice
 
 RETENTION = timedelta(days=30)
 STATS_WINDOW = timedelta(hours=24)
@@ -136,25 +143,25 @@ _WITHDRAW_NOTICE = (
 )
 
 
-def _iso(value):
+def _iso(value: datetime | None) -> str | None:
     return value.isoformat().replace("+00:00", "Z") if value is not None else None
 
 
 class AdminJobs:
-    def __init__(self, conn):
+    def __init__(self, conn: Any):
         self.conn = conn
 
     async def close(self) -> None:
         await self.conn.close()
 
-    async def dead_jobs(self, status: str, limit: int) -> list[dict]:
+    async def dead_jobs(self, status: str, limit: int) -> list[dict[str, Any]]:
         rows = await self.conn.fetch(
             "SELECT id, type, status, error, attempts, updated_at FROM ai_jobs "
             "WHERE status = $1 ORDER BY updated_at DESC LIMIT $2", status, limit)
         return [{"id": str(r["id"]), "type": r["type"], "status": r["status"], "error": r["error"],
                  "attempts": r["attempts"], "updatedAt": _iso(r["updated_at"])} for r in rows]
 
-    async def retry(self, job_id, now) -> bool:
+    async def retry(self, job_id: UUID, now: datetime) -> bool:
         """Requeue a DEAD or FAILED job. Its released hold is reserved again under the owner row lock, like a charged
         enqueue, and only when the available balance covers it (ShortBalance otherwise, nothing changed)."""
         async with self.conn.transaction():
@@ -180,7 +187,7 @@ class AdminJobs:
             await self.conn.execute("INSERT INTO outbox (job_id, queue) VALUES ($1, $2)", job_id, row["queue"])
         return True
 
-    async def cancel(self, job_id, now) -> bool:
+    async def cancel(self, job_id: UUID, now: datetime) -> bool:
         tag = await self.conn.execute(
             "UPDATE ai_jobs SET status = 'CANCELLED', updated_at = $2 "
             "WHERE id = $1 AND status IN ('QUEUED', 'RETRY', 'RUNNING')", job_id, now)
@@ -189,7 +196,7 @@ class AdminJobs:
         await unless_busy(release_job(self.conn, job_id, now))
         return True
 
-    async def type_stats(self, now) -> dict:
+    async def type_stats(self, now: datetime) -> dict[str, Any]:
         rows = await self.conn.fetch(
             "SELECT type, "
             "percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM started_at - created_at)) AS wait_p50, "
@@ -208,7 +215,7 @@ class AdminJobs:
             "failRate": round(float(r["fail_rate"] or 0), 4), "dead": int(r["dead"]),
         } for r in rows}
 
-    async def neon_stats(self) -> dict:
+    async def neon_stats(self) -> dict[str, int]:
         size = await self.conn.fetchval("SELECT pg_database_size(current_database())")
         nodes = await self.conn.fetchval(
             "SELECT CASE WHEN to_regclass('rag_nodes') IS NULL THEN 0 ELSE "
@@ -242,7 +249,7 @@ class AdminJobs:
             return []
         return [(row["kind"], row["id"]) for row in rows]
 
-    async def expire_approvals(self, now) -> None:
+    async def expire_approvals(self, now: datetime) -> None:
         await self.conn.execute(
             "UPDATE approvals SET status = 'EXPIRED', updated_at = $1 "
             "WHERE status = 'PENDING' AND expires_at < $1", now)
@@ -262,7 +269,7 @@ class AdminJobs:
             "AND updated_at < $1::timestamptz - interval '1 hour'))",
             now)
 
-    async def expire_handovers(self, now) -> int:
+    async def expire_handovers(self, now: datetime) -> int:
         error = json.dumps({
             "code": "HANDOVER_EXPIRED",
             "message": "시간이 지나서 멈췄어요. 다시 시작해 주세요.",
@@ -274,7 +281,7 @@ class AdminJobs:
             "AND created_at < $1::timestamptz - interval '10 minutes'", now, error)
         return int(tag.split()[-1])
 
-    async def purge_finished(self, now) -> int:
+    async def purge_finished(self, now: datetime) -> int:
         stop_at = time.monotonic() + PURGE_SECONDS
         deleted, part = 0, PURGE_PART
         while part == PURGE_PART:
@@ -286,7 +293,7 @@ class AdminJobs:
             "DELETE FROM outbox WHERE dispatched_at IS NOT NULL AND dispatched_at < $1", now - RETENTION)
         return deleted
 
-    async def compact_finished(self, now) -> int:
+    async def compact_finished(self, now: datetime) -> int:
         """Rewrites finished bot turns to the rows a reader needs (chat_turns.compaction), once each."""
         jobs = await self.conn.fetch(_UNCOMPACTED_BOT_TURNS, now - COMPACT_AFTER, COMPACT_BATCH)
         compacted = 0
@@ -302,11 +309,11 @@ class AdminJobs:
             compacted += 1
         return compacted
 
-    async def notice_audience(self, user_ids, kind="notice") -> dict:
+    async def notice_audience(self, user_ids: list[UUID] | None, kind: str = "notice") -> dict[str, Any]:
         query = _AD_NOTICE_AUDIENCE if kind == "ad" else _NOTICE_AUDIENCE
         return dict(await self.conn.fetchrow(query, user_ids))
 
-    async def claim_notice(self, notice, now):
+    async def claim_notice(self, notice: Notice, now: datetime) -> tuple[int, list[dict[str, Any]], list[str]] | None:
         """(recipients, devices, emails) of a first send, None when the key was sent before."""
         async with self.conn.transaction():
             if await self.conn.fetchval(
@@ -316,7 +323,7 @@ class AdminJobs:
                 return None
             return await self.write_notice(notice, now)
 
-    async def write_notice(self, notice, now):
+    async def write_notice(self, notice: Notice, now: datetime) -> tuple[int, list[dict[str, Any]], list[str]]:
         """Writes the NOTICE rows and reads the push devices and mail addresses of one send."""
         ad = notice.kind == "ad"
         write_notices = _AD_WRITE_NOTICES if ad else _WRITE_NOTICES
@@ -331,37 +338,37 @@ class AdminJobs:
         emails = [row["email"] for row in await self.conn.fetch(emails_query, notice.user_ids)]
         return recipients, devices, emails
 
-    async def schedule_notice(self, parsed, notice, now):
+    async def schedule_notice(self, parsed: Notice, notice: Notice, now: datetime) -> Any:
         """Stores a future notice without sending it. None when the key was used before."""
         return await self.conn.fetchval(
             _SCHEDULE_NOTICE, parsed.key, notice.title, notice.body, notice.target,
             notice.effective_on, parsed.user_ids, now, parsed.publish_at, notice_payload(parsed))
 
-    async def notice_row(self, key):
+    async def notice_row(self, key: str) -> dict[str, Any] | None:
         row = await self.conn.fetchrow(_NOTICE_ROW, key)
         return None if row is None else dict(row)
 
-    async def patch_notice(self, key, revision, parsed, notice, now):
+    async def patch_notice(self, key: str, revision: int, parsed: Notice, notice: Notice, now: datetime) -> Any:
         """The new revision, or None when the row is missing, sent, due, or at another revision."""
         return await self.conn.fetchval(
             _PATCH_NOTICE, key, revision, notice.title, notice.body, notice.target,
             notice.effective_on, parsed.user_ids, parsed.publish_at, notice_payload(parsed), now)
 
-    async def withdraw_notice(self, key, now):
+    async def withdraw_notice(self, key: str, now: datetime) -> dict[str, Any] | None:
         """Hides the notice; a scheduled one is never sent. Keeps the first time."""
         row = await self.conn.fetchrow(_WITHDRAW_NOTICE, key, now)
         return None if row is None else dict(row)
 
-    async def due_notice_keys(self, now, limit=DUE_NOTICE_BATCH):
+    async def due_notice_keys(self, now: datetime, limit: int = DUE_NOTICE_BATCH) -> list[str]:
         rows = await self.conn.fetch(_DUE_NOTICES, now, limit)
         return [row["key"] for row in rows]
 
-    async def lock_due_notice(self, key, now):
+    async def lock_due_notice(self, key: str, now: datetime) -> dict[str, Any] | None:
         """Locks one due row for the caller's transaction; None when another dispatcher has it."""
         row = await self.conn.fetchrow(_LOCK_DUE_NOTICE, key, now)
         return None if row is None else dict(row)
 
-    async def finish_notice(self, key, pushed, refused, emailed, now) -> None:
+    async def finish_notice(self, key: str, pushed: int, refused: dict[str, int], emailed: int, now: datetime) -> None:
         await self.conn.execute(_FINISH_NOTICE, key, pushed, refused, emailed, now)
 
     async def sweep_orphan_checkpoints(self) -> int:
@@ -370,5 +377,5 @@ class AdminJobs:
         return int(await self.conn.fetchval("SELECT sweep_orphan_checkpoints($1)", CHECKPOINT_SWEEP_BATCH))
 
 
-def _num(value) -> float | None:
+def _num(value: Any) -> float | None:
     return None if value is None else round(float(value), 3)

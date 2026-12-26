@@ -7,7 +7,7 @@ import os
 import re
 import time
 from datetime import UTC, datetime, timedelta
-from typing import Final
+from typing import TYPE_CHECKING, Any, Final
 from uuid import UUID, uuid4
 
 from starlette.types import Message, Receive, Scope, Send
@@ -17,6 +17,11 @@ from app.api.gateway_secret import secrets_match
 from app.domain.entities import IdempotencyRecord
 from app.domain.errors import DomainError
 from app.ratelimit import SlidingWindow, allow_redis, redis_configured
+
+if TYPE_CHECKING:
+    from starlette.types import ASGIApp
+
+    from app.infrastructure.store_idempotency import IdempotencyStore
 
 # Everything else under /api/v1 needs a bearer token. Auth, OAuth callbacks,
 # webhooks and image bytes are served by push-be-core, not this service.
@@ -48,12 +53,12 @@ def _client_ip(scope: Scope) -> str:
 
 
 class ApiMiddleware:
-    def __init__(self, app):
+    def __init__(self, app: ASGIApp):
         self.app = app
         self._user_rl = SlidingWindow()
         self._public_rl = SlidingWindow()
 
-    async def __call__(self, scope: Scope, receive: Receive, send: Send):
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
@@ -120,7 +125,7 @@ class ApiMiddleware:
         return memory.allow(key or "unknown", limit, now)
 
     async def _idempotent(self, scope: Scope, receive: Receive, send: Send,
-                          idem, user, path: str, rid: str) -> None:
+                          idem: IdempotencyStore, user: Any, path: str, rid: str) -> None:
         headers = dict(scope.get("headers") or [])
         key_raw = headers.get(b"idempotency-key", b"").decode(errors="replace")
         try:
@@ -201,10 +206,10 @@ class ApiMiddleware:
 
         status = 500
         captured = bytearray()
-        start_message: dict = {}
+        start_message: dict[str, Any] = {}
         handler_failed = False
 
-        async def capture_send(message: Message):
+        async def capture_send(message: Message) -> None:
             nonlocal status
             if message["type"] == "http.response.start":
                 start_message.update(message)
@@ -239,8 +244,8 @@ class ApiMiddleware:
         await send({"type": "http.response.body", "body": bytes(captured)})
 
     async def _error(self, send: Send, status: int, code: str, message: str,
-                     rid: str, details=None,
-                     extra_headers: list[tuple[bytes, bytes]] | None = None):
+                     rid: str, details: dict[str, Any] | None = None,
+                     extra_headers: list[tuple[bytes, bytes]] | None = None) -> None:
         body = json.dumps(error_body(code, message, rid, details)).encode()
         headers = [(b"content-type", b"application/json; charset=utf-8"),
                    (b"content-length", str(len(body)).encode())]
