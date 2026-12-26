@@ -572,11 +572,11 @@ test("auth cache skips Neon until logout or the TTL", async () => {
     return [];
   };
   const d = deps(query);
-  const first = await handle(new Request("https://push-be.example/api/v1/auth/me", {
+  const first = await handle(new Request("https://push-be.example/api/v1/ai/models", {
     headers: { authorization: "Bearer secret-token" },
   }), env(), d);
   assert.equal(first.status, 200);
-  const second = await handle(new Request("https://push-be.example/api/v1/auth/me", {
+  const second = await handle(new Request("https://push-be.example/api/v1/ai/models", {
     headers: { authorization: "Bearer secret-token" },
   }), env(), d);
   assert.equal(second.status, 200);
@@ -589,7 +589,7 @@ test("auth cache skips Neon until logout or the TTL", async () => {
   }), env(api), d);
   assert.equal(logout.status, 204);
   revoked = true;
-  const after = await handle(new Request("https://push-be.example/api/v1/auth/me", {
+  const after = await handle(new Request("https://push-be.example/api/v1/ai/models", {
     headers: { authorization: "Bearer secret-token" },
   }), env(), d);
   assert.equal(after.status, 401);
@@ -667,7 +667,7 @@ test("many isolates each serving a few requests stay near the cap", async () => 
     resetLimits();
     const d = deps(query, { limits });
     for (let n = 0; n < 3; n += 1) {
-      const res = await handle(new Request("https://push-be.example/api/v1/auth/me", { headers }), env(), d);
+      const res = await handle(new Request("https://push-be.example/api/v1/ai/models", { headers }), env(), d);
       if (res.status === 200) {ok += 1;}
       else {assert.equal(res.status, 429);}
     }
@@ -768,7 +768,7 @@ test("fifty fresh leases and 300 requests do not false-429", async () => {
   for (let isolate = 0; isolate < 50; isolate += 1) {
     const headers = { authorization: `Bearer fresh-token-${isolate}` };
     for (let n = 0; n < 6; n += 1) {
-      const res = await handle(new Request("https://push-be.example/api/v1/auth/me", { headers }), env(), d);
+      const res = await handle(new Request("https://push-be.example/api/v1/ai/models", { headers }), env(), d);
       if (res.status === 200) {ok += 1;}
       else {
         assert.equal(res.status, 429);
@@ -851,7 +851,7 @@ test("concurrent requests in one isolate return the whole unused pool", async ()
     waitUntil: (promise) => { tasks.push(promise); },
   });
   const headers = { authorization: "Bearer same-isolate" };
-  const one = () => handle(new Request("https://push-be.example/api/v1/auth/me", { headers }), env(), d);
+  const one = () => handle(new Request("https://push-be.example/api/v1/ai/models", { headers }), env(), d);
   for (let n = 0; n < 7; n += 1) {
     const primed = await one();
     assert.equal(primed.status, 200);

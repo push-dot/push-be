@@ -4,7 +4,8 @@ import { conditional, USER_CACHE_CONTROL } from "../http.ts";
 import { requireUser } from "../middleware/auth.ts";
 
 export async function authMe(request: Request, env: FrontEnv, deps: Deps, rid: string, limits: { user: number; public: number; windowMs: number }, now: () => Date): Promise<Response> {
-  const user = await requireUser(request, env, deps, rid, limits, now);
+  // It says which plan and company the person has, so never from the kept copy.
+  const user = await requireUser(request, env, deps, rid, limits, now, () => true);
   if (user instanceof Response) {return user;}
   const text = pyJson({
     data: {
