@@ -83,7 +83,7 @@ class HarnessRuntime:
         return self._graph(REGISTRY["personal"]).get_graph()
 
     async def _conversation(self, payload: dict) -> dict:
-        context = payload.get("context") if isinstance(payload.get("context"), dict) else {}
+        context: Any = payload.get("context") if isinstance(payload.get("context"), dict) else {}
         # company_id comes only from the conversation row: a payload or context value would let
         # whoever writes the job pick the company. A failed read runs no company harness.
         found = {"company_id": None, "resume_state": context.get("resume_state")}

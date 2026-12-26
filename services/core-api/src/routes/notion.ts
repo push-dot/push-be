@@ -13,10 +13,10 @@ import { revokeNotion } from "../oauth-revocations.ts";
 import { pageOf, ts } from "../page.ts";
 import { cipher, open, seal } from "../token-seal.ts";
 import type { Ctx } from "../types.ts";
-import { langOf } from "./agenda.ts";
 import { consentStatus, requireConnectionConsent, withdrawConnectionConsent } from "./connection-consents.ts";
 import { API, enabled, featureOff, configured, notConfigured, addMs, switchedOn, unauthenticated, TOKEN_URL, TOKEN_PURPOSE, notionFetch, blockText, normalizePageId, loadConnection, titleOf, needsReauth, pageTitle } from "./notion-client.ts";
 import type { NotionConnection } from "./notion-client.ts";
+import { langOf } from "../reply-lang.ts";
 
 const AUTHORIZE_URL = API + "/oauth/authorize";
 const CALLBACK_PATH = "/api/v1/integrations/notion/callback";

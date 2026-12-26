@@ -7,6 +7,8 @@ import re
 from typing import Any
 from uuid import NAMESPACE_URL, UUID, uuid5
 
+from langgraph.types import Command
+
 from app.harness.approvals import insert_chat_approval
 from app.harness.personal.connections import unconnected
 from app.harness.personal.tool_args import _DOCUMENT_TARGETS, StartDocumentArgs
@@ -115,7 +117,7 @@ async def _turn_start(ctx: ToolContext, args: StartDocumentArgs) -> dict:
     return stamped.get("inputs") or material
 
 
-async def _start_document(ctx: ToolContext, args: StartDocumentArgs) -> dict:
+async def _start_document(ctx: ToolContext, args: StartDocumentArgs) -> dict | Command:
     saved = _resume_saved(await _resume_row(ctx))
     # The agent speaks once after a flow ends; the turn's old request must not restart it
     # and wipe the result.
@@ -126,7 +128,7 @@ async def _start_document(ctx: ToolContext, args: StartDocumentArgs) -> dict:
             "note": "이 턴에 서류 작성을 끝냈어요. 사용자가 새 서류를 요청할 때만 다시 시작해요.",
         }
     if saved.get("status") == "active":
-        choice = {
+        choice: dict[str, Any] = {
             "type": "choice",
             "id": start_document_choice_id(ctx.conversation_id, ctx.job_id),
             "kind": "RESUME_GATE",

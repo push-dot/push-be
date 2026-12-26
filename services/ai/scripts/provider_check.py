@@ -173,7 +173,7 @@ async def run(transport: httpx.AsyncBaseTransport | None = None) -> int:
             ),
         )
         rows = [await _scenario(name, limit_s, call, 1) for name, limit_s, call in scenarios]
-        failed = [part for part, row in zip(scenarios, rows) if row["status"] == "fail"]
+        failed = [part for part, row in zip(scenarios, rows, strict=True) if row["status"] == "fail"]
         if failed:
             await asyncio.sleep(RETRY_WAIT_S)
             rows = [await _scenario(name, limit_s, call, 2) for name, limit_s, call in failed]

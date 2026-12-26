@@ -8,7 +8,8 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from app.browser.site_session import SiteBrowser, SiteSession
+from app.browser.site_browser import SiteBrowser
+from app.browser.site_session import SiteSession
 from app.harness.approval import approval_conversation_id
 from app.harness.personal import site_page, site_submit, site_tools
 from app.harness.personal.fill_secret import _PROPS

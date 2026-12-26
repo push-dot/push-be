@@ -1,7 +1,7 @@
 """Process entrypoints (infra/vps/compose.yaml) wired with fakes: no Redis, Postgres or network."""
 import contextlib
 import socket
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from uuid import UUID
 
@@ -19,7 +19,7 @@ from app.workers.handlers import chat as chat_mod
 from tests.worker_fakes import Env, FakePool, FakeWorker
 
 JOB = UUID("99999999-9999-4999-8999-999999999999")
-NOW = datetime(2026, 5, 1, tzinfo=timezone.utc)
+NOW = datetime(2026, 5, 1, tzinfo=UTC)
 
 
 def assert_closed(made):

@@ -1,12 +1,11 @@
 import asyncio
 import json
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from unittest.mock import Mock
 from uuid import UUID, uuid4
 
 import pytest
-from fakeredis.aioredis import FakeRedis
 from redis.exceptions import ConnectionError as RedisConnectionError
 from redis.exceptions import TimeoutError as RedisTimeoutError
 
@@ -15,8 +14,9 @@ from app.queue.fairness import SLOT_STALE_S, try_slot
 from app.queue.load_log import log_load
 from app.queue.streams import StreamQueue
 from app.queue.worker import REDIS_SOCKET_TIMEOUT_S, JobContext, Worker
+from tests.queue_redis import GroupCheckedRedis as FakeRedis
 
-NOW = datetime(2026, 10, 22, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 10, 22, 12, 0, tzinfo=UTC)
 FIRST = UUID("11111111-1111-4111-8111-111111111111")
 SECOND = UUID("22222222-2222-4222-8222-222222222222")
 USER = UUID("33333333-3333-4333-8333-333333333333")

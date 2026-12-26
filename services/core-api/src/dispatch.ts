@@ -4,13 +4,15 @@ import { deleteAccount, exchange, logout, refresh } from "./routes/auth.ts";
 import { oauthCallback, oauthStart } from "./routes/auth-oauth.ts";
 import { dispatchAppleAuth } from "./routes/apple-auth.ts";
 import { dispatchEmailAuth } from "./routes/email-auth.ts";
+import { signupByInvite } from "./routes/invite-signup.ts";
 import { dispatchPhoneAuth } from "./routes/phone-auth.ts";
 import { refuseSwitchedOff } from "./switches.ts";
 import { dispatchCompanyVerification } from "./routes/company-verification.ts";
 import { getCodeLimits } from "./code-limits.ts";
 import { dispatchContact } from "./routes/contact.ts";
 import { dispatchToss } from "./routes/toss-billing.ts";
-import { appleWebhook, billingStatus, googleWebhook, ledger, verifyIap } from "./routes/billing.ts";
+import { billingStatus, ledger } from "./routes/billing.ts";
+import { appleWebhook, googleWebhook, verifyIap } from "./routes/iap.ts";
 import { createEvent, deleteEvent, listEvents, patchEvent } from "./routes/calendar.ts";
 import { archiveConversation, createConversation, deleteConversation, patchConversation } from "./routes/conversations.ts";
 import { resolveApproval } from "./routes/conversation-approvals.ts";
@@ -84,6 +86,7 @@ export async function dispatch(received: Ctx, path: string): Promise<Response> {
   if (method === "POST" && path === "/api/v1/auth/refresh") {return refresh(ctx);}
   if (method === "POST" && path === "/api/v1/auth/logout") {return logout(ctx);}
   if (method === "DELETE" && path === "/api/v1/me") {return deleteAccount(ctx);}
+  if (method === "POST" && path === "/api/v1/auth/email/signup/invite") {return signupByInvite(ctx);}
   const emailed = await dispatchEmailAuth(ctx, path);
   if (emailed) {return emailed;}
   const phoned = await dispatchPhoneAuth(ctx, path);

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from uuid import UUID
 
@@ -19,7 +19,7 @@ from app.domain.services.evidence import EvidenceService
 USER_ID = UUID("00000000-0000-4000-8000-0000000000aa")
 OTHER_ID = UUID("00000000-0000-4000-8000-0000000000ff")
 SOURCE_ID = UUID("00000000-0000-4000-8000-0000000000c1")
-NOW = datetime(2026, 3, 3, tzinfo=timezone.utc)
+NOW = datetime(2026, 3, 3, tzinfo=UTC)
 
 FIXTURE = (
     "이름: 김서준\n"

@@ -3,7 +3,6 @@ from datetime import timedelta
 from uuid import UUID
 
 import pytest
-from fakeredis.aioredis import FakeRedis
 
 from app.domain import entities as ent
 from app.domain.services.ai import AIGate
@@ -11,6 +10,7 @@ from app.infrastructure.store_ai import _USAGE_JOB_SQL
 from app.queue.credits import release_job, settle_job
 from app.queue.streams import Message, StreamQueue
 from app.queue.worker import Worker
+from tests.queue_redis import GroupCheckedRedis as FakeRedis
 from tests.test_queue_worker import NOW, MemoryJobs
 
 USER = UUID("33333333-3333-4333-8333-333333333333")

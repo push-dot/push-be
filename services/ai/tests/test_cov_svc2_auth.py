@@ -2,7 +2,7 @@
 (ApiMiddleware bearer auth). OAuth/exchange/refresh/logout moved to core."""
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
@@ -39,12 +39,12 @@ class _Sessions:
         self.lookups.append(hashed)
         if self.user is None:
             raise NotFoundError()
-        return self.user, datetime.now(timezone.utc) + self.expires_in
+        return self.user, datetime.now(UTC) + self.expires_in
 
 
 def _user(id_=None):
     return ent.User(id=id_ or uuid4(), display_name="Dev",
-                    created_at=datetime(2026, 1, 1, tzinfo=timezone.utc))
+                    created_at=datetime(2026, 1, 1, tzinfo=UTC))
 
 
 def _svc(env, dev_user, sessions, dev_token=DEV_TOKEN):

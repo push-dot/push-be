@@ -8,8 +8,9 @@ import unicodedata
 from uuid import UUID, uuid4
 
 from app.framework.log_event import MEMORY_SAVED, log_event
+from app.framework.tokens import estimate_tokens
 from app.harness.card_rows import memory_hash
-from app.harness.memory import SUMMARY_MAX, estimate_tokens
+from app.harness.compaction_plan import SUMMARY_MAX
 from app.harness.personal.memory_consent import is_on, switch_on
 
 # What every personal turn reads, newest change first. The app shows up to 200

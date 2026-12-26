@@ -16,8 +16,8 @@ from uuid import UUID, uuid4
 from app.clock import utcnow
 from app.embedding.tei import leave_unreachable, saving
 from app.framework.log_event import MEMORY_SAVED, log_event
+from app.framework.tokens import estimate_tokens
 from app.framework.turn_times import mark
-from app.harness.memory import estimate_tokens
 from app.harness.personal.memory_consent import VERSION, is_on, switch_on, version_required
 from app.harness.status import current_run
 from app.infrastructure.store_chat_jobs import assistant_message_id, user_message_id
@@ -293,7 +293,7 @@ async def recall_lines(db, state: dict) -> list[str]:
     on = run.memory_on if run is not None else None
     if not self_hosted() or on is False:
         return []
-    resume = state.get("resume") if isinstance(state.get("resume"), dict) else {}
+    resume: Any = state.get("resume") if isinstance(state.get("resume"), dict) else {}
     token = leave_unreachable.set(True)
     try:
         async with asyncio.timeout(RECALL_TIMEOUT_S):

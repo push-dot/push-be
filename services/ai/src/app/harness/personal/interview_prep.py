@@ -6,12 +6,21 @@ from __future__ import annotations
 
 import contextvars
 import logging
+from collections.abc import Iterator
+from typing import Any
 
 from app.domain.content import code_point_slice
 from app.domain.validators import code_point_len
-from app.harness.evidence_loop.ledger import add_evidence, empty_notes, ledger_text, verified
+from app.harness.evidence_loop.ledger import (
+    Notes,
+    add_evidence,
+    empty_notes,
+    ledger_text,
+    squash,
+    verified,
+)
 from app.harness.evidence_loop.stage import Task, run_stage
-from app.harness.evidence_loop.subagent import Corpus, light_model, line, single_call, squash
+from app.harness.evidence_loop.subagent import Corpus, light_model, line, single_call
 from app.harness.evidence_loop.verify import fact_check, finding, fix_once, unsupported_numbers
 from app.harness.tools import emit
 
@@ -78,14 +87,11 @@ def _field(value) -> tuple[str, list[str]]:
     return str(value or "").strip(), []
 
 
-async def prepare(model, requirements: list[str], evidence: list, sources: list, base: dict) -> dict:
-    """`evidence` is the interview's evidence rows in its order, `sources` its company sources, `base` the
-    rule-based result. Returns the same keys: questions, starAnswers, research."""
-    light = light_model(model) or model
+async def _read_notes(
+    light: Any, requirements: list[str], evidence: list[Any], sources: list[Any], corpus: Corpus
+) -> Notes:
+    """The two readers' findings, kept only where the quote is in what was read."""
     allowed = [str(e.id) for e in evidence]
-    corpus = Corpus({str(e.id): f"{e.title}\n{e.source_text}" for e in evidence}
-                    | {f"C{i}": s.source_text for i, s in enumerate(sources, 1)})
-
     tasks = []
     if requirements and evidence:
         brief = {"requirements": list(requirements), "evidence": [
@@ -108,39 +114,105 @@ async def prepare(model, requirements: list[str], evidence: list, sources: list,
         sid, quote = str(item.get("sourceId") or ""), str(item.get("quote") or "")
         if sid.startswith("C") and corpus.verified(sid, quote):
             add_evidence(notes, "company", sid, quote, str(item.get("claim") or ""), text=corpus.texts[sid])
+    return notes
+
+
+def _ids(cited: Any, ledger: dict[str, Any], allowed: list[str]) -> list[str]:
+    """Ledger ids become the evidence row they quote; any id outside the interview's own is dropped."""
+    out: list[str] = []
+    for raw in cited if isinstance(cited, list) else []:
+        hit = ledger.get(str(raw).strip())
+        eid = hit["source"] if hit is not None and hit["kind"] == "evidence" else str(raw).strip()
+        if eid in allowed and eid not in out:
+            out.append(eid)
+    return out
+
+
+def _answers(draft: dict[str, Any], allowed: list[str]) -> dict[str, dict[str, Any]]:
+    found: dict[str, dict] = {}
+    for item in draft.get("starAnswers") or []:
+        if isinstance(item, dict) and str(item.get("evidenceId")) in allowed:
+            found.setdefault(str(item.get("evidenceId")), item)
+    return found
+
+
+def _fields(draft: dict[str, Any], allowed: list[str]) -> Iterator[tuple[str, str, str, list[str]]]:
+    for eid, item in _answers(draft, allowed).items():
+        for name in _STAR:
+            text, cited = _field(item.get(name))
+            if text:
+                yield eid, name, text, cited
+
+
+def _questions(
+    draft: dict[str, Any], requirements: list[str], ledger: dict[str, Any], allowed: list[str]
+) -> list[dict[str, Any]]:
+    written = {str(item.get("requirement") or "").strip(): item
+               for item in draft.get("questions") or [] if isinstance(item, dict)}
+    questions = []
+    for requirement in requirements:
+        item = written.get(requirement.strip(), {})
+        questions.append({"question": str(item.get("question") or "").strip() or _question(requirement),
+                          "requirement": requirement,
+                          "evidenceIds": _ids(item.get("evidence"), ledger, allowed)})
+    return questions
+
+
+def _star_answers(
+    draft: dict[str, Any], evidence: list[Any], ledger: dict[str, Any], corpus: Corpus,
+    flagged: list[str],
+) -> list[dict[str, Any]]:
+    """One STAR answer per evidence row; a field that is not grounded stays in needsInput."""
+
+    def grounded(eid: str, text: str, cited: list[str]) -> bool:
+        quoted = any(c in ledger and ledger[c]["kind"] == "evidence" and ledger[c]["source"] == eid for c in cited)
+        return (bool(text) and quoted and not unsupported_numbers(text, corpus.texts[eid])
+                and not any(sentence in squash(text) for sentence in flagged))
+
+    by_id = _answers(draft, [str(row.id) for row in evidence])
+    star_answers = []
+    for row in evidence:
+        eid = str(row.id)
+        answer = {"evidenceIds": [eid], "situation": row.title, "task": "", "action": "", "result": "",
+                  "needsInput": []}
+        for name in _STAR:
+            text, cited = _field(by_id.get(eid, {}).get(name))
+            if grounded(eid, text, cited):
+                answer[name] = text
+            elif name != "situation":
+                answer["needsInput"].append(name)
+        star_answers.append(answer)
+    return star_answers
+
+
+def _research(base: dict[str, Any], ledger: dict[str, Any]) -> list[dict[str, Any]]:
+    research = []
+    for index, item in enumerate(base["research"], 1):
+        # The verified quote, not the reader's paraphrase: research is marked as the user's own.
+        quotes = [hit["quote"] for hit in ledger.values()
+                  if hit["source"] == f"C{index}" and hit["quote"]]
+        research += [{**item, "claim": _cap(quote)} for quote in quotes[:_PER_SOURCE]] or [item]
+    return research
+
+
+async def prepare(model, requirements: list[str], evidence: list, sources: list, base: dict) -> dict:
+    """`evidence` is the interview's evidence rows in its order, `sources` its company sources, `base` the
+    rule-based result. Returns the same keys: questions, starAnswers, research."""
+    light = light_model(model) or model
+    allowed = [str(e.id) for e in evidence]
+    corpus = Corpus({str(e.id): f"{e.title}\n{e.source_text}" for e in evidence}
+                    | {f"C{i}": s.source_text for i, s in enumerate(sources, 1)})
+
+    notes = await _read_notes(light, requirements, evidence, sources, corpus)
     ledger = verified(notes)
-
-    def ids(cited) -> list[str]:
-        """Ledger ids become the evidence row they quote; any id outside the interview's own is dropped."""
-        out: list[str] = []
-        for raw in cited if isinstance(cited, list) else []:
-            hit = ledger.get(str(raw).strip())
-            eid = hit["source"] if hit is not None and hit["kind"] == "evidence" else str(raw).strip()
-            if eid in allowed and eid not in out:
-                out.append(eid)
-        return out
-
-    def answers(draft: dict) -> dict[str, dict]:
-        found: dict[str, dict] = {}
-        for item in draft.get("starAnswers") or []:
-            if isinstance(item, dict) and str(item.get("evidenceId")) in allowed:
-                found.setdefault(str(item.get("evidenceId")), item)
-        return found
-
-    def fields(draft: dict):
-        for eid, item in answers(draft).items():
-            for name in _STAR:
-                text, cited = _field(item.get(name))
-                if text:
-                    yield eid, name, text, cited
 
     sources_text = "\n\n".join(corpus.texts.values())[:_SOURCES_LIMIT]
 
     async def check(draft: dict) -> list[dict]:
         found = [finding("P0", "number", f"{name}: 근거에 없는 숫자 {', '.join(extra)}")
-                 for eid, name, text, _ in fields(draft)
+                 for eid, name, text, _ in _fields(draft, allowed)
                  if (extra := unsupported_numbers(text, corpus.texts[eid]))]
-        texts = "\n".join(text for _, _, text, _ in fields(draft))
+        texts = "\n".join(text for _, _, text, _ in _fields(draft, allowed))
         missed = not_checked.get()
         if missed is not None:
             missed.clear()
@@ -174,37 +246,8 @@ async def prepare(model, requirements: list[str], evidence: list, sources: list,
                                  lambda out: bool(out.get("questions") or out.get("starAnswers")))
     flagged = [squash(item["sentence"]) for item in left if item.get("sentence")]
 
-    def grounded(eid: str, text: str, cited: list[str]) -> bool:
-        quoted = any(c in ledger and ledger[c]["kind"] == "evidence" and ledger[c]["source"] == eid for c in cited)
-        return (bool(text) and quoted and not unsupported_numbers(text, corpus.texts[eid])
-                and not any(sentence in squash(text) for sentence in flagged))
-
-    written = {str(item.get("requirement") or "").strip(): item
-               for item in draft.get("questions") or [] if isinstance(item, dict)}
-    questions = []
-    for requirement in requirements:
-        item = written.get(requirement.strip(), {})
-        questions.append({"question": str(item.get("question") or "").strip() or _question(requirement),
-                          "requirement": requirement, "evidenceIds": ids(item.get("evidence"))})
-
-    by_id = answers(draft)
-    star_answers = []
-    for row in evidence:
-        eid = str(row.id)
-        answer = {"evidenceIds": [eid], "situation": row.title, "task": "", "action": "", "result": "",
-                  "needsInput": []}
-        for name in _STAR:
-            text, cited = _field(by_id.get(eid, {}).get(name))
-            if grounded(eid, text, cited):
-                answer[name] = text
-            elif name != "situation":
-                answer["needsInput"].append(name)
-        star_answers.append(answer)
-
-    research = []
-    for index, item in enumerate(base["research"], 1):
-        # The verified quote, not the reader's paraphrase: research is marked as the user's own.
-        quotes = [hit["quote"] for hit in ledger.values()
-                  if hit["source"] == f"C{index}" and hit["quote"]]
-        research += [{**item, "claim": _cap(quote)} for quote in quotes[:_PER_SOURCE]] or [item]
-    return {"questions": questions, "starAnswers": star_answers, "research": research}
+    return {
+        "questions": _questions(draft, requirements, ledger, allowed),
+        "starAnswers": _star_answers(draft, evidence, ledger, corpus, flagged),
+        "research": _research(base, ledger),
+    }

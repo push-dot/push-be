@@ -5,7 +5,6 @@ from uuid import UUID
 
 import httpx
 import pytest
-from fakeredis.aioredis import FakeRedis
 
 from app.framework.trace import bind_trace_id
 from app.queue.streams import StreamQueue
@@ -23,6 +22,7 @@ from app.workers.handlers.notify import (
     navigate_of,
     remember_tickets,
 )
+from tests.queue_redis import GroupCheckedRedis as FakeRedis
 from tests.test_queue_worker import FIRST, SECOND, USER, MemoryJobs, queued, worker
 
 NOTE = UUID("55555555-5555-4555-8555-555555555555")

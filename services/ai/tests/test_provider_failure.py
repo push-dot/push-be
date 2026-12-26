@@ -2,8 +2,8 @@ import logging
 
 import pytest
 
-from app.domain.errors import DomainError
 from app.domain.entities import AiOptions
+from app.domain.errors import DomainError
 from app.framework.provider_failure import provider_failure, provider_request_id
 from app.harness.model import GateModel
 

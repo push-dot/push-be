@@ -7,9 +7,9 @@ import { createSmsSender, smsConfigured } from "../sms/sender.ts";
 import { noteSignup } from "../signup-risk.ts";
 import type { Ctx, UserRow } from "../types.ts";
 import { finishSignInStep } from "../sign-in-repeat.ts";
-import { clearDeletion, issue, resolveUser } from "./auth.ts";
 import { readObject } from "./recruiting-shared.ts";
 import { accountName } from "./provider-profile.ts";
+import { clearDeletion, issue, resolveUser } from "./auth-session.ts";
 
 type Body = Awaited<ReturnType<typeof readObject>>;
 type Social = { provider: string; subject: string; email: string | null; name: string };

@@ -92,7 +92,7 @@ async def _recall_memories(ctx: ToolContext, args: RecallMemoriesArgs) -> dict:
         ctx.db, ctx.user_id, bot_id=bot_id, scope=scope, target_bot_id=target,
         query=args.query, memory_id=args.memory_id,
     )
-    result = {"items": items}
+    result: dict[str, Any] = {"items": items}
     if cross:
         result["text"] = as_data(
             json.dumps(kst_times(items), ensure_ascii=False), "cross_bot_memory", None)

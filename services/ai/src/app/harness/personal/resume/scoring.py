@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import time
+from typing import Any, cast
 
 from langgraph.types import (
     interrupt,
@@ -141,16 +142,16 @@ async def analyze_fit(run: ResumeRun, state: dict) -> float | None:
         notice("적합도를 계산하지 못했어요")
         return None
     score = float(view["fitScore"])
-    analysis = state.get("analysis") if isinstance(state.get("analysis"), dict) else {}
+    analysis: Any = state.get("analysis") if isinstance(state.get("analysis"), dict) else {}
     emit(fit_line(score))
     emit(fit_card(view, _job_terms(analysis), text, analysis.get("improvements") or []))
     return score
 
 
 async def report_analysis(run: ResumeRun, state: dict) -> float | None:
-    analysis = state.get("analysis") if isinstance(state.get("analysis"), dict) else {}
-    inputs = state.get("inputs") if isinstance(state.get("inputs"), dict) else {}
-    company = analysis.get("company") if isinstance(analysis.get("company"), dict) else {}
+    analysis: Any = state.get("analysis") if isinstance(state.get("analysis"), dict) else {}
+    inputs: Any = state.get("inputs") if isinstance(state.get("inputs"), dict) else {}
+    company: Any = analysis.get("company") if isinstance(analysis.get("company"), dict) else {}
     steps, added = analyze_steps(inputs, analysis, company=bool(company))
     lines = {
         "resume": lambda: resume_line(inputs, analysis),
@@ -198,10 +199,10 @@ async def boost(run: ResumeRun, state: ResumeGraphState) -> dict:
         }
     drafts = dict(state.get("drafts") or {})
     if not draft_text(drafts):
-        body = await resume_text_for(run.db, state)
+        body = await resume_text_for(run.db, cast("dict", state))
         if body:
             drafts = {"markdown": body}
-    view_state = {**state, "drafts": drafts}
+    view_state: dict[str, Any] = {**state, "drafts": drafts}
     scores = [float(item) for item in (view_state.get("scores") or [])]
     parts = view_state.get("boost_parts") or {}
     if not scores:

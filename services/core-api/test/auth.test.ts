@@ -3,13 +3,13 @@ import { after, before, test } from "node:test";
 
 import { handle } from '../src/handler.ts';
 import type { CoreEnv, Deps } from '../src/handler.ts';
-import { clearDeletion } from "../src/routes/auth.ts";
 import { resetLimits } from "../src/ratelimit.ts";
 import { sha256Hex } from "../src/http.ts";
 import { ctxFor, readJson } from "../test-support/recorder.ts";
 import { botsPg } from "../test-support/bots-pg.ts";
 import type { BotsPg } from "../test-support/bots-pg.ts";
 import type { Row } from "../test-support/recorder.ts";
+import { clearDeletion } from "../src/routes/auth-session.ts";
 
 const NOW = new Date("2026-10-21T00:00:00Z");
 

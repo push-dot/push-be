@@ -371,7 +371,7 @@ def _real_judge(monkeypatch):
 
 async def test_cache_miss_settles_one_usage_row(monkeypatch):
     from app.domain import entities as ent
-    from app.domain.services.ai import usage_row_id
+    from app.domain.services.usage_rows import usage_row_id
 
     _real_judge(monkeypatch)
     gate = _usage_gate()
@@ -389,7 +389,7 @@ async def test_cache_miss_settles_one_usage_row(monkeypatch):
 
 
 async def test_two_postings_with_the_same_text_reserve_two_usage_rows(monkeypatch):
-    from app.domain.services.ai import usage_row_id
+    from app.domain.services.usage_rows import usage_row_id
 
     _real_judge(monkeypatch)
     gate = _usage_gate()

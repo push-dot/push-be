@@ -6,6 +6,11 @@ import json
 from functools import partial
 from typing import Any
 
+from app.harness.evidence_loop.final import Final, render
+from app.harness.evidence_loop.stage import Task, run_stage
+from app.harness.evidence_loop.verify import unsupported_numbers
+from app.harness.status import job_of
+from app.harness.tools import emit
 from push_agent.domain.fair_hiring import banned_in_posting
 from push_agent.harness.flow_run import FlowRun
 from push_agent.harness.flow_values import (
@@ -22,11 +27,6 @@ from push_agent.harness.flow_values import (
 )
 from push_agent.harness.recruit_prompts import node_prompt
 from push_agent.harness.schemas import OfferDraft
-from app.harness.evidence_loop.final import Final, render
-from app.harness.evidence_loop.stage import Task, run_stage
-from app.harness.evidence_loop.verify import unsupported_numbers
-from app.harness.status import job_of
-from app.harness.tools import emit
 from push_agent.infrastructure.store_employer import posting_text
 
 

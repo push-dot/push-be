@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
-from app.harness.memory import drop_unanswered_calls
+from app.harness.compaction_plan import drop_unanswered_calls
 
 
 def _call(name: str, call_id: str) -> dict:

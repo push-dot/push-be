@@ -48,7 +48,7 @@ export const sendMailCode = async (ctx: Ctx, purpose: MailPurpose, email: string
   const expires = new Date(ctx.now.getTime() + MAIL_TTL_SEC * 1000);
   await query(ctx.deps.query, consumeMailOpen(owner.where), [owner.key, now, purpose]);
   await query(ctx.deps.query, INSERT_MAIL, [id, owner.userId, email, await sha256Hex(`${id}:${code}`), expires.toISOString(), now, purpose]);
-  const mailer = ctx.deps.mailer ?? createMailer(ctx.env, ctx.deps.fetch);
+  const mailer = ctx.deps.mailer ?? createMailer(ctx.env, ctx.deps);
   await mailer.send({
     to: email,
     subject,

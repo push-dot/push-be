@@ -1,11 +1,10 @@
 import json
 import os
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import httpx
 import pytest
-from fakeredis.aioredis import FakeRedis
 from fastapi.testclient import TestClient
 
 from app.queue.alerts import Alerts, redis_conditions
@@ -13,8 +12,9 @@ from app.queue.dispatcher import Dispatcher, kick_app
 from app.queue.notices import notice_payload
 from app.queue.streams import StreamQueue
 from tests import test_bot_tasks_pg as tasks_pg
+from tests.queue_redis import GroupCheckedRedis as FakeRedis
 
-NOW = datetime(2026, 10, 22, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 10, 22, 12, 0, tzinfo=UTC)
 db = tasks_pg.db
 AUTH = {"authorization": "Bearer admin-secret"}
 NOTICE_BODY = {
@@ -390,7 +390,7 @@ async def test_alert_debounces_30_minutes_and_sends_recovery():
 
 @pytest.mark.asyncio
 async def test_alert_state_in_redis_survives_a_restart():
-    from fakeredis.aioredis import FakeRedis
+    from tests.queue_redis import GroupCheckedRedis as FakeRedis
     redis = FakeRedis(decode_responses=True)
     sent = Sent()
     firing = {"queue_wait": (True, "q:chat 180s")}
@@ -408,7 +408,7 @@ async def test_alert_state_in_redis_survives_a_restart():
 
 @pytest.mark.asyncio
 async def test_alert_keys_expire_and_a_firing_alert_keeps_its_key():
-    from fakeredis.aioredis import FakeRedis
+    from tests.queue_redis import GroupCheckedRedis as FakeRedis
     redis = FakeRedis(decode_responses=True)
     sent = Sent()
     firing = {"queue_wait": (True, "q:chat 180s")}

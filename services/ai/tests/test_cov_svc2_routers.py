@@ -1,7 +1,7 @@
 """HTTP contract of the live Python project/application routes."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from uuid import UUID, uuid4
 
@@ -16,7 +16,7 @@ from app.domain.errors import DomainError, not_found
 
 USER = ent.User(id=UUID("00000000-0000-4000-8000-0000000000aa"),
                 display_name="Ada",
-                created_at=datetime(2026, 1, 1, tzinfo=timezone.utc))
+                created_at=datetime(2026, 1, 1, tzinfo=UTC))
 AI = {"provider": "OPENAI", "model": "m", "effort": "LOW"}
 
 

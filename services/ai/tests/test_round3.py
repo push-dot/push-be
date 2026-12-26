@@ -1,22 +1,28 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from uuid import uuid4
 
 from langgraph.checkpoint.memory import MemorySaver
 
 from app.domain import entities as ent
-from app.domain.services.ai import record_usage
+from app.domain.services.ai_service import record_usage
 from app.domain.services.conversation import ConversationService
 from app.domain.services.document import DocumentService
-from tests.stubs import (FakeDB, StubAiUsageStore, StubApplicationStore,
-                         StubChatJobStore, StubConversationStore,
-                         StubDocumentStore, StubOperationStore)
+from tests.stubs import (
+    FakeDB,
+    StubAiUsageStore,
+    StubApplicationStore,
+    StubChatJobStore,
+    StubConversationStore,
+    StubDocumentStore,
+    StubOperationStore,
+)
 
 
 def _now():
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 async def test_record_usage_attaches_by_usage_id_not_model():

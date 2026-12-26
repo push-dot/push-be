@@ -30,7 +30,7 @@ async def test_guard_update_reports_conflict_with_current_revision():
     with pytest.raises(ConflictError) as e:
         await Store(db).guard_update("documents", id_, USER, "UPDATE documents")
     assert e.value.current == 7
-    op, sql, args = conn.last
+    _op, sql, args = conn.last
     assert sql == "SELECT revision FROM documents WHERE id = $1 AND user_id = $2"
     assert args == (id_, USER)
 

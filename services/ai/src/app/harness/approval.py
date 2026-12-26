@@ -7,7 +7,7 @@ import logging
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 from urllib.parse import quote, unquote, urlsplit, urlunsplit
 from uuid import NAMESPACE_URL, UUID, uuid5
 
@@ -343,6 +343,34 @@ def _shown(url: str) -> str:
 _STORED = "SELECT id FROM approvals WHERE id = $1"
 
 
+async def _card_wording(
+    db: Any, tool_name: str, payload: dict[str, Any], summary: str, conversation_id: Any,
+    allow_always: bool,
+) -> tuple[str, str, tuple[dict[str, Any], ...]]:
+    """The title, summary and answers of the card, by the kind of card the tool asks with."""
+    card = card_of(tool_name)
+    title, options = summary, card.options
+    if card.posting:
+        title = await _apply_title(db, payload, summary)
+    if card.site:
+        host = site_host(payload["url"])
+        page = await site_page(db, conversation_id, payload["url"])
+        title, summary = (
+            form.format(owner=page.owner or host, host=host) for form in _ASKS[page.kind]
+        )
+        # The host alone hides what rides in the path and query, so the card shows the
+        # whole address.
+        summary = f"{summary}\n{_shown(payload['url'])}"
+        in_bot = await db.q().fetchval(
+            "SELECT bot_id IS NOT NULL FROM conversations WHERE id = $1", UUID(str(conversation_id))
+        )
+        if not in_bot:
+            options = tuple(option for option in options if option["id"] != APPROVE_ALWAYS)
+    if not allow_always:
+        options = tuple(option for option in options if option["id"] != APPROVE_ALWAYS)
+    return title, summary, options
+
+
 async def create_tool_approval(
     db,
     *,
@@ -390,26 +418,8 @@ async def create_tool_approval(
     finally:
         card_read.reset(read_token)
         approval_conversation_id.reset(token)
-    card = card_of(tool.name)
-    title, options = summary, card.options
-    if card.posting:
-        title = await _apply_title(db, payload, summary)
-    if card.site:
-        host = site_host(payload["url"])
-        page = await site_page(db, conversation_id, payload["url"])
-        title, summary = (
-            form.format(owner=page.owner or host, host=host) for form in _ASKS[page.kind]
-        )
-        # The host alone hides what rides in the path and query, so the card shows the
-        # whole address.
-        summary = f"{summary}\n{_shown(payload['url'])}"
-        in_bot = await db.q().fetchval(
-            "SELECT bot_id IS NOT NULL FROM conversations WHERE id = $1", UUID(str(conversation_id))
-        )
-        if not in_bot:
-            options = tuple(option for option in options if option["id"] != APPROVE_ALWAYS)
-    if not allow_always:
-        options = tuple(option for option in options if option["id"] != APPROVE_ALWAYS)
+    title, summary, options = await _card_wording(
+        db, tool.name, payload, summary, conversation_id, allow_always)
     event = tool_action_event(
         approval_id,
         summary,

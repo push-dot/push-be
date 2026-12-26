@@ -25,12 +25,12 @@ class AuthService:
             try:
                 return await self.users.get(self.dev_user_id)
             except NotFoundError:
-                raise unauthenticated("dev user not seeded")
+                raise unauthenticated("dev user not seeded") from None
         try:
             user, expires_at = await self.sessions.get_user_by_access_token(
                 token_hash(token))
         except NotFoundError:
-            raise unauthenticated("invalid access token")
+            raise unauthenticated("invalid access token") from None
         from app.clock import utcnow
         if utcnow() > expires_at:
             raise token_expired()

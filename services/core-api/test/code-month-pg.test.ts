@@ -95,7 +95,6 @@ test("reserveRunCredits writes the month's credits before it reads the balance",
   assert.deepEqual(await grants(user), [monthKey(TODAY)]);
 });
 
-// The start route is not here: approvals_kind_chk (db/migrations) has no PROJECT_RUN, so no approval for it can be stored.
 test("on the 1st, a user who used up last month can choose the credit path and create a project run", { skip }, async () => {
   const user = await db!.person("PRO");
   await usedUp(user, TODAY);

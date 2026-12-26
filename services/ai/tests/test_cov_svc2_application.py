@@ -2,7 +2,7 @@
 conversation), create (chat graph auto-creates an application for a job)."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -13,7 +13,7 @@ from app.domain.errors import DomainError
 from app.domain.services.application import ApplicationService
 from tests.stubs import FakeDB, StubApplicationStore, StubJobStore
 
-T0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
+T0 = datetime(2026, 1, 1, tzinfo=UTC)
 
 
 class _FailingStore:

@@ -4,10 +4,18 @@ from __future__ import annotations
 
 import json
 
-from push_agent.domain.employer_baseline import baseline_stats
 from app.domain.plan_levers import levers_for
 from app.domain.resident_number import mask_resident_numbers
 from app.framework.tasks import spawn
+from app.harness.evidence_loop.final import Final, render
+from app.harness.evidence_loop.ledger import add_evidence, ledger_text, squash
+from app.harness.evidence_loop.stage import Task, run_stage
+from app.harness.evidence_loop.subagent import Corpus, line
+from app.harness.evidence_loop.verify import fact_check
+from app.harness.status import job_of
+from app.harness.tools import emit
+from app.infrastructure.files import stored_bytes
+from push_agent.domain.employer_baseline import baseline_stats
 from push_agent.harness import nodes
 from push_agent.harness.flow_run import FlowRun, _light
 from push_agent.harness.flow_values import (
@@ -28,14 +36,6 @@ from push_agent.harness.flow_values import (
 from push_agent.harness.nodes import DOC_LIMIT
 from push_agent.harness.recruit_prompts import node_prompt
 from push_agent.harness.schemas import Flag, Match
-from app.harness.evidence_loop.final import Final, render
-from app.harness.evidence_loop.ledger import add_evidence, ledger_text
-from app.harness.evidence_loop.stage import Task, run_stage
-from app.harness.evidence_loop.subagent import Corpus, line, squash
-from app.harness.evidence_loop.verify import fact_check
-from app.harness.status import job_of
-from app.harness.tools import emit
-from app.infrastructure.files import stored_bytes
 from push_agent.infrastructure.store_employer import posting_text
 
 

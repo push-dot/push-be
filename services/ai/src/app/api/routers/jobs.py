@@ -3,7 +3,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Request
 
 from app.api import schemas as s
-from app.api.deps import deps, ai_options, bind_json, current_user, data, param_id
+from app.api.deps import ai_options, bind_json, current_user, data, deps, param_id
 
 router = APIRouter()
 

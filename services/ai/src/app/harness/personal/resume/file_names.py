@@ -1,6 +1,9 @@
 """Names and types of files."""
 from __future__ import annotations
 
+from collections.abc import Mapping
+from typing import Any
+
 _RESUME_EXT = (".pdf", ".docx", ".doc")
 
 
@@ -12,8 +15,8 @@ def _is_resume_file(name: str) -> bool:
     return name.lower().endswith(_RESUME_EXT)
 
 
-def resume_source(state: dict) -> str:
-    inputs = state.get("inputs") if isinstance(state.get("inputs"), dict) else {}
+def resume_source(state: Mapping[str, Any]) -> str:
+    inputs: Any = state.get("inputs") if isinstance(state.get("inputs"), dict) else {}
     if inputs.get("source") == "external":
         return "external"
     for item in inputs.get("attachments") or []:
@@ -93,7 +96,7 @@ def _target_role(state: dict) -> str:
 
 
 def _original_stem(state: dict) -> str:
-    inputs = state.get("inputs") if isinstance(state.get("inputs"), dict) else {}
+    inputs: Any = state.get("inputs") if isinstance(state.get("inputs"), dict) else {}
     raw = ""
     for item in inputs.get("attachments") or []:
         if isinstance(item, dict):
@@ -121,11 +124,11 @@ def edited_pdf_name(state: dict, display_name: str) -> str:
 
 
 def _target_posting(state: dict) -> dict | None:
-    inputs = state.get("inputs") if isinstance(state.get("inputs"), dict) else {}
+    inputs: Any = state.get("inputs") if isinstance(state.get("inputs"), dict) else {}
     posting = inputs.get("posting")
     if isinstance(posting, dict):
         return posting
-    analysis = state.get("analysis") if isinstance(state.get("analysis"), dict) else {}
+    analysis: Any = state.get("analysis") if isinstance(state.get("analysis"), dict) else {}
     jobs = analysis.get("jobs")
     if isinstance(jobs, dict):
         return jobs

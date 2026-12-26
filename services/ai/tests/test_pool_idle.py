@@ -81,11 +81,12 @@ def test_checkpointer_pool_holds_nothing_while_idle():
 
 @pytest.mark.asyncio
 async def test_shutdown_stops_the_worker_first_and_closes_the_pool_last(monkeypatch):
+    from fastapi import FastAPI
+
     import app.db
     import app.main as main
     from app.config import Config
     from app.domain.services.conversation import ConversationService
-    from fastapi import FastAPI
     from tests.cov_fakes import FakeConn
 
     closed = []

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
+from typing import ClassVar
 from uuid import UUID, uuid4
 
 from langchain_core.messages import AIMessage
@@ -78,8 +79,8 @@ class Gate:
 class ScriptedLC:
     """Stands in for ChatOpenAI. Class attributes hold the script per test."""
 
-    replies: list = []
-    bound: list = []
+    replies: ClassVar[list] = []
+    bound: ClassVar[list] = []
 
     def __init__(self, **kwargs):
         self.kwargs = kwargs

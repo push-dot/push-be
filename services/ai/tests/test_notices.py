@@ -3,7 +3,6 @@ from uuid import uuid4
 
 import httpx
 import pytest
-from fakeredis.aioredis import FakeRedis
 from fastapi.testclient import TestClient
 
 from app.queue.dispatcher import Dispatcher, kick_app
@@ -21,6 +20,7 @@ from app.queue.notices import (
     resend_batch,
 )
 from app.queue.streams import StreamQueue
+from tests.queue_redis import GroupCheckedRedis as FakeRedis
 
 NOW = datetime(2026, 12, 6, 16, 30, tzinfo=UTC)
 QUIET_NOW = datetime(2026, 12, 6, 13, 0, tzinfo=UTC)

@@ -3,7 +3,7 @@ from __future__ import annotations
 from langchain_core.messages import SystemMessage
 
 from app.framework.untrusted import as_data
-from app.harness.memory import COMPACT_ABOVE, _held
+from app.harness.compaction_plan import COMPACT_ABOVE, _held
 from app.harness.registry import REGISTRY
 from app.harness.runtime import HarnessRuntime
 from tests.harness_fakes import CONV, USER, Rows, managed_ai, run, service

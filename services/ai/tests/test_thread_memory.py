@@ -8,24 +8,23 @@ from typing import ClassVar
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
+from app.framework.tokens import estimate_tokens
 from app.framework.untrusted import as_data
-from app.harness import memory
-from app.harness.memory import (
+from app.harness import memory, tool_results
+from app.harness.compaction_plan import (
     CHUNK_TOKENS,
     COMPACT_ABOVE,
     HARD_LIMIT,
     KEEP_RECENT,
     SUMMARY_MAX,
-    compact,
-    estimate_tokens,
-    memory_update,
-    message_text,
     plan_chunk,
     plan_compaction,
 )
+from app.harness.memory import compact, memory_update
 from app.harness.registry import REGISTRY
 from app.harness.runtime import HarnessRuntime
 from app.harness.state import ThreadMemory
+from app.harness.tool_results import message_text
 from tests.harness_fakes import CONV, USER, managed_ai, run, service
 from tests.permits import PERMIT
 
@@ -504,7 +503,7 @@ def test_shortened_tool_result_keeps_its_data_boundary():
         ToolMessage(content=wrapped, tool_call_id="c1", id="t1"),
         ToolMessage(content="ok", tool_call_id="c2", id="t2"),
     ]
-    replaced = memory.shorten_tool_results(messages)
+    replaced = tool_results.shorten_tool_results(messages)
     assert [m.id for m in replaced] == ["t1"]
     text = replaced[0].content
     assert text.startswith('<data source="search">')

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from typing import Any
 
 # Every repeat is bounded: evidence text reaches 100k characters, and an
 # unbounded `X+` before a suffix rescans the whole run from each start (O(n^2)).
@@ -119,7 +120,7 @@ def _bucket(sample: dict):
 
 def eligible(samples: list[dict], minimum: int = 30) -> list[dict]:
     """The samples of every bucket that at least `minimum` different people are in."""
-    people = {}
+    people: dict[Any, set[Any]] = {}
     for sample in samples:
         key = _bucket(sample)
         if key is not None:
@@ -128,7 +129,7 @@ def eligible(samples: list[dict], minimum: int = 30) -> list[dict]:
 
 
 def prompt_lines(samples: list[dict]) -> list[str]:
-    groups = {}
+    groups: dict[Any, Any] = {}
     order = []
     for sample in eligible(samples):
         key = _bucket(sample)

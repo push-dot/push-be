@@ -2,12 +2,17 @@ from __future__ import annotations
 
 import asyncio
 import json
+from typing import ClassVar
 
+import pytest
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
+from pydantic import BaseModel
 
+from app.config import Config
 from app.domain import entities as ent
+from app.framework.provider_failure import ProviderHttpError
 from app.harness.evidence_loop import stats
 from app.harness.evidence_loop.stage import Task, run_stage
 from app.harness.evidence_loop.subagent import LIGHT_MODEL, light_model, mid_model, single_call
@@ -155,3 +160,89 @@ async def test_a_light_first_call_reserves_under_the_main_model():
     await light_model(main).ainvoke([HumanMessage("hi")])
     await main.ainvoke([HumanMessage("hi")])
     assert gate.reserved_models == ["anthropic/claude-sonnet-5-5"]
+
+
+_RETRY_MODEL = "deepseek/deepseek-v4.1-flash-1017"
+_RETRY_USAGE = {"input_tokens": 100_000, "output_tokens": 50_000, "total_tokens": 150_000}
+
+
+class _Found(BaseModel):
+    ok: bool
+
+
+class _BusyFirst:
+    """The first call of the test answers 429; every later one answers."""
+
+    models: ClassVar[list[str]] = []
+
+    def __init__(self, **kwargs):
+        type(self).models.append(kwargs["model"])
+        self.busy = len(type(self).models) == 1
+
+    def bind_tools(self, tools, **kwargs):
+        return self
+
+    async def ainvoke(self, messages, **kwargs):
+        if self.busy:
+            raise ProviderHttpError(429)
+        return AIMessage(content='{"ok": true}', usage_metadata=_RETRY_USAGE)
+
+    async def astream(self, messages, **kwargs):
+        if self.busy:
+            raise ProviderHttpError(429)
+        yield AIMessageChunk(content="ok", usage_metadata=_RETRY_USAGE)
+
+
+class _DeepSeekPlan(Gate):
+    """A plan whose own model is a DeepSeek one, so the fallback model stays with its providers."""
+
+    async def check(self, user_id, ai):
+        ai.model = LIGHT_MODEL
+
+    def _levers_config(self):
+        return Config(model_fallback=_RETRY_MODEL)
+
+
+class _RetryGate(Gate):
+    def _levers_config(self):
+        return Config(model_fallback=_RETRY_MODEL)
+
+
+async def _invoke(model):
+    return (await model.ainvoke([HumanMessage("hi")])).content
+
+
+async def _structured(model):
+    return (await model.astructured(_Found, [HumanMessage("hi")])).ok
+
+
+async def _stream(model):
+    return "".join([chunk.content async for chunk in model.astream([HumanMessage("hi")])])
+
+
+@pytest.mark.parametrize(("call", "answer"), [(_invoke, '{"ok": true}'), (_structured, True), (_stream, "ok")])
+async def test_a_light_model_takes_the_fallback_model_on_its_retry(call, answer):
+    _BusyFirst.models = []
+    gate, turn = _RetryGate(), {}
+    main = GateModel(gate, USER, ent.AiOptions(**managed_ai()), "job", turn, cls=_BusyFirst)
+    assert await call(light_model(main)) == answer
+    assert _BusyFirst.models == [LIGHT_MODEL, _RETRY_MODEL]
+    assert len(gate.reserved) == 1
+    cost = ent.model_cost_micro(_RETRY_MODEL, _RETRY_USAGE)
+    assert cost != ent.model_cost_micro(LIGHT_MODEL, _RETRY_USAGE)
+    assert turn["spent"] == cost
+    assert (turn["input_tokens"], turn["output_tokens"]) == (100_000, 50_000)
+    assert turn["tiers"] == {"light": {"calls": 1, "in": 100_000, "out": 50_000}}
+    # A helper's fallback is not the turn's model: usage row and statistics keep the main one.
+    assert turn["model"] == main.ai.model
+
+
+@pytest.mark.parametrize(("call", "answer"), [(_invoke, '{"ok": true}'), (_structured, True), (_stream, "ok")])
+async def test_the_main_model_names_the_turn_after_its_fallback(call, answer):
+    _BusyFirst.models = []
+    turn: dict = {}
+    main = GateModel(_DeepSeekPlan(), USER, ent.AiOptions(**managed_ai()), "job", turn, cls=_BusyFirst)
+    assert await call(main) == answer
+    assert _BusyFirst.models == [LIGHT_MODEL, _RETRY_MODEL]
+    assert turn["model"] == _RETRY_MODEL
+    assert turn["spent"] == ent.model_cost_micro(_RETRY_MODEL, _RETRY_USAGE)

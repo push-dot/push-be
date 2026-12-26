@@ -11,18 +11,18 @@ from langgraph.types import Command
 
 from app.framework.untrusted import as_data
 from app.harness.core_client import CoreError
-from app.harness.memory import (
-    _shorten_tool_message,
-    recall_tool_result,
-    shorten_tool_results,
-    split_card_line,
-)
 from app.harness.personal import document_tools
 from app.harness.personal import tools as personal_tools
 from app.harness.personal.memories import remember
 from app.harness.personal.resume.tools import RESUME_TOOLS
 from app.harness.policy import Exposure, Tier
 from app.harness.tool_events import _tool_event
+from app.harness.tool_results import (
+    _shorten_tool_message,
+    recall_tool_result,
+    shorten_tool_results,
+    split_card_line,
+)
 from app.harness.tools import ToolContext, ToolSpec, run_tool
 from app.harness.turn_context import _job_tool_results, _original_results, _tool_result_json
 from app.infrastructure.store_chat_jobs import user_message_id

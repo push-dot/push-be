@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Optional
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -26,10 +25,10 @@ class SourceLocation(Model):
 
 
 class Provenance(Model):
-    source_id: Optional[UUID] = None
-    project_evidence_id: Optional[UUID] = None
+    source_id: UUID | None = None
+    project_evidence_id: UUID | None = None
     content_hash: str = ""
-    source_location: Optional[SourceLocation] = None
+    source_location: SourceLocation | None = None
 
 
 class CareerEvidence(Model):
@@ -39,11 +38,11 @@ class CareerEvidence(Model):
     kind: str
     title: str
     source_text: str
-    source_url: Optional[str] = None
+    source_url: str | None = None
     skills: list[str] = []
     verification_status: str = "USER_PROVIDED"
     provenance: Provenance = Field(default_factory=Provenance)
-    supersedes_id: Optional[UUID] = None
+    supersedes_id: UUID | None = None
     archived: bool = False
     created_at: datetime
     updated_at: datetime

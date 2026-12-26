@@ -5,13 +5,13 @@ from uuid import UUID
 
 import httpx
 import pytest
-from fakeredis.aioredis import FakeRedis
 
 from app.harness.core_client import CoreClient, CoreError
 from app.queue.done_notices import notify_doc_done
 from app.queue.streams import StreamQueue
 from app.queue.worker import JobCancelled, JobFailed
 from app.workers.handlers.notify import make_notify
+from tests.queue_redis import GroupCheckedRedis as FakeRedis
 from tests.test_queue_worker import CONV, FIRST, USER, MemoryJobs, queued, worker
 
 NOTE = UUID("55555555-5555-4555-8555-555555555555")

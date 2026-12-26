@@ -1,30 +1,21 @@
-import { createSocialAccount } from "./phone-auth.ts";
 import { endAllConnections } from "../connections-off.ts";
 import { stopCalendarWatches } from "./google-calendar.ts";
 import { verifyPkce } from "../crypto.ts";
 import { isMissingRelation, isUndefinedColumn, isUnique, query, one } from "../db.ts";
 import type { Row } from "../db.ts";
-import { HttpError, asBool, data, randomToken, sha256Hex } from "../http.ts";
+import { HttpError, asBool, data, sha256Hex } from "../http.ts";
 import { errorForLog } from "../error-log.ts";
 import type { JsonObject } from "../json.ts";
 import { noteSignup } from "../signup-risk.ts";
 import type { Ctx, UserRow } from "../types.ts";
 import { revokeAppleGrant, takeWebToken } from "./apple-auth.ts";
-import { NEWEST_TERMS_VERSION } from "../terms-versions.ts";
-import { fillProviderProfile } from "./provider-profile.ts";
 import { readObject } from "./recruiting-shared.ts";
 import { endBillingKeys, stopTossRenewal } from "./toss-billing.ts";
 import { textOf, asRecord } from "./auth-oauth.ts";
+import { USER_BY_ID, USER_BY_ID_BASE, clearDeletion, issue, userBy, userFrom } from "./auth-session.ts";
+import { BY_PROVIDER, IDENTITY_USER, accountLabel, completePersonalSocial, emailTaken } from "./social-sign-in.ts";
 
-const ACCESS_TTL = 900;
-const REFRESH_MS = 30 * 24 * 60 * 60 * 1000;
 const REAUTH_MS = 10 * 60 * 1000;
-const CONSENTED_TERMS_USER = "(SELECT c.terms_version FROM user_consents c WHERE c.user_id = users.id AND c.age14_at IS NOT NULL) AS consented_terms_version";
-const CONSENTED_TERMS_U = "(SELECT c.terms_version FROM user_consents c WHERE c.user_id = u.id AND c.age14_at IS NOT NULL) AS consented_terms_version";
-const USER_BY_ID_BASE = `SELECT id, display_name, locale, plan, subscription_status, stripe_customer_id, period_ends_at, created_at, is_employer, email, provider, ${CONSENTED_TERMS_USER} FROM users WHERE id = $1`;
-const USER_BY_ID = `SELECT id, display_name, locale, plan, subscription_status, stripe_customer_id, period_ends_at, created_at, is_employer, email, provider, (SELECT company_id FROM company_members WHERE company_members.user_id = users.id) AS company_id, (SELECT role FROM company_members WHERE company_members.user_id = users.id) AS company_role, ${CONSENTED_TERMS_USER} FROM users WHERE id = $1`;
-const USER_BY_TOKEN_BASE = `SELECT u.id, u.display_name, u.locale, u.plan, u.subscription_status, u.stripe_customer_id, u.period_ends_at, u.created_at, u.is_employer, u.email, u.provider, t.expires_at AS token_expires_at, ${CONSENTED_TERMS_U} FROM access_tokens t JOIN users u ON u.id = t.user_id WHERE t.token_hash = $1`;
-const USER_BY_TOKEN = `SELECT u.id, u.display_name, u.locale, u.plan, u.subscription_status, u.stripe_customer_id, u.period_ends_at, u.created_at, u.is_employer, u.email, u.provider, (SELECT company_id FROM company_members WHERE company_members.user_id = u.id) AS company_id, (SELECT role FROM company_members WHERE company_members.user_id = u.id) AS company_role, t.expires_at AS token_expires_at, ${CONSENTED_TERMS_U} FROM access_tokens t JOIN users u ON u.id = t.user_id WHERE t.token_hash = $1`;
 
 const REVOKE_ALL = "WITH refreshed AS (UPDATE refresh_tokens SET revoked_at = $2, revoked_reason = $3 WHERE user_id = $1 AND revoked_at IS NULL) UPDATE access_tokens SET expires_at = $2 WHERE user_id = $1";
 const ROTATE_REFRESH = "WITH revoked AS (UPDATE refresh_tokens SET revoked_at = $2, revoked_reason = 'rotated' WHERE id = $1 AND revoked_at IS NULL RETURNING id), expired AS (UPDATE access_tokens SET expires_at = $2 WHERE refresh_token_id IN (SELECT id FROM revoked)) SELECT id FROM revoked";
@@ -32,128 +23,13 @@ const ROTATE_REFRESH = "WITH revoked AS (UPDATE refresh_tokens SET revoked_at = 
 const LOGOUT = "WITH target AS (SELECT id, user_id FROM refresh_tokens WHERE token_hash = $1), revoked AS (UPDATE refresh_tokens SET revoked_at = $2, revoked_reason = 'logout' WHERE id IN (SELECT id FROM target) AND revoked_at IS NULL), devices AS (DELETE FROM user_devices WHERE user_id IN (SELECT user_id FROM target) AND ($3::text IS NULL AND $4::text = 'push' OR token = $3::text) AND app = $4::text) UPDATE access_tokens SET expires_at = $2 WHERE refresh_token_id IN (SELECT id FROM target)";
 const EXCHANGE_COLS = "code, user_id, code_challenge, expires_at, used_at, provider, provider_subject, email, email_verified, display_name, account_type";
 
-const userBy = async (ctx: Omit<Ctx, "user">, sql: string, fallback: string, params: Array<unknown>): Promise<Row | null> => {
-  try {
-    return await one(ctx.deps.query, sql, params);
-  } catch (error) {
-    if (!isMissingRelation(error) && !isUndefinedColumn(error)) {throw error;}
-    return one(ctx.deps.query, fallback, params);
-  }
-};
-
 const toDate = (value: unknown): Date => (value instanceof Date ? value : new Date(String(value)));
-
-const textOrNull = (value: unknown): string | null =>
-  (value === null || value === undefined) || value === "" ? null : String(value);
-
-// A row selected without the consent column (the base fallback, or a test double) has no gate to fail.
-const termsVersionOf = (value: unknown): string | null => value === undefined ? NEWEST_TERMS_VERSION : textOrNull(value);
-
-export const emailTaken = (row: Row): HttpError => {
-  const employer = asBool(row.is_employer);
-  const accountType = employer ? "EMPLOYER" : "PERSONAL";
-  const message = employer
-    ? "이 이메일로 가입한 기업 계정이 있어요"
-    : "이 이메일로 가입한 개인 계정이 있어요";
-  return new HttpError(409, "EMAIL_TAKEN", message, { accountType });
-};
-
-function userFrom(row: Row): UserRow {
-  return {
-    id: String(row.id),
-    displayName: String(row.display_name ?? ""),
-    locale: String(row.locale ?? "ko"),
-    email: (row.email === null || row.email === undefined) ? "" : String(row.email),
-    provider: (row.provider === null || row.provider === undefined) ? "" : String(row.provider),
-    plan: String(row.plan ?? "FREE"),
-    subscriptionStatus: String(row.subscription_status ?? "NONE"),
-    stripeCustomerId: (row.stripe_customer_id === null || row.stripe_customer_id === undefined) ? null : String(row.stripe_customer_id),
-    periodEndsAt: (row.period_ends_at === null || row.period_ends_at === undefined) ? null : String(row.period_ends_at),
-    createdAt: String(row.created_at),
-    accountType: asBool(row.is_employer) ? "EMPLOYER" : "PERSONAL",
-    companyId: textOrNull(row.company_id),
-    companyRole: textOrNull(row.company_role),
-    termsVersion: termsVersionOf(row.consented_terms_version),
-  };
-}
-
-export async function resolveUser(ctx: Omit<Ctx, "user">, token: string): Promise<UserRow> {
-  const env = ctx.env;
-  if (env.APP_ENV === "development" && env.DEV_AUTH_TOKEN && token === env.DEV_AUTH_TOKEN) {
-    const id = env.DEV_USER_ID || "";
-    const row = await userBy(ctx, USER_BY_ID, USER_BY_ID_BASE, [id]);
-    if (!row) {throw new HttpError(401, "UNAUTHENTICATED", "dev user not seeded");}
-    return userFrom(row);
-  }
-  const hash = await sha256Hex(token);
-  const cache = ctx.deps.authCache;
-  const nowMs = ctx.now.getTime();
-  const reads = ctx.request.method === "GET";
-  const cached = reads ? cache?.get(hash, nowMs) : undefined;
-  if (cached) {return { ...cached };}
-  const row = await userBy(ctx, USER_BY_TOKEN, USER_BY_TOKEN_BASE, [hash]);
-  if (!row) {throw new HttpError(401, "UNAUTHENTICATED", "invalid access token");}
-  const expiresMs = Date.parse(String(row.token_expires_at));
-  if (nowMs > expiresMs) {
-    throw new HttpError(401, "TOKEN_EXPIRED", "access token expired");
-  }
-  const user = userFrom(row);
-  if (reads) {cache?.put(hash, user, nowMs, expiresMs);}
-  else {cache?.dropUser(user.id);}
-  return user;
-}
-
-function sessionBody(access: string, refresh: string, user: UserRow) {
-  return {
-    accessToken: access,
-    refreshToken: refresh,
-    expiresIn: ACCESS_TTL,
-    user: {
-      id: user.id,
-      displayName: user.displayName,
-      locale: user.locale,
-      accountType: user.accountType,
-      companyId: user.companyId,
-      companyRole: user.companyRole,
-    },
-  };
-}
-
-export async function issue(ctx: Ctx, userId: string, loginAt?: string) {
-  const access = randomToken();
-  const refresh = randomToken();
-  const accessHash = await sha256Hex(access);
-  const refreshHash = await sha256Hex(refresh);
-  const refreshId = crypto.randomUUID();
-  const accessId = crypto.randomUUID();
-  const refreshExp = new Date(ctx.now.getTime() + REFRESH_MS).toISOString();
-  const accessExp = new Date(ctx.now.getTime() + ACCESS_TTL * 1000).toISOString();
-  const created = ctx.now.toISOString();
-  const [, row] = await Promise.all([
-    query(ctx.deps.query,
-      "WITH rt AS (INSERT INTO refresh_tokens (id, user_id, token_hash, expires_at, revoked_at, created_at, login_at) VALUES ($1,$2,$3,$4,NULL,$5,$9) RETURNING id) INSERT INTO access_tokens (id, user_id, token_hash, refresh_token_id, expires_at, created_at) SELECT $6,$2,$7,rt.id,$8,$5 FROM rt",
-      [refreshId, userId, refreshHash, refreshExp, created, accessId, accessHash, accessExp, loginAt ?? created]),
-    userBy(ctx, USER_BY_ID, USER_BY_ID_BASE, [userId]),
-  ]);
-  if (!row) {throw new HttpError(500, "INTERNAL", "internal error");}
-  return sessionBody(access, refresh, userFrom(row));
-}
 
 function requireString(body: JsonObject, key: string): string {
   const value = body[key];
   if (typeof value !== "string") {throw new HttpError(400, "VALIDATION_ERROR", "invalid request body");}
   return value;
 }
-
-export const clearDeletion = async (ctx: Ctx, userId: string): Promise<void> => {
-  await query(ctx.deps.query, "UPDATE users SET deletion_requested_at = NULL WHERE id = $1 AND deletion_requested_at IS NOT NULL", [userId])
-    .catch((error: unknown) => { if (!isUndefinedColumn(error)) {throw error;} });
-  await query(ctx.deps.query, "UPDATE companies SET deletion_requested_at = NULL WHERE id IN (SELECT company_id FROM company_members WHERE user_id = $1 AND role = 'ADMIN')", [userId])
-    .catch((error: unknown) => { if (!isUndefinedColumn(error) && !isMissingRelation(error)) {throw error;} });
-};
-
-const accountLabel = (row: Row): "PERSONAL" | "EMPLOYER" =>
-  asBool(row.is_employer) ? "EMPLOYER" : "PERSONAL";
 
 const resolveOAuthUser = async (ctx: Ctx, rec: Row): Promise<string> => {
   const provider = (rec.provider === null || rec.provider === undefined) || rec.provider === "" ? "" : String(rec.provider);
@@ -194,33 +70,6 @@ const resolveOAuthUser = async (ctx: Ctx, rec: Row): Promise<string> => {
   }
   await noteSignup(ctx, userId, email);
   return userId;
-};
-
-const IDENTITY_USER = "SELECT u.id, u.is_employer FROM user_identities i JOIN users u ON u.id = i.user_id WHERE i.provider = $1 AND i.provider_subject = $2";
-const BY_PROVIDER = "SELECT id, is_employer FROM users WHERE provider = $1 AND provider_subject = $2";
-
-export const completePersonalSocial = async (ctx: Ctx, rec: Row): Promise<Response> => {
-  const provider = String(rec.provider ?? "");
-  const subject = String(rec.provider_subject ?? "");
-  const wanted = rec.account_type === "EMPLOYER" ? "EMPLOYER" : "PERSONAL";
-  const found = await one(ctx.deps.query, IDENTITY_USER, [provider, subject])
-    ?? await one(ctx.deps.query, BY_PROVIDER, [provider, subject]);
-  const profile = { name: String(rec.display_name ?? ""), picture: rec.picture_url ? String(rec.picture_url) : null };
-  if (found) {
-    if (accountLabel(found) !== wanted) {throw emailTaken(found);}
-    const userId = String(found.id);
-    await clearDeletion(ctx, userId);
-    await fillProviderProfile(ctx, userId, profile);
-    return data(200, await issue(ctx, userId), ctx.rid);
-  }
-  const rawEmail = (rec.email === null || rec.email === undefined) || String(rec.email).trim() === "" ? null : String(rec.email).trim().toLowerCase();
-  const verified = asBool(rec.email_verified) && (rawEmail !== null && rawEmail !== undefined);
-  if (provider !== "apple" && !verified) {throw new HttpError(400, "EMAIL_NOT_VERIFIED", "email is not verified");}
-  const res = await createSocialAccount(ctx, { provider, subject, email: verified ? rawEmail : null, name: profile.name });
-  const created = await one(ctx.deps.query, IDENTITY_USER, [provider, subject]);
-  // The name went in with the account; only the photo is left.
-  if (created) {await fillProviderProfile(ctx, String(created.id), { ...profile, name: "" });}
-  return res;
 };
 
 export async function exchange(ctx: Ctx): Promise<Response> {

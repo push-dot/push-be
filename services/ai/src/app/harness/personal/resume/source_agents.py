@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 
 from app.harness.approval import site_host
 from app.harness.evidence_loop.stage import Task, run_stage
+from app.harness.evidence_loop.subagent import Tool
 from app.harness.evidence_loop.verify import fact_check
 from app.harness.personal.resume.subagent import (
     Corpus,
@@ -163,7 +164,7 @@ async def company_agent(model, search: Callable[[str, str], Awaitable[str]], pos
         corpus.texts[page.url] = page.text
         return {"url": page.url, "text": page.text[:_PAGE_LIMIT]}
 
-    tools = {
+    tools: dict[str, Tool] = {
         "search_company": (SearchArgs, run_search, lambda args: f"{args.company} · {args.focus}",
                            lambda result: f"출처 {len(result.get('sources') or [])}개"),
         "open_page": (OpenArgs, run_open,

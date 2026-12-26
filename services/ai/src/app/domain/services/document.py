@@ -1,32 +1,36 @@
 from __future__ import annotations
-from app.clock import utcnow
+
 import copy
 import json
+from builtins import list as List
 from dataclasses import dataclass
-from datetime import datetime
-from typing import Optional
+from typing import cast
 from uuid import UUID, uuid4
 
+from app.clock import utcnow
 from app.db import DB, NotFoundError
 from app.domain import content as dc
 from app.domain import entities as ent
+from app.domain.content import code_point_slice
 from app.domain.errors import (
-    document_not_finalized, internal,
-    invalid_transition, map_revision_err, not_found, revision_conflict,
-    unsupported_claim, validation_field,
+    document_not_finalized,
+    internal,
+    invalid_transition,
+    map_revision_err,
+    not_found,
+    revision_conflict,
+    unsupported_claim,
+    validation_field,
 )
 from app.domain.services.ai import AIGate
 from app.domain.services.approval import ApprovalService, hash_json
 from app.domain.services.evidence import request_ingest
-from app.domain.content import code_point_slice
 from app.domain.validators import code_point_len, hash_bytes
 from app.infrastructure.store_applications import ApplicationStore
 from app.infrastructure.store_documents import DocumentStore
 from app.infrastructure.store_evidence import EvidenceStore
 from app.infrastructure.store_operations import OperationStore
 from app.jsonutil import to_jsonable
-
-
 
 EXPORT_PDF = "PDF"
 EXPORT_DOCX = "DOCX"
@@ -81,31 +85,31 @@ class DocumentService:
         self.ai = ai
         self.core = None
 
-    async def list(self, user_id: UUID, application_id: Optional[UUID],
-                   kind: Optional[str], page):
+    async def list(self, user_id: UUID, application_id: UUID | None,
+                   kind: str | None, page):
         try:
             return await self.documents.list(user_id, application_id, kind, page)
-        except Exception:
-            raise internal()
+        except Exception as err:
+            raise internal() from err
 
     async def get(self, user_id: UUID, id_: UUID) -> ent.Document:
         try:
             return await self.documents.get(user_id, id_)
         except NotFoundError:
-            raise not_found()
-        except Exception:
-            raise internal()
+            raise not_found() from None
+        except Exception as err:
+            raise internal() from err
 
-    async def create(self, user_id: UUID, application_id: Optional[UUID],
+    async def create(self, user_id: UUID, application_id: UUID | None,
                      title: str, kind: str, template: str,
                      language: str) -> ent.Document:
         if application_id is not None:
             try:
                 await self.applications.get(user_id, application_id)
             except NotFoundError:
-                raise not_found()
-            except Exception:
-                raise internal()
+                raise not_found() from None
+            except Exception as err:
+                raise internal() from err
         validate_document_input(title, kind, template)
         template = ent.stored_document_template(template)
         now = utcnow()
@@ -115,8 +119,8 @@ class DocumentService:
             status=ent.DOC_DRAFT, created_at=now, updated_at=now)
         try:
             await self.documents.create(d)
-        except Exception:
-            raise internal()
+        except Exception as err:
+            raise internal() from err
         return d
 
     async def set_template(self, user_id: UUID, doc_id: UUID, expected: int,
@@ -137,26 +141,26 @@ class DocumentService:
                 try:
                     await self.documents.update(d, expected)
                 except Exception as err:
-                    raise map_revision_err(err)
+                    raise map_revision_err(err) from err
                 d.revision = expected + 1
             out = d
 
         await self.db.run(work)
-        return out
+        return cast("ent.Document", out)
 
     async def _get_mutable(self, user_id: UUID, id_: UUID) -> ent.Document:
         try:
             d = await self.documents.get(user_id, id_)
         except NotFoundError:
-            raise not_found()
-        except Exception:
-            raise internal()
+            raise not_found() from None
+        except Exception as err:
+            raise internal() from err
         if d.status == ent.DOC_ARCHIVED:
             raise invalid_transition("document is archived")
         return d
 
-    async def _verify_blocks(self, user_id: UUID, application_id: UUID,
-                             blocks: list[ent.Block]) -> dict:
+    async def _verify_blocks(self, user_id: UUID, application_id: UUID | None,
+                             blocks: List[ent.Block]) -> dict:
         loaded: dict = {}
         for b in blocks:
             if not b.evidence_refs:
@@ -170,7 +174,7 @@ class DocumentService:
                         e = await self.evidence.get(user_id, ref.evidence_id)
                     except NotFoundError:
                         raise validation_field(
-                            "blocks", "evidence " + str(ref.evidence_id) + " not found")
+                            "blocks", "evidence " + str(ref.evidence_id) + " not found") from None
                     loaded[ref.evidence_id] = e
                 if e.archived:
                     raise validation_field(
@@ -186,7 +190,7 @@ class DocumentService:
         return loaded
 
     async def create_version(self, user_id: UUID, doc_id: UUID, expected: int,
-                             content: dict, blocks: list[ent.Block],
+                             content: dict, blocks: List[ent.Block],
                              change_note: str) -> tuple[ent.Document, ent.DocumentVersion]:
         out_doc = out_ver = None
 
@@ -215,13 +219,13 @@ class DocumentService:
             try:
                 await self.documents.update(d, expected)
             except Exception as err:
-                raise map_revision_err(err)
+                raise map_revision_err(err) from err
             d.revision = expected + 1
             out_doc, out_ver = d, v
 
         await self.db.run(work)
         await request_ingest(self.core, user_id, {"documentId": str(doc_id)})
-        return out_doc, out_ver
+        return cast("ent.Document", out_doc), cast("ent.DocumentVersion", out_ver)
 
     async def get_version(self, user_id: UUID, doc_id: UUID,
                           version_id: UUID) -> ent.DocumentVersion:
@@ -229,14 +233,14 @@ class DocumentService:
         try:
             return await self.documents.get_version(user_id, doc_id, version_id)
         except NotFoundError:
-            raise not_found()
-        except Exception:
-            raise internal()
+            raise not_found() from None
+        except Exception as err:
+            raise internal() from err
 
     async def generate(self, user_id: UUID, doc_id: UUID, expected: int,
-                       evidence_ids: list[UUID], analysis_id: Optional[UUID],
-                       ai: Optional[ent.AiOptions],
-                       language: Optional[str]) -> ent.Operation:
+                       evidence_ids: List[UUID], analysis_id: UUID | None,
+                       ai: ent.AiOptions | None,
+                       language: str | None) -> ent.Operation:
         await self.ai.check(user_id, ai)
         op = None
 
@@ -254,7 +258,7 @@ class DocumentService:
                     e = await self.evidence.get(user_id, eid)
                 except NotFoundError:
                     raise validation_field(
-                        "evidenceIds", "evidence " + str(eid) + " not found")
+                        "evidenceIds", "evidence " + str(eid) + " not found") from None
                 if e.archived:
                     raise validation_field(
                         "evidenceIds", "evidence " + str(eid) + " is archived")
@@ -285,7 +289,7 @@ class DocumentService:
             try:
                 await self.documents.update(d, expected)
             except Exception as err:
-                raise map_revision_err(err)
+                raise map_revision_err(err) from err
             d.revision = expected + 1
             op = ent.Operation(
                 id=uuid4(), user_id=user_id, type=ent.OP_DOCUMENT_GENERATE,
@@ -298,12 +302,12 @@ class DocumentService:
 
         await self.db.run(work)
         await request_ingest(self.core, user_id, {"documentId": str(doc_id)})
-        return op
+        return cast("ent.Operation", op)
 
     async def create_revision(self, user_id: UUID, doc_id: UUID, expected: int,
                               version_id: UUID, selection: ent.Selection,
                               action: str, instruction: str,
-                              ai: Optional[ent.AiOptions]) -> ent.Operation:
+                              ai: ent.AiOptions | None) -> ent.Operation:
         await self.ai.check(user_id, ai)
         if not ent.valid_revision_action(action):
             raise validation_field("action", "unsupported action")
@@ -321,7 +325,7 @@ class DocumentService:
             try:
                 v = await self.documents.get_version(user_id, doc_id, version_id)
             except NotFoundError:
-                raise not_found()
+                raise not_found() from None
             if not any(selection.text in b.text for b in v.blocks):
                 raise validation_field(
                     "selection",
@@ -345,7 +349,7 @@ class DocumentService:
             await self.ops.create(op)
 
         await self.db.run(work)
-        return op
+        return cast("ent.Operation", op)
 
     def _version_hash(self, v: ent.DocumentVersion) -> str:
         return hash_json({"kind": ent.APPROVAL_DOCUMENT_FINALIZE, "versionId": v.id,
@@ -363,7 +367,7 @@ class DocumentService:
             try:
                 v = await self.documents.get_version(user_id, doc_id, version_id)
             except NotFoundError:
-                raise not_found()
+                raise not_found() from None
             blocks = copy.deepcopy(v.blocks)
             refs = await self._verify_blocks(user_id, d.application_id, blocks)
             for b in blocks:
@@ -384,7 +388,7 @@ class DocumentService:
             try:
                 await self.documents.update(d, expected)
             except Exception as err:
-                raise map_revision_err(err)
+                raise map_revision_err(err) from err
             d.revision = expected + 1
             if d.application_id is not None:
                 await self.applications.add_event(ent.ApplicationEvent(
@@ -396,7 +400,7 @@ class DocumentService:
             out = d
 
         await self.db.run(work)
-        return out
+        return cast("ent.Document", out)
 
     async def create_export(self, user_id: UUID, doc_id: UUID, version_id: UUID,
                             format_: str, renderer_version: str) -> ent.DocumentExport:
@@ -411,11 +415,11 @@ class DocumentService:
             try:
                 d = await self.documents.get(user_id, doc_id)
             except NotFoundError:
-                raise not_found()
+                raise not_found() from None
             try:
                 v = await self.documents.get_version(user_id, doc_id, version_id)
             except NotFoundError:
-                raise not_found()
+                raise not_found() from None
             if d.finalized_version_id is None or d.finalized_version_id != v.id:
                 raise document_not_finalized(
                     "only the finalized version can be exported")
@@ -432,4 +436,4 @@ class DocumentService:
             out = e
 
         await self.db.run(work)
-        return out
+        return cast("ent.DocumentExport", out)

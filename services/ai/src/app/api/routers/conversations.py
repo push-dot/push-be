@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import hashlib
 import secrets
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Request
 
+from app.api.deps import current_user, data, page_body, page_request, param_id
 from app.db import NotFoundError
 from app.domain.a2ui import version_of
 from app.domain.chat_turns import card_ids, card_resolution, turn_events, turn_view
@@ -14,7 +15,6 @@ from app.domain.pagination import Cursor, new_page
 from app.infrastructure.store_chat_jobs import assistant_message_id, user_message_id
 from app.infrastructure.store_conversations import ConversationStore
 from app.infrastructure.store_turns import TurnStore
-from app.api.deps import current_user, data, page_body, page_request, param_id
 
 router = APIRouter()
 
@@ -28,7 +28,7 @@ async def _visible_conversation(request: Request, id_: str):
     try:
         return await _shares(request).get(current_user(request).id, conversation_id)
     except NotFoundError:
-        raise not_found()
+        raise not_found() from None
 
 
 SHARE_TTL = timedelta(days=30)
@@ -45,7 +45,7 @@ async def _owned_conversation(request: Request, id_: str):
 async def share_conversation(id: str, request: Request):
     conversation = await _owned_conversation(request, id)
     token = secrets.token_urlsafe(32)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     expires_at = now + SHARE_TTL
     await _shares(request).put_share(
         conversation.id, hashlib.sha256(token.encode()).hexdigest(), now, expires_at)
@@ -68,7 +68,7 @@ async def revoke_conversation_share(id: str, request: Request):
 async def get_shared_conversation(token: str, request: Request):
     store = _shares(request)
     row = await store.share_by_hash(
-        hashlib.sha256(token.encode()).hexdigest(), datetime.now(timezone.utc))
+        hashlib.sha256(token.encode()).hexdigest(), datetime.now(UTC))
     if row is None:
         raise not_found()
     messages = await store.list_share_messages(row["conversation_id"], row["shared_at"])

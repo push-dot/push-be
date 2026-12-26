@@ -10,12 +10,14 @@ import { noteSignup } from "../signup-risk.ts";
 import type { JsonObject } from "../json.ts";
 import type { Ctx } from "../types.ts";
 import { finishSignInStep } from "../sign-in-repeat.ts";
-import { clearDeletion, emailTaken, issue, revokeAll } from "./auth.ts";
+import { revokeAll } from "./auth.ts";
 import { TERMS_VERSION, agreedTermsVersion } from "../terms-versions.ts";
 import { SIGNUP_COLUMNS, createEmployer, dispatchEmployerSignup, missingStep } from "./employer-signup.ts";
 import { consumeMailCode, matchMailCode, sendMailCode } from "./mail-code.ts";
 import { codeOf } from "./phone-auth.ts";
 import { readObject } from "./recruiting-shared.ts";
+import { clearDeletion, issue } from "./auth-session.ts";
+import { emailTaken } from "./social-sign-in.ts";
 
 const HOUR_MS = 60 * 60 * 1000;
 const PASSWORD_MIN = 8;
@@ -31,13 +33,13 @@ const SIGNUP_CODE_SUBJECT = "[Push] 이메일 인증 코드";
 let decoy: string | null = null;
 const decoyHash = async (): Promise<string> => (decoy ??= await hashPassword(crypto.randomUUID()));
 
-const limitEmail = async (ctx: Ctx, kind: "login" | "login-h" | "login-ip" | "mail" | "signup-ip" | "signup-code-ip", email: string, limit: number, windowMinutes = 1): Promise<void> => {
+export const limitEmail = async (ctx: Ctx, kind: "login" | "login-h" | "login-ip" | "mail" | "signup-ip" | "signup-code-ip" | "signup-invite-ip", email: string, limit: number, windowMinutes = 1): Promise<void> => {
   if (!(await allow(ctx.deps.query, kind, email, limit, ctx.now.getTime(), 1, windowMinutes))) {
     throw new HttpError(429, "RATE_LIMITED", "too many requests", { retryAfterSec: windowMinutes * 60 });
   }
 };
 
-const requireString = (body: JsonObject, key: string): string => {
+export const requireString = (body: JsonObject, key: string): string => {
   const value = body[key];
   if (typeof value !== "string" || !value) {throw new HttpError(400, "VALIDATION_ERROR", "invalid request body");}
   return value;
@@ -50,7 +52,7 @@ const requireEmail = (value: unknown): string => {
   return value.trim().toLowerCase();
 };
 
-const requirePassword = (value: unknown): string => {
+export const requirePassword = (value: unknown): string => {
   const length = typeof value === "string" ? Array.from(value).length : 0;
   if (typeof value !== "string" || length < PASSWORD_MIN || length > PASSWORD_MAX) {
     throw fieldError("password", "must be 8 to 128 characters");
@@ -58,7 +60,7 @@ const requirePassword = (value: unknown): string => {
   return value;
 };
 
-const requireDisplayName = (value: unknown): string => {
+export const requireDisplayName = (value: unknown): string => {
   if (typeof value !== "string" || value.trim().length === 0 || Array.from(value.trim()).length > 80) {
     throw fieldError("displayName", "must be 1 to 80 characters");
   }
@@ -70,7 +72,15 @@ const requireAccountType = (value: unknown): "EMPLOYER" => {
   return "EMPLOYER";
 };
 
-const mailerOf = (ctx: Ctx): Mailer => ctx.deps.mailer ?? createMailer(ctx.env, ctx.deps.fetch);
+// The agreement record (약관·처리방침) needs the client to say yes; a missing box is not a yes.
+export const requireAgreedTerms = (ctx: Ctx, body: JsonObject): string => {
+  if (body.agreeTerms !== true) {throw fieldError("agreeTerms", "must be true");}
+  const termsVersion = agreedTermsVersion(body.termsVersion, ctx.env, ctx.now);
+  if (termsVersion === null) {throw fieldError("termsVersion", "is not a version that can be agreed to now");}
+  return termsVersion;
+};
+
+const mailerOf = (ctx: Ctx): Mailer => ctx.deps.mailer ?? createMailer(ctx.env, ctx.deps);
 
 const originOf = (ctx: Ctx): string => (ctx.env.APP_WEB_ORIGIN || "http://localhost:5174").replace(/\/$/, "");
 
@@ -130,10 +140,7 @@ const signup = async (ctx: Ctx): Promise<Response> => {
   const accountType = requireAccountType(body.accountType);
   requireCompanyMail(email);
   const displayName = requireDisplayName(body.displayName);
-  // The agreement record (약관·처리방침) needs the client to say yes; a missing box is not a yes.
-  if (body.agreeTerms !== true) {throw fieldError("agreeTerms", "must be true");}
-  const termsVersion = agreedTermsVersion(body.termsVersion, ctx.env, ctx.now);
-  if (termsVersion === null) {throw fieldError("termsVersion", "is not a version that can be agreed to now");}
+  const termsVersion = requireAgreedTerms(ctx, body);
   // Reference data is a personal feature; employer accounts never opt in.
   const consent = false;
   await limitEmail(ctx, "signup-ip", await ipLimitKey(ctx.env.AI_SHARED_SECRET, clientIp(ctx.request)), SIGNUP_IP_PER_MINUTE);

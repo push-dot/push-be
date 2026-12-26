@@ -8,7 +8,6 @@ from uuid import uuid4
 
 import httpx
 import pytest
-from fakeredis.aioredis import FakeRedis
 
 from app.clock import utcnow
 from app.db import DB, _init_conn
@@ -23,6 +22,7 @@ from app.queue.worker import Worker
 from tests.credit_helpers import available, grant, job
 from tests.harness_fakes import Rows, service
 from tests.permits import PERMIT
+from tests.queue_redis import GroupCheckedRedis as FakeRedis
 from tests.test_reported_cost import DEEPSEEK, _Gate, _Lines, _usage
 from tests.test_turn_charge_pg import _open_holds
 

@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+from types import SimpleNamespace
 from uuid import uuid4
 
+import pytest
 from langchain_core.messages import AIMessage
 from pydantic import BaseModel
 
-from app.harness.personal.resume import explore
+from app.harness.personal.resume import explore, run_helpers
 from app.harness.personal.resume.explore import Budget, run_explore
 from app.harness.policy import Tier
 from app.harness.tools import ToolContext, ToolSpec
@@ -511,3 +513,40 @@ async def test_late_or_failed_github_parts_are_reported_and_a_failed_repo_is_rea
     assert out["stage_failed"] == ["github:acme-labs/shop-api"]
     assert out["stage_late"] == ["github:acme-labs/shop-web"]
     assert calls.count("acme-labs/shop-api") == 2
+
+
+@pytest.mark.parametrize(("page", "focus"), [
+    ("자격요건\n- Python\n- Kafka\n우대사항\n- Kubernetes\n- Python", "Python, Kafka, Kubernetes"),
+    ("회사 소개", ""),
+])
+async def test_without_job_terms_the_github_reader_looks_for_the_postings_terms(monkeypatch, page, focus):
+    seen = []
+
+    async def reader(model, owner, name, **kwargs):
+        seen.append(kwargs["focus"])
+        return {"error": "stop"}
+
+    async def target(ctx, repo):
+        return "acme-labs", "shop-web"
+
+    async def nothing(*_args):
+        return []
+
+    async def loop(chat, current, ctx, **kwargs):
+        await kwargs["agent"]("acme-labs/shop-web", "")
+        return {}
+
+    monkeypatch.setattr(run_helpers, "github_agent", reader)
+    monkeypatch.setattr(run_helpers, "_repo_target", target)
+    monkeypatch.setattr(run_helpers, "_github_targets", nothing)
+    monkeypatch.setattr(run_helpers, "run_explore", loop)
+    monkeypatch.setattr(run_helpers, "user_plan", nothing)
+    monkeypatch.setattr(run_helpers, "_phase_context", nothing)
+    monkeypatch.setattr(run_helpers, "phase_instructions", lambda *_args: "")
+    monkeypatch.setattr(run_helpers, "_context", lambda *_args: _ctx())
+    monkeypatch.setattr(run_helpers, "attachment_reader", lambda *_args: None)
+    monkeypatch.setattr(run_helpers, "budget_for", lambda _plan: _BUDGET)
+
+    await run_helpers.explore(SimpleNamespace(db=None), object(), {"inputs": {"pages": {"u": page}}})
+
+    assert seen == [focus]

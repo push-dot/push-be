@@ -605,8 +605,8 @@ def test_intake_panel_rows_from_inputs():
     sections = intake_panel(inputs, {"github": {"username": "seojun-kim"}})
     materials = next(section for section in sections if section["id"] == "materials")
     assert [row["sub"] for row in materials["options"]] == [
-        "보관함 › 서류",  # noqa: RUF001 - the menu path as the app writes it
-        "홈 › 북마크 공고",  # noqa: RUF001 - the menu path as the app writes it
+        "보관함 › 서류",
+        "홈 › 북마크 공고",
         "이력서에서 찾았어요",
     ]
     assert materials["options"][0]["label"] == "김서준_백엔드_이력서_2026.pdf"

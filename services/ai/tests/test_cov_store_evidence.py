@@ -10,7 +10,10 @@ from app.db import ConflictError, NotFoundError
 from app.domain.entities import CareerEvidence, Source
 from app.domain.pagination import Cursor
 from app.infrastructure.store_evidence import (
-    _EVIDENCE_COLS, _SOURCE_COLS, EvidenceStore, SourceStore,
+    _EVIDENCE_COLS,
+    _SOURCE_COLS,
+    EvidenceStore,
+    SourceStore,
 )
 from tests.cov_fakes import NOW, USER, assert_scoped, entity, fake_db, page, row
 

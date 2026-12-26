@@ -86,16 +86,14 @@ async def _run(graph, payload, config):
     async for _mode, _chunk in graph.astream(payload, config, stream_mode=["custom", "values"]):
         pass
     snap = await graph.aget_state(config)
-    events = []
     for task in snap.tasks:
-        for item in getattr(task, "interrupts", ()) or ():
+        for _item in getattr(task, "interrupts", ()) or ():
             pass
     # custom events are not on the snapshot; collect them from a second pass? no.
     return snap
 
 
 async def _drive(graph, config, first):
-    posted = []
     seen = []
     payload = first
     for _ in range(24):
@@ -543,7 +541,7 @@ async def test_scenario_c_goes_to_design():
 
 async def test_scenario_b_asks_for_the_feedback_then_goes_to_craft():
     graph = _graph(_Approvals(), model=_PhaseModel({"analyze": {"scenario": "B"}}))
-    gates, titles, _snap = await _until_done(graph, _config(), _base(phase="analyze"))
+    gates, _titles, _snap = await _until_done(graph, _config(), _base(phase="analyze"))
     assert "strategy" not in gates
     assert "feedback" in gates
     assert "craft" not in gates
@@ -628,7 +626,7 @@ async def test_blueprint_mode_never_enters_craft():
     })
     graph = _graph(_Approvals(), model=model)
     config = _config()
-    gates, titles, choices, snap = await _blueprint(
+    gates, _titles, choices, snap = await _blueprint(
         graph, config, _base(phase="analyze", work_mode="experience_blueprint"),
         lambda _snap: False,
     )

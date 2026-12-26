@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { AUTH_CACHE_TTL_MS, AuthCache } from "../src/auth-cache.ts";
-import { resolveUser } from "../src/routes/auth.ts";
 import { ctxFor } from "../test-support/recorder.ts";
 import type { Deps } from "../src/handler.ts";
+import { resolveUser } from "../src/routes/auth-session.ts";
 
 const NOW = Date.parse("2026-11-26T00:00:00Z");
 const EXPIRES = new Date(NOW + 900_000).toISOString();

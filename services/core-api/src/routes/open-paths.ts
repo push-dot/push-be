@@ -17,6 +17,7 @@ const PUBLIC = new Set([
 const EMAIL_PUBLIC = new Set([
   "/api/v1/auth/email/signup",
   "/api/v1/auth/email/verify",
+  "/api/v1/auth/email/signup/invite",
   "/api/v1/auth/email/signup/code",
   "/api/v1/auth/email/signup/business",
   "/api/v1/auth/email/signup/phone/send",

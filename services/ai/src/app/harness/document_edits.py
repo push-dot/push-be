@@ -35,6 +35,6 @@ async def apply_edit(core: CoreClient, user_id, diff: dict, target: dict | None 
             json=body,
             idempotency_key=key)
     except CoreError as err:
-        raise DomainError(err.status, err.code, err.message)
-    except httpx.HTTPError:
-        raise DomainError(502, "PROVIDER_ERROR", "core request failed")
+        raise DomainError(err.status, err.code, err.message) from err
+    except httpx.HTTPError as err:
+        raise DomainError(502, "PROVIDER_ERROR", "core request failed") from err

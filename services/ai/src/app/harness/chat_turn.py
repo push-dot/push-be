@@ -223,7 +223,7 @@ def _heal(spec, payload: dict[str, Any], conversation: dict[str, Any], snapshot,
 async def _seed_flow(runtime, payload: dict[str, Any], conversation: dict[str, Any], text: str, state: dict[str, Any]) -> None:
     """The context of a turn outside a flow, and the flow a saved state or a quick start opens."""
     saved = _saved_resume(conversation.get("resume_state"))
-    context = payload.get("context") if isinstance(payload.get("context"), dict) else {}
+    context: Any = payload.get("context") if isinstance(payload.get("context"), dict) else {}
     evidence_ids = [str(item) for item in context.get("evidenceIds") or []]
     if evidence_ids:
         state["context"] = {
@@ -366,12 +366,15 @@ async def _close_turn(
         # Not awaited: the answer's end does not wait for the embedding server.
         spawn(_remember_turn(runtime.svc.db, payload, strip_exfil(reply, seen)), name=MEMORY_SAVE)
     run = current_run.get()
-    if run is not None and run.offer and not (sent.done or {}).get("awaiting"):
+    if (
+        run is not None and run.offer
+        and not (sent.done or {}).get("awaiting")
         # The app takes a tap only on the card the last waiting status names.
-        if await _is_pending(runtime.svc.db, run.offer):
-            status = waiting_event(run.offer, "answer")
-            if status is not None:
-                yield "custom", status
+        and await _is_pending(runtime.svc.db, run.offer)
+    ):
+        status = waiting_event(run.offer, "answer")
+        if status is not None:
+            yield "custom", status
     found = listed()
     if sent.done is not None:
         extra = {"operation": to_jsonable(operation)} if operation is not None else {}

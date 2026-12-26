@@ -15,7 +15,7 @@ from app.framework.provider_failure import (
     provider_failure,
 )
 from app.framework.untrusted import as_data, page_text, ungrounded_mentions
-from app.harness import memory
+from app.harness import memory, tool_results
 from app.harness.graph import astream_harness, build_harness_graph
 from app.harness.personal.document_tools import _get_document
 from app.harness.personal.reading_tools import _recall_result
@@ -88,11 +88,11 @@ def test_shorten_keeps_the_full_result_for_recall_result():
         ToolMessage(content=wrapped, tool_call_id="c1", id="t1"),
         ToolMessage(content="ok", tool_call_id="c2", id="t2"),
     ]
-    replaced = memory.shorten_tool_results(messages)
+    replaced = tool_results.shorten_tool_results(messages)
     assert replaced
     assert replaced[0].additional_kwargs["original_tool_result"] == wrapped
 
-    page = memory.recall_tool_result("c1", 0, 100)
+    page = tool_results.recall_tool_result("c1", 0, 100)
     assert page is not None
     assert page["text"] == wrapped[:100]
     assert page["next_offset"] == 100

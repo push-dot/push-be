@@ -1,8 +1,5 @@
 from __future__ import annotations
 
-import os
-from pathlib import Path
-
 import pytest
 
 from app.api.gateway_secret import SharedSecretMiddleware, secrets_match

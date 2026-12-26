@@ -12,7 +12,7 @@ from itertools import islice
 from typing import Any, Final
 from uuid import UUID, uuid5
 
-from app.framework.permit import CONSENT_REQUIRED, AiPermit
+from app.framework.permit import AiPermit
 
 VISION_MAX_PAGES: Final = 5
 VISION_RENDER_DPI: Final = 200

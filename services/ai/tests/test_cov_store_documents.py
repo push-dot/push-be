@@ -4,12 +4,19 @@ import pytest
 
 from app.db import ConflictError, NotFoundError
 from app.domain.entities import (
-    Block, Document, DocumentExport, DocumentVersion, ExportResult, ExportValidation,
+    Block,
+    Document,
+    DocumentExport,
+    DocumentVersion,
+    ExportResult,
+    ExportValidation,
     RevisionProposal,
 )
 from app.domain.pagination import Cursor
 from app.infrastructure.store_documents import (
-    _DOC_COLS, _VERSION_COLS, DocumentStore,
+    _DOC_COLS,
+    _VERSION_COLS,
+    DocumentStore,
 )
 from tests.cov_fakes import NOW, USER, assert_scoped, entity, fake_db, page, row
 

@@ -41,7 +41,7 @@ export const recordOpsAlert = async (
   const key = (written ? mail?.key : mail?.keyIfUnwritten) ?? `ops:${kind}:${ctx.now.toISOString().slice(0, 13)}`;
   try {
     const { createMailer } = await import("../mail/mailer.ts");
-    await createMailer(ctx.env, ctx.deps.fetch).send({
+    await createMailer(ctx.env, ctx.deps).send({
       to,
       subject: `[${staging ? "push-be staging" : "push-be"}] ${mail?.subject ?? kind}`,
       text: detail.slice(0, 2000),

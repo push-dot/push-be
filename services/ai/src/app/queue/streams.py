@@ -6,7 +6,15 @@ from uuid import UUID
 
 from redis.exceptions import ResponseError
 
-from app.queue.config import DEAD_QUEUE, DELAYED_KEY, FOLLOWUP_KEY, PAUSE_PREFIX, QUEUE_GROUPS, STREAM_KEEP, STREAM_MAXLEN
+from app.queue.config import (
+    DEAD_QUEUE,
+    DELAYED_KEY,
+    FOLLOWUP_KEY,
+    PAUSE_PREFIX,
+    QUEUE_GROUPS,
+    STREAM_KEEP,
+    STREAM_MAXLEN,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -169,7 +177,7 @@ class StreamQueue:
         if not queues:
             return set()
         flags = await self.redis.mget([PAUSE_PREFIX + queue for queue in queues])
-        return {queue for queue, flag in zip(queues, flags) if flag is not None}
+        return {queue for queue, flag in zip(queues, flags, strict=False) if flag is not None}
 
     async def pause(self, queue: str) -> None:
         await self.redis.set(PAUSE_PREFIX + queue, "1")

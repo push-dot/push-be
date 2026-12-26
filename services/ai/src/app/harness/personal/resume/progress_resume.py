@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from app.domain.app_screens import SCREENS
 from app.harness.personal.resume.progress import (
     _GITHUB,
@@ -73,7 +75,7 @@ _TONE_OPTIONS = (
 
 
 def _github_found_label(analysis: dict) -> str:
-    found = analysis.get("github") if isinstance(analysis.get("github"), dict) else {}
+    found: Any = analysis.get("github") if isinstance(analysis.get("github"), dict) else {}
     url = str(found.get("url") or "").strip()
     if url:
         return url
@@ -91,14 +93,14 @@ def _material_rows(inputs: dict, analysis: dict) -> list[dict]:
     if file_name:
         sub = SCREENS["documents"].ko if inputs.get("documentId") else "올린 파일"
         rows.append({"id": "m_file", "label": file_name, "sub": sub, "action": "change"})
-    posting = inputs.get("posting") if isinstance(inputs.get("posting"), dict) else {}
+    posting: Any = inputs.get("posting") if isinstance(inputs.get("posting"), dict) else {}
     company = str(posting.get("company") or "").strip()
     title = str(posting.get("title") or "").strip()
     if company or title:
         row = {
             "id": "m_posting",
             "label": title or company,
-            "sub": "홈 › 북마크 공고" if inputs.get("postingId") else "붙여넣은 링크",  # noqa: RUF001  the sign the screen shows
+            "sub": "홈 › 북마크 공고" if inputs.get("postingId") else "붙여넣은 링크",
             "action": "change",
         }
         if company:
@@ -107,7 +109,7 @@ def _material_rows(inputs: dict, analysis: dict) -> list[dict]:
     links = github_links(inputs.get("github"))
     provided = ", ".join(links)
     page = ""
-    pages = inputs.get("pages") if isinstance(inputs.get("pages"), dict) else {}
+    pages: Any = inputs.get("pages") if isinstance(inputs.get("pages"), dict) else {}
     for url in pages:
         if _github_page(str(url)):
             page = str(url)

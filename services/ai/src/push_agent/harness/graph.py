@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Hashable
 from uuid import UUID
 
 from langgraph.graph import END, START, StateGraph
@@ -14,7 +15,6 @@ from app.harness.memory import memory_update, merge_memory
 from app.harness.status import acting_user, job_of
 from app.harness.tools import ToolContext, call_structured, emit
 from app.harness.turn import turn_model
-
 
 _GATE = ("SELECT 1 FROM approvals WHERE id = $1 AND conversation_id = $2 "
          "AND kind = 'EMPLOYER_GATE' AND status = 'CONSUMED' AND option_id = $3 "
@@ -144,7 +144,7 @@ def build_employer_graph(agent, tools, after_agent, checkpointer, *, db, core=No
         db=db, generate_for=generate_for, research_text=research_text,
         plan_of=lambda _state: current_employer_plan() or "", call_tool=call_tool,
         model_for=lambda _state: turn_model.get(), claim_gate=claim_gate)
-    flow_nodes = {f"{name}_flow": f"{name}_flow" for name in FLOWS}
+    flow_nodes: dict[Hashable, str] = {f"{name}_flow": f"{name}_flow" for name in FLOWS}
 
     def _target(state) -> str:
         flow = flow_of(state)

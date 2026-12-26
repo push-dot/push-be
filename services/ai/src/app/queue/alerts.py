@@ -2,6 +2,7 @@ import json
 import logging
 import os
 from datetime import datetime, timedelta
+from typing import Any, cast
 from uuid import uuid4
 
 import httpx
@@ -34,7 +35,7 @@ GREEN = 0x2ECC71
 async def redis_conditions(queue, now) -> dict:
     waits = {name: (await queue.stream_stats(name, group, now))["oldestAgeSec"]
              for name, group in QUEUE_GROUPS.items()}
-    worst = max(waits, key=waits.get)
+    worst = max(waits, key=cast("Any", waits.get))
     dead = await queue.dead_since(now - DEAD_WINDOW)
     refused = [str(key).split(":")[2] async for key in queue.redis.scan_iter(match="circuit:provider:*:failures")]
     since = (now - SERVER_ERROR_WINDOW).timestamp()
@@ -147,7 +148,7 @@ class Alerts:
             if not ids:
                 continue
             if redis is None:
-                fresh = set(ids) - self.told
+                fresh: Any = set(ids) - self.told
                 self.told |= fresh
             else:
                 key = ALERT_PREFIX + name

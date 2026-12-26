@@ -175,7 +175,7 @@ async def test_a_scan_carries_why_it_is_not_read_until_it_is(db):
 async def test_a_running_turn_replays_its_status_and_names_the_seq_to_reattach_after(db):
     user = await person(db)
     try:
-        bot, thread = await bot_with_thread(db, user, "push")
+        _bot, thread = await bot_with_thread(db, user, "push")
         job = await turn(db, user, thread, "RUNNING", NOW, ANSWERED[:5], "하나 더")
         last = await db.q().fetchval("SELECT max(id) FROM chat_events WHERE job_id = $1", job)
 
@@ -232,7 +232,7 @@ async def test_compaction_keeps_what_a_reopened_chat_shows_and_runs_once(db):
         tokens = [("status", {"text": "생각 중", "phase": "thinking", "since": "x"})]
         for i in range(200):
             tokens += [("token", {"text": f"{i},"}), ("status", {"text": "생각 중", "phase": "thinking", "since": "x"})]
-        finished = await turn(db, user, thread, "DONE", NOW - timedelta(minutes=11), tokens + [("done", {})], "길게")
+        finished = await turn(db, user, thread, "DONE", NOW - timedelta(minutes=11), [*tokens, ("done", {})], "길게")
         fresh = await turn(db, user, thread, "DONE", NOW - timedelta(minutes=1), ANSWERED, "방금")
         web_job = await turn(db, user, web, "DONE", NOW - timedelta(minutes=11), ANSWERED, "웹")
         http = client(db, user)
