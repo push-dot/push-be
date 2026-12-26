@@ -1,7 +1,9 @@
 import { isUndefinedColumn, isUnique, one, query } from "../db.ts";
-import type { Row } from "../db.ts";
+import type { Query, Row } from "../db.ts";
 import { requireCompanyMail } from "../free-mail.ts";
 import { HttpError, data, noContent, randomToken, sha256Hex } from "../http.ts";
+import { claimMail, releaseMail } from "../mail/mail-limit.ts";
+import type { MailLimit } from "../mail/mail-limit.ts";
 import { createMailer } from '../mail/mailer.ts';
 import type { Mailer } from '../mail/mailer.ts';
 import { ts } from "../page.ts";
@@ -12,6 +14,15 @@ import { SEATS_USED, lockedCompany, requireAdmin, planOf, usedOf, seatLimit, loa
 const INVITE_MS = 7 * 24 * 60 * 60 * 1000;
 const INVITE_SEAT = `WHERE (${SEATS_USED}) < $7`;
 const RESEND_COOLDOWN_MS = 60 * 1000;
+// Per company, new invitations and resends together; per address, over all companies.
+const INVITE_LIMITS: ReadonlyArray<MailLimit> = [
+  { by: "owner", kinds: ["INVITE"], max: 20, hours: 1, reason: "INVITE_COMPANY" },
+  { by: "owner", kinds: ["INVITE"], max: 50, hours: 24, reason: "INVITE_COMPANY" },
+  { by: "address", kinds: ["INVITE"], max: 3, hours: 24, reason: "MAIL_ADDRESS" },
+];
+// The newest, where a company holds more than one open row for an address.
+const OPEN_BY_EMAIL = "SELECT id, email, token_hash, expires_at FROM company_invites WHERE company_id = $1 AND lower(email) = lower($2) AND accepted_at IS NULL ORDER BY expires_at DESC, id DESC LIMIT 1";
+const OPEN_BY_ID = "SELECT id, email, token_hash, expires_at FROM company_invites WHERE id = $1::uuid AND company_id = $2::uuid AND accepted_at IS NULL";
 const ACCEPT_INVITE = "WITH claimed AS (UPDATE company_invites SET accepted_at = $3 WHERE id = $1 AND accepted_at IS NULL RETURNING company_id) INSERT INTO company_members (company_id, user_id, role, created_at) SELECT company_id, $2, 'MEMBER', $3 FROM claimed RETURNING company_id";
 
 const mailerOf = (ctx: Ctx): Mailer => ctx.deps.mailer ?? createMailer(ctx.env, ctx.deps);
@@ -53,44 +64,17 @@ const sendInvite = async (ctx: Ctx, email: string, raw: string): Promise<void> =
   });
 };
 
-const insertInvite = async (
-  ctx: Ctx,
-  inviteId: string,
-  companyId: string,
-  email: string,
-  hash: string,
-  expires: string,
-  nowIso: string,
-  limit: number,
-) => {
-  const params = [inviteId, companyId, email, hash, expires, nowIso, limit, ctx.user.id];
-  try {
-    return await lockedCompany(ctx, companyId, (q) => query(q,
-      `INSERT INTO company_invites (id, company_id, email, token_hash, expires_at, accepted_at, inviter_user_id)
-       SELECT $1, $2, $3, $4, $5, NULL, $8
-       ${INVITE_SEAT}`,
-      params));
-  } catch (error) {
-    if (!isUndefinedColumn(error)) {throw error;}
-    return await lockedCompany(ctx, companyId, (q) => query(q,
-      `INSERT INTO company_invites (id, company_id, email, token_hash, expires_at, accepted_at)
-       SELECT $1, $2, $3, $4, $5, NULL
-       ${INVITE_SEAT}`,
-      params.slice(0, 7)));
-  }
-};
+type Claim = { id: string; email: string; hash: string; expires: string; limit: number; withInviter: boolean };
 
-const updateInviteToken = async (ctx: Ctx, id: string, hash: string, expires: string): Promise<void> => {
-  try {
-    await query(ctx.deps.query,
-      "UPDATE company_invites SET token_hash = $2, expires_at = $3, inviter_user_id = $4 WHERE id = $1",
-      [id, hash, expires, ctx.user.id]);
-  } catch (error) {
-    if (!isUndefinedColumn(error)) {throw error;}
-    await query(ctx.deps.query,
-      "UPDATE company_invites SET token_hash = $2, expires_at = $3 WHERE id = $1",
-      [id, hash, expires]);
-  }
+const insertInvite = (ctx: Ctx, q: Query, companyId: string, claim: Claim) => {
+  const params = [claim.id, companyId, claim.email, claim.hash, claim.expires, ctx.now.toISOString(), claim.limit];
+  return claim.withInviter
+    ? query(q, `INSERT INTO company_invites (id, company_id, email, token_hash, expires_at, accepted_at, inviter_user_id)
+       SELECT $1, $2, $3, $4, $5, NULL, $8
+       ${INVITE_SEAT}`, [...params, ctx.user.id])
+    : query(q, `INSERT INTO company_invites (id, company_id, email, token_hash, expires_at, accepted_at)
+       SELECT $1, $2, $3, $4, $5, NULL
+       ${INVITE_SEAT}`, params);
 };
 
 const restoreInvite = async (ctx: Ctx, id: string, row: Row): Promise<void> => {
@@ -103,19 +87,59 @@ const restoreInvite = async (ctx: Ctx, id: string, row: Row): Promise<void> => {
 const RESEND_GUARD = `WHERE id = $1 AND company_id = $2 AND accepted_at IS NULL AND expires_at <= $5
        AND (expires_at > $6 OR (${SEATS_USED}) < $7)`;
 
-const claimResend = async (ctx: Ctx, id: string, companyId: string, hash: string, expires: string, limit: number): Promise<boolean> => {
+const claimResend = (ctx: Ctx, q: Query, companyId: string, claim: Claim) => {
   const cutoff = new Date(ctx.now.getTime() + INVITE_MS - RESEND_COOLDOWN_MS).toISOString();
-  const params = [id, companyId, hash, expires, cutoff, ctx.now.toISOString(), limit];
-  let claimed;
-  try {
-    claimed = await lockedCompany(ctx, companyId, (q) => query(q,
-      `UPDATE company_invites SET token_hash = $3, expires_at = $4, inviter_user_id = $8 ${RESEND_GUARD}`,
-      [...params, ctx.user.id]));
-  } catch (error) {
+  const params = [claim.id, companyId, claim.hash, claim.expires, cutoff, ctx.now.toISOString(), claim.limit];
+  return claim.withInviter
+    ? query(q, `UPDATE company_invites SET token_hash = $3, expires_at = $4, inviter_user_id = $8 ${RESEND_GUARD}`, [...params, ctx.user.id])
+    : query(q, `UPDATE company_invites SET token_hash = $3, expires_at = $4 ${RESEND_GUARD}`, params);
+};
+
+const cooldown = (seconds: number): HttpError => new HttpError(429, "RATE_LIMITED", "resend cooldown", { retryAfterSec: seconds });
+const seatsFull = (): HttpError => new HttpError(403, "SEAT_LIMIT", "seat limit reached");
+
+/**
+ * Mails one invitation, new or again. Under the company lock: the open row, the wait, the seat, the mail count and the
+ * write. The mail goes out after the commit; one that fails leaves the invitation and the count as they were.
+ */
+const mailInvite = async (ctx: Ctx, mine: Row, pick: (q: Query) => Promise<Row | null>, typed: string | null) => {
+  const companyId = String(mine.id);
+  const limit = seatLimit(planOf(mine.plan));
+  const raw = randomToken();
+  const hash = await sha256Hex(raw);
+  const expires = new Date(ctx.now.getTime() + INVITE_MS).toISOString();
+  const claimed = (withInviter: boolean) => lockedCompany(ctx, companyId, async (q) => {
+    const previous = await pick(q);
+    const email = typed ?? String(previous?.email ?? "");
+    if (previous) {
+      const wait = Math.ceil((Date.parse(String(previous.expires_at)) - INVITE_MS + RESEND_COOLDOWN_MS - ctx.now.getTime()) / 1000);
+      if (wait > 0) {throw cooldown(wait);}
+    } else if (usedOf(mine) >= limit) {
+      throw seatsFull();
+    }
+    const mailId = await claimMail(ctx, q, { kind: "INVITE", owner: companyId, address: email, limits: INVITE_LIMITS });
+    const claim: Claim = { id: previous ? String(previous.id) : crypto.randomUUID(), email, hash, expires, limit, withInviter };
+    const written = previous ? await claimResend(ctx, q, companyId, claim) : await insertInvite(ctx, q, companyId, claim);
+    if ((written.rowCount ?? 0) === 0) {
+      // A live row that does not match was taken by another request; anything else found no seat.
+      if (previous && Date.parse(String(previous.expires_at)) > ctx.now.getTime()) {throw cooldown(RESEND_COOLDOWN_MS / 1000);}
+      throw seatsFull();
+    }
+    return { previous, mailId, id: claim.id, email };
+  });
+  const { previous, mailId, id, email } = await claimed(true).catch((error: unknown) => {
     if (!isUndefinedColumn(error)) {throw error;}
-    claimed = await lockedCompany(ctx, companyId, (q) => query(q, `UPDATE company_invites SET token_hash = $3, expires_at = $4 ${RESEND_GUARD}`, params));
+    return claimed(false);
+  });
+  try {
+    await sendInvite(ctx, email, raw);
+  } catch {
+    if (previous) {await restoreInvite(ctx, id, previous);}
+    else {await query(ctx.deps.query, "DELETE FROM company_invites WHERE id = $1", [id]);}
+    await releaseMail(ctx.deps.query, mailId);
+    throw new HttpError(502, "PROVIDER_ERROR", "invite mail failed");
   }
-  return (claimed.rowCount ?? 0) > 0;
+  return { id, email, expires_at: expires };
 };
 
 // shortcut: there is no created_at column, and re-sending rotates the expiry, so this is the last send. Add a column if sends need a history.
@@ -136,35 +160,7 @@ export const invite = async (ctx: Ctx): Promise<Response> => {
     "SELECT m.user_id FROM company_members m JOIN users u ON u.id = m.user_id WHERE m.company_id = $1 AND lower(u.email) = lower($2)",
     [companyId, email]);
   if (member) {throw new HttpError(409, "CONFLICT", "already a member");}
-  const nowIso = ctx.now.toISOString();
-  const pending = await one(ctx.deps.query,
-    "SELECT id, token_hash, expires_at FROM company_invites WHERE company_id = $1 AND lower(email) = lower($2) AND accepted_at IS NULL AND expires_at > $3",
-    [companyId, email, nowIso]);
-  const raw = randomToken();
-  const hash = await sha256Hex(raw);
-  const expires = new Date(ctx.now.getTime() + INVITE_MS).toISOString();
-  if (pending) {
-    // Stored before it is mailed, so no link goes out that does not work; a failed mail puts the earlier one back.
-    await updateInviteToken(ctx, String(pending.id), hash, expires);
-    try {
-      await sendInvite(ctx, email, raw);
-    } catch {
-      await restoreInvite(ctx, String(pending.id), pending);
-      throw new HttpError(502, "PROVIDER_ERROR", "invite mail failed");
-    }
-    return data(201, { email }, ctx.rid);
-  }
-  const plan = planOf(mine.plan);
-  if (usedOf(mine) >= seatLimit(plan)) {throw new HttpError(403, "SEAT_LIMIT", "seat limit reached");}
-  const inviteId = crypto.randomUUID();
-  const inserted = await insertInvite(ctx, inviteId, companyId, email, hash, expires, nowIso, seatLimit(plan));
-  if ((inserted.rowCount ?? 0) === 0) {throw new HttpError(403, "SEAT_LIMIT", "seat limit reached");}
-  try {
-    await sendInvite(ctx, email, raw);
-  } catch {
-    await query(ctx.deps.query, "DELETE FROM company_invites WHERE id = $1", [inviteId]);
-    throw new HttpError(502, "PROVIDER_ERROR", "invite mail failed");
-  }
+  await mailInvite(ctx, mine, (q) => one(q, OPEN_BY_EMAIL, [companyId, email]), email);
   return data(201, { email }, ctx.rid);
 };
 
@@ -178,29 +174,12 @@ export const listInvites = async (ctx: Ctx): Promise<Response> => {
 
 export const resendInvite = async (ctx: Ctx, id: string): Promise<Response> => {
   const mine = await requireAdmin(ctx);
-  const row = await one(ctx.deps.query,
-    "SELECT id, email, token_hash, expires_at FROM company_invites WHERE id = $1::uuid AND company_id = $2::uuid AND accepted_at IS NULL",
-    [id, String(mine.id)]);
-  if (!row) {throw notFound();}
-  const lapsed = Date.parse(String(row.expires_at)) <= ctx.now.getTime();
-  const wait = Math.ceil((Date.parse(String(row.expires_at)) - INVITE_MS + RESEND_COOLDOWN_MS - ctx.now.getTime()) / 1000);
-  if (wait > 0) {throw new HttpError(429, "RATE_LIMITED", "resend cooldown", { retryAfterSec: wait });}
-  const limit = seatLimit(planOf(mine.plan));
-  const email = (row.email === null || row.email === undefined) ? "" : String(row.email);
-  const raw = randomToken();
-  const expires = new Date(ctx.now.getTime() + INVITE_MS).toISOString();
-  // The claim comes first so two concurrent resends cannot both win the last seat or double-mail.
-  if (!await claimResend(ctx, id, String(mine.id), await sha256Hex(raw), expires, limit)) {
-    if (lapsed) {throw new HttpError(403, "SEAT_LIMIT", "seat limit reached");}
-    throw new HttpError(429, "RATE_LIMITED", "resend cooldown", { retryAfterSec: RESEND_COOLDOWN_MS / 1000 });
-  }
-  try {
-    await sendInvite(ctx, email, raw);
-  } catch {
-    await restoreInvite(ctx, id, row);
-    throw new HttpError(502, "PROVIDER_ERROR", "invite mail failed");
-  }
-  return data(200, inviteJson({ id, email, expires_at: expires }), ctx.rid);
+  const sent = await mailInvite(ctx, mine, async (q) => {
+    const row = await one(q, OPEN_BY_ID, [id, String(mine.id)]);
+    if (!row) {throw notFound();}
+    return row;
+  }, null);
+  return data(200, inviteJson(sent), ctx.rid);
 };
 
 export const deleteInvite = async (ctx: Ctx, id: string): Promise<Response> => {
