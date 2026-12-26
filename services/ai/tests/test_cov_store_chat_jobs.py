@@ -70,7 +70,7 @@ async def test_requeue_clears_events_only_when_row_changed():
 
 
 async def test_reset_stale_default_and_explicit_age():
-    db, conn = fake_db(None, 4, None, None)
+    db, conn = fake_db([], 4, [], None)
     s = ChatJobStore(db)
     assert await s.reset_stale() == 4
     assert conn.calls[0][2][1] == STALE_RUNNING_S

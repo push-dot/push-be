@@ -9,6 +9,8 @@ import { transferState } from "../../code-api/src/transfer.ts";
 import { asJsonObject } from "../src/json.ts";
 import { botsPg } from "../test-support/bots-pg.ts";
 import type { BotsPg, Person } from "../test-support/bots-pg.ts";
+import { everyOrder } from "../test-support/orders.ts";
+import type { Side } from "../test-support/orders.ts";
 import { stopBefore } from "../test-support/stop.ts";
 
 const URL_ = process.env.BILLING_PG_URL;
@@ -285,3 +287,27 @@ for (const [optionId, marker, status, kept, resumes] of [
     assert.deepEqual([(await card(approvalId)).status, await drafts(), await jobs()], ["APPROVED", kept, before + resumes]);
   });
 }
+
+test("two notices of one publish at the same moment make one draft and one card", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const prepare = async () => {
+    const user = await db!.person("PRO");
+    const { thread } = await botWithThread(user);
+    const sessionId = await codeSession(user, thread);
+    return { user, thread, sessionId, body: draftBody(user, sessionId) };
+  };
+  const notice = (made: Awaited<ReturnType<typeof prepare>>, on: Side) => db!.call(
+    made.user, "POST", `/internal/code-sessions/${made.sessionId}/published`, made.body,
+    { ...on.deps, query: on.wrap(db!.queryAs(made.user)) },
+    { env: { INTERNAL_API_SECRET: SECRET }, headers: { "x-push-internal-secret": SECRET, "x-push-act-as": made.user.id } },
+  );
+  const orders = await everyOrder(db.pg, prepare, notice, notice);
+  assert.ok(orders.length > 3);
+  for (const { at, statement, held, free, errors, made } of orders) {
+    const line = `held before ${at} "${statement}": ${held.status} and ${free.status}; server: ${errors.join(" | ") || "no error"}`;
+    assert.deepEqual([held.status, free.status].sort((a, b) => a - b), [200, 201], line);
+    assert.deepEqual(held.data, free.data, line);
+    assert.equal(await count("SELECT count(*)::int AS n FROM career_evidence WHERE user_id = $1::uuid", [made.user.id]), 1, line);
+    assert.equal(await count("SELECT count(*)::int AS n FROM approvals WHERE conversation_id = $1::uuid", [made.thread]), 1, line);
+  }
+});

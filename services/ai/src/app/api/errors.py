@@ -77,7 +77,16 @@ def request_id_of(request: Request) -> str:
     return getattr(request.state, "request_id", "")
 
 
+def route_of(scope: Scope) -> str:
+    """The route template; before routing, the path without the tokens it may carry."""
+    return getattr(scope.get("route"), "path", None) or redact(str(scope.get("path", "")))
+
+
 async def domain_error_handler(request: Request, exc: DomainError) -> JSONResponse:
+    # A provider failure (details.cause) is logged by provider_failure where it happens.
+    if exc.status >= 500 and not (exc.details or {}).get("cause"):
+        logger.log(logging.ERROR if exc.status == 500 else logging.WARNING, "request failed rid=%s %s %s status=%s",
+                   request_id_of(request), request.method, route_of(request.scope), exc.status, exc_info=exc)
     return JSONResponse(
         status_code=exc.status,
         content=error_body(exc.code, exc.message, request_id_of(request),
@@ -126,8 +135,8 @@ async def http_error_handler(request: Request, exc: HTTPException) -> JSONRespon
 
 
 async def unhandled_error_handler(request: Request, exc: Exception) -> JSONResponse:
-    logger.error("unhandled error rid=%s %s %s",
-                 request_id_of(request), request.method, redact(request.url.path), exc_info=exc)
+    logger.error("unhandled error rid=%s %s %s status=500",
+                 request_id_of(request), request.method, route_of(request.scope), exc_info=exc)
     return JSONResponse(
         status_code=500,
         content=error_body("INTERNAL", "internal error",

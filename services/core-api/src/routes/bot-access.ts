@@ -4,6 +4,7 @@ import type { Row } from "../db.ts";
 import { HttpError, data, fieldError, rateLimited } from "../http.ts";
 import { ts } from "../page.ts";
 import { allow } from "../ratelimit.ts";
+import { termsValid } from "../terms-versions.ts";
 import type { Ctx } from "../types.ts";
 import { readObject } from "./recruiting-shared.ts";
 
@@ -87,11 +88,11 @@ const admitDirect = async (ctx: Ctx, phone: string): Promise<boolean> => {
   return true;
 };
 
-/** Judges a waitlisted account again, so a plan bought or the open switch turned on admits it without a join. Never-joined accounts stay NONE. */
+/** Judges a waitlisted account again, so a plan bought or the open switch turned on admits it without a join. Never-joined accounts stay NONE. Before valid terms it only reads. */
 const getAccess = async (ctx: Ctx): Promise<Response> => {
   personal(ctx);
   const state = await stateOf(ctx);
-  if (state.status === "WAITLISTED" && state.phone) {await admitDirect(ctx, state.phone);}
+  if (state.status === "WAITLISTED" && state.phone && termsValid(ctx.user.termsVersion ?? null, ctx.env, ctx.now)) {await admitDirect(ctx, state.phone);}
   return reply(ctx);
 };
 

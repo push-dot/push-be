@@ -43,7 +43,7 @@ const createCrashReport = async (ctx: Ctx): Promise<Response> => {
     }
     stack = body.stack;
   }
-  const breadcrumbs: Array<string> = [];
+  // Checked as before for older apps, never passed on: a breadcrumb can hold what a person typed.
   if (body.breadcrumbs !== undefined) {
     if (!Array.isArray(body.breadcrumbs)) {throw fieldError("breadcrumbs", "must be an array of strings");}
     if (body.breadcrumbs.length > BREADCRUMBS_MAX) {
@@ -54,7 +54,6 @@ const createCrashReport = async (ctx: Ctx): Promise<Response> => {
       if (codePoints(crumb) > BREADCRUMB_MAX_CHARS) {
         throw fieldError("breadcrumbs", `each breadcrumb must be at most ${BREADCRUMB_MAX_CHARS} characters`);
       }
-      breadcrumbs.push(crumb);
     }
   }
   const occurredAt = body.occurredAt;
@@ -67,7 +66,6 @@ const createCrashReport = async (ctx: Ctx): Promise<Response> => {
   const event: AppCrashEvent = {
     message: CRASH_TYPE.exec(message)?.[0] ?? "app crash",
     stack: placesOf(stack, message).join("\n"),
-    breadcrumbs: breadcrumbs.map((crumb) => scrubPii(crumb)),
     tags: {
       appVersion: scrubPii(appVersion),
       build: scrubPii(build),

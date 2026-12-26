@@ -11,13 +11,14 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 
 from app.account_purge import purge_deleted, unhide
+from app.api.errors import route_of
 from app.clock import utcnow
 from app.db import POOL_IDLE_S
 from app.framework.tasks import spawn
@@ -366,7 +367,11 @@ class Dispatcher:
             return 0
         # The dead worker's message may already be acked by a reclaimer that saw
         # RUNNING, so re-add explicitly instead of waiting for a rehydrate.
+        types = {row["id"]: row["type"] for row in running}
         for row in await db.mark_retry(ids, now, beats):
+            logger.log(logging.ERROR if row["status"] == "DEAD" else logging.WARNING,
+                       "job heartbeat lost type=%s id=%s attempt=%s status=%s",
+                       types.get(row["id"]), row["id"], row.get("attempts"), row["status"])
             if row["status"] == "DEAD":
                 await self.queue.dead(row["id"], "heartbeat lost")
             else:
@@ -426,6 +431,15 @@ def kick_app(dispatcher: Dispatcher) -> FastAPI:
 
     app = FastAPI()
     app.include_router(admin_router(dispatcher))
+
+    @app.middleware("http")
+    async def report(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
+        try:
+            return await call_next(request)
+        except Exception:
+            logger.exception("request failed rid=%s %s %s status=500",
+                             uuid4(), request.method, route_of(request.scope))
+            raise
 
     @app.get("/healthz")
     async def healthz() -> dict[str, bool]:

@@ -9,9 +9,11 @@ from typing import Any
 
 from app.api.errors import error_text
 from app.db import is_pool_closed_error
+from app.framework.error_log import error_name
 from app.framework.provider_failure import provider_failure
 from app.queue.completion import BACKGROUND_TYPES
 from app.queue.done_notices import core_from_env, notify_doc_done, notify_turn_done
+from app.queue.job_report import attempt_of, report_job
 from app.queue.streams import Message, StreamQueue
 
 # The name the worker's lines have always had.
@@ -108,10 +110,13 @@ class JobEnds:
             # Not RUNNING any more (cancelled, finished or requeued elsewhere).
             return await self.lost(msg)
         if info["status"] == "DEAD":
+            report_job(logger, job, err)
             await self.queue.dead(job["id"], error_text(err))
             await self.release(self.db, job["id"])
             await notify_turn_done(self._core(), job, None, "failed")
         else:
+            logger.warning("job retries type=%s id=%s attempt=%s: %s",
+                           job.get("type"), job["id"], attempt_of(job), error_name(err))
             when = self.now() + timedelta(seconds=delay)
             await self.queue.delay(job["queue"], job["id"], when)
         await self.queue.ack(msg.queue, self.group, msg.id)
