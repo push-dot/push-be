@@ -26,8 +26,10 @@ const DAY = 24 * HOUR;
 let db: BotsPg | undefined;
 before(async () => { if (URL_) {db = await botsPg(URL_);} });
 after(async () => { await db?.close(); });
-// The job reads every run of the database: each test starts from none.
-beforeEach(async () => { await db?.pg.query("DELETE FROM cli_runs WHERE runner = 'GITHUB_ACTIONS'"); });
+// The job reads every run of the database: each test starts without the runs of the one before. Other test files use the
+// same database at the same moment, so theirs stay.
+const made: Array<string> = [];
+beforeEach(async () => { await db?.pg.query("DELETE FROM cli_runs WHERE id = ANY($1::uuid[])", [made]); });
 
 const rows = async (sql: string, params: Array<unknown>) => (await db!.pg.query(sql, params)).rows;
 const ago = (ms: number): string => new Date(Date.now() - ms).toISOString();
@@ -37,6 +39,7 @@ type Seed = { state?: string; workflow?: boolean; hold?: "open" | "ended" | null
 const seeded = async ({ state = "RUNNING", workflow = false, hold = "open", age = HOUR, key, repo = "ada/proj" }: Seed = {}) => {
   const user = await db!.person("PRO");
   const [project, id] = [randomUUID(), randomUUID()];
+  made.push(id);
   const workflowRunId = workflow ? Math.floor(Math.random() * 1e12) : null;
   const hash = key ?? `key-${id}`;
   await db!.pg.query("INSERT INTO github_installations (user_id, installation_id) VALUES ($1, $2)", [user.id, Math.floor(Math.random() * 1e12)]);
