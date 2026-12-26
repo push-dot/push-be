@@ -21,6 +21,7 @@ const ENV: CoreEnv = {
   GITHUB_APP_WEBHOOK_SECRET: "hook",
   OPENROUTER_PROVISIONING_KEY: "provisioning",
 };
+// A repository of its own: a run another file left going in the same one would keep the secret.
 const HOUR = 60 * 60_000;
 const DAY = 24 * HOUR;
 
@@ -45,7 +46,7 @@ const ago = (ms: number): string => new Date(Date.now() - ms).toISOString();
 
 type Seed = { state?: string; workflow?: boolean; hold?: "open" | "ended" | null; age?: number; key?: string; repo?: string };
 
-const seeded = async ({ state = "RUNNING", workflow = false, hold = "open", age = HOUR, key, repo = "ada/proj" }: Seed = {}) => {
+const seeded = async ({ state = "RUNNING", workflow = false, hold = "open", age = HOUR, key, repo = "ada/close" }: Seed = {}) => {
   const user = await db!.person("PRO");
   const [project, id] = [randomUUID(), randomUUID()];
   made.push(id);
@@ -53,7 +54,7 @@ const seeded = async ({ state = "RUNNING", workflow = false, hold = "open", age 
   const hash = key ?? `key-${id}`;
   await db!.pg.query("INSERT INTO github_installations (user_id, installation_id) VALUES ($1, $2)", [user.id, Math.floor(Math.random() * 1e12)]);
   await db!.pg.query(
-    "INSERT INTO project_blueprints (id, user_id, title, source, state, access_path, repo_full_name) VALUES ($1, $2, 'Plan', 'GRAPH', 'IN_PROGRESS', 'CREDIT', 'ada/proj')",
+    "INSERT INTO project_blueprints (id, user_id, title, source, state, access_path, repo_full_name) VALUES ($1, $2, 'Plan', 'GRAPH', 'IN_PROGRESS', 'CREDIT', 'ada/close')",
     [project, user.id]);
   await db!.pg.query(
     `INSERT INTO cli_runs (id, user_id, project_id, provider, prompt, payload_hash, state, runner, repo_full_name, workflow_run_id, started_at, key_mode)
@@ -100,8 +101,8 @@ const world = (runs: (workflowRunId: number) => Github = () => ({ status: "compl
     const id = Number(url.split("/actions/runs/")[1]);
     const run = runs(id);
     return step(what, Response.json({
-      id, status: run.status, conclusion: run.conclusion, head_sha: "abc", html_url: `https://github.com/ada/proj/actions/runs/${id}`,
-      pull_requests: [], repository: { full_name: "ada/proj", html_url: "https://github.com/ada/proj" },
+      id, status: run.status, conclusion: run.conclusion, head_sha: "abc", html_url: `https://github.com/ada/close/actions/runs/${id}`,
+      pull_requests: [], repository: { full_name: "ada/close", html_url: "https://github.com/ada/close" },
     }, { status: run.http ?? 200 }));
   };
   const query: Query = async (sql, params) => {
@@ -206,7 +207,7 @@ const report = async (run: Seeded, deps: ReturnType<typeof world>["deps"]) => {
   const payload = JSON.stringify({
     action: "completed",
     workflow_run: { id: run.workflowRunId, conclusion: "success", head_sha: "abc", pull_requests: [] },
-    repository: { full_name: "ada/proj" },
+    repository: { full_name: "ada/close" },
   });
   return db!.call(run.user, "POST", "/webhooks/github", JSON.parse(payload), deps, {
     env: ENV,
