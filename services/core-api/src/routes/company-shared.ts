@@ -70,6 +70,9 @@ export const requireAdmin = async (ctx: Ctx): Promise<Row> => {
   return row;
 };
 
+// As stop does it: the worker or the dispatcher then returns the hold, and the status trigger ends the stream.
+export const CANCEL_JOBS_IN_COMPANY = "UPDATE ai_jobs SET status = 'CANCELLED', updated_at = $3 WHERE user_id = $2 AND status IN ('QUEUED', 'RETRY', 'RUNNING') AND conversation_id IN (SELECT id FROM conversations WHERE company_id = $1)";
+
 /** Writes that rest on who is in the company take its row first, one at a time, and read under that lock. */
 export const lockedCompany = async <T>(ctx: Ctx, companyId: string, work: (q: Query) => Promise<T>): Promise<T> => {
   const run = async (q: Query): Promise<T> => {

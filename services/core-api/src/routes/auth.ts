@@ -14,6 +14,7 @@ import { endBillingKeys, stopTossRenewal } from "./toss-billing.ts";
 import { textOf, asRecord } from "./auth-oauth.ts";
 import { USER_BY_ID, USER_BY_ID_BASE, clearDeletion, issue, userBy, userFrom } from "./auth-session.ts";
 import { BY_PROVIDER, IDENTITY_USER, accountLabel, completePersonalSocial, emailTaken } from "./social-sign-in.ts";
+import { CANCEL_JOBS_IN_COMPANY } from "./company-shared.ts";
 
 const REAUTH_MS = 10 * 60 * 1000;
 
@@ -197,6 +198,7 @@ export async function markForDeletion(ctx: Ctx): Promise<void> {
     if (leaving) {
       await query(q, "UPDATE companies SET deletion_requested_at = $2 WHERE id = $1", [leaving, ctx.now.toISOString()]);
       await stopTossRenewal(q, leaving, ctx.now);
+      await query(q, CANCEL_JOBS_IN_COMPANY, [leaving, ctx.user.id, ctx.now.toISOString()]);
     }
     await revokeAll({ ...ctx, deps: { ...ctx.deps, query: q } }, ctx.user.id, "account_deleted");
     await query(q, "DELETE FROM user_devices WHERE user_id = $1", [ctx.user.id]);

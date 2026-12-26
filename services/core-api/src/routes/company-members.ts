@@ -3,7 +3,7 @@ import { HttpError, data, noContent } from "../http.ts";
 import { ts } from "../page.ts";
 import type { Ctx } from "../types.ts";
 import { readObject } from "./recruiting-shared.ts";
-import { loadMine, requireAdmin, lockedCompany, asQuery, notFound } from "./company-shared.ts";
+import { loadMine, requireAdmin, lockedCompany, asQuery, notFound, CANCEL_JOBS_IN_COMPANY } from "./company-shared.ts";
 
 const TRANSFER_ADMIN = "UPDATE company_members SET role = CASE WHEN user_id = $2 THEN 'ADMIN' ELSE 'MEMBER' END WHERE company_id = $1 AND (user_id = $2 OR role = 'ADMIN')";
 
@@ -38,6 +38,7 @@ export const removeMember = async (ctx: Ctx, userId: string): Promise<Response> 
       if (Number(admins?.admins ?? 0) <= 1) {throw new HttpError(409, "CONFLICT", "cannot remove the last admin");}
     }
     await query(q, "DELETE FROM company_members WHERE company_id = $1 AND user_id = $2", [companyId, userId]);
+    await query(q, CANCEL_JOBS_IN_COMPANY, [companyId, userId, ctx.now.toISOString()]);
   });
   return noContent(ctx.rid);
 };
