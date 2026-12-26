@@ -1,4 +1,7 @@
-from typing import Any, cast
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable
+from typing import TYPE_CHECKING, Any, cast
 from uuid import UUID, uuid4
 
 from app.db import DB
@@ -24,24 +27,29 @@ from app.rag.readers import (
 )
 from app.rag.tenant import Tenant
 
+if TYPE_CHECKING:
+    from app.config import Config
+    from app.rag.pipeline import Ingestor
+    from app.rag.store import RagNodeStore
+
 
 class _QueryDB:
-    def __init__(self, query):
+    def __init__(self, query: Callable[[], Any]):
         self._query = query
 
-    def q(self):
+    def q(self) -> Any:
         return self._query()
 
 
-def _sources(query) -> SourceStore:
+def _sources(query: Callable[[], Any]) -> SourceStore:
     return SourceStore(cast("DB", _QueryDB(query)))
 
 
-def _attachments(query) -> AttachmentStore:
+def _attachments(query: Callable[[], Any]) -> AttachmentStore:
     return AttachmentStore(cast("DB", _QueryDB(query)))
 
 
-async def _ocr_or_consent(db, user_id, source_id, **kw) -> tuple[str, str | None]:
+async def _ocr_or_consent(db: Any, user_id: UUID, source_id: Any, **kw: Any) -> tuple[str, str | None]:
     """The scan's text and, when it was not read before the AI transfer notice is confirmed, that code."""
     try:
         return await ensure_ocr_text(db, user_id, source_id, **kw), None
@@ -51,7 +59,7 @@ async def _ocr_or_consent(db, user_id, source_id, **kw) -> tuple[str, str | None
         return "", err.code
 
 
-def _uuid(value) -> UUID | None:
+def _uuid(value: object) -> UUID | None:
     return None if value is None else UUID(str(value))
 
 
@@ -59,7 +67,7 @@ def _missing() -> JobFailed:
     return JobFailed({"code": "NOT_FOUND", "message": "resource not found"})
 
 
-async def _each(missing, heartbeat, step) -> int:
+async def _each(missing: Callable[[Any], Awaitable[list[dict[str, Any]]]], heartbeat: Callable[[], Awaitable[None]], step: Callable[[dict[str, Any]], Awaitable[object]]) -> int:
     done = 0
     after = None
     while True:
@@ -73,14 +81,14 @@ async def _each(missing, heartbeat, step) -> int:
         after = batch[-1]["id"]
 
 
-async def reindex_all(query, store, ingestor, heartbeat, config=None) -> int:
+async def reindex_all(query: Callable[[], Any], store: RagNodeStore, ingestor: Ingestor, heartbeat: Callable[[], Awaitable[None]], config: Config | None = None) -> int:
     model = ingestor.embedder.model
     source_store = _sources(query)
 
-    async def sources(after):
+    async def sources(after: UUID | None) -> list[dict[str, Any]]:
         return await store.sources_missing(model, after)
 
-    async def one_source(row):
+    async def one_source(row: dict[str, Any]) -> None:
         source = await read_source(query(), row["id"])
         if source is not None:
             text = source["text"]
@@ -89,7 +97,7 @@ async def reindex_all(query, store, ingestor, heartbeat, config=None) -> int:
                 await source_store.drop_original(cast("UUID", _uuid(row["user_id"])), row["id"], text)
             elif quality == UNREADABLE:
                 recovered, _ = await _ocr_or_consent(
-                    _QueryDB(query), _uuid(row["user_id"]), row["id"],
+                    _QueryDB(query), cast("UUID", _uuid(row["user_id"])), row["id"],
                     config=config, plan="FREE")
                 if recovered:
                     text = recovered
@@ -101,35 +109,35 @@ async def reindex_all(query, store, ingestor, heartbeat, config=None) -> int:
             await ingestor.ingest_text(
                 Tenant(user_id=_uuid(row["user_id"])), "source", row["id"], "")
 
-    async def evidence(after):
+    async def evidence(after: UUID | None) -> list[dict[str, Any]]:
         return await store.evidence_missing(model, after)
 
-    async def one_evidence(row):
+    async def one_evidence(row: dict[str, Any]) -> None:
         item = await read_evidence(query(), row["id"])
         await ingestor.ingest_text(
             Tenant(user_id=_uuid(row["user_id"])), "evidence", row["id"], item["text"] if item else "")
 
-    async def documents(after):
+    async def documents(after: UUID | None) -> list[dict[str, Any]]:
         return await store.documents_missing(model, after)
 
-    async def one_document(row):
+    async def one_document(row: dict[str, Any]) -> None:
         item = await read_document(query(), row["id"])
         await ingestor.ingest_text(
             Tenant(user_id=_uuid(row["user_id"])), "document", row["id"], item["text"] if item else "",
             document_id=row["id"])
 
-    async def jobs(after):
+    async def jobs(after: UUID | None) -> list[dict[str, Any]]:
         return await store.jobs_missing(model, after)
 
-    async def one_job(row):
+    async def one_job(row: dict[str, Any]) -> None:
         item = await read_job(query(), row["id"])
         await ingestor.ingest_text(
             Tenant(user_id=_uuid(row["user_id"])), "job", row["id"], item["text"] if item else "")
 
-    async def postings(after):
+    async def postings(after: UUID | None) -> list[dict[str, Any]]:
         return await store.postings_missing(model, after)
 
-    async def one_posting(row):
+    async def one_posting(row: dict[str, Any]) -> None:
         posting = await read_posting(query(), row["id"])
         company_id = _uuid(posting["company_id"]) if posting else _uuid(row.get("company_id"))
         await ingestor.ingest_text(
@@ -143,7 +151,7 @@ async def reindex_all(query, store, ingestor, heartbeat, config=None) -> int:
     return done + await _each(postings, heartbeat, one_posting)
 
 
-async def _plan_of(conn, user_id) -> str:
+async def _plan_of(conn: Any, user_id: UUID | None) -> str:
     row = await conn.fetchrow("SELECT plan FROM users WHERE id = $1", user_id)
     if row is None or not row["plan"]:
         return "FREE"
@@ -151,8 +159,8 @@ async def _plan_of(conn, user_id) -> str:
 
 
 async def _fill_profile_document(
-    query, user_id, source_id: UUID, document_id: UUID, *, parse_draft, config,
-) -> dict:
+    query: Callable[[], Any], user_id: UUID | None, source_id: UUID, document_id: UUID, *, parse_draft: Callable[..., Awaitable[dict[str, Any]]], config: Config | None,
+) -> dict[str, Any]:
     conn = query()
     source = await read_source(conn, source_id)
     if source is None or _uuid(source["user_id"]) != user_id:
@@ -161,17 +169,17 @@ async def _fill_profile_document(
     quality = source["text_quality"]
     plan = None
     if source.get("resident_number"):
-        await _sources(query).drop_original(user_id, source_id, text)
+        await _sources(query).drop_original(cast("UUID", user_id), source_id, text)
     elif quality == UNREADABLE:
         plan = await _plan_of(conn, user_id)
         text, blocked = await _ocr_or_consent(
-            _QueryDB(query), user_id, source_id, config=config, plan=plan)
+            _QueryDB(query), cast("UUID", user_id), source_id, config=config, plan=plan)
         if blocked:
             raise JobFailed({
                 "code": blocked,
                 "message": "this scanned file is read after the AI transfer notice is confirmed"})
         quality = assess_text_quality(text) if text else UNREADABLE
-    await _sources(query).set_text_quality(user_id, source_id, quality)
+    await _sources(query).set_text_quality(cast("UUID", user_id), source_id, quality)
     if quality == UNREADABLE:
         raise JobFailed({"code": "UNREADABLE_SOURCE", "message": "the source has no readable text"})
     if plan is None:
@@ -199,11 +207,11 @@ async def _fill_profile_document(
     return {"documentId": str(document_id)}
 
 
-def make_ingest(query, store, ingestor, *, parse_draft=None, config=None):
+def make_ingest(query: Callable[[], Any], store: RagNodeStore, ingestor: Ingestor, *, parse_draft: Callable[..., Awaitable[dict[str, Any]]] | None = None, config: Config | None = None) -> Callable[[JobContext], Awaitable[dict[str, Any]]]:
     sources = _sources(query)
     parse_draft = parse_draft or parse_profile_draft_llm
 
-    async def ingest(ctx) -> dict:
+    async def ingest(ctx: JobContext) -> dict[str, Any]:
         job = ctx.job
         payload = job["payload"]
         user_id = _uuid(job["user_id"])
@@ -230,7 +238,7 @@ def make_ingest(query, store, ingestor, *, parse_draft=None, config=None):
                 await sources.drop_original(cast("UUID", user_id), source_id, text)
             elif quality == UNREADABLE:
                 text, blocked = await _ocr_or_consent(
-                    sources, user_id, source_id, config=config, plan="FREE")
+                    sources, cast("UUID", user_id), source_id, config=config, plan="FREE")
                 quality = assess_text_quality(text) if text else UNREADABLE
             await sources.set_text_quality(cast("UUID", user_id), source_id, quality)
             if quality == UNREADABLE:

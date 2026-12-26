@@ -109,7 +109,7 @@ ignore_missing_imports = true
 
 # These folders have all their hints.
 [[tool.mypy.overrides]]
-module = ["app.domain.*", "app.infrastructure.*", "app.queue.*", "app.framework.*", "app.rag.*", "app.embedding.*", "app.ingest.*"]
+module = ["app.domain.*", "app.infrastructure.*", "app.queue.*", "app.framework.*", "app.rag.*", "app.embedding.*", "app.ingest.*", "app.workers.*"]
 disallow_untyped_defs = true
 disallow_incomplete_defs = true
 disallow_any_generics = true
