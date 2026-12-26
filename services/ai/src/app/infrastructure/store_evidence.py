@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 from uuid import UUID
 
 from app.db import NotFoundError
@@ -85,9 +86,13 @@ class SourceStore(Store):
             "AND connection_consented(user_id, origin)", id_, user_id))
 
     async def set_text_quality(self, user_id: UUID, id_: UUID, quality: str) -> None:
-        await self.q().execute(
-            "UPDATE sources SET text_quality = $3 WHERE id = $1 AND user_id = $2",
+        """A READABLE row stays READABLE: the upload read the file, and a later reader that gets nothing does not undo it."""
+        status = await self.q().execute(
+            "UPDATE sources SET text_quality = $3 WHERE id = $1 AND user_id = $2 "
+            "AND NOT (text_quality = 'READABLE' AND $3 = 'UNREADABLE')",
             id_, user_id, quality)
+        if quality == "UNREADABLE" and status == "UPDATE 0":
+            logging.getLogger(__name__).warning("source %s keeps its quality: a later reader found no text in it", id_)
 
     async def set_ocr_text(self, user_id: UUID, id_: UUID, text: str) -> None:
         await self.q().execute(

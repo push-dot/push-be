@@ -31,8 +31,8 @@ const authRow = {
   created_at: "2026-01-02T03:04:05Z", token_expires_at: "2099-01-01T00:00:00Z",
 };
 
-type PdfAnswer = { readable: boolean; scannedPage: boolean; residentNumber: boolean; text: string | null };
-const READABLE_PDF: PdfAnswer = { readable: true, scannedPage: false, residentNumber: false, text: null };
+type PdfAnswer = { readable: boolean; scannedPage: boolean; residentNumber: boolean; text: string | null; notRead: string | null };
+const READABLE_PDF: PdfAnswer = { readable: true, scannedPage: false, residentNumber: false, text: null, notRead: null };
 /** The AI service's answer about a PDF; null: it does not answer. */
 const pdfCheck = (answer: PdfAnswer | null, asked: Array<Request> = []): typeof fetch => async (input, init) => {
   asked.push(new Request(input, init));
@@ -100,7 +100,7 @@ test("source upload stores the bytes in R2, the key in postgres and enqueues an 
   const body = await readJson<{ data: JsonObject }>(res);
   const sha = createHash("sha256").update(bytes).digest("hex");
   assert.deepEqual(Object.keys(body.data), ["id", "fileName", "mimeType", "size", "sha256", "status", "textQuality", "originalRemovedReason", "jobId"]);
-  assert.equal(body.data.textQuality, "UNKNOWN");
+  assert.equal(body.data.textQuality, "UNREADABLE", "12 characters are too few to read");
   assert.equal(body.data.originalRemovedReason, null);
   assert.equal(body.data.fileName, "cv.txt");
   assert.equal(body.data.mimeType, "text/plain");
@@ -745,14 +745,13 @@ test("a PDF without readable text is refused and nothing is stored", async () =>
   const out = await send(pdfUpload(), { ...READABLE_PDF, readable: false, scannedPage: true });
   assert.equal(out.status, 422);
   assert.equal(out.body.error?.code, "UNREADABLE_SOURCE");
-  assert.deepEqual(out.body.error?.details, { field: "file", textQuality: "UNREADABLE" });
+  assert.deepEqual(out.body.error?.details, { field: "file", textQuality: "UNREADABLE", reason: "SCANNED_PAGE" });
   nothingStored(out);
 });
 
-test("a PDF with readable and scanned pages is stored; the check goes only to the AI service of Push", async () => {
+test("a PDF with a scanned page is refused; the check goes only to the AI service of Push", async () => {
   const out = await send(pdfUpload(), { ...READABLE_PDF, scannedPage: true });
-  assert.equal(out.status, 201);
-  assert.equal(out.body.data?.textQuality, "UNKNOWN");
+  assert.equal(out.status, 422);
   assert.deepEqual(out.asked.map((request) => request.url), ["https://ai.example/internal/pdf/check"]);
   assert.equal(out.asked[0]?.headers.get("x-push-ai-secret"), "shared");
 });

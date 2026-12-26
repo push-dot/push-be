@@ -7,8 +7,9 @@ import { assertPlanAllows } from "../jobs/config.ts";
 import { kickAfterCommit } from "../jobs/enqueue.ts";
 import { enqueueIngest } from "../jobs/ingest.ts";
 import type { Ctx } from "../types.ts";
-import { DOCUMENT_MAX_BYTES, assertCompanyStorageRoom, declaredTooLarge, isPdf } from "../upload-rules.ts";
+import { DOCUMENT_MAX_BYTES, assertCompanyStorageRoom, declaredTooLarge, isPdf, maskedTextName } from "../upload-rules.ts";
 import { readForm } from "./recruiting-shared.ts";
+import { checkUploadedDocument } from "../pdf-check.ts";
 import { memberOfCaller } from "./conversation-shared.ts";
 import { ignored } from "../ignored.ts";
 
@@ -37,17 +38,22 @@ export const postAttachment = async (ctx: Ctx, idRaw: string): Promise<Response>
   if (!isPdf(content)) {
     throw new HttpError(400, "VALIDATION_ERROR", "only pdf files are accepted", { field: "file" });
   }
-  const mime = "application/pdf";
-  await assertCompanyStorageRoom(ctx.deps.query, String(row.company_id), content.byteLength);
+  // Nobody can look at a scanned page, so no such file is kept. With a registration number only the masked text is.
+  const found = await checkUploadedDocument(ctx, "pdf", content);
+  const masked = found.residentNumber ? found.text : null;
+  const mime = masked === null ? "application/pdf" : "text/plain";
+  const stored = masked === null ? content : new TextEncoder().encode(masked);
+  const fileName = masked === null ? file.name : maskedTextName(file.name);
+  await assertCompanyStorageRoom(ctx.deps.query, String(row.company_id), stored.byteLength);
   const id = ctx.rowId ?? crypto.randomUUID();
   const bucket = requireFilesBucket(ctx.env.FILES);
   const key = attachmentObjectKey(conversationId, id);
-  await bucket.put(key, content, { httpMetadata: { contentType: mime } });
+  await bucket.put(key, stored, { httpMetadata: { contentType: mime } });
   try {
     const work = async (q: Query): Promise<void> => {
       await query(q,
         "INSERT INTO conversation_attachments (id, conversation_id, company_id, file_name, mime_type, object_key, size, uploaded_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
-        [id, conversationId, String(row.company_id), maskResidentNumbers(file.name), mime, key, content.byteLength, ctx.user.id]);
+        [id, conversationId, String(row.company_id), maskResidentNumbers(fileName), mime, key, stored.byteLength, ctx.user.id]);
       await enqueueIngest({ ...ctx, deps: { ...ctx.deps, query: q } }, { attachmentId: id }, true);
     };
     await kickAfterCommit(() => (ctx.deps.transaction ?? ((run: typeof work) => run(ctx.deps.query)))(work));
@@ -56,7 +62,10 @@ export const postAttachment = async (ctx: Ctx, idRaw: string): Promise<Response>
     if (!isUnique(error)) {await bucket.delete(key).catch(() => ignored("the storage sweep removes an object without a row"));}
     throw error;
   }
-  return data(201, { id, fileName: file.name, mimeType: mime, size: content.byteLength }, ctx.rid);
+  return data(201, {
+    id, fileName: maskResidentNumbers(fileName), mimeType: mime, size: stored.byteLength,
+    originalRemovedReason: masked === null ? null : "RESIDENT_NUMBER",
+  }, ctx.rid);
 };
 
 const artifactName = (raw: string): string => {

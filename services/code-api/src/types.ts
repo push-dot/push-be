@@ -213,6 +213,10 @@ export interface CodeEnv {
   APP_ENV?: string;
   /** "true" turns Code on outside development (plan.ts codeOff). */
   CODE_ENABLED?: string;
+  /** "closed" (staging): a machine starts only until CODE_MACHINES_UNTIL (plan.ts machinesOff). */
+  CODE_MACHINES?: string;
+  /** ISO time; read only when CODE_MACHINES is "closed". */
+  CODE_MACHINES_UNTIL?: string;
   /** Korean date (YYYY-MM-DD) terms 1.4 is published on (terms.ts). Unset: not published. */
   TERMS_1_4_PUBLISHED_ON?: string;
   /** Most Code runs one user may have running at once. Default 2. */

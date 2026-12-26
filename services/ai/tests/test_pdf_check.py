@@ -72,7 +72,7 @@ def _pdf(*pages) -> bytes:
 ])
 async def test_which_pages_count_as_a_scan(pages, readable, scanned):
     found = await check_pdf(_pdf(*pages))
-    assert found == {"readable": readable, "scannedPage": scanned, "residentNumber": False, "text": None}
+    assert found == {"readable": readable, "scannedPage": scanned, "residentNumber": False, "text": None, "notRead": None}
 
 
 async def test_text_drawn_as_lines_counts_as_a_scan():
@@ -90,7 +90,7 @@ async def test_a_number_comes_back_masked():
 
 @pytest.mark.parametrize("data", [b"", b"%PDF-1.7 broken", b"no pdf"])
 async def test_a_file_that_cannot_be_opened_is_not_readable(data):
-    assert await check_pdf(data) == {"readable": False, "scannedPage": False, "residentNumber": False, "text": None}
+    assert await check_pdf(data) == {"readable": False, "scannedPage": False, "residentNumber": False, "text": None, "notRead": "LOCKED_OR_DAMAGED"}
 
 
 def test_the_route_is_internal():

@@ -1,0 +1,28 @@
+"""What an uploaded DOCX holds, in every part of it that has text. The answer has the shape of the PDF check."""
+
+from __future__ import annotations
+
+import asyncio
+from typing import Any
+
+from app.ingest.pdf_check import looked_at, not_read
+from app.rag.readers import DocxTooLarge, docx_hidden_and_other_text, docx_text
+
+
+def _read(data: bytes) -> tuple[str, str]:
+    """(all text, body first; the text a page shows)."""
+    # The other parts first: they hold the size cap over all parts together.
+    shown, other = docx_hidden_and_other_text(data)
+    body = docx_text(data)
+    return f"{body}\n{shown}\n{other}".strip(), f"{body}\n{shown}"
+
+
+async def check_docx(data: bytes) -> dict[str, Any]:
+    try:
+        text, shown = await asyncio.to_thread(_read, data)
+    except DocxTooLarge:
+        return not_read("TOO_LONG")
+    except Exception:  # A broken archive or XML raises many kinds; none of them may pass the file on.
+        return not_read("LOCKED_OR_DAMAGED")
+    # File properties alone do not make a file readable: a DOCX of pictures has them too.
+    return looked_at(text, False, shown)

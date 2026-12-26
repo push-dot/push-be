@@ -341,7 +341,8 @@ async def test_ensure_ocr_text_persists_text_and_readable_quality(monkeypatch):
     assert db.fetch_args == (SOURCE, USER)
     assert [sql for sql, _ in db.executed] == [
         "UPDATE sources SET ocr_text = $3 WHERE id = $1 AND user_id = $2",
-        "UPDATE sources SET text_quality = $3 WHERE id = $1 AND user_id = $2",
+        "UPDATE sources SET text_quality = $3 WHERE id = $1 AND user_id = $2 "
+        "AND NOT (text_quality = 'READABLE' AND $3 = 'UNREADABLE')",
     ]
     assert db.executed[0][1] == (SOURCE, USER, OCR_TEXT)
     assert db.executed[1][1] == (SOURCE, USER, READABLE)

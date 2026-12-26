@@ -97,7 +97,7 @@ test("an upload stores the file and returns its id and type", async () => {
   assert.equal(body.kind, "image");
   assert.equal(body.sizeBytes, PNG.byteLength);
   assert.equal(typeof body.id, "string");
-  assert.deepEqual(Object.keys(body).sort(), ["createdAt", "id", "kind", "mediaType", "name", "sizeBytes"]);
+  assert.deepEqual(Object.keys(body).sort(), ["createdAt", "id", "kind", "mediaType", "name", "originalRemovedReason", "sizeBytes"]);
 });
 
 test("an upload rejects binary it does not know, JSON bodies, empty files, and files over 10 MiB", async () => {
@@ -213,7 +213,7 @@ test("when the row cannot be written the R2 object is deleted again", async () =
   store.insertAttachment = () => Promise.reject(new Error("db down"));
   const bucket = new MemoryBucket();
   const form = await multipart(PNG, "screen.png", "image/png");
-  await assert.rejects(storeUpload(store, bucket, USER, form.body, form.contentType, NOW, () => Promise.reject(new Error("no PDF"))), /db down/);
+  await assert.rejects(storeUpload(store, bucket, USER, form.body, form.contentType, NOW, () => Promise.reject(new Error("no PDF")), null), /db down/);
   assert.equal(bucket.objects.size, 0);
   assert.equal(bucket.deleted.length, 1);
 });
@@ -252,15 +252,25 @@ test("the sweep removes day-old unused uploads and deletes the R2 objects of eve
 });
 
 test("a PDF with a scanned page or without readable text is refused and not stored", async () => {
-  for (const answer of [{ ...READABLE_PDF, scannedPage: true }, { ...READABLE_PDF, readable: false }]) {
+  for (const [answer, reason] of [[{ ...READABLE_PDF, scannedPage: true }, "SCANNED_PAGE"], [{ ...READABLE_PDF, readable: false }, undefined]] as const) {
     const api = app(true, answer);
     const res = await upload(api, PDF, "scan.pdf", "application/pdf");
     assert.equal(res.status, 422);
     const error = await dataOf(res);
     assert.equal(error.code, "UNREADABLE_SOURCE");
-    assert.deepEqual(error.details, { field: "file", textQuality: "UNREADABLE" });
+    assert.deepEqual(error.details, reason ? { field: "file", textQuality: "UNREADABLE", reason } : { field: "file", textQuality: "UNREADABLE" });
     assert.equal(api.bucket?.objects.size, 0);
   }
+});
+
+test("a PDF that was not read whole is refused with its reason and not stored", async () => {
+  const api = app(true, { ...READABLE_PDF, readable: false, notRead: "TOO_LONG" });
+  const res = await upload(api, PDF, "long.pdf", "application/pdf");
+  assert.equal(res.status, 422);
+  const error = await dataOf(res);
+  assert.deepEqual(error.details, { field: "file", textQuality: "UNREADABLE", reason: "TOO_LONG" });
+  assert.ok(String(error.message).includes("나눠서"), String(error.message));
+  assert.equal(api.bucket?.objects.size, 0);
 });
 
 test("a PDF that cannot be checked is 503 and not stored", async () => {
@@ -278,6 +288,7 @@ test("a PDF with a registration number is stored as its masked text", async () =
   assert.equal(res.status, 201);
   const body = await dataOf(res);
   assert.deepEqual([body.name, body.mediaType, body.kind, body.sizeBytes], ["contract.txt", "text/plain", "text", text.length]);
+  assert.equal(body.originalRemovedReason, "RESIDENT_NUMBER");
   assert.deepEqual([...(api.bucket?.objects.values() ?? [])], [{ bytes: new TextEncoder().encode(text), contentType: "text/plain" }]);
 });
 
@@ -296,7 +307,7 @@ test("an upload that stops after the object is written is deleted by the sweep a
   store.insertAttachment = () => Promise.reject(new Error("gone"));
   bucket.delete = () => Promise.reject(new Error("gone"));
   const form = await multipart(PNG, "screen.png", "image/png");
-  await assert.rejects(storeUpload(store, bucket, USER, form.body, form.contentType, NOW, () => Promise.reject(new Error("no PDF"))), /gone/);
+  await assert.rejects(storeUpload(store, bucket, USER, form.body, form.contentType, NOW, () => Promise.reject(new Error("no PDF")), null), /gone/);
   const later = new MemoryBucket();
   for (const [key, object] of bucket.objects) {later.objects.set(key, object);}
   assert.equal(later.objects.size, 1);

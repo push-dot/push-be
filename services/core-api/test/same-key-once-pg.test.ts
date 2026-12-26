@@ -8,6 +8,7 @@ import type { JsonObject } from "../src/json.ts";
 import { botsPg } from "../test-support/bots-pg.ts";
 import type { BotsPg, Person } from "../test-support/bots-pg.ts";
 import { MemoryBucket } from "../test-support/memory-bucket.ts";
+import { checkResponse } from "../test-support/upload-check.ts";
 
 const URL_ = process.env.BILLING_PG_URL;
 const skip = { skip: URL_ ? false : "set BILLING_PG_URL to a migrated Postgres" };
@@ -18,7 +19,7 @@ before(async () => { if (URL_) {db = await botsPg(URL_);} });
 after(async () => { await db?.close(); });
 
 const bucket = new MemoryBucket();
-const ENV = { FILES: bucket, IMAGES: bucket, DISPATCH_ORIGIN: "http://dispatch.test" };
+const ENV = { FILES: bucket, IMAGES: bucket, DISPATCH_ORIGIN: "http://dispatch.test", AI_ORIGIN: "http://ai.test" };
 
 type Call = {
   user: Person;
@@ -31,7 +32,11 @@ type Call = {
 
 const send = async (call: Call, key: string, kicks: Array<string> = []) => db!.call(
   call.user, "POST", call.path, call.body(),
-  { fetch: (async (input: Request | string | URL) => { kicks.push(String(input)); return new Response("{}", { status: 200 }); }) },
+  { fetch: (async (input: Request | string | URL) => {
+    if (String(input).endsWith("/check")) {return checkResponse();}
+    kicks.push(String(input));
+    return new Response("{}", { status: 200 });
+  }) },
   { env: { ...ENV, INTERNAL_API_SECRET: SECRET }, realKeys: true, headers: { ...await call.headers?.(), "idempotency-key": key } });
 
 // What a stop between the write and the answer leaves: the key pending, and old.
@@ -61,7 +66,7 @@ const PNG = Uint8Array.from(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAA
 const later = () => new Date(Date.now() + 86_400_000).toISOString();
 
 const source = async (user: Person): Promise<string> => {
-  const res = await db!.call(user, "POST", "/sources", form("cv.md", "text/markdown", new TextEncoder().encode("# 이력\n- 백엔드 3년"))(), {}, { env: ENV });
+  const res = await db!.call(user, "POST", "/sources", form("cv.md", "text/markdown", new TextEncoder().encode("# 이력\n- 백엔드 3년, 결제 서버를 만들고 운영했어요"))(), {}, { env: ENV });
   assert.equal(res.status, 201, JSON.stringify(res.body));
   return String(res.data.id);
 };

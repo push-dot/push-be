@@ -34,7 +34,7 @@ for (const found of [false, true]) {
     };
     const deps = {
       query, now: () => new Date(),
-      fetch: async () => Response.json({ data: { readable: false, scannedPage: true, residentNumber: false, text: null } }),
+      fetch: async () => Response.json({ data: { readable: false, scannedPage: true, residentNumber: false, text: null, notRead: null } }),
     };
     const env = { APP_ENV: "production", AI_ORIGIN: "https://ai.example", FILES: new MemoryBucket() };
     const form = new FormData();
@@ -56,7 +56,7 @@ for (const found of [false, true]) {
   });
 }
 
-const read: typeof fetch = async () => Response.json({ data: { readable: true, scannedPage: false, residentNumber: false, text: null } });
+const read: typeof fetch = async () => Response.json({ data: { readable: true, scannedPage: false, residentNumber: false, text: null, notRead: null } });
 
 test("two uploads of the same file are two entries: deleting one keeps the other, deleting both frees the bytes", { skip: URL_ ? false : SKIP }, async () => {
   if (!db) {throw new Error(SKIP);}
