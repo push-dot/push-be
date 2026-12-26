@@ -63,7 +63,7 @@ async def test_read_source_returns_none_for_missing_row():
 
 async def test_read_source_decodes_plain_text_with_replacement():
     out = await read_source(RowQuery(source_row("text/plain", "안녕 ".encode() + b"\xff")), SOURCE)
-    assert out == {"user_id": USER, "text": "안녕 �", "text_quality": "UNREADABLE", "resident_number": False, "kinds": []}
+    assert out == {"user_id": USER, "text": "안녕 �", "text_quality": "UNREADABLE", "resident_number": False, "kinds": [], "holds_files": False}
 
 
 async def test_read_source_marks_long_text_readable():
@@ -86,7 +86,7 @@ async def test_read_source_extracts_pdf_bytes(monkeypatch):
 
     monkeypatch.setattr(readers, "read_pdf_raw", fake_read)
     out = await read_source(RowQuery(source_row("application/pdf", b"%PDF-1.4")), SOURCE)
-    assert out == {"user_id": USER, "text": "pdf text", "text_quality": "UNREADABLE", "resident_number": False, "kinds": []}
+    assert out == {"user_id": USER, "text": "pdf text", "text_quality": "UNREADABLE", "resident_number": False, "kinds": [], "holds_files": False}
     assert seen == [b"%PDF-1.4"]
 
 
@@ -111,7 +111,7 @@ async def test_read_source_marks_failed_pdf_extraction_unreadable(monkeypatch):
 
     monkeypatch.setattr(readers, "read_pdf_raw", broken)
     out = await read_source(RowQuery(source_row("application/pdf", b"bad")), SOURCE)
-    assert out == {"user_id": USER, "text": "", "text_quality": "UNREADABLE", "resident_number": False, "kinds": []}
+    assert out == {"user_id": USER, "text": "", "text_quality": "UNREADABLE", "resident_number": False, "kinds": [], "holds_files": False}
 
 
 async def test_read_source_extracts_docx():
