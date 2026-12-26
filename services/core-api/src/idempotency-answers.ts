@@ -5,6 +5,7 @@ import { errorForLog } from "./error-log.ts";
 import { SOURCE_UPLOAD_BODY_CAP } from "./routes/sources.ts";
 import { isMultipart, rawUploadFingerprint, readCapped } from "./upload-body.ts";
 import { dispatch } from "./dispatch.ts";
+import { ignored } from "./ignored.ts";
 
 /**
  * Stores the answer of a request that was carried out. A key left pending runs again after PENDING_MS, so
@@ -19,7 +20,7 @@ export async function keepAnswer(ctx: Ctx, id: string, status: number, body: Uin
     await write(status, body, headers);
     return;
   } catch {
-    // Once more below: most failures of one statement pass.
+    ignored("tried once more below, which logs a failure");
   }
   try {
     await write(status, body, headers);

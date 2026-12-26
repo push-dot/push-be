@@ -8,6 +8,7 @@ import { getJson, rowList, objectOf, routerCheck, gmailBeta, requireConnection, 
 import type { Row } from "./google-client.ts";
 import { GM_COLS } from "./google-store.ts";
 import type { MessageMeta } from "./google-store.ts";
+import { errorForLog } from "../error-log.ts";
 
 // Search adds the classification columns. Plain list reads keep their old shape and SQL.
 const GM_SEARCH_COLS = "id, user_id, external_id, thread_id, application_id, sender, subject, snippet, received_at, mail_category, classified_at, created_at";
@@ -159,8 +160,8 @@ export const googleMessage = async (ctx: Ctx, idRaw: string): Promise<Response> 
   try {
     const access = await accessTokenFor(ctx, gi);
     body = await fetchMessageText(ctx, access.token, String(message.external_id));
-  } catch {
-    // The stored metadata still reads; a provider failure is not a reason to fail the tool.
+  } catch (error) {
+    console.error(`gmail message body not read: ${errorForLog(error)}`);
   }
   return data(200, { ...messageDto(message), body, bodyAvailable: body !== "" }, ctx.rid);
 };

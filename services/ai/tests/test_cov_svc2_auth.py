@@ -39,7 +39,7 @@ class _Sessions:
         self.lookups.append(hashed)
         if self.user is None:
             raise NotFoundError()
-        return self.user, datetime.now(UTC) + self.expires_in
+        return self.user, datetime.now(UTC) + self.expires_in, False
 
 
 def _user(id_=None):

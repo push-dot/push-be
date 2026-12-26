@@ -276,3 +276,16 @@ test("a repeated event id reads the existing Google event instead of adding it",
   assert.equal(google.requests.filter((r) => r.method === "GET" && /\/events\/[0-9a-f]+$/.test(r.url)).length, 1);
   assert.equal(google.fixtures.calendar.events.filter((e) => e.id === KEY.replaceAll("-", "")).length, 1);
 });
+
+test("an answer with an unreadable time is stored with the time that was asked for", async () => {
+  const google = fakeGoogle();
+  const fetchImpl: typeof fetch = async (input, init) => (
+    String(input instanceof Request ? input.url : input).includes("/calendar/")
+      ? Response.json({ id: KEY.replaceAll("-", ""), status: "confirmed", summary: TITLE, start: { dateTime: "soon" }, end: { date: "2026-13-45" } })
+      : google.fetch(input, init));
+  const { res, calls } = await callCreate({ body: validBody(), fetch: fetchImpl });
+  assert.equal(res.status, 201);
+  const insert = calls.find((c) => c.sql.includes("INSERT INTO calendar_events"));
+  const [stored] = parseJson<Array<{ starts_at: string; ends_at: string }>>(String(insert?.params[4]));
+  assert.deepEqual([Date.parse(stored.starts_at), Date.parse(stored.ends_at)], [Date.parse(STARTS), Date.parse(ENDS)]);
+});

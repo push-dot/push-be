@@ -9,6 +9,7 @@ import type { JsonObject } from "./http.ts";
 import { providerFor } from "./providers.ts";
 import { PROXIED_HOST } from "./sandbox.ts";
 import type { SessionNamespace } from "./types.ts";
+import { errorForLog } from "./error-log.ts";
 
 const json = (status: number, body: unknown): Response => new Response(JSON.stringify(body), {
   status,
@@ -124,7 +125,7 @@ export async function gateRequest(request: Request, deps: GateDeps): Promise<Res
   const host = url.hostname.toLowerCase();
   const listed = allowed.has(host);
   if (listed && url.protocol === "https:") {return fetchImpl(request, { redirect: "manual" });}
-  await report(host).catch(() => undefined);
+  await report(host).catch((error: unknown) => { console.error(`blocked host not told to the session: ${errorForLog(error)}`); });
   return refuse(listed
     ? `Push Code blocked plain HTTP to ${host}: only HTTPS is allowed.`
     : `Push Code blocked network access to ${host}: this host is not on the allowlist.`);

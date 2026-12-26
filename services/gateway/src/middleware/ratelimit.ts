@@ -9,6 +9,7 @@ import { remoteHits, leases, streams, MAX_LEASE, LEASE_TTL_MS, armRelease } from
 import type { Lease } from "./ratelimit-leases.ts";
 import { RATE_SQL } from "./ratelimit-sql.ts";
 import type { Row } from "./ratelimit-sql.ts";
+import { ignored } from "../ignored.ts";
 
 const hits = new Map<string, Array<number>>();
 export const isolate = createIsolateCache();
@@ -71,8 +72,8 @@ export async function allowShared(
     remoteHits.set(bucket, n);
     return n <= limit;
   } catch {
-    // Missing table or a Neon blip: count in this isolate and try the
-    // shared counter again on the next request.
+    // Not logged: this runs on every request while the database is away.
+    ignored("a missing table or a Neon blip: this isolate counts below, and the next request asks again");
   }
   return allow(bucket, limit, windowMs, now.getTime());
 }

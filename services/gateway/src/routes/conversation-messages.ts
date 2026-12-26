@@ -6,6 +6,7 @@ import { rateParams } from "../middleware/ratelimit.ts";
 import { MESSAGE_ROWS, MESSAGES_SQL, queryToleratingCompany } from "../middleware/ratelimit-sql.ts";
 import { SCOPED_FOUND, present, pageBody, cursorPair, rowOf } from "./conversation-shared.ts";
 import type { Row } from "./conversation-shared.ts";
+import { errorForLog } from "../error-log.ts";
 
 const SCOPED_MESSAGES_SQL = SCOPED_FOUND + ", page AS ("
   + "SELECT m.id, m.conversation_id, m.role, m.text, m.attachments, m.operation_id, m.created_at "
@@ -148,8 +149,8 @@ async function storedFiles(deps: Deps, conversationId: string, messages: Array<R
         [conversationId, [...ids]],
       );
       for (const row of rows) {files.set(String(row.id), { fileName: String(row.file_name), size: Number(row.size) });}
-    } catch {
-      // names and sizes are extras; the page is still served without them
+    } catch (error) {
+      console.error(`attachment names and sizes not read: ${errorForLog(error)}`);
     }
   }
   if (applicationIds.size) {
@@ -161,8 +162,8 @@ async function storedFiles(deps: Deps, conversationId: string, messages: Array<R
           documentTitles: chipTitles(row.document_titles),
         });
       }
-    } catch {
-      // titles are extras; the page is still served without them
+    } catch (error) {
+      console.error(`application titles not read: ${errorForLog(error)}`);
     }
   }
   return { files, applications };

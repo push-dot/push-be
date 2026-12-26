@@ -86,7 +86,7 @@ test("a refresh ends the access token it replaces", SKIP, async () => {
   assert.equal(await me(next.data!.accessToken), 200);
 });
 
-test("two refreshes of one token at the same moment give one session", SKIP, async () => {
+test("two refreshes of one token at the same moment leave one session", SKIP, async () => {
   const one = await session();
   // Both read the token before either spends it.
   let arrived = 0;
@@ -102,8 +102,9 @@ test("two refreshes of one token at the same moment give one session", SKIP, asy
     return rows;
   };
   const both = await Promise.all([refresh(one.refreshToken, together), refresh(one.refreshToken, together)]);
-  assert.deepEqual(both.map((res) => res.status).reduce((sum, status) => sum + status, 0), 200 + 401);
-  assert.equal(both.find((res) => res.status === 401)?.code, "SESSION_REPLACED");
+  assert.deepEqual(both.map((res) => res.status), [200, 200]);
+  const access = await Promise.all(both.map((res) => me(res.data!.accessToken)));
+  assert.equal(access.filter((status) => status === 200).length, 1);
 });
 
 test("a password reset ends the access tokens signed in before it", SKIP, async () => {

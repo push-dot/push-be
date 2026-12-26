@@ -26,6 +26,7 @@ import { Hub, noop, sse } from "./session-hub.ts";
 import { approve, approveAction, discard, discardAction, propose, savePublish } from "./session-publish.ts";
 import type { PublishDeps } from "./session-publish.ts";
 import { pushFor } from "./session-push.ts";
+import { ignored } from "./ignored.ts";
 
 /** A run slot expires after this long, so a run that died without releasing cannot hold its caps forever. */
 const RUNNING_WINDOW_MS = 45 * 60_000;
@@ -211,7 +212,7 @@ export class SessionRuntime {
       }
     } catch (error) {
       this.holders.delete(sessionId);
-      await this.store.releaseRunSlots(holder, userId).catch(() => undefined);
+      await this.store.releaseRunSlots(holder, userId).catch((error: unknown) => { console.error(`code session ${sessionId} run slot not released: ${errorForLog(error)}`); });
       throw error;
     }
     const task = this.execute(session, prompt, { model: model ?? session.model, keySource: keySource ?? session.keySource }, attachments, ac);
@@ -266,7 +267,7 @@ export class SessionRuntime {
       const holder = this.holders.get(sessionId);
       if (holder) {
         this.holders.delete(sessionId);
-        await this.store.releaseRunSlots(holder, userId).catch(() => undefined);
+        await this.store.releaseRunSlots(holder, userId).catch((error: unknown) => { console.error(`code session ${sessionId} run slot not released: ${errorForLog(error)}`); });
       }
       this.hub.markIdle(sessionId);
     }
@@ -435,7 +436,7 @@ export class SessionRuntime {
       await this.markCancelled(sessionId, "client", true);
       live = true;
     });
-    if (live) {await this.finished.get(sessionId)?.catch(() => undefined);}
+    if (live) {await this.finished.get(sessionId)?.catch(() => ignored("the failure is logged where the run starts"));}
     const fresh = await this.store.getSession(sessionId);
     return data(live ? 202 : 200, {
       id: sessionId,

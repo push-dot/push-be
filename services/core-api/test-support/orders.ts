@@ -7,6 +7,22 @@ export type Side = { deps: Partial<Deps>; wrap: (q: Query) => Query };
 export type Order<H, F> = { at: number; statement: string; held: H; free: F; waited: boolean; errors: Array<string> };
 
 const BLOCKED_MS = 1000;
+const WAITING = "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' LIMIT 1";
+
+// Until `running` ends (false), or a backend waits for a lock (true); after BLOCKED_MS it counts as waiting.
+const blocked = async (pg: LivePg, running: Promise<unknown>): Promise<boolean> => {
+  let ended = false;
+  const done = running.then(() => { ended = true; }, () => { ended = true; });
+  const until = Date.now() + BLOCKED_MS;
+  let seen = 0;
+  while (!ended && Date.now() < until) {
+    await Promise.race([done, new Promise((resolve) => { setTimeout(resolve, 20); })]);
+    // Twice in a row: a lock held for a moment by another file's statement is not this one.
+    seen = !ended && (await pg.query(WAITING)).rows.length > 0 ? seen + 1 : 0;
+    if (seen === 5) {return true;}
+  }
+  return !ended;
+};
 
 const side = (pg: LivePg, errors: Array<string>, before: (sql: string) => Promise<void>): Side => {
   const { transaction } = pg;
@@ -42,12 +58,7 @@ export const everyOrder = async <C, H, F>(
     }));
     if (!(await Promise.race([reached, first.then(() => false)]))) {return orders;}
     const second = free(made, side(pg, errors, async () => {}));
-    let timer: NodeJS.Timeout | undefined;
-    const waited = await Promise.race([
-      second.then(() => false),
-      new Promise<boolean>((resolve) => { timer = setTimeout(() => { resolve(true); }, BLOCKED_MS); }),
-    ]);
-    clearTimeout(timer);
+    const waited = await blocked(pg, second);
     gate.release();
     orders.push({ at, statement: gate.statement, held: await first, free: await second, waited, errors, made });
   }

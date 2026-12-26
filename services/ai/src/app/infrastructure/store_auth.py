@@ -24,18 +24,34 @@ class UserStore(Store):
 
 
 class SessionStore(Store):
-    async def get_user_by_access_token(self, token_hash: str) -> tuple[User, datetime]:
-        """User plus access-token expiry, in one query."""
+    async def get_user_by_access_token(self, token_hash: str) -> tuple[User, datetime, bool]:
+        """User, access-token expiry and whether no server accepted it yet, in one query."""
         row = await self.one(
             "SELECT u.id, u.provider, u.provider_subject, u.display_name, "
             "u.locale, u.plan, u.subscription_status, u.stripe_customer_id, "
-            "u.period_ends_at, u.created_at, t.expires_at AS token_expires_at "
+            "u.period_ends_at, u.created_at, t.expires_at AS token_expires_at, "
+            # True only while the column exists and is empty, so this also works before migration 0202.
+            "to_jsonb(t) @> '{\"first_used_at\":null}' AS unused "
             "FROM access_tokens t JOIN users u ON u.id = t.user_id "
             "WHERE t.token_hash = $1",
             token_hash)
         data = dict(row)
         expires = data.pop("token_expires_at")
-        return to_model(User, data), expires
+        unused = bool(data.pop("unused", False))
+        return to_model(User, data), expires, unused
+
+    async def mark_first_use(self, token_hash: str) -> bool:
+        """Writes the first use. False when another request wrote it or the token ended."""
+        row = await self.q().fetchrow(
+            "UPDATE access_tokens SET first_used_at = now() "
+            "WHERE token_hash = $1 AND first_used_at IS NULL AND expires_at > now() RETURNING id",
+            token_hash)
+        return row is not None
+
+    async def access_token_alive(self, token_hash: str) -> bool:
+        row = await self.one(
+            "SELECT expires_at > now() AS alive FROM access_tokens WHERE token_hash = $1", token_hash)
+        return bool(row["alive"])
 
 
 class IdempotencyStore(Store):

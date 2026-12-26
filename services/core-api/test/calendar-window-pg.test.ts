@@ -34,6 +34,8 @@ const connected = async (): Promise<string> => {
   return user.id;
 };
 
+const unread = (id: string): FakeGoogleEvent => ({ id, status: "confirmed", summary: "secret title", start: { dateTime: "soon" }, end: { dateTime: "later" } });
+
 type Stored = { external_id: string; title: string; revision: number };
 const stored = async (user: string): Promise<Array<Stored>> =>
   (await db!.pg.query("SELECT external_id, title, revision FROM calendar_events WHERE user_id = $1::uuid ORDER BY external_id", [user])).rows
@@ -80,4 +82,18 @@ test("a registration number in an event title is masked before it is stored", { 
   const user = await connected();
   await sync(user, [event("id", 1, "서류 제출 900101-1234567")]);
   assert.equal((await stored(user))[0].title, "서류 제출 900101-1******");
+});
+
+test("an event without a readable time is not stored, a stored one stays, a cancelled one goes", { skip }, async (context) => {
+  const user = await connected();
+  await sync(user, [event("held", 1), event("dropped", 2)]);
+  await db!.pg.query("UPDATE calendar_events SET updated_at = now() - interval '29 days' WHERE user_id = $1::uuid", [user]);
+  const lines: Array<string> = [];
+  context.mock.method(console, "error", (line: unknown) => { lines.push(String(line)); });
+  await sync(user, [event("good", 3), unread("new"), unread("held"), { id: "dropped", status: "cancelled", summary: "", start: {}, end: {} }]);
+
+  const rows = (await db!.pg.query(
+    "SELECT external_id, title, starts_at > now() AS kept_time, updated_at > now() - interval '1 day' AS seen FROM calendar_events WHERE user_id = $1::uuid ORDER BY external_id", [user])).rows;
+  assert.deepEqual(rows.map((row) => [row.external_id, row.title, row.kept_time, row.seen]), [["good", "good", true, true], ["held", "held", true, true]]);
+  assert.deepEqual(lines.filter((line) => line.startsWith("calendar")), ["calendar events left out, no readable time: 2"]);
 });

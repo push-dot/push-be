@@ -70,7 +70,7 @@ test("removing a member stops their runs in the company's chats, and nothing els
   assert.equal((await db!.pg.query("SELECT status FROM approvals WHERE id = $1", [card])).rows[0].status, "PENDING");
 });
 
-test("deleting the account of a company's only member stops their runs in its chats, not in their own", skip, async () => {
+test("deleting the account of a company's only member stops their runs in its chats and in their own", skip, async () => {
   const boss = await db!.employer("닫는 회사", `closing-${randomUUID()}@removal.test`);
   const room = await chat(boss.id, boss.companyId!);
   const own = await chat(boss.id, null);
@@ -80,5 +80,5 @@ test("deleting the account of a company's only member stops their runs in its ch
   const res = await db!.call(boss, "DELETE", "/me");
 
   assert.equal(res.status, 204, res.error?.code);
-  assert.deepEqual(await statuses([inCompany, personal]), ["CANCELLED", "RUNNING"]);
+  assert.deepEqual(await statuses([inCompany, personal]), ["CANCELLED", "CANCELLED"]);
 });

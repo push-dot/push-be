@@ -107,7 +107,8 @@ const calendarEvents = (fixtures: FakeGoogleFixtures, url: URL): Response => {
   const timeMax = Date.parse(url.searchParams.get("timeMax") ?? "") || Number.POSITIVE_INFINITY;
   const items = fixtures.calendar.events.filter((event) => {
     const start = Date.parse(event.start.dateTime ?? event.start.date ?? "");
-    return start >= timeMin && start <= timeMax;
+    // An event without a readable start is sent too: Google decides the window, not the reader.
+    return Number.isNaN(start) || (start >= timeMin && start <= timeMax);
   });
   const max = Math.max(1, Math.min(100, Number(url.searchParams.get("maxResults") ?? 2500)));
   const page = Math.max(0, Number(url.searchParams.get("pageToken") ?? 0));

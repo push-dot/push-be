@@ -96,7 +96,7 @@ const createDb = () => {
     sqls.push({ sql, params: rawParams });
     const params = rawParams.map(toDbValue);
     if (sql.includes("rate_limits")) {return { rows: [{ hits: 1 }], rowCount: 1 };}
-    if (sql.includes("deletion_requested_at")) {return { rows: [], rowCount: 1 };}
+    if (sql.includes("deletion_requested_at") && !sql.includes("INSERT INTO refresh_tokens")) {return { rows: [], rowCount: 1 };}
     if (sql.startsWith("UPDATE email_signups SET email_verified_at")) {
       const row = signupById(params[0]);
       if (row) {row.email_verified_at = params[1];}

@@ -6,6 +6,7 @@ import { ts } from "../page.ts";
 import { decodeCursor, encodeCursor } from "../time.ts";
 import { sendNotification } from "../push/notify.ts";
 import type { Ctx } from "../types.ts";
+import { errorForLog } from "../error-log.ts";
 
 export const JOB_CATEGORIES = new Set(["dev", "data", "design", "plan", "marketing", "sales", "hr", "ops"]);
 
@@ -378,7 +379,7 @@ export const koreanDay = (at: Date): string => new Date(at.getTime() + 9 * 60 * 
 
 // A view count is bookkeeping: it never fails the read, and with waitUntil it runs after the response.
 export const afterResponse = async (ctx: Ctx, work: Promise<void>): Promise<void> => {
-  const settled = work.catch(() => undefined);
+  const settled = work.catch((error: unknown) => { console.error(`view count not kept: ${errorForLog(error)}`); });
   if (!ctx.deps.waitUntil) {return settled;}
   ctx.deps.waitUntil(settled);
 };

@@ -4,6 +4,7 @@ import { mergeableOf } from "./actions.ts";
 import type { Action, ActionTarget } from "./actions.ts";
 import type { Publish, PublishFile, PublishStatus } from "./publish.ts";
 import type { AttachmentMeta, EventKind, MessageRole, PluginInstall, Session, SessionOutcome, SessionStatus } from "./types.ts";
+import { errorForLog } from "./error-log.ts";
 
 export function rowsOf(value: unknown): Array<JsonObject> {
   if (!Array.isArray(value)) {return [];}
@@ -82,7 +83,9 @@ export function objectOf(value: Json | undefined): JsonObject {
     try {
       const parsed: unknown = JSON.parse(value);
       if (isJsonObject(parsed)) {return parsed;}
-    } catch { /* stored json was not an object */ }
+    } catch (error) {
+      console.error(`stored json not read: ${errorForLog(error)}`);
+    }
     return {};
   }
   return isJsonObject(value) ? value : {};

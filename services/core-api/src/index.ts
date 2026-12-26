@@ -26,6 +26,7 @@ import { watchServers } from "./server-watch.ts";
 import {
   logRequest, observabilityConfig, reportError, sentryOptions,
 } from "./observability.ts";
+import { ignored } from "./ignored.ts";
 
 types.setTypeParser(1082, (value: string) => value);
 types.setTypeParser(1114, (value: string) => value);
@@ -221,7 +222,7 @@ export function neonTransaction(databaseUrl: string): Transaction {
       return await inTransaction(client, work);
     } finally {
       // A failed close after COMMIT must not turn a committed run into an error or drop its kick.
-      await client.end().catch(() => undefined);
+      await client.end().catch(() => ignored("the transaction has ended already"));
     }
   };
 }

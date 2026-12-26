@@ -10,6 +10,7 @@ import { verifyBrowserRequest } from "./hmac.ts";
 import { handleRender } from "./render.ts";
 import { BrowserSession } from "./session.ts";
 import type { BrowserEnv } from "./types.ts";
+import { ignored } from "./ignored.ts";
 
 export { BrowserBudget, BrowserSession };
 
@@ -48,7 +49,7 @@ export default {
   fetch(request: Request, env: BrowserEnv, ctx: { waitUntil: (work: Promise<unknown>) => void }): Promise<Response> {
     const answer = handleWorker(request, env);
     // A caller that hangs up must not leave the browser open or its time uncharged.
-    ctx.waitUntil(answer.catch(() => undefined));
+    ctx.waitUntil(answer.catch(() => ignored("the runtime gets the rejection through the returned answer")));
     return answer;
   },
 };
