@@ -430,6 +430,8 @@ def _cuts(folded: _Folded, finds: Iterable[_Found]) -> list[tuple[int, int, int]
 
 # A link ends at white space, a quote, a bracket, a bar or a comma.
 _LINK = re.compile(r"""https?://[^\s"'<>()\[\]{}|`,]+""")
+# An id a program made. Its digit groups can read as a card or a registration number.
+_UUID = _rule(r"(?<![0-9a-f])[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?![0-9a-f])", re.IGNORECASE)
 _ANY_DIGIT = re.compile(r"\d")
 
 
@@ -452,7 +454,7 @@ def mask_sensitive(text: str, now: datetime | None = None) -> tuple[str, list[st
         outside += [folded.text[taken:link.start()], "\x01" * len(link[0])]
         taken = link.end()
     outside.append(folded.text[taken:])
-    finds = _settle(_search("".join(outside), moment))
+    finds = _settle(_search(_UUID.sub(lambda match: "\x01" * len(match[0]), "".join(outside)), moment))
     kinds.update(find.kind for find in finds)
     cuts += _cuts(folded, finds)
     parts: list[str] = []

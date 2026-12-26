@@ -402,6 +402,9 @@ const inLink = (link: string, now: Date): Array<Found> => {
 /** A link ends at white space, a quote, a bracket, a bar or a comma. */
 const LINK = /https?:\/\/[^\s"'<>()[\]{}|`,]+/g;
 
+/** An id a program made. Its digit groups can read as a card or a registration number. */
+const UUID = /(?<![0-9a-f])[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?![0-9a-f])/gi;
+
 type Cut = { from: number; to: number; stars: number };
 
 const cutsOf = (folded: Folded, finds: Array<Found>, cuts: Array<Cut>): void => {
@@ -433,7 +436,7 @@ export const maskSensitive = (text: string, now: Date = new Date()): Masked => {
     taken = end;
   }
   outside.push(folded.text.slice(taken));
-  const finds = settle(search(outside.join(""), now));
+  const finds = settle(search(outside.join("").replaceAll(UUID, (id) => "\u0001".repeat(id.length)), now));
   for (const find of finds) {kinds.add(find.kind);}
   cutsOf(folded, finds, cuts);
   const parts: Array<string> = [];

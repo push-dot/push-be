@@ -33,6 +33,10 @@ for (const address of [
   test(`a job site address is unchanged: ${address}`, () => assert.equal(maskSensitiveNumbers(address, NOW), address));
 }
 
+test("an id a program made stays, though its digits read as a number", () => {
+  for (const id of ["d99e095f-0798-4570-8392-1765fd4189e8", "50110758-7583-4cb5-9979-5822c4c000cc", "7f2a9177-1019-4727-9758-cc9ce4cf538b"]) {assert.equal(maskSensitiveNumbers(`문서 ${id}`, NOW), `문서 ${id}`);}
+});
+
 test("a lone surrogate does not break it", () => {
   assert.equal(maskSensitiveNumbers("\ud800 900101-1234567 \udc00", NOW), "\ud800 900101-1****** \udc00");
 });

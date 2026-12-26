@@ -30,6 +30,11 @@ def test_other_numbers_stay(text):
     assert mask_sensitive(text, NOW) == (text, [])
 
 
+@pytest.mark.parametrize("id_", ["d99e095f-0798-4570-8392-1765fd4189e8", "50110758-7583-4cb5-9979-5822c4c000cc", "7f2a9177-1019-4727-9758-cc9ce4cf538b"])
+def test_an_id_a_program_made_stays(id_):
+    assert mask_sensitive_numbers(f"문서 {id_}", NOW) == f"문서 {id_}"
+
+
 def test_a_lone_surrogate_does_not_break_it():
     assert mask_sensitive_numbers("\ud800 900101-1234567 \udc00", NOW) == "\ud800 900101-1****** \udc00"
 
