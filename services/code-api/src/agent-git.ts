@@ -1,3 +1,4 @@
+import { maskSensitiveNumbers } from "../../../packages/contracts/src/sensitive-numbers.ts";
 import { Checkpointer } from "./checkpoint.ts";
 import type { CheckpointTiming } from "./checkpoint.ts";
 import { base64Of } from "./http.ts";
@@ -14,7 +15,7 @@ export function branchOf(sessionId: string): string {
 
 export function titleOf(prompt: string): string {
   const line = prompt.split("\n").map((part) => part.trim()).find(Boolean) ?? "Code changes";
-  return clip(line, 72);
+  return clip(maskSensitiveNumbers(line), 72);
 }
 
 /** The line stored when the agent ended without text: what it left for the user to review. */

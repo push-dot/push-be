@@ -1,3 +1,4 @@
+import { maskSensitiveNumbers } from "../../../packages/contracts/src/sensitive-numbers.ts";
 import { isJsonObject } from "./http.ts";
 import type { Json, JsonObject } from "./http.ts";
 import type { RunUsage } from "./core-runs.ts";
@@ -61,7 +62,8 @@ export function parseAgentLine(line: string, scrub: (text: string) => string): A
   const part = objectOf(event.part);
   const agentSession = typeof event.sessionID === "string" ? event.sessionID : undefined;
   if (type === "text") {
-    const text = typeof part.text === "string" ? scrub(part.text) : "";
+    // What the model wrote, not a file: it leaves masked, in the reply and in the summary made of it.
+    const text = typeof part.text === "string" ? maskSensitiveNumbers(scrub(part.text)) : "";
     if (!text.trim()) {return { events: [], agentSession };}
     return { events: [{ kind: "token", payload: { text } }], text, agentSession };
   }

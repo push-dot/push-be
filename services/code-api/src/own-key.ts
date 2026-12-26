@@ -6,6 +6,7 @@
 
 import { HttpError, isJsonObject } from "./http.ts";
 import type { Json, JsonObject } from "./http.ts";
+import { maskedBody } from "./model-mask.ts";
 import type { KeyCompany } from "./models.ts";
 import { OWN_KEY_HOSTS } from "./sandbox.ts";
 import type { OwnRun } from "./sandbox.ts";
@@ -106,7 +107,7 @@ export async function forwardOwnKey(request: Request, deps: OwnKeyDeps): Promise
   const sent: unknown = await request.json().catch(() => null);
   if (!isJsonObject(sent)) {return problem(400, "BAD_REQUEST", "the body must be JSON");}
   if (sent.model !== run.model) {return problem(403, "MODEL_NOT_ALLOWED", "only the model of this run is allowed");}
-  const body = JSON.stringify(bodyFor(run.company, sent));
+  const body = JSON.stringify(maskedBody(bodyFor(run.company, sent)));
   const end = async (code: string, retryAfterSec: number | null = null): Promise<Response> => {
     await stop(run, code, retryAfterSec).catch((error: unknown) => { console.error(`code run not told to stop: ${errorForLog(error)}`); });
     return ended();

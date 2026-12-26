@@ -36,12 +36,16 @@ const CONTEXT: ReadonlyMap<string, number> = new Map([
 /** The most a single model reply may write. */
 const OUTPUT_TOKENS = 32_000;
 
+/** The plugin of the image that keeps a masked number from being written over a real one (container/guard.ts). */
+const PLUGINS = ["file:///usr/local/share/push/guard-plugin.ts"];
+
 /** OpenCode's config: one OpenRouter provider holding the Code models. The key comes from the env, not this text. */
 export function opencodeConfig(model: string): string {
   return JSON.stringify({
     $schema: "https://opencode.ai/config.json",
     autoupdate: false,
     share: "disabled",
+    plugin: PLUGINS,
     model: `push/${model}`,
     provider: {
       push: {
@@ -77,6 +81,7 @@ export function ownKeyConfig(company: KeyCompany, model: string): string {
     $schema: "https://opencode.ai/config.json",
     autoupdate: false,
     share: "disabled",
+    plugin: PLUGINS,
     model: `push/${id}`,
     small_model: `push/${id}`,
     enabled_providers: ["push"],
