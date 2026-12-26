@@ -1119,6 +1119,13 @@ test("through the session runtime: a published project is posted to core once, a
   const otherCalls = calls.filter((call) => call.path.endsWith("/published"));
   assert.equal(otherCalls.length, 2);
   assert.equal(otherCalls[1].path, `/api/v1/internal/code-sessions/${otherId}/published`);
+
+  fail = false;
+  assert.equal((await approve(other, otherId, "key-2")).status, 200);
+  await Promise.all(otherTasks);
+  const told = calls.filter((call) => call.path.endsWith("/published"));
+  assert.equal(told.length, 3);
+  assert.deepEqual(told[2], told[1]);
 });
 
 test("through the session runtime: discard drops the commits; the next run starts without them", async () => {

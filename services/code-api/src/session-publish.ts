@@ -42,12 +42,35 @@ export async function savePublish(deps: PublishDeps, bucket: BlobBucket, session
   return row;
 }
 
+const tellPublished = (deps: PublishDeps, session: Session, done: Publish): void => {
+  const sessionId = session.id;
+  const project = {
+    sessionId,
+    publishId: done.id,
+    repo: done.repo,
+    prUrl: done.prUrl,
+    title: done.title,
+    summary: done.summary,
+    files: done.files.map((file) => file.path).slice(0, 20),
+  };
+  const task = notifyPublished(deps.tools, session.ownerUserId, project)
+    .then(() => console.info(JSON.stringify({ event: "code_evidence_draft", sessionId, publishId: done.id, result: "sent" })))
+    .catch((error: unknown) => {
+      console.error(`code evidence draft failed: ${error instanceof HttpError ? error.code : "error"}`);
+    });
+  deps.waitUntil?.(task);
+};
+
 /** Held under the session lock, so a run cannot start while the branch is being pushed. */
 export async function approve(deps: PublishDeps, sessionId: string, userId: string, key: string, rid: string): Promise<Response> {
   const session = await deps.owned(sessionId, userId);
   const publish = await deps.store.getPublish(sessionId);
   if (!publish) {throw new HttpError(404, "NO_PUBLISH", "there is nothing to publish");}
-  if (publish.status === "PUBLISHED" && key && publish.idempotencyKey === key) {return data(200, presentPublish(publish), rid);}
+  // The notice of the first approve may never have left; core keeps one draft for a publish.
+  if (publish.status === "PUBLISHED" && key && publish.idempotencyKey === key) {
+    tellPublished(deps, session, publish);
+    return data(200, presentPublish(publish), rid);
+  }
   if (publish.status !== "PENDING" && publish.status !== "FAILED") {throw new HttpError(409, "PUBLISH_NOT_PENDING", "this publish was already decided");}
   if (session.status === "running") {throw new HttpError(409, "SESSION_BUSY", "session is already running");}
   const object = publish.objectKey && deps.bucket ? await deps.bucket.get(publish.objectKey) : null;
@@ -71,21 +94,7 @@ export async function approve(deps: PublishDeps, sessionId: string, userId: stri
   await deps.store.updatePublish(done, ["PENDING", "FAILED"]);
   await dropCheckpoint(deps, sessionId);
   if (prUrl && prUrl !== session.prUrl) {await deps.store.setPrUrl(sessionId, prUrl, at);}
-  const project = {
-    sessionId,
-    publishId: done.id,
-    repo: done.repo,
-    prUrl: done.prUrl,
-    title: done.title,
-    summary: done.summary,
-    files: done.files.map((file) => file.path).slice(0, 20),
-  };
-  const task = notifyPublished(deps.tools, session.ownerUserId, project)
-    .then(() => console.info(JSON.stringify({ event: "code_evidence_draft", sessionId, publishId: done.id, result: "sent" })))
-    .catch((error: unknown) => {
-      console.error(`code evidence draft failed: ${error instanceof HttpError ? error.code : "error"}`);
-    });
-  deps.waitUntil?.(task);
+  tellPublished(deps, session, done);
   return data(200, presentPublish(done), rid);
 }
 
