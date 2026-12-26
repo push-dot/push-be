@@ -2,7 +2,7 @@ import { outside } from "./outside.ts";
 import { asJsonObject, isJsonObject } from "./json.ts";
 import type { JsonObject } from "./json.ts";
 import type { RunTokens } from "./run-settle.ts";
-import type { Ctx } from "./types.ts";
+import type { JobCtx } from "./types.ts";
 
 const bufferOf = (bytes: Uint8Array): ArrayBuffer => {
   const copy = new ArrayBuffer(bytes.byteLength);
@@ -55,7 +55,7 @@ const count = (value: unknown): number => {
 
 /** Reads `<name>` from an artifact and maps its `usage` block; missing fields count as 0. */
 export const usageFromArtifact = async (
-  ctx: Ctx, token: string, repo: string, artifactId: number, name = "push-evidence.json",
+  ctx: JobCtx, token: string, repo: string, artifactId: number, name = "push-evidence.json",
 ): Promise<RunTokens | null> => {
   const res = await outside(ctx.deps.fetch ?? fetch, "download", "GITHUB_API_ERROR")(`https://api.github.com/repos/${repo}/actions/artifacts/${artifactId}/zip`, {
     headers: {

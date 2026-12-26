@@ -94,7 +94,7 @@ export const routes: Array<Route> = [
   post("core", "/api/v1/me/contact/email/send", {
     tag: "auth",
     summary: "Send a contact email code",
-    description: "Mails a 6-digit code (10 minutes, 5 tries). The verified login email needs no code: it is saved at once and the answer is 200 with verified=true. Resend cooldown 60 seconds (429 RATE_LIMITED, details.retryAfterSec). A new code closes the older one.",
+    description: "Mails a 6-digit code (10 minutes, 5 tries). The verified login email needs no code: it is saved at once and the answer is 200 with verified=true. Resend cooldown 60 seconds (429 RATE_LIMITED, details.retryAfterSec). A new code closes the older one. At most 10 codes an hour and 20 in 24 hours per person, 10 in 24 hours per address, contact and company codes counted together (429 RATE_LIMITED at a mail limit, with details.retryAfterSec, details.retryAt and details.reason MAIL_ACCOUNT or MAIL_ADDRESS).",
     body: body(obj({ email }, ["email"])),
     responses: {
       200: ok(obj({ email: str, verified: { type: "boolean", const: true } })),

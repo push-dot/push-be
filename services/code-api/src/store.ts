@@ -25,8 +25,8 @@ export class MemoryStore implements SessionStore {
   private readonly attachments = new Map<string, AttachmentMeta>();
   private readonly publishes = new Map<string, Publish>();
   private readonly actions: Array<Action> = [];
-  /** What the code_attachments_purge and code_publishes_purge triggers queue. */
-  private readonly purges = new Set<string>();
+  /** The purge queue with each key's time. What the triggers queue has none here and is always due. */
+  private readonly purges = new Map<string, string>();
   /** scope -> holder -> expiry (ms). Expired rows are dropped on the next acquire. */
   private readonly slots = new Map<string, Map<string, number>>();
 
@@ -86,7 +86,7 @@ export class MemoryStore implements SessionStore {
   deleteSession(id: string): Promise<void> {
     this.sessions.delete(id);
     const publish = this.publishes.get(id);
-    if (publish?.objectKey) {this.purges.add(publish.objectKey);}
+    if (publish?.objectKey) {this.purges.set(publish.objectKey, "");}
     this.publishes.delete(id);
     for (let i = this.actions.length - 1; i >= 0; i -= 1) {
       if (this.actions[i]?.sessionId === id) {this.actions.splice(i, 1);}
@@ -266,7 +266,7 @@ export class MemoryStore implements SessionStore {
 
   private replacePublish(row: Publish): void {
     const old = this.publishes.get(row.sessionId);
-    if (old?.objectKey && old.objectKey !== row.objectKey) {this.purges.add(old.objectKey);}
+    if (old?.objectKey && old.objectKey !== row.objectKey) {this.purges.set(old.objectKey, "");}
     this.publishes.set(row.sessionId, structuredClone(row));
   }
 
@@ -360,12 +360,13 @@ export class MemoryStore implements SessionStore {
       kind: row.kind, sizeBytes: row.sizeBytes, objectKey: row.objectKey, createdAt: isoTimestamp(row.at),
     };
     this.attachments.set(row.id, item);
+    this.purges.delete(row.objectKey);
     return Promise.resolve({ ...item });
   }
 
   private dropAttachment(id: string, item: AttachmentMeta): void {
     this.attachments.delete(id);
-    this.purges.add(item.objectKey);
+    this.purges.set(item.objectKey, "");
   }
 
   attachmentUsage(userId: string): Promise<{ files: number; bytes: number }> {
@@ -414,8 +415,13 @@ export class MemoryStore implements SessionStore {
     return Promise.resolve();
   }
 
-  pendingPurges(limit: number): Promise<Array<string>> {
-    return Promise.resolve([...this.purges].slice(0, limit));
+  queuePurge(objectKey: string, at: string): Promise<void> {
+    if (!this.purges.has(objectKey)) {this.purges.set(objectKey, at);}
+    return Promise.resolve();
+  }
+
+  pendingPurges(limit: number, before: string): Promise<Array<string>> {
+    return Promise.resolve([...this.purges].flatMap(([key, at]) => (at < before ? [key] : [])).slice(0, limit));
   }
 
   clearPurges(keys: Array<string>): Promise<void> {

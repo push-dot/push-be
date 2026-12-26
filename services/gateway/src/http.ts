@@ -14,7 +14,29 @@ const CODES: Record<string, Sentence & { reasons?: Record<string, Sentence> }> =
 const reasonOf = (code: string, details: unknown): Sentence | undefined =>
   typeof details === "object" && details !== null && "reason" in details && typeof details.reason === "string"
     ? CODES[code]?.reasons?.[details.reason] : undefined;
-const userMessageOf = (code: string, details?: unknown): string => (reasonOf(code, details) ?? CODES[code] ?? CODES.INTERNAL).ko;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const KST_MS = 9 * 60 * 60 * 1000;
+/** details.retryAt as a Korean clock time, rounded up to the minute, today or tomorrow. Undefined for anything else. */
+const retryTime = (details: unknown, lang: "ko" | "en", nowMs: number): string | undefined => {
+  if (typeof details !== "object" || details === null || !("retryAt" in details) || typeof details.retryAt !== "string") {return undefined;}
+  const at = Math.ceil(Date.parse(details.retryAt) / 60_000) * 60_000 + KST_MS;
+  const days = Math.floor(at / DAY_MS) - Math.floor((nowMs + KST_MS) / DAY_MS);
+  if (days !== 0 && days !== 1) {return undefined;}
+  const time = new Date(at);
+  const hour = time.getUTCHours();
+  const clock = `${hour % 12 || 12}:${String(time.getUTCMinutes()).padStart(2, "0")}`;
+  if (lang === "ko") {return `${days ? "내일 " : ""}${hour < 12 ? "오전" : "오후"} ${clock}`;}
+  return `${days ? "tomorrow at " : ""}${clock} ${hour < 12 ? "AM" : "PM"} (KST)`;
+};
+/** A reason's own sentence with its time filled in, or the sentence of the code. */
+const sentenceOf = (code: string, details: unknown, lang: "ko" | "en", nowMs = Date.now()): string => {
+  const general = (CODES[code] ?? CODES.INTERNAL)[lang];
+  const own = reasonOf(code, details)?.[lang];
+  if (!own?.includes("{time}")) {return own ?? general;}
+  const time = retryTime(details, lang, nowMs);
+  return time ? own.replace("{time}", time) : general;
+};
+const userMessageOf = (code: string, details?: unknown): string => sentenceOf(code, details, "ko");
 
 export type Lang = "ko" | "en";
 export const langOf = (acceptLanguage: string | null, userLocale: string | null | undefined): Lang => {
@@ -37,8 +59,8 @@ export async function localizeError(response: Response, lang: Lang): Promise<Res
   if (typeof err !== "object" || err === null || !("code" in err) || typeof err.code !== "string") {return response;}
   const reason = reasonOf(err.code, "details" in err ? err.details : null);
   if (lang === "ko" && !reason) {return response;}
-  const entry = reason ?? CODES[err.code] ?? CODES.INTERNAL;
-  const text = JSON.stringify({ ...body, error: { ...err, userMessage: entry[lang] } });
+  const details = "details" in err ? err.details : null;
+  const text = JSON.stringify({ ...body, error: { ...err, userMessage: sentenceOf(err.code, details, lang) } });
   const headers = new Headers(response.headers);
   headers.set("content-length", String(new TextEncoder().encode(text).byteLength));
   return new Response(text, { status: response.status, headers });

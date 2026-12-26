@@ -164,7 +164,8 @@ test("every dead token gets one answer and writes nothing", skip, async () => {
   const taken = await invited();
   assert.equal((await db!.call(taken.boss, "DELETE", `/companies/me/invites/${taken.id}`)).status, 204);
   const replaced = await invited();
-  await invite(replaced.boss, replaced.email);
+  // The same invitation is sent again after the 60 s wait, with a new token.
+  assert.equal((await db!.call(replaced.boss, "POST", "/companies/me/invites", { email: replaced.email }, { ...mailer, now: () => new Date(Date.now() + 61_000) })).status, 201);
   const deleting = await invited();
   await sql("UPDATE companies SET deletion_requested_at = now() WHERE id = $1", [deleting.boss.companyId]);
   for (const [name, each] of Object.entries({ unknown: { token: "no-such-token", email: "" }, expired, used, taken, replaced, deleting })) {

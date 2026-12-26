@@ -82,3 +82,9 @@ test("a failed close after COMMIT still returns the committed result", async (t)
   assert.equal(out, "done");
   assert.deepEqual(steps, ["BEGIN", "COMMIT"]);
 });
+
+test("the hourly close of stranded runs still runs when the settlement fails", async () => {
+  const errors = await runScheduled({ APP_ENV: "production" });
+  assert.ok(errors.some((line) => line.startsWith("scheduled run settlement threw")));
+  assert.ok(errors.some((line) => line.startsWith("scheduled stranded run close threw")));
+});

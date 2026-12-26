@@ -18,8 +18,10 @@ import { purgeFiles, sweepOrphans } from "./files.ts";
 import { purgeEphemeral } from "./routes/vault.ts";
 import { purgeSignInRepeats } from "./sign-in-repeat.ts";
 import { assertTestMail, keepsTestMail, purgeTestMails } from "./mail/test-mail.ts";
+import { purgeMailSends } from "./mail/mail-limit.ts";
 import { purgeOldGoogleEvents } from "./routes/google-calendar.ts";
 import { retryRevocations } from "./oauth-revocations.ts";
+import { closeStrandedRuns } from "./project-run-close.ts";
 import { settleDueRuns } from "./run-settle.ts";
 import { errorForLog } from "./error-log.ts";
 import { watchServers } from "./server-watch.ts";
@@ -140,12 +142,17 @@ const worker = {
     }));
     ctx.waitUntil(settleDueRuns({ env, deps }).catch((error: unknown) => {
       console.error(`scheduled run settlement threw: ${errorForLog(error)}`);
+    }).then(() => closeStrandedRuns({ env, deps, now: new Date() })).catch((error: unknown) => {
+      console.error(`scheduled stranded run close threw: ${errorForLog(error)}`);
     }));
     ctx.waitUntil(copyAccessLog(deps.query, env.ACCESS_LOG, new Date()).catch((error: unknown) => {
       console.error(`scheduled access log copy threw: ${errorForLog(error)}`);
     }));
     ctx.waitUntil(expireAccessLog(deps.query, env.ACCESS_LOG, Number(env.ACCESS_LOG_DAYS ?? "730"), new Date()).catch((error: unknown) => {
       console.error(`scheduled access log expiry threw: ${errorForLog(error)}`);
+    }));
+    ctx.waitUntil(purgeMailSends(deps.query, new Date()).catch((error: unknown) => {
+      console.error(`scheduled mail count purge threw: ${errorForLog(error)}`);
     }));
     ctx.waitUntil(purgeEphemeral(deps.query, new Date()).catch((error: unknown) => {
       console.error(`scheduled vault purge threw: ${errorForLog(error)}`);

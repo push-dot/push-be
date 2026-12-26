@@ -45,6 +45,9 @@ class FakeAdminDb:
     async def compact_finished(self, now):
         return 0
 
+    async def expire_syncs(self, now):
+        return 0
+
     async def expire_handovers(self, now):
         return 0
 

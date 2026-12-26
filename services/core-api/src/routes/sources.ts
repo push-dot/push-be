@@ -2,7 +2,9 @@ import { maskResidentNumbers } from "../../../../packages/contracts/src/resident
 import { isUndefinedColumn, one, query } from "../db.ts";
 import { objectKeyOf, readFile, requireFilesBucket } from "../files.ts";
 import { HttpError, codePoints, data, downloadHeaders, fieldError, noContent, pageBody, requireUuid } from "../http.ts";
-import { enqueueJob, kickDispatcher, withDispatcher } from "../jobs/enqueue.ts";
+import { kickAfterCommit } from "../jobs/enqueue.ts";
+import { enqueueIngest } from "../jobs/ingest.ts";
+import type { Query, QueryResult } from "../db.ts";
 import { pageOf, ts } from "../page.ts";
 import { encodeCursor, parseUtc } from "../time.ts";
 import type { Ctx } from "../types.ts";
@@ -106,24 +108,38 @@ const fromDevice = async (ctx: Ctx, upload: DeviceUpload): Promise<NewSource> =>
   };
 };
 
-/** The row of a new file. When it cannot be written, the object is queued for deletion. */
-const insertSource = async (ctx: Ctx, stored: Array<unknown>, objectKey: string, docKind: string | null, { quality, text, pageCount, removed }: NewSource): Promise<void> => {
+const insertSource = (q: Query, stored: Array<unknown>, docKind: string | null, { quality, text, pageCount, removed }: NewSource) => (quality === "UNKNOWN" ? query(q,
+  "INSERT INTO sources (id, user_id, file_name, mime_type, size, sha256, path, status, created_at, object_key, doc_kind) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)",
+  [...stored, docKind]) : query(q,
+  "INSERT INTO sources (id, user_id, file_name, mime_type, size, sha256, path, status, created_at, object_key, doc_kind, text_quality, ocr_text, page_count, original_removed) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)",
+  [...stored, docKind, quality, text, pageCount, removed]));
+
+/**
+ * The row of a new file and its ingest job, written together. When they cannot be, the object is queued for deletion,
+ * unless another row uses it: the key is made of the content.
+ */
+const saveSource = async (ctx: Ctx, id: string, stored: Array<unknown>, objectKey: string, docKind: string | null, source: NewSource): Promise<{ jobId: string }> => {
+  const save = (insert: (q: Query) => Promise<QueryResult>) => {
+    const work = async (q: Query): Promise<{ jobId: string }> => {
+      await insert(q);
+      return enqueueIngest({ ...ctx, deps: { ...ctx.deps, query: q } }, { sourceId: id }, true);
+    };
+    return kickAfterCommit(() => (ctx.deps.transaction ?? ((run: typeof work) => run(ctx.deps.query)))(work));
+  };
   try {
     try {
-      await (quality === "UNKNOWN" ? query(ctx.deps.query,
-        "INSERT INTO sources (id, user_id, file_name, mime_type, size, sha256, path, status, created_at, object_key, doc_kind) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)",
-        [...stored, docKind]) : query(ctx.deps.query,
-        "INSERT INTO sources (id, user_id, file_name, mime_type, size, sha256, path, status, created_at, object_key, doc_kind, text_quality, ocr_text, page_count, original_removed) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)",
-        [...stored, docKind, quality, text, pageCount, removed]));
+      return await save((q) => insertSource(q, stored, docKind, source));
     } catch (error) {
-      // Without its columns the text of a scan would be lost.
-      if (!isUndefinedColumn(error) || quality !== "UNKNOWN") {throw error;}
-      await query(ctx.deps.query,
+      // Without its columns the text of a scan would be lost. A new transaction: the failed one takes no statement.
+      if (!isUndefinedColumn(error) || source.quality !== "UNKNOWN") {throw error;}
+      return await save((q) => query(q,
         "INSERT INTO sources (id, user_id, file_name, mime_type, size, sha256, path, status, created_at, object_key) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
-        stored);
+        stored));
     }
   } catch (error) {
-    await query(ctx.deps.query, "INSERT INTO file_purges (object_key) VALUES ($1) ON CONFLICT (object_key) DO NOTHING", [objectKey]).catch(() => ignored("the storage sweep queues an object without a row"));
+    await query(ctx.deps.query,
+      "INSERT INTO file_purges (object_key) SELECT $1::text WHERE NOT EXISTS (SELECT 1 FROM sources WHERE object_key = $1::text) ON CONFLICT (object_key) DO NOTHING",
+      [objectKey]).catch(() => ignored("the storage sweep queues an object without a row"));
     throw error;
   }
 };
@@ -144,15 +160,7 @@ const createSource = async (ctx: Ctx): Promise<Response> => {
   await query(ctx.deps.query, "DELETE FROM file_purges WHERE object_key = $1", [objectKey]);
   await bucket.put(objectKey, payload, { httpMetadata: { contentType: mime } });
   const stored = [id, ctx.user.id, fileName, mime, payload.length, sha, `db://sources/${id}`, "STORED", ctx.now.toISOString(), objectKey];
-  await insertSource(ctx, stored, objectKey, docKind, source);
-  const { jobId } = await enqueueJob(ctx.deps.query, {
-    now: ctx.now,
-    type: "ingest",
-    userId: ctx.user.id,
-    plan: "FREE",
-    payload: { sourceId: id },
-  });
-  await withDispatcher(ctx.env, ctx.deps.fetch ?? fetch, () => kickDispatcher("q:ingest"), ctx.traceId ?? ctx.rid);
+  const { jobId } = await saveSource(ctx, id, stored, objectKey, docKind, source);
   return data(201, {
     id, fileName, mimeType: mime, size: payload.length, sha256: sha, status: "STORED",
     textQuality: quality, originalRemovedReason: removed, jobId,

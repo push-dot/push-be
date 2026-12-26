@@ -516,7 +516,7 @@ test("publish: GET reads the session's publish for its owner, approve needs an I
   const discarded = await api.call(await signedRequest("POST", `/api/v1/code/sessions/${id}/publish/discard`, "{}"));
   assert.equal(discarded.status, 200);
   assert.equal((await read<{ data: { status: string } }>(discarded)).data.status, "DISCARDED");
-  assert.deepEqual(await api.store.pendingPurges(10), ["k"]);
+  assert.deepEqual(await api.store.pendingPurges(10, "9999"), ["k"]);
 });
 
 test("the client's abort reaches the session host on a message stream", async () => {

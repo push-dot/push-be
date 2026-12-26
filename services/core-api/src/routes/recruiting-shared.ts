@@ -1,10 +1,11 @@
 import { isMissingRelation, isUndefinedColumn, one } from "../db.ts";
-import type { Row } from "../db.ts";
+import type { Query, Row } from "../db.ts";
 import { HttpError, asBool, codePoints, fieldError, jsonList } from "../http.ts";
 import type { JsonObject } from "../json.ts";
 import { ts } from "../page.ts";
 import { decodeCursor, encodeCursor } from "../time.ts";
-import { sendNotification } from "../push/notify.ts";
+import { kickAfterCommit } from "../jobs/enqueue.ts";
+import { queued, sendNotification } from "../push/notify.ts";
 import type { Ctx } from "../types.ts";
 import { errorForLog } from "../error-log.ts";
 
@@ -373,6 +374,20 @@ export async function notify(ctx: Ctx, userId: string, type: string, title: stri
   // Applications go on between a company and a person whatever the two people blocked.
   await sendNotification(ctx, { userId, type, title, body, target, actorId: type === "APPLICATION_STAGE" ? undefined : ctx.user.id });
 }
+
+/**
+ * A change and the notice of it. A queued notice is one row, so it is written with the change. Without the queue it is
+ * a push, which a rollback cannot take back, so it follows the commit.
+ */
+export const withNotice = async (ctx: Ctx, write: (q: Query) => Promise<void>, tell: (scoped: Ctx) => Promise<void>): Promise<void> => {
+  const together = queued(ctx);
+  const work = async (q: Query): Promise<void> => {
+    await write(q);
+    if (together) {await tell({ ...ctx, deps: { ...ctx.deps, query: q } });}
+  };
+  await kickAfterCommit(() => (ctx.deps.transaction ?? ((run: typeof work) => run(ctx.deps.query)))(work));
+  if (!together) {await tell(ctx);}
+};
 
 /** The Korean date (YYYY-MM-DD) of a moment. */
 export const koreanDay = (at: Date): string => new Date(at.getTime() + 9 * 60 * 60_000).toISOString().slice(0, 10);

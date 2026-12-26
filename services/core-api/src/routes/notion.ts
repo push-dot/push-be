@@ -7,6 +7,7 @@ import type { Query } from "../db.ts";
 import { HttpError, data, fieldError, noContent, pageBody, parseUuid, randomToken } from "../http.ts";
 import { asJsonObject } from "../json.ts";
 import { deleteImportedSources, storeImportedSource } from "../imported-sources.ts";
+import { kickAfterCommit } from "../jobs/enqueue.ts";
 import { enqueueIngest } from "../jobs/ingest.ts";
 import { callbackOrigin } from "../oauth-origin.ts";
 import { revokeNotion } from "../oauth-revocations.ts";
@@ -195,10 +196,10 @@ const importNotionPage = async (ctx: Ctx): Promise<Response> => {
     });
     // sources has no UPDATE trigger for ocr_text: drop the old index rows so ingest rebuilds them.
     await query(q, "DELETE FROM rag_nodes WHERE source_type = 'source' AND source_id = $1", [sourceId]);
+    await enqueueIngest({ ...ctx, deps: { ...ctx.deps, query: q } }, { sourceId }, true);
     return sourceId;
   };
-  const sourceId = await (ctx.deps.transaction ?? ((run: typeof work) => run(ctx.deps.query)))(work);
-  await enqueueIngest(ctx, { sourceId });
+  const sourceId = await kickAfterCommit(() => (ctx.deps.transaction ?? ((run: typeof work) => run(ctx.deps.query)))(work));
   await recordAuditEvent(ctx.deps.query, {
     eventCode: "notion.imported",
     trigger: "bot_turn",
