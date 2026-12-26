@@ -97,19 +97,8 @@ python_version = "3.12"
 mypy_path = "src"
 packages = ["app", "push_bot", "push_agent"]
 strict = true
-# Missing hints follow folder by folder.
-disallow_untyped_defs = false
-disallow_incomplete_defs = false
-disallow_any_generics = false
 disallow_untyped_calls = false
 warn_return_any = false
 warn_unreachable = true
 # Most third-party packages here ship no stubs.
 ignore_missing_imports = true
-
-# Everything has all its hints.
-[[tool.mypy.overrides]]
-module = ["app.*", "push_bot.*", "push_agent.*"]
-disallow_untyped_defs = true
-disallow_incomplete_defs = true
-disallow_any_generics = true
