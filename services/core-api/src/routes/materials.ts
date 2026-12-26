@@ -11,6 +11,7 @@ import { archiveDoc, unarchiveDoc } from "./documents.ts";
 import { softDeleteLink, undeleteLink } from "./me.ts";
 import { CITING_EVIDENCE, refuseCited } from "./sources.ts";
 import { botRef, resolveBot } from "./bot-resolve.ts";
+import { companyStays } from "./recruiting-shared.ts";
 
 const KIND_NAMES = ["file", "document", "posting", "link"] as const;
 type Kind = (typeof KIND_NAMES)[number];
@@ -168,7 +169,7 @@ const KINDS: Record<Kind, KindRule> = {
     at: "k.created_at",
     search: ["x.company", "x.title"],
     maker: null,
-    cols: `x.title, x.company, x.deadline::text AS deadline, NOT (x.status = 'OPEN' AND x.closed_at IS NULL) AS closed,
+    cols: `x.title, x.company, x.deadline::text AS deadline, NOT (x.status = 'OPEN' AND x.closed_at IS NULL AND ${companyStays("x.company_id")}) AS closed,
       x.career_min, x.career_max, x.employment_type, x.location`,
     dto: (row) => ({
       kind: "posting", id: String(row.id), title: String(row.title), company: String(row.company), deadline: textOrNull(row.deadline),

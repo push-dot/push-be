@@ -5,6 +5,7 @@ import type { Notice } from "../push/notify.ts";
 import type { Ctx } from "../types.ts";
 import { termsSql } from "../switches.ts";
 import { claimedSend, CLAIM } from "./notification-briefing.ts";
+import { companyStays } from "./recruiting-shared.ts";
 
 // A company bot watches its posting and its company: a close after the bot was made, and open postings of the
 // same company made after the bot (a draft counts once it is published) that the user has no bot for yet. A bot
@@ -35,7 +36,7 @@ export const DUE_WATCH = `WITH mark AS (
     JOIN job_postings p ON p.company_id = src.company_id
     LEFT JOIN notification_dedupes w ON w.dedupe_key = 'watch:new:' || b.user_id || ':' || src.company_id
     WHERE b.kind = 'company' AND b.deleted_at IS NULL AND NOT b.notifications_muted
-      AND COALESCE(p.status, 'OPEN') = 'OPEN' AND p.closed_at IS NULL
+      AND COALESCE(p.status, 'OPEN') = 'OPEN' AND p.closed_at IS NULL AND ${companyStays("p.company_id")}
       AND p.created_at > $3::timestamptz AND p.created_at > base.at
       AND p.created_at > GREATEST(b.created_at, base.at, $3::timestamptz, COALESCE(w.created_at, '-infinity'))
       AND NOT EXISTS (SELECT 1 FROM bots own WHERE own.user_id = b.user_id AND own.posting_id = p.id AND own.deleted_at IS NULL)

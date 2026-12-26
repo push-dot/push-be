@@ -7,7 +7,7 @@ import { queryForms, searchFields } from "../hangul.ts";
 import { HttpError, asBool, codePoints, data, fieldError, jsonList, noContent, pageBody, parseUuid, requireUuid } from "../http.ts";
 import { pageOf, pageResult, ts } from "../page.ts";
 import type { Ctx } from "../types.ts";
-import { JOB_CATEGORIES, unprocessable, notFound, readObject, rejectFields, textOf, intOf, boolOf, stringList, imageKeyOf, splitList, enumList, pushArray, anyOf, countWhere, relevance, assertSearchCursor, stampSearchCursor, offerDto, OFFER_SQL, notify, senderActs, withNotice } from "./recruiting-shared.ts";
+import { JOB_CATEGORIES, unprocessable, notFound, readObject, rejectFields, textOf, intOf, boolOf, stringList, imageKeyOf, splitList, enumList, pushArray, anyOf, countWhere, relevance, assertSearchCursor, stampSearchCursor, offerDto, OFFER_SQL, notify, senderActs, withNotice, companyStays, offerStays } from "./recruiting-shared.ts";
 import { CAREER_STATUS, viewerCompanyOf, profileSelect, HIDDEN_FROM_VIEWER_COMPANY, profileDto, loadProfile, nameOnly, ensureProfile, isRow, careersOf } from "./profile-view.ts";
 import type { Row } from "./profile-view.ts";
 
@@ -76,7 +76,7 @@ async function listProfiles(ctx: Ctx): Promise<Response> {
     sql += ` AND EXISTS (SELECT 1 FROM offers o WHERE o.sender_id = $1 AND o.profile_user_id = p.user_id AND ${senderActs("o")})`;
   }
   if (explore === "received") {
-    sql += " AND EXISTS (SELECT 1 FROM offers o WHERE o.profile_user_id = $1 AND o.sender_id = p.user_id)";
+    sql += " AND EXISTS (SELECT 1 FROM offers o WHERE o.profile_user_id = $1 AND o.sender_id = p.user_id AND " + offerStays("o") + ")";
   }
   const q = ctx.url.searchParams.get("q") || "";
   let rank = "";
@@ -363,7 +363,7 @@ async function offerProfile(ctx: Ctx, idRaw: string): Promise<Response> {
     postingId = requireUuid(String(body.postingId), "postingId");
     // Only the sender's own company's posting: attaching another company's posting would impersonate it.
     const posting = await one(ctx.deps.query,
-      "SELECT p.id FROM job_postings p JOIN company_members m ON m.company_id = p.company_id AND m.user_id = $2 WHERE p.id = $1 AND p.closed_at IS NULL",
+      "SELECT p.id FROM job_postings p JOIN company_members m ON m.company_id = p.company_id AND m.user_id = $2 WHERE p.id = $1 AND p.closed_at IS NULL AND " + companyStays("p.company_id"),
       [postingId, ctx.user.id]);
     if (!posting) {throw notFound();}
   }
@@ -377,6 +377,11 @@ async function offerProfile(ctx: Ctx, idRaw: string): Promise<Response> {
   const now = ctx.now.toISOString();
   await withNotice(ctx, async (q) => {
     try {
+      // The mark can land after sign-in. The lock makes a mark in progress wait for this offer, or this offer see it.
+      const mine = await one(q,
+        "SELECT deletion_requested_at FROM companies WHERE id = (SELECT company_id FROM company_members WHERE user_id = $1) FOR SHARE",
+        [ctx.user.id]);
+      if (mine?.deletion_requested_at) {throw new HttpError(401, "UNAUTHENTICATED", "sign in again");}
       await query(q,
         "INSERT INTO offers (id, sender_id, profile_user_id, message, posting_id, status, read_at, created_at, company_id) VALUES ($1,$2,$3,$4,$5,'SENT',NULL,$6,(SELECT company_id FROM company_members WHERE user_id = $2))",
         [offerId, ctx.user.id, id, message, postingId, now]);

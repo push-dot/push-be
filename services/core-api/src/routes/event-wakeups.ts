@@ -17,6 +17,7 @@ import {
   insertWakeup,
   refundCheckBudget,
 } from "./routine-turns.ts";
+import { companyStays } from "./recruiting-shared.ts";
 
 const KST_OFFSET_MS = 9 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -69,7 +70,7 @@ const eventCandidates = async (
       .toISOString().slice(0, 10);
     const rows = await query(ctx.deps.query,
       `SELECT p.id, p.title FROM job_postings p
-       WHERE p.closed_at IS NULL AND p.deadline = $2::date
+       WHERE p.closed_at IS NULL AND ${companyStays("p.company_id")} AND p.deadline = $2::date
          AND (EXISTS (SELECT 1 FROM bookmarks b WHERE b.posting_id = p.id AND b.user_id = $1)
            OR EXISTS (SELECT 1 FROM applications a JOIN jobs j ON j.id = a.job_id
                       WHERE j.source_posting_id = p.id AND a.user_id = $1

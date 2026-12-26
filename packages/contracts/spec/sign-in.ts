@@ -6,6 +6,20 @@ import {
 import { accepted, email, notModified } from "./account.ts";
 
 const password: Schema = { type: "string", minLength: 8, maxLength: 128, description: "8 to 128 code points" };
+const restored: Schema = { ...bool, description: "True when this sign-in canceled a requested account deletion; stays true for sign-ins in the 10 minutes after it." };
+const authTokens = {
+  accessToken: str,
+  refreshToken: str,
+  expiresIn: { type: "integer", description: "Access token lifetime in seconds (900)" },
+  user: obj({
+    id: uuid,
+    displayName: str,
+    locale: str,
+    accountType,
+    companyId: nullable(uuid),
+    companyRole: nullable(companyRole),
+  }),
+};
 const providerParam = pathParam("provider", enumOf("google", "github", "apple"));
 // Optional: the sign-in calls that spend a code or a token, so that a retry after a time-out gets the first answer.
 const signInKey = {
@@ -61,7 +75,7 @@ export const routes: Array<Route> = [
     description: "Verifies an identity token from expo-apple-authentication. Audience is the iOS bundle id. The nonce claim is the lowercase hex SHA-256 of the raw nonce. A linked identity returns AuthTokens. First login creates a personal account without a phone and returns AuthTokens (created=true); the phone is asked for at apply time. Does not join an existing account by email. fullName is optional; Apple sends it only on the first authorization, and a new account takes it as its name. 503 NOT_CONFIGURED when APPLE_BUNDLE_ID is empty. 502 PROVIDER_ERROR when JWKS fetch fails. 401 TOKEN_EXPIRED when the identity token is expired. 409 EMAIL_TAKEN (details.accountType) when that Apple subject is already an EMPLOYER.",
     body: body(obj({ identityToken: str, nonce: str, fullName: obj({ givenName: str, familyName: str }, []) }, ["identityToken", "nonce"])),
     responses: {
-      200: ok(ref("AuthTokens")),
+      200: ok(ref("SignInTokens")),
     },
   }),
   post("core", "/api/v1/auth/exchange", {
@@ -71,7 +85,7 @@ export const routes: Array<Route> = [
     description: "A linked personal identity returns AuthTokens and creates no user. First personal Google, GitHub, or Apple login creates a personal account without a phone and returns AuthTokens (created=true); an email already used by another account is left off the new one. Employer login still creates or joins by email. Apple does not join an existing account by email. 400 EMAIL_NOT_VERIFIED when a new Google or GitHub email is not verified. 409 EMAIL_TAKEN (details.accountType) when the identity, or an employer email, belongs to the other account type. Clears a pending account deletion on session issue.",
     body: body(obj({ code: str, codeVerifier: str })),
     responses: {
-      200: ok(ref("AuthTokens")),
+      200: ok(ref("SignInTokens")),
     },
   }),
   post("core", "/api/v1/auth/refresh", {
@@ -165,7 +179,7 @@ export const routes: Array<Route> = [
     description: "Takes the token from POST /auth/email/signup/code and the password the person chooses. With the business and phone steps done it creates, in one statement, the EMPLOYER user (with the verified phone), its verified company and the ADMIN membership, and logs in; 409 SIGNUP_STEP_REQUIRED (details.step BUSINESS or PHONE) before that, and 409 COMPANY_EXISTS if the number was taken meanwhile. A link mailed before signup moved to codes (24 hours) still creates the employer account alone; it verifies the business later with POST /companies/verify. A password of 8 to 128 characters is required (400 VALIDATION_ERROR, details.field password, and the link stays usable); a signup made before this change may omit it and keeps the password it was made with. 400 PASSWORD_COMMON for a very common password or one of only spaces, and 400 PASSWORD_IS_EMAIL when it is the email address or the part before the @ (details.field password; the link stays usable). 409 EMAIL_TAKEN (details.accountType) if a user already has that email. 410 TOKEN_EXPIRED (details.email, the signup email) when the token is unused and past expiry. Unknown or used token is 401 UNAUTHENTICATED.",
     params: [signInKey],
     body: body(obj({ token: str, password }, ["token"])),
-    responses: { 200: ok(ref("AuthTokens")) },
+    responses: { 200: ok(ref("SignInTokens")) },
   }),
   post("core", "/api/v1/auth/email/signup/invite", {
     tag: "auth",
@@ -180,7 +194,7 @@ export const routes: Array<Route> = [
       agreeTerms: { type: "boolean", enum: [true], description: "The user checked one box: 만 14세 이상이며 이용약관과 개인정보 처리방침에 동의." },
       termsVersion: { type: "string", minLength: 1, maxLength: 64, description: "The terms version the screen showed (GET /legal version). Omitted means 1.3." },
     }, ["token", "displayName", "password", "agreeTerms"])),
-    responses: { 200: ok(ref("AuthTokens")) },
+    responses: { 200: ok(ref("SignInTokens")) },
   }),
   post("core", "/api/v1/auth/email/login", {
     tag: "auth",
@@ -188,7 +202,7 @@ export const routes: Array<Route> = [
     auth: "public",
     description: "401 INVALID_CREDENTIALS, 403 EMAIL_NOT_VERIFIED. 429 RATE_LIMITED (details.retryAfterSec 60) after 10 attempts per minute for that email. Clears a pending account deletion.",
     body: body(obj({ email, password: str })),
-    responses: { 200: ok(ref("AuthTokens")) },
+    responses: { 200: ok(ref("SignInTokens")) },
   }),
   post("core", "/api/v1/auth/email/password-reset", {
     tag: "auth",
@@ -239,6 +253,7 @@ export const routes: Array<Route> = [
         refreshToken: str,
         expiresIn: int,
         created: bool,
+        restored,
         user: obj({
           id: uuid,
           displayName: str,
@@ -247,7 +262,7 @@ export const routes: Array<Route> = [
           companyId: nullable(uuid),
           companyRole: nullable(companyRole),
         }),
-      }, ["accessToken", "refreshToken", "expiresIn", "created", "user"])),
+      }, ["accessToken", "refreshToken", "expiresIn", "created", "restored", "user"])),
     },
   }),
 ];
@@ -265,17 +280,6 @@ export const schemas = {
     provider: { type: "string", description: "google, github, apple, email, phone, or empty" },
     plan: enumOf("FREE", "PRO", "ULTRA"),
   }),
-  AuthTokens: obj({
-    accessToken: str,
-    refreshToken: str,
-    expiresIn: { type: "integer", description: "Access token lifetime in seconds (900)" },
-    user: obj({
-      id: uuid,
-      displayName: str,
-      locale: str,
-      accountType,
-      companyId: nullable(uuid),
-      companyRole: nullable(companyRole),
-    }),
-  }),
+  AuthTokens: obj(authTokens),
+  SignInTokens: obj({ ...authTokens, restored }),
 } satisfies Record<string, Schema>;

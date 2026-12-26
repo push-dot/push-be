@@ -215,8 +215,16 @@ export const applicationFlags = (userParam: string): string => {
   return `EXISTS (${mine}) AS applied, EXISTS (${mine} AND a.stage = 'WITHDRAWN') AS application_withdrawn`;
 };
 
+/** False while the company is being deleted: its postings count as closed until the way back. Only the mark counts. */
+export const companyStays = (column: string): string =>
+  `NOT EXISTS (SELECT 1 FROM companies leaving WHERE leaving.id = ${column} AND leaving.deletion_requested_at IS NOT NULL)`;
+
+/** An offer not yet answered is gone for its receiver while its company is being deleted. */
+export const offerStays = (offer: string): string =>
+  `(${offer}.status NOT IN ('SENT', 'READ') OR ${companyStays(`${offer}.company_id`)})`;
+
 export const openClause = (withStatus: boolean): string =>
-  withStatus ? "p.status = 'OPEN' AND p.closed_at IS NULL" : "p.closed_at IS NULL";
+  `${withStatus ? "p.status = 'OPEN' AND " : ""}p.closed_at IS NULL AND ${companyStays("p.company_id")}`;
 
 /** The last day counts until its end in Korea. `today` is the SQL of the Korean date. */
 export const deadlineOpen = (today: string): string => `(p.deadline IS NULL OR p.deadline >= ${today})`;
