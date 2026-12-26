@@ -1,7 +1,7 @@
 import { formatJsonTimestamp, pyJson } from "../time.ts";
 import type { Deps, FrontEnv } from "../types.ts";
 import { conditional, errorResponse, fieldError, freshRead, jsonResponse, jsonRows, pageLimit, parseUuid, USER_CACHE_CONTROL } from "../http.ts";
-import { interpretAuth, rememberBag, revalidateAuth, requireUser, tokenContext } from "../middleware/auth.ts";
+import { interpretAuth, revalidateAuth, requireUser, tokenContext } from "../middleware/auth.ts";
 import { rateParams } from "../middleware/ratelimit.ts";
 import { MESSAGE_ROWS, MESSAGES_SQL, queryToleratingCompany } from "../middleware/ratelimit-sql.ts";
 import { SCOPED_FOUND, present, pageBody, cursorPair, rowOf } from "./conversation-shared.ts";
@@ -44,8 +44,8 @@ export async function listMessages(request: Request, env: FrontEnv, deps: Deps, 
   if (cursor instanceof Response) {return cursor;}
   const ctx = await tokenContext(request, env, deps, rid, limits, now);
   if (ctx instanceof Response) {return ctx;}
-  if (ctx.user || ctx.revalidate) {
-    const user = ctx.user ?? await revalidateAuth(ctx, env, deps, rid);
+  if (ctx.revalidate) {
+    const user = await revalidateAuth(ctx, deps, rid);
     if (user instanceof Response) {return user;}
     return freshRead(
       await listMessagesFor(deps, user.id, id, cursor, page.limit, rid, user.companyId),
@@ -61,7 +61,7 @@ export async function listMessages(request: Request, env: FrontEnv, deps: Deps, 
       ...rateParams(ctx.hash, ctx.moment, limits.user, ctx.batch, ctx.release),
       id, cursor.at, cursor.id, page.limit + 1,
     ]);
-    const user = interpretAuth(rows, ctx.moment, limits.user, limits.windowMs, ctx.cacheKey, true, rid, deps, rememberBag(ctx, env));
+    const user = interpretAuth(rows, ctx.moment, limits.user, limits.windowMs, ctx.cacheKey, true, rid, deps);
     if (user instanceof Response) {return user;}
     const conversationId = rows[0]?.conversation_id;
     if ((conversationId === null || conversationId === undefined) || conversationId === "") {

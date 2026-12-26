@@ -1,4 +1,3 @@
-import type { AuthCache } from "./auth-cache.ts";
 import type { StoreReceipts } from "./billing/stores.ts";
 import type { Query, QueryResult, Transaction } from "./db.ts";
 import type { FilesBucket } from "./files.ts";
@@ -197,8 +196,6 @@ export interface Deps {
   stores?: StoreReceipts;
   /** Isolate-local cache for caller-independent reads. Absent in tests, so they always hit the fake database. */
   cache?: ReadCache<QueryResult>;
-  /** Isolate-local access token cache for GET requests. Absent in tests. */
-  authCache?: AuthCache;
   /** Sentry exception capture. Injected so tests can observe it; the Worker entry supplies the real one. */
   capture?: (error: unknown, tags: Record<string, string>) => void;
   /** App crash forwarder. Injected so tests can observe it; defaults to captureAppCrash. */

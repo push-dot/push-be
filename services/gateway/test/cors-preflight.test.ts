@@ -47,6 +47,7 @@ test("preflight for the web client routes is 204 and names the headers the app s
       assert.match(allow, new RegExp(`\\b${name}\\b`), `${path} ${name}`);
     }
     assert.equal(res.headers.get("access-control-expose-headers"), "x-request-id", path);
+    assert.equal(res.headers.get("access-control-max-age"), "7200", path);
   }
 });
 

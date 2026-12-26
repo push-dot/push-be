@@ -34,7 +34,6 @@
     "SSE_MAX_POLLS": "20",
     "MODEL_CACHE_TTL": "600",
     "JOB_SITES_CACHE_TTL": "3600",
-    "AUTH_CACHE_TTL": "5",
     "DISPATCH_ORIGIN": "https://dispatch.187-127-112-169.sslip.io",
     "INTERNAL_ALLOWED_IPS": "",
     // Observability defaults. Secrets SENTRY_DSN and DD_API_KEY come from wrangler secret bulk.
@@ -64,7 +63,6 @@
         "SSE_MAX_POLLS": "20",
         "MODEL_CACHE_TTL": "600",
         "JOB_SITES_CACHE_TTL": "3600",
-        "AUTH_CACHE_TTL": "5",
         "INTERNAL_ALLOWED_IPS": "",
     // Observability defaults. Secrets SENTRY_DSN and DD_API_KEY come from wrangler secret bulk.
     "DD_SITE": "datadoghq.com",
