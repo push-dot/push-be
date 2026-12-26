@@ -1,4 +1,5 @@
 import type { Json } from "./json.ts";
+import { ignored } from "./ignored.ts";
 
 /** A column value as the Neon driver decodes it: timestamps stay strings (index.ts), `date` is a Date, bytea a Buffer. */
 export type DbValue = Json | Date | Uint8Array;
@@ -91,7 +92,7 @@ export const inTransaction = async <T>(session: Session, work: (q: Query) => Pro
     await session.query("COMMIT");
     return out;
   } catch (error) {
-    await session.query("ROLLBACK").catch(() => undefined);
+    await session.query("ROLLBACK").catch(() => ignored("closing the connection ends the transaction, and the first error is thrown"));
     throw error;
   }
 };

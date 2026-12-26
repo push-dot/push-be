@@ -229,7 +229,6 @@ test("refresh keeps the original sign-in time", async () => {
     if (sql.includes("FROM refresh_tokens WHERE token_hash")) {
       return { rows: [{ id: "r1", user_id: "u1", expires_at: "2099-01-01T00:00:00Z", revoked_at: null, login_at: new Date(loginAt) }], rowCount: 1 };
     }
-    if (sql.includes("WITH revoked AS (UPDATE refresh_tokens")) {return { rows: [{ id: "r1" }], rowCount: 1 };}
     if (sql.includes("INSERT INTO refresh_tokens")) {inserted = params;}
     if (sql.includes("FROM users WHERE id")) {
       return { rows: [{ id: "u1", display_name: "a", locale: "ko", created_at: NOW.toISOString() }], rowCount: 1 };

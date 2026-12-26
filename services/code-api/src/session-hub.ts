@@ -1,4 +1,5 @@
 import type { CodeEvent, SessionStore } from "./types.ts";
+import { ignored } from "./ignored.ts";
 
 const encoder = new TextEncoder();
 
@@ -70,7 +71,7 @@ export function sse(hub: Hub, store: SessionStore, now: () => Date, sessionId: s
         unsub();
         offIdle();
         signal?.removeEventListener("abort", stop);
-        try { controller.close(); } catch { /* the client already hung up */ }
+        try { controller.close(); } catch { ignored("the client has hung up already"); }
       };
       let stalledAt: number | null = null;
       drained = () => { stalledAt = null; };

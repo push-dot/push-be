@@ -41,6 +41,7 @@ import { chargeRun, dropRunKey, endRun, freeLostRun, kstDayStart, setDelivers, s
 import type { Ctx } from "../types.ts";
 import { CODE_PUSH, CONTENTS_READ, PULL_REQUEST_WRITE, installationToken } from "./github-app.ts";
 import type { TokenScope } from "./github-app.ts";
+import { ignored } from "../ignored.ts";
 
 export const CODE_RUNS = "/api/v1/internal/code-runs";
 
@@ -157,7 +158,7 @@ const startRun = async (ctx: Ctx): Promise<Response> => {
   };
   const installing = repo ? installationIdOf(ctx) : Promise.resolve(null);
   // Read alongside the session, but awaited after its checks so they still answer first.
-  installing.catch(() => undefined);
+  installing.catch(() => ignored("awaited below"));
   const session = await one(ctx.deps.query,
     "SELECT repo_full_name FROM code.code_sessions WHERE id = $1 AND owner_user_id = $2", [sessionId, ctx.user.id]);
   if (!session) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
@@ -173,7 +174,7 @@ const startRun = async (ctx: Ctx): Promise<Response> => {
       return token;
     })
     : Promise.resolve(null);
-  minting.catch(() => undefined);
+  minting.catch(() => ignored("awaited below, or dropped with a failed reservation"));
   await settleLeftRuns(ctx, ctx.user.id);
   lap("stale");
   const reserved = await reserve(ctx, { runId, sessionId, model, ownKey, instance });

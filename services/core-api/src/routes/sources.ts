@@ -10,6 +10,7 @@ import { checkPdf } from "../pdf-check.ts";
 import { checkedFileName, fileNameHeader, isMultipart, mimeBody, rawMimeType, readCapped, tooLarge } from "../upload-body.ts";
 import { DEVICE_TEXT_MAX_CHARS, DOCUMENT_MAX_BYTES, FORM_OVERHEAD_BYTES, assertStorageRoom, claimsPdfOrWord, declaredTooLarge, isPdf, isReadableText, normalizeText, sniffDocument } from "../upload-rules.ts";
 import { readForm, readObject, textOf } from "./recruiting-shared.ts";
+import { ignored } from "../ignored.ts";
 
 type Row = NonNullable<Awaited<ReturnType<typeof one>>>;
 
@@ -122,7 +123,7 @@ const insertSource = async (ctx: Ctx, stored: Array<unknown>, objectKey: string,
         stored);
     }
   } catch (error) {
-    await query(ctx.deps.query, "INSERT INTO file_purges (object_key) VALUES ($1) ON CONFLICT (object_key) DO NOTHING", [objectKey]).catch(() => undefined);
+    await query(ctx.deps.query, "INSERT INTO file_purges (object_key) VALUES ($1) ON CONFLICT (object_key) DO NOTHING", [objectKey]).catch(() => ignored("the storage sweep queues an object without a row"));
     throw error;
   }
 };

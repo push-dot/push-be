@@ -10,7 +10,23 @@ const missingCompanyTable = (err: unknown): boolean => {
   return code === "42P01" || code === "42703" || /42P01|42703|relation .* does not exist|column .* does not exist/i.test(text);
 };
 
-export const queryToleratingCompany = async (run: Deps["query"], sql: string, params: Array<unknown>): Promise<Array<Row>> => {
+const FIRST_USE = "UPDATE access_tokens SET first_used_at = now() WHERE token_hash = $1 AND first_used_at IS NULL AND expires_at > now() RETURNING id";
+const STILL_ALIVE = "SELECT expires_at > now() AS alive FROM access_tokens WHERE token_hash = $1";
+
+/**
+ * The first accepted use of an access token is written before the request goes on or anything is cached. `params[0]`
+ * is the token hash. A token ended since it was read comes back as expired, a removed one as no row.
+ */
+const markFirstUse = async (run: Deps["query"], rows: Array<Row>, params: Array<unknown>): Promise<Array<Row>> => {
+  const unused = rows[0]?.unused;
+  if (unused !== true && unused !== "t") {return rows;}
+  if ((await run(FIRST_USE, [params[0]])).length) {return rows;}
+  const [token] = await run(STILL_ALIVE, [params[0]]);
+  if (!token) {return [];}
+  return token.alive === true || token.alive === "t" ? rows : [{ ...rows[0], expires_at: "1970-01-01T00:00:00.000000Z" }];
+};
+
+const queryRows = async (run: Deps["query"], sql: string, params: Array<unknown>): Promise<Array<Row>> => {
   try {
     return await run(sql, params);
   } catch (error) {
@@ -23,6 +39,9 @@ export const queryToleratingCompany = async (run: Deps["query"], sql: string, pa
     return run(fallback, params);
   }
 };
+
+export const queryToleratingCompany = async (run: Deps["query"], sql: string, params: Array<unknown>): Promise<Array<Row>> =>
+  markFirstUse(run, await queryRows(run, sql, params), params);
 // The update runs only while the row is still under the limit, so a 429
 // does not keep incrementing the counter. An empty RETURNING means full.
 export const RATE_SQL = "INSERT INTO rate_limits (bucket, hits, expires_at) "
@@ -42,10 +61,13 @@ export function tsText(expr: string): string {
 // a serial round trip on every authenticated GET (~270ms). The bucket is
 // still `user:{id}:{minute}`, shared with the Python worker. An expired
 // token is selected but not counted. A full bucket returns hits NULL.
+// True only while the column exists and is empty, so these reads also work before migration 0202.
+const UNUSED = "to_jsonb(t) @> '{\"first_used_at\":null}' AS unused";
+
 export const AUTH_SQL = "SELECT u.id, u.display_name, u.locale, "
   + tsText("u.created_at") + " AS created_at, "
   + tsText("t.expires_at") + " AS expires_at, "
-  + "u.is_employer, u.email, u.provider, u.plan, m.company_id, m.role AS company_role "
+  + "u.is_employer, u.email, u.provider, u.plan, m.company_id, m.role AS company_role, " + UNUSED + " "
   + "FROM access_tokens t JOIN users u ON u.id = t.user_id "
   + "LEFT JOIN company_members m ON m.user_id = u.id WHERE t.token_hash = $1";
 
@@ -67,7 +89,7 @@ const AUTH_RATE_PREFIX = "WITH auth AS ("
   + "SELECT u.id, u.display_name, u.locale, "
   + tsText("u.created_at") + " AS created_at, "
   + tsText("t.expires_at") + " AS expires_at, t.expires_at AS token_expires, "
-  + "u.is_employer, u.email, u.provider, u.plan, m.company_id, m.role AS company_role "
+  + "u.is_employer, u.email, u.provider, u.plan, m.company_id, m.role AS company_role, " + UNUSED + " "
   + "FROM access_tokens t JOIN users u ON u.id = t.user_id "
   + "LEFT JOIN company_members m ON m.user_id = u.id WHERE t.token_hash = $1"
   + "), live AS ("
@@ -86,7 +108,7 @@ const AUTH_RATE_PREFIX = "WITH auth AS ("
   + ") ";
 
 const AUTH_COLUMNS = "auth.id, auth.display_name, auth.locale, auth.created_at, auth.expires_at, "
-  + "auth.is_employer, auth.email, auth.provider, auth.plan, auth.company_id, auth.company_role, "
+  + "auth.is_employer, auth.email, auth.provider, auth.plan, auth.company_id, auth.company_role, auth.unused, "
   + "(SELECT hits FROM bumped) AS hits, "
   + "(SELECT granted FROM bumped) AS granted";
 

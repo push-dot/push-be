@@ -108,11 +108,11 @@ test("a bot's thread is not in the conversation list, by either way the list is 
   assert.deepEqual(await idsOf(await call("GET", "/conversations")), [plain]);
   assert.deepEqual(await idsOf(await call("GET", `/conversations?q=${encodeURIComponent("맞춰")}`)), [], "nor found by its text");
 
-  // A signed-in session reads the list in one statement with its token, not in the statement the dev token uses.
+  // After its first use (one more write), a signed-in session reads the list in one statement with its token, not in the statement the dev token uses.
   const [refresh, token] = [crypto.randomUUID(), `token-${crypto.randomUUID()}`];
   await w.db.pg.query("INSERT INTO refresh_tokens (id, user_id, token_hash, expires_at) VALUES ($1::uuid, $2::uuid, $1::uuid::text, now() + interval '1 hour')", [refresh, user.id]);
   await w.db.pg.query(
-    "INSERT INTO access_tokens (id, user_id, token_hash, refresh_token_id, expires_at) VALUES ($1::uuid, $2::uuid, $3, $4::uuid, now() + interval '1 hour')",
+    "INSERT INTO access_tokens (id, user_id, token_hash, refresh_token_id, expires_at, first_used_at) VALUES ($1::uuid, $2::uuid, $3, $4::uuid, now() + interval '1 hour', now())",
     [crypto.randomUUID(), user.id, await sha256Hex(token), refresh]);
   const statements: Array<string> = [];
   resetLimits();

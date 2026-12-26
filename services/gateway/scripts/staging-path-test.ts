@@ -8,6 +8,7 @@ import { pathToFileURL } from "node:url";
 import { neon } from "@neondatabase/serverless";
 
 import { frameType, parseSse } from "./staging-bot-smoke.ts";
+import { ignored } from "../src/ignored.ts";
 
 export type PathRequest = {
   name: string; method: string; path: string; status: number; fields: Array<string>;
@@ -69,7 +70,7 @@ async function runsContent(options: Content, signal: AbortSignal): Promise<boole
     const response = await options.fetch(`${options.origin}/health`, { signal });
     version = String(fieldOf(await response.json(), "version") ?? "");
   } catch {
-    // Told below, like an answer without a commit.
+    ignored("told below, like an answer without a commit");
   }
   // The value goes to git, so only a commit hash passes.
   if (!/^[0-9a-f]{7,40}$/.test(version)) {
@@ -115,7 +116,7 @@ async function framesOf(response: Response) {
   try {
     for await (const chunk of response.body ?? []) {text += decoder.decode(chunk as Uint8Array, { stream: true });}
   } catch {
-    // What arrived before the drop counts; the reconnect asks for the rest.
+    ignored("what arrived before the drop counts, and the reconnect asks for the rest");
   }
   const end = text.replace(/\r\n/g, "\n");
   return parseSse(end.slice(0, end.lastIndexOf("\n\n") + 2));

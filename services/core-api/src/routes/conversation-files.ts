@@ -9,6 +9,7 @@ import { DOCUMENT_MAX_BYTES, assertCompanyStorageRoom, declaredTooLarge, isPdf }
 import { readForm } from "./recruiting-shared.ts";
 import { errorForLog } from "../error-log.ts";
 import { memberOfCaller } from "./conversation-shared.ts";
+import { ignored } from "../ignored.ts";
 
 export const postAttachment = async (ctx: Ctx, idRaw: string): Promise<Response> => {
   const conversationId = requireUuid(idRaw, "id");
@@ -48,7 +49,7 @@ export const postAttachment = async (ctx: Ctx, idRaw: string): Promise<Response>
     await enqueueIngest(ctx, { attachmentId: id });
   } catch (error) {
     await query(ctx.deps.query, "DELETE FROM conversation_attachments WHERE id = $1", [id]).catch((error: unknown) => { console.error(`attachment row of a failed upload not removed: ${errorForLog(error)}`); });
-    await bucket.delete(key).catch(() => undefined);
+    await bucket.delete(key).catch(() => ignored("the storage sweep removes an object without a row"));
     throw error;
   }
   return data(201, { id, fileName: file.name, mimeType: mime, size: content.byteLength }, ctx.rid);

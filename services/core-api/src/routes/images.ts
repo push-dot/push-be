@@ -8,6 +8,7 @@ import type { Ctx } from "../types.ts";
 import { readForm } from "./recruiting-shared.ts";
 import { tooLarge } from "../upload-body.ts";
 import { IMAGE_MAX_BYTES, assertStorageRoom, declaredTooLarge, sniffImage, storageUsage } from "../upload-rules.ts";
+import { ignored } from "../ignored.ts";
 
 const EXT = new Map([["image/jpeg", ".jpg"], ["image/png", ".png"], ["image/webp", ".webp"], ["image/heic", ".heic"]]);
 const KEY = /^[0-9a-f]{32}\.(jpg|png|webp|heic)$/;
@@ -29,7 +30,7 @@ const insertImage = async (q: Query, bucket: FilesBucket, userId: string, mime: 
   try {
     await query(q, INSERT_IMAGE, [key, userId, mime, at, objectKey, bytes.length]);
   } catch (error) {
-    await bucket.delete(objectKey).catch(() => undefined);
+    await bucket.delete(objectKey).catch(() => ignored("the storage sweep removes an object without a row"));
     throw error;
   }
   return key;

@@ -26,12 +26,16 @@ class AuthService:
                 return await self.users.get(self.dev_user_id)
             except NotFoundError:
                 raise unauthenticated("dev user not seeded") from None
+        hashed = token_hash(token)
         try:
-            user, expires_at = await self.sessions.get_user_by_access_token(
-                token_hash(token))
+            user, expires_at, unused = await self.sessions.get_user_by_access_token(hashed)
+            from app.clock import utcnow
+            if utcnow() > expires_at:
+                raise token_expired()
+            # Written before the request goes on: a used pair is not replaced by a repeated refresh.
+            if (unused and not await self.sessions.mark_first_use(hashed)
+                    and not await self.sessions.access_token_alive(hashed)):
+                raise token_expired()
         except NotFoundError:
             raise unauthenticated("invalid access token") from None
-        from app.clock import utcnow
-        if utcnow() > expires_at:
-            raise token_expired()
         return user

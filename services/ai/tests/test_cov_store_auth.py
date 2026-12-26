@@ -47,8 +47,8 @@ async def test_user_by_access_token_splits_expiry_from_user():
     r = row(_USER_COLS, User, id=USER)
     r["token_expires_at"] = NOW
     db, conn = fake_db(r)
-    user, expires = await SessionStore(db).get_user_by_access_token("hash")
-    assert user.id == USER and expires == NOW
+    user, expires, unused = await SessionStore(db).get_user_by_access_token("hash")
+    assert user.id == USER and expires == NOW and not unused
     assert conn.last[2] == ("hash",) and "t.token_hash = $1" in conn.last[1]
 
 
