@@ -15,7 +15,8 @@ export type Masked = { text: string; kinds: Array<SensitiveKind> };
 /** Indexes are of the folded text. `near`: how far the word that names the kind stands, Infinity without one. */
 type Found = { kind: SensitiveKind; start: number; end: number; hide: Array<number>; near: number };
 /** `at[i]`..`to[i]`: where folded character i stands in the original. `coded`: it was percent-encoded there. */
-type Folded = { text: string; at: Array<number> | Int32Array; to: Array<number> | Int32Array; coded: Set<number> };
+type Folded = { text: string; at: Array<number> | Int32Array; to: Array<number> | Int32Array; coded: Set<number>; /** The same text where the signs that may stand between two numbers part them. */ parted: string; near: Array<Span> };
+type Span = { from: number; to: number };
 
 const INVISIBLE = /[\u200b-\u200d\u2060\ufeff\u00ad]/u;
 const DASH = /[\u2010-\u2015\u2212\u30fc\ufe58\ufe63\uff70]/u;
@@ -38,11 +39,41 @@ const foldChar = (char: string): string => {
 /** Every character that the fold changes or leaves out is one of these. */
 const FOLDABLE = /[\t\u00a0\u00ad\u00b7\u0660-\u0669\u06f0-\u06f9\u1680\u2000-\u2015\u2024\u202f\u205f\u2060\u2212\u2215\u223c\u3000\u301c\u30fb\u30fc\ufe58\ufe63\ufeff\uff01-\uff5e\uff70\ud800-\udfff]/;
 const BETWEEN = /(?<=\d {0,3})[._~/](?= {0,3}\d)/g;
+// A dot parts numbers only beside a number with its own dash or space: a decimal stays one number.
+const DOT = /(?<=\d)\.(?=\d)/g;
+const DASHED_BEFORE = /\d[ -]\d{1,16}$/;
+const DASHED_BEHIND = /^\d{1,16}[ -]\d/;
+// No number shorter than 9 digits is hidden by its neighbour, so without one beside a sign one search is enough.
+const LONG_BESIDE = /(?:\d[ \n\r|-]{0,8}){8}\d {0,3}[._~/] {0,3}\d|\d {0,3}[._~/] {0,3}(?:\d[ \n\r|-]{0,8}){8}\d/g;
+// For the look at a number's length only: an encoded digit is that digit, any other code a sign.
+const CODE = /%(?:3(\d)|[0-9a-fA-F]{2})/g;
+// Text searched on each side of a place: the word of a number and the rest of it stand within this.
+const AROUND = 200;
+/** Where to search the parted text, close places taken together. */
+const places = (plain: string): Array<Span> => {
+  const out: Array<Span> = [];
+  const read = plain.replaceAll(CODE, (code: string, digit?: string) => "-".repeat(code.length - 1) + (digit ?? "-"));
+  for (const match of read.matchAll(LONG_BESIDE)) {
+    const to = match.index + match[0].length;
+    const last = out.at(-1);
+    if (last && match.index - last.to <= 2 * AROUND) {last.to = to;} else {out.push({ from: match.index, to });}
+  }
+  return out;
+};
+const part = (text: string): string => text.replaceAll(DOT, (dot: string, at: number) =>
+  (DASHED_BEFORE.test(text.slice(Math.max(0, at - 20), at)) || DASHED_BEHIND.test(text.slice(at + 1, at + 40)) ? dot : "-"));
+/** `text` with the signs between digits read as dashes, `parted` with those that may stand between two numbers left. */
+const views = (plain: string) => {
+  const text = plain.replaceAll(BETWEEN, "-");
+  const near = text === plain ? [] : places(plain);
+  return { text, parted: near.length ? part(plain) : text, near };
+};
+
 const fold = (text: string): Folded => {
   // Most texts have none: the places stay as they are, without a list built character by character.
   if (!FOLDABLE.test(text)) {
     const at = new Int32Array(text.length).map((_, index) => index);
-    return { text: text.replaceAll(BETWEEN, "-"), at, to: at.map((place) => place + 1), coded: new Set() };
+    return { ...views(text), at, to: at.map((place) => place + 1), coded: new Set() };
   }
   const chars: Array<string> = [];
   const at: Array<number> = [];
@@ -57,8 +88,7 @@ const fold = (text: string): Folded => {
     }
     index = end;
   }
-  const joined = chars.join("").replaceAll(BETWEEN, "-");
-  return { text: joined, at, to, coded: new Set() };
+  return { ...views(chars.join("")), at, to, coded: new Set() };
 };
 
 // Separators between the digits of one number. Bounded, so a search stays linear.
@@ -367,13 +397,12 @@ const percentDecoded = (raw: string): string => {
 };
 
 /** A link with its percent-encoding read: each decoded character remembers the three or more it stood for. */
-const WHOLE = /(?<!\d)\d{6}-\d{7}(?!\d)/g;
-const decodeLink = (text: string, folded: Folded, from: number, to: number): Folded => {
+const decodeLink = (folded: Folded, view: string, from: number, to: number): Folded => {
   const starts: Array<number> = [];
   const ends: Array<number> = [];
   const coded = new Set<number>();
   const chars: Array<string> = [];
-  const link = folded.text.slice(from, to);
+  const link = view.slice(from, to);
   const push = (char: string, start: number, end: number): void => { chars.push(char); starts.push(start); ends.push(end); };
   let index = 0;
   while (index < link.length) {
@@ -393,11 +422,8 @@ const decodeLink = (text: string, folded: Folded, from: number, to: number): Fol
     push(link.charAt(index), folded.at[from + index] ?? 0, folded.to[from + index] ?? 0);
     index += 1;
   }
-  const signs = chars.join("").replaceAll(/(?<=\d)[._~/](?=\d{7}(?!\d))/g, (sign) => (sign === "/" ? sign : "-")).split("");
-  // Beside a whole number a "/" parts the link, also between two digits, where the fold took it for a dash.
-  const edges = Array.from(signs.join("").matchAll(WHOLE), (match) => [match.index - 1, match.index + match[0].length]).flat();
-  for (const place of edges.filter((edge) => edge >= 0 && foldChar(text.charAt(starts[edge] ?? -1)) === "/")) {signs[place] = "/";}
-  return { text: signs.join(""), at: starts, to: ends, coded };
+  const read = chars.join("").replaceAll(/(?<=\d)[._~](?=\d{7}(?!\d))/g, "-");
+  return { text: read, parted: read, at: starts, to: ends, coded };
 };
 
 const IN_LINK = /(?<![^/?=&#;])\d{6}-\d{7}(?![^/?=&#;])/g;
@@ -406,6 +432,14 @@ const NAMED: ReadonlyArray<[RegExp, string]> = [
   [/rrn|jumin|resident|주민/i, "주민 "], [/passport|여권/i, "여권 "], [/licen[cs]e|면허/i, "운전면허 "], [/card|카드/i, "카드 "],
   [/account|계좌/i, "계좌 "], [/insurance|건강보험/i, "건강보험 "], [/cvc|cvv/i, "cvc "],
 ];
+
+const moved = (find: Found, by: number): Found => ({ ...find, start: find.start + by, end: find.end + by, hide: find.hide.map((place) => place + by) });
+
+/** The finds of the parted text that reach such a place. Only the text around each is searched again. */
+const beside = (view: string, near: ReadonlyArray<Span>, now: Date): Array<Found> => near.flatMap(({ from, to }) => {
+  const low = Math.max(0, from - AROUND);
+  return search(view.slice(low, to + AROUND), now).map((find) => moved(find, low)).filter((find) => find.start <= to && find.end >= from);
+});
 
 /** In a link only a number that stands alone with its sign, or one its parameter names. */
 const inLink = (link: string, now: Date): Array<Found> => {
@@ -422,9 +456,7 @@ const inLink = (link: string, now: Date): Array<Found> => {
     if (!word) {continue;}
     const value = match[2] ?? "";
     const shift = match.index + match[0].length - value.length - word.length;
-    for (const find of search(word + value, now)) {
-      found.push({ ...find, start: find.start + shift, end: find.end + shift, hide: find.hide.map((place) => place + shift) });
-    }
+    found.push(...search(word + value, now).map((find) => moved(find, shift)));
   }
   return found;
 };
@@ -445,25 +477,23 @@ const cutsOf = (folded: Folded, finds: Array<Found>, cuts: Array<Cut>): void => 
   }
 };
 
+/** The text the other rules search: they do not look into a link or an id. */
+const blank = (found: string): string => "\u0001".repeat(found.length);
+const blanked = (view: string): string => view.replaceAll(LINK, blank).replaceAll(UUID, blank);
+
 export const maskSensitive = (text: string, now: Date = new Date()): Masked => {
   if (!/\p{Nd}/u.test(text)) {return { text, kinds: [] };}
   const folded = fold(text);
   const kinds = new Set<SensitiveKind>();
   const cuts: Array<Cut> = [];
-  const outside: Array<string> = [];
-  let taken = 0;
+  const read = folded.parted === folded.text ? [folded.text] : [folded.text, folded.parted];
   for (const link of folded.text.matchAll(LINK)) {
-    const end = link.index + link[0].length;
-    const decoded = decodeLink(text, folded, link.index, end);
-    const finds = settle(inLink(decoded.text, now));
+    const decoded = read.map((view) => decodeLink(folded, view, link.index, link.index + link[0].length));
+    const finds = settle(decoded.flatMap((each) => inLink(each.text, now)));
     for (const find of finds) {kinds.add(find.kind);}
-    cutsOf(decoded, finds, cuts);
-    // The other rules do not look into a link.
-    outside.push(folded.text.slice(taken, link.index), "\u0001".repeat(link[0].length));
-    taken = end;
+    cutsOf(decoded[0] ?? folded, finds, cuts);
   }
-  outside.push(folded.text.slice(taken));
-  const finds = settle(search(outside.join("").replaceAll(UUID, (id) => "\u0001".repeat(id.length)), now));
+  const finds = settle([...search(blanked(folded.text), now), ...beside(blanked(folded.parted), folded.near, now)]);
   for (const find of finds) {kinds.add(find.kind);}
   cutsOf(folded, finds, cuts);
   const parts: Array<string> = [];

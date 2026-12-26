@@ -36,6 +36,10 @@ class _Folded:
     at: list[int] | range
     to: list[int] | range
     coded: set[int] = field(default_factory=set)
+    # The same text where the signs that may stand between two numbers part them.
+    parted: str = ""
+    # Where a long number stands beside such a sign.
+    near: list[tuple[int, int]] = field(default_factory=list)
 
 
 def _fold_table() -> dict[int, str]:
@@ -54,6 +58,34 @@ _INVISIBLE_CHARS = frozenset("\u200b\u200c\u200d\u2060\ufeff\u00ad")
 _INVISIBLE = re.compile("[\u200b\u200c\u200d\u2060\ufeff\u00ad]")
 # A dot, slash, tilde or underscore between digits is the same sign as a dash. The digit before is kept by the match.
 _BETWEEN = re.compile(r"([0-9] {0,3})[._~/](?= {0,3}[0-9])")
+# A dot parts numbers only beside a number with its own dash or space: a decimal stays one number.
+_DOT = re.compile(r"(?<=[0-9])\.(?=[0-9])")
+_DASHED_BEFORE = re.compile(r"[0-9][ -][0-9]{1,16}\Z")
+_DASHED_BEHIND = re.compile(r"[0-9]{1,16}[ -][0-9]")
+# No number shorter than 9 digits is hidden by its neighbour, so without one beside a sign one search is enough.
+_LONG_BESIDE = re.compile(r"(?:[0-9][ \n\r|-]{0,8}){8}[0-9] {0,3}[._~/] {0,3}[0-9]|[0-9] {0,3}[._~/] {0,3}(?:[0-9][ \n\r|-]{0,8}){8}[0-9]")
+
+
+# Text searched on each side of a place: the word of a number and the rest of it stand within this.
+_AROUND = 200
+# For the look at a number's length only: an encoded digit is that digit, any other code a sign.
+_CODE = re.compile(r"%(?:3([0-9])|[0-9a-fA-F]{2})")
+
+
+def _places(plain: str) -> list[tuple[int, int]]:
+    """Where to search the parted text, close places taken together."""
+    places: list[tuple[int, int]] = []
+    for match in _LONG_BESIDE.finditer(_CODE.sub(lambda code: "-" * (len(code[0]) - 1) + (code[1] or "-"), plain)):
+        if places and match.start() - places[-1][1] <= 2 * _AROUND:
+            places[-1] = (places[-1][0], match.end())
+        else:
+            places.append(match.span())
+    return places
+
+
+def _part(text: str) -> str:
+    return _DOT.sub(lambda dot: "." if (_DASHED_BEFORE.search(text, max(0, dot.start() - 20), dot.start())
+                                        or _DASHED_BEHIND.match(text, dot.end())) else "-", text)
 
 
 def _fold(text: str) -> _Folded:
@@ -63,7 +95,10 @@ def _fold(text: str) -> _Folded:
         kept = _INVISIBLE.sub("", text)
     else:
         at, to, kept = range(len(text)), range(1, len(text) + 1), text
-    return _Folded(_BETWEEN.sub(r"\1-", kept.translate(_TABLE)), at, to)
+    plain = kept.translate(_TABLE)
+    joined = _BETWEEN.sub(r"\1-", plain)
+    near = _places(plain) if joined != plain else []
+    return _Folded(joined, at, to, parted=_part(plain) if near else joined, near=near)
 
 
 def _rule(pattern: str, flags: int = 0) -> re.Pattern[str]:
@@ -381,7 +416,6 @@ def _settle(found: list[_Found]) -> list[_Found]:
 _PERCENT = _rule(r"%([0-9a-fA-F]{2})")
 _PERCENTS = _rule(r"(?:%[0-9a-fA-F]{2})+")
 _LINK_SIGN = _rule(r"(?<=\d)[._~](?=\d{7}(?!\d))")
-_WHOLE = _rule(r"(?<!\d)\d{6}-\d{7}(?!\d)")
 
 
 def _percent_decoded(raw: str) -> str:
@@ -395,9 +429,9 @@ def _percent_decoded(raw: str) -> str:
     return decoded if len(decoded) == 1 and ord(decoded) < 0x10000 else ""
 
 
-def _decode_link(text: str, folded: _Folded, start: int, end: int) -> _Folded:
+def _decode_link(folded: _Folded, view: str, start: int, end: int) -> _Folded:
     """A link with its percent-encoding read: each decoded character remembers the three or more it stood for."""
-    link = folded.text[start:end]
+    link = view[start:end]
     chars: list[str] = []
     at, to = list[int](), list[int]()
     coded: set[int] = set()
@@ -419,12 +453,7 @@ def _decode_link(text: str, folded: _Folded, start: int, end: int) -> _Folded:
         at.append(folded.at[start + index])
         to.append(folded.to[start + index])
         index += 1
-    signs = list(_LINK_SIGN.sub("-", "".join(chars)))
-    # Beside a whole number a "/" parts the link, also between two digits, where the fold took it for a dash.
-    edges = [place for match in _WHOLE.finditer("".join(signs)) for place in (match.start() - 1, match.end())]
-    for place in [edge for edge in edges if 0 <= edge < len(signs) and text[at[edge]].translate(_TABLE) == "/"]:
-        signs[place] = "/"
-    return _Folded("".join(signs), at, to, coded)
+    return _Folded(_LINK_SIGN.sub("-", "".join(chars)), at, to, coded)
 
 
 _IN_LINK = _rule(r"(?<![^/?=&#;])\d{6}-\d{7}(?![^/?=&#;])")
@@ -432,6 +461,20 @@ _PARAMETER = _rule(r"[?&#;]([^=/?&#;]{1,40})=([^&#;]{1,200})")
 _NAMED = tuple((_rule(pattern, re.IGNORECASE), word) for pattern, word in (
     (r"rrn|jumin|resident|주민", "주민 "), (r"passport|여권", "여권 "), (r"licen[cs]e|면허", "운전면허 "), (r"card|카드", "카드 "),
     (r"account|계좌", "계좌 "), (r"insurance|건강보험", "건강보험 "), (r"cvc|cvv", "cvc "),))
+
+
+def _moved(find: _Found, by: int) -> _Found:
+    return replace(find, start=find.start + by, end=find.end + by, hide=[place + by for place in find.hide])
+
+
+def _beside(view: str, near: list[tuple[int, int]], now: datetime) -> list[_Found]:
+    """The finds of the parted text that reach such a place. Only the text around each is searched again."""
+    found = []
+    for start, end in near:
+        low = max(0, start - _AROUND)
+        moved = (_moved(find, low) for find in _search(view[low:end + _AROUND], now))
+        found += [find for find in moved if find.start <= end and find.end >= start]
+    return found
 
 
 def _in_link(link: str, now: datetime) -> list[_Found]:
@@ -446,8 +489,7 @@ def _in_link(link: str, now: datetime) -> list[_Found]:
         if word is None:
             continue
         shift = match.start(2) - len(word)
-        found += [replace(find, start=find.start + shift, end=find.end + shift, hide=[place + shift for place in find.hide])
-                  for find in _search(word + match[2], now)]
+        found += [_moved(find, shift) for find in _search(word + match[2], now)]
     return found
 
 
@@ -463,26 +505,30 @@ _UUID = _rule(r"(?<![0-9a-f])[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-
 _ANY_DIGIT = re.compile(r"\d")
 
 
+def _blanked(view: str) -> str:
+    """The text the other rules search: they do not look into a link or an id."""
+    return _UUID.sub(_blank, _LINK.sub(_blank, view))
+
+
+def _blank(match: re.Match[str]) -> str:
+    return "\x01" * len(match[0])
+
+
 def mask_sensitive(text: str, now: datetime | None = None) -> tuple[str, list[str]]:
     """The text with its sensitive numbers hidden, and which kinds were found."""
     if not _ANY_DIGIT.search(text):
         return text, []
     moment = now or datetime.now(UTC)
     folded = _fold(text)
+    views = [folded.text] if folded.parted == folded.text else [folded.text, folded.parted]
     kinds: set[str] = set()
     cuts: list[tuple[int, int, int]] = []
-    outside: list[str] = []
-    taken = 0
     for link in _LINK.finditer(folded.text):
-        decoded = _decode_link(text, folded, *link.span())
-        finds = _settle(_in_link(decoded.text, moment))
+        decoded = [_decode_link(folded, view, *link.span()) for view in views]
+        finds = _settle([find for each in decoded for find in _in_link(each.text, moment)])
         kinds.update(find.kind for find in finds)
-        cuts += _cuts(decoded, finds)
-        # The other rules do not look into a link.
-        outside += [folded.text[taken:link.start()], "\x01" * len(link[0])]
-        taken = link.end()
-    outside.append(folded.text[taken:])
-    finds = _settle(_search(_UUID.sub(lambda match: "\x01" * len(match[0]), "".join(outside)), moment))
+        cuts += _cuts(decoded[0], finds)
+    finds = _settle([*_search(_blanked(folded.text), moment), *_beside(_blanked(folded.parted), folded.near, moment)])
     kinds.update(find.kind for find in finds)
     cuts += _cuts(folded, finds)
     parts: list[str] = []
