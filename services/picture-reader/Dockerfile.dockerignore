@@ -5,4 +5,5 @@
 !services/picture-reader/src/**
 !services/ai/src/app/domain/sensitive_numbers.py
 !services/ai/src/app/domain/sensitive_fold.py
+!services/ai/src/app/domain/sensitive_fold.py
 **/__pycache__
