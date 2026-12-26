@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import cast
+from typing import Any, cast
 
 from app.domain.errors import DomainError, provider_error
 
@@ -78,13 +78,13 @@ def _status_of(err: BaseException) -> int | None:
     return None
 
 
-def _body_error(err: BaseException) -> dict:
+def _body_error(err: BaseException) -> dict[str, Any]:
     body = getattr(err, "body", None)
     inner = body.get("error") if isinstance(body, dict) else None
     return inner if isinstance(inner, dict) else {}
 
 
-def _safe_code(err: BaseException):
+def _safe_code(err: BaseException) -> int | str | None:
     """Provider error code as a short token only; free text can carry user input or secrets."""
     code = _body_error(err).get("code")
     if isinstance(code, int) and not isinstance(code, bool):

@@ -223,10 +223,10 @@ def strip_exfil(text: str, context: str) -> str:
     fetched on render, and a link built by the model can carry the user's data in its query.
     Images become their alt text, every HTML tag goes (a tag cannot be read the way a browser reads
     it, so none is kept), a link keeps its label and an autolink goes unless its URL is in the context."""
-    def ref(match: re.Match) -> str:
+    def ref(match: re.Match[str]) -> str:
         return match.group(0) if match.group(1) in context else ""
 
-    def css(match: re.Match) -> str:
+    def css(match: re.Match[str]) -> str:
         return match.group(0) if match.group(1) in context else ""
 
     def once(value: str) -> str:

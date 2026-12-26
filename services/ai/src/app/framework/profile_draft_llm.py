@@ -4,12 +4,18 @@ import asyncio
 import logging
 import re
 from dataclasses import replace
-from typing import Annotated, Any
+from typing import TYPE_CHECKING, Annotated, Any
 
 from pydantic import AliasChoices, BaseModel, BeforeValidator, ConfigDict, Field
 
 from app.domain.errors import DomainError
 from app.domain.profile_draft import parse_profile_draft
+
+if TYPE_CHECKING:
+    from langchain_core.language_models import BaseChatModel
+
+    from app.config import Config
+    from app.framework.permit import AiPermit
 
 logger = logging.getLogger(__name__)
 
@@ -43,7 +49,7 @@ _SYSTEM = (
 )
 
 
-def _text(value) -> str:
+def _text(value: Any) -> str:
     if value is None:
         return ""
     if isinstance(value, str):
@@ -53,19 +59,19 @@ def _text(value) -> str:
     return ""
 
 
-def _dicts(value) -> list[dict]:
+def _dicts(value: Any) -> list[dict[str, Any]]:
     if not isinstance(value, list):
         return []
     return [item for item in value if isinstance(item, dict)]
 
 
-def _skill_values(value) -> list:
+def _skill_values(value: Any) -> list[Any]:
     if isinstance(value, str):
         return value.split(",")
     return value if isinstance(value, list) else []
 
 
-def _tenure(value) -> int | None:
+def _tenure(value: Any) -> int | None:
     if value is None or isinstance(value, bool):
         return None
     if isinstance(value, (int, float)):
@@ -116,7 +122,7 @@ def _clip(value: str, limit: int) -> str:
     return value.strip()[:limit]
 
 
-def _normalize(parsed: ProfileDraftExtraction) -> dict:
+def _normalize(parsed: ProfileDraftExtraction) -> dict[str, Any]:
     careers = []
     item: Any
     for item in parsed.careers[:MAX_CAREERS]:
@@ -161,7 +167,7 @@ def _normalize(parsed: ProfileDraftExtraction) -> dict:
     }
 
 
-async def _extract(text: str, *, permit, plan: str, config, cls) -> dict:
+async def _extract(text: str, *, permit: AiPermit, plan: str, config: Config, cls: type[BaseChatModel] | None) -> dict[str, Any]:
     from langchain_core.messages import HumanMessage, SystemMessage
 
     from app.domain.plan_levers import levers_for
@@ -182,7 +188,7 @@ async def _extract(text: str, *, permit, plan: str, config, cls) -> dict:
     return _normalize(parsed)
 
 
-async def parse_profile_draft_llm(text: str, *, permit, plan: str = "FREE", config=None, cls=None) -> dict:
+async def parse_profile_draft_llm(text: str, *, permit: AiPermit, plan: str = "FREE", config: Config | None = None, cls: type[BaseChatModel] | None = None) -> dict[str, Any]:
     """LLM profile draft, falling back to the label parser on any failure or without the user's AI agreement."""
     fallback = parse_profile_draft(text)
     if config is None or not text or not text.strip():

@@ -532,7 +532,7 @@ async def _noop(*_args: object, **_kwargs: object) -> None:
 
 async def _shield_bookkeeping(coro: Awaitable[object]) -> None:
     """Let claim release / settle finish even when the job task is cancelled."""
-    task = spawn(coro, name="worker.shield_bookkeeping")
+    task = spawn(cast("Any", coro), name="worker.shield_bookkeeping")
     try:
         await asyncio.shield(task)
     except asyncio.CancelledError:
