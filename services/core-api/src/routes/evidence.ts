@@ -131,7 +131,7 @@ const createEvidence = async (ctx: Ctx): Promise<Response> => {
   }
   const now = ts(ctx.now);
   const row = {
-    id: crypto.randomUUID(), revision: 1, kind, title, source_text: sourceText, source_url: sourceUrl, skills,
+    id: ctx.rowId ?? crypto.randomUUID(), revision: 1, kind, title, source_text: sourceText, source_url: sourceUrl, skills,
     verification_status: "USER_PROVIDED",
     provenance: { sourceId: null, projectEvidenceId: null, contentHash: await sha256Hex(sourceText), sourceLocation: null },
     supersedes_id: supersedesId, archived: false, created_at: now, updated_at: now,

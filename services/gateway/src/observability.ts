@@ -99,6 +99,18 @@ function sentryValues(event: ErrorEvent, hint?: EventHint): void {
   if (event.message && event.tags?.source !== "app") {event.message = "a value that is no Error was thrown";}
 }
 
+/** For an error a second way of reading made good: the request is answered and the first failure is still reported. */
+export const reportRecovered = (
+  error: unknown,
+  env: ObservabilityEnv,
+  request: Request,
+  rid: string,
+  deps: { capture?: CaptureError; waitUntil?: (promise: Promise<unknown>) => void },
+): void => {
+  reportError(error, observabilityConfig(env, "gateway"), request, rid,
+    { capture: deps.capture, waitUntil: deps.waitUntil, context: { status: "200" } });
+};
+
 /** Reports an exception: structured console log, Sentry capture, and a Datadog log when configured. */
 export function reportError(
   error: unknown,
@@ -108,18 +120,18 @@ export function reportError(
   opts: { capture?: CaptureError; waitUntil?: (promise: Promise<unknown>) => void; context?: Record<string, string> } = {},
 ): void {
   const detail = errorDetail(error);
+  const route = { method: request.method, path: pathOf(request), status: 500 };
   const fields = {
     event: "request_error",
     service: config.service,
     env: config.environment,
     request_id: rid,
-    method: request.method,
-    path: pathOf(request),
+    ...route,
     ...opts.context,
     error: detail,
   };
   console.error(JSON.stringify(fields));
-  (opts.capture ?? captureToSentry)(error, { request_id: rid, service: config.service, ...opts.context });
+  (opts.capture ?? captureToSentry)(error, { request_id: rid, service: config.service, method: route.method, path: route.path, status: String(route.status), ...opts.context });
   shipLogs(config, fields, opts.waitUntil);
 }
 

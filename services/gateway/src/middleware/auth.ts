@@ -3,6 +3,7 @@
  */
 
 import { formatJsonTimestamp } from "../time.ts";
+import { reportRecovered } from "../observability.ts";
 import type { CachedUser } from "./cache.ts";
 import { clampTtl } from "./cache.ts";
 import type { Deps, FrontEnv } from "../types.ts";
@@ -105,12 +106,7 @@ export async function tokenContext(request: Request, env: FrontEnv, deps: Deps, 
   if (env.APP_ENV === "development" && await secretEquals(token, env.DEV_AUTH_TOKEN || "")) {
     return { dev: true, hash: "", moment, cacheKey: "", batch: 1, release: 0 };
   }
-  let hash: string;
-  try {
-    hash = await sha256Hex(token);
-  } catch {
-    return errorResponse(500, "INTERNAL", "internal error", rid);
-  }
+  const hash = await sha256Hex(token);
   const cacheKey = `user:${hash}:${windowOf(moment)}`;
   await releaseExpired(deps, moment.getTime(), cacheKey);
   const lease = leases.get(cacheKey);
@@ -150,12 +146,7 @@ export async function tokenContext(request: Request, env: FrontEnv, deps: Deps, 
 }
 
 export async function revalidateAuth(ctx: TokenCtx, env: FrontEnv, deps: Deps, rid: string): Promise<User | Response> {
-  let rows: Array<Row>;
-  try {
-    rows = await queryToleratingCompany(deps.query, AUTH_SQL, [ctx.hash]);
-  } catch {
-    return errorResponse(500, "INTERNAL", "internal error", rid);
-  }
+  const rows = await queryToleratingCompany(deps.query, AUTH_SQL, [ctx.hash]);
   if (!rows.length) {
     leases.delete(ctx.cacheKey);
     isolate.dropAuth(ctx.hash);
@@ -205,13 +196,10 @@ export async function requireUser(request: Request, env: FrontEnv, deps: Deps, r
   let shared = true;
   try {
     rows = await queryToleratingCompany(deps.query, AUTH_RATE_SQL, rateParams(ctx.hash, ctx.moment, limits.user, ctx.batch, ctx.release));
-  } catch {
+  } catch (error) {
     shared = false;
-    try {
-      rows = await queryToleratingCompany(deps.query, AUTH_SQL, [ctx.hash]);
-    } catch {
-      return errorResponse(500, "INTERNAL", "internal error", rid);
-    }
+    rows = await queryToleratingCompany(deps.query, AUTH_SQL, [ctx.hash]);
+    reportRecovered(error, env, request, rid, deps);
   }
   return remember(interpretAuth(rows, ctx.moment, limits.user, limits.windowMs, ctx.cacheKey, shared, rid, deps, rememberBag(ctx, env)));
 }

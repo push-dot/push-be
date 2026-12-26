@@ -82,7 +82,7 @@ export const proposeFollowup = async (ctx: Ctx, rawBotId: string): Promise<Respo
          status, reason, model_called, source, payload, created_at, updated_at)
        VALUES (NULL, $1, $2, $3, $4, $5, 'QUEUED', NULL, false, 'proposed', $6::jsonb, $7, $7)
        RETURNING id`,
-      [ctx.user.id, botId, `proposed:${crypto.randomUUID()}`, at.toISOString(), at.toISOString(),
+      [ctx.user.id, botId, `proposed:${ctx.rowId ?? crypto.randomUUID()}`, at.toISOString(), at.toISOString(),
         JSON.stringify({ note }), now.toISOString()]);
     if (!row) {throw new HttpError(500, "INTERNAL", "follow-up was not written");}
     return String(row.id);

@@ -345,6 +345,15 @@ def _shown(url: str) -> str:
 
 
 _STORED = "SELECT id FROM approvals WHERE id = $1"
+# The card was stored by a run that stopped before its event was kept: the chat shows none.
+_UNSENT = (
+    "SELECT 1 FROM approvals a WHERE a.id = $1 AND a.status = 'PENDING' AND NOT EXISTS "
+    "(SELECT 1 FROM chat_events e WHERE e.job_id = a.job_id AND e.payload->>'id' = a.id::text)"
+)
+
+
+async def card_unsent(db: DB, approval_id: str) -> bool:
+    return await db.q().fetchval(_UNSENT, UUID(approval_id)) == 1
 
 
 async def _card_wording(

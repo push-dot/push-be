@@ -307,9 +307,9 @@ export function jsonRows(value: unknown): Array<Row> {
   return raw.filter(isRow);
 }
 export function codedError(err: unknown, rid: string): Response {
-  if (typeof err === "object" && err !== null && "status" in err && "code" in err && typeof err.status === "number" && typeof err.code === "string" && err.status && err.code) {
+  if (typeof err === "object" && err !== null && "status" in err && "code" in err && typeof err.status === "number" && typeof err.code === "string" && err.status && err.status < 500 && err.code) {
     const message = "message" in err && typeof err.message === "string" ? err.message : "";
     return errorResponse(err.status, err.code, message || "internal error", rid);
   }
-  return errorResponse(500, "INTERNAL", "internal error", rid);
+  throw err;
 }

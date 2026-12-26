@@ -136,7 +136,7 @@ test("an unhandled exception keeps the 500, logs it redacted, and reaches Sentry
   });
 
   assert.equal(captured.length, 1);
-  assert.deepEqual(captured[0].tags, { request_id: "req_err", service: "gateway" });
+  assert.deepEqual(captured[0].tags, { request_id: "req_err", service: "gateway", method: "GET", path: "/api/v1/healthz", status: "500" });
 
   const logged: unknown = JSON.parse(errors.at(-1) ?? "{}");
   assertBody<LogRecord>(logged);
@@ -208,7 +208,7 @@ test("a 5xx answer is reported to the dispatcher, a normal one is not", async (t
   assert.equal(await answer("/healthz"), 200);
   assert.equal(calls.length, 0);
   assert.ok(await answer("/api/v1/postings") >= 500);
-  assert.deepEqual(calls.map((call) => call.url), ["https://dispatch.example/internal/server-error"]);
+  assert.deepEqual(calls.map((call) => call.url).filter((url) => !url.startsWith("https://sentry.example/")), ["https://dispatch.example/internal/server-error"]);
 });
 
 test("an error event goes to Sentry without its message text and local variables", () => {

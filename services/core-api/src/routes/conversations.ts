@@ -51,7 +51,7 @@ const createEmployerConversation = async (ctx: Ctx, body: JsonObject): Promise<R
     applicationId ? one(ctx.deps.query, COMPANY_APPLICATION, [applicationId, companyId]) : null,
   ]);
   if ((postingId && !posting) || (applicationId && !application)) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
-  const id = crypto.randomUUID();
+  const id = ctx.rowId ?? crypto.randomUUID();
   const now = ctx.now.toISOString();
   await query(ctx.deps.query,
     "INSERT INTO conversations (id, user_id, revision, application_id, title, pinned, archived, created_at, updated_at, company_id, posting_id) VALUES ($1,$2,1,$3,$4,false,false,$5,$5,$6,$7)",
@@ -79,7 +79,7 @@ export async function createConversation(ctx: Ctx): Promise<Response> {
     const app = await one(ctx.deps.query, "SELECT id FROM applications WHERE id = $1 AND user_id = $2", [applicationId, ctx.user.id]);
     if (!app) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
   }
-  const id = crypto.randomUUID();
+  const id = ctx.rowId ?? crypto.randomUUID();
   const now = ctx.now.toISOString();
   await query(ctx.deps.query,
     "INSERT INTO conversations (id, user_id, revision, application_id, title, pinned, archived, created_at, updated_at) VALUES ($1,$2,1,$3,$4,false,false,$5,$5)",

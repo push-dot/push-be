@@ -7,6 +7,7 @@ import { queryToleratingCompany, STREAM_SQL } from "../middleware/ratelimit-sql.
 import { SCOPED_FOUND, ACTIVE_JOB, BOT_FOUND, BOT_SEEN, present } from "./conversation-shared.ts";
 import type { Row } from "./conversation-shared.ts";
 import { jobEvents } from "./conversation-events.ts";
+import { reportRecovered } from "../observability.ts";
 import type { Reader } from "./conversation-events.ts";
 
 const ACTIVE_JOB_SQL = SCOPED_FOUND
@@ -55,18 +56,14 @@ type Limits = { user: number; public: number; windowMs: number };
 
 /** The row of the job a cancel statement stopped, or the error it answers with. `seen` is the column that is null when the caller may not see the chat. */
 const cancelActive = async (deps: Deps, sql: string, params: Array<unknown>, seen: string, rid: string): Promise<Row | Response> => {
-  try {
-    const row = (await deps.query(sql, params))[0];
-    if (!present(row?.[seen])) {return errorResponse(404, "NOT_FOUND", "resource not found", rid);}
-    if (present(row.job_id)) {return row;}
-    const mine = row.mine;
-    if (mine === false || mine === "f" || mine === "false") {
-      return errorResponse(403, "FORBIDDEN", "forbidden", rid);
-    }
-    return errorResponse(409, "CONFLICT", "no active stream", rid);
-  } catch {
-    return errorResponse(500, "INTERNAL", "internal error", rid);
+  const row = (await deps.query(sql, params))[0];
+  if (!present(row?.[seen])) {return errorResponse(404, "NOT_FOUND", "resource not found", rid);}
+  if (present(row.job_id)) {return row;}
+  const mine = row.mine;
+  if (mine === false || mine === "f" || mine === "false") {
+    return errorResponse(403, "FORBIDDEN", "forbidden", rid);
   }
+  return errorResponse(409, "CONFLICT", "no active stream", rid);
 };
 
 export const streamCancel = async (request: Request, env: FrontEnv, deps: Deps, rawId: string, rid: string, limits: { user: number; public: number; windowMs: number }, now: () => Date): Promise<Response> => {
@@ -101,12 +98,7 @@ export const streamBotActive = async (request: Request, env: FrontEnv, deps: Dep
   if (!address) {return fieldError("id", "must be a UUID", rid);}
   const user = await requireUser(request, env, deps, rid, limits, now);
   if (user instanceof Response) {return user;}
-  let row: Row | undefined;
-  try {
-    row = (await deps.query(BOT_ACTIVE_JOB_SQL, [address, user.id]))[0];
-  } catch {
-    return errorResponse(500, "INTERNAL", "internal error", rid);
-  }
+  const row: Row | undefined = (await deps.query(BOT_ACTIVE_JOB_SQL, [address, user.id]))[0];
   if (!present(row?.bot_id)) {return errorResponse(404, "NOT_FOUND", "resource not found", rid);}
   if (!present(row?.job_id)) {return new Response(null, { status: 204, headers: { "x-request-id": rid } });}
   return jobEvents(request, String(row?.job_id), resumeSeq(request, url), env, deps, rid, true);
@@ -143,17 +135,14 @@ export async function streamActive(request: Request, env: FrontEnv, deps: Deps, 
       }
       active = activeOf(rows[0], user.id);
     }
-  } catch {
-    if (ctx.user || ctx.revalidate) {return errorResponse(500, "INTERNAL", "internal error", rid);}
-    try {
-      const user = await requireUser(request, env, deps, rid, limits, now);
-      if (user instanceof Response) {return user;}
-      const found = await activeJobFor(deps, user.id, id, user.companyId, rid);
-      if (found instanceof Response) {return found;}
-      active = found;
-    } catch {
-      return errorResponse(500, "INTERNAL", "internal error", rid);
-    }
+  } catch (error) {
+    if (ctx.user || ctx.revalidate) {throw error;}
+    const user = await requireUser(request, env, deps, rid, limits, now);
+    if (user instanceof Response) {return user;}
+    const found = await activeJobFor(deps, user.id, id, user.companyId, rid);
+    reportRecovered(error, env, request, rid, deps);
+    if (found instanceof Response) {return found;}
+    active = found;
   }
   if (!active.jobId) {return new Response(null, { status: 204, headers: { "x-request-id": rid } });}
   return jobEvents(request, active.jobId, resumeSeq(request, url), env, deps, rid, false, id, null, active.reader);
@@ -188,7 +177,7 @@ export const streamMessage = async (request: Request, env: FrontEnv, deps: Deps,
   if (queued.status !== 202) {return queued;}
   const body = await queued.json().catch(() => null) as unknown;
   const jobId = queuedJobId(body);
-  if (!parseUuid(jobId)) {return errorResponse(500, "INTERNAL", "internal error", rid);}
+  if (!parseUuid(jobId)) {throw new Error("core queued a send and named no job");}
   // A bot thread is personal. Core does not say whose another conversation is, so its stream looks that up later.
   return jobEvents(request, jobId, 0, env, deps, rid, bot, conversationId, queuedUserMessage(body), bot ? null : { userId: null });
 };

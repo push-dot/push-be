@@ -153,7 +153,7 @@ const createSource = async (ctx: Ctx): Promise<Response> => {
   const same = (await query(ctx.deps.query, "SELECT 1 FROM sources WHERE user_id = $1 AND object_key = $2 LIMIT 1", [ctx.user.id, objectKey])).rows;
   await assertStorageRoom(ctx.deps.query, ctx.user.id, same.length > 0 ? 0 : payload.length);
   // Always a new entry, also for the same file: a client deletes the id it got when the person cancels the upload.
-  const id = crypto.randomUUID();
+  const id = ctx.rowId ?? crypto.randomUUID();
   const docKind = upload.kind.trim().slice(0, 40) || null;
   const bucket = requireFilesBucket(ctx.env.FILES);
   // A queued purge may already have picked this key; drop it before the row that uses it lands.

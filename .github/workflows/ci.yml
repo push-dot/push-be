@@ -388,9 +388,9 @@ jobs:
             pids+=("$!")
           }
           suite core push_core services/core-api \
-            node --expose-gc --experimental-strip-types --import ./test-support/no-network.ts --import "$register" --test --test-timeout=120000 'test/**/*.ts'
+            node --expose-gc --experimental-strip-types --import ./test-support/no-network.ts --import ./test-support/own-database.ts --import "$register" --test --test-timeout=120000 'test/**/*.ts'
           suite gateway push_gateway services/gateway \
-            node --experimental-strip-types --import ./test-support/no-network.ts --import "$register" --test --test-timeout=120000 'test/**/*.ts'
+            node --experimental-strip-types --import ./test-support/no-network.ts --import ../core-api/test-support/own-database.ts --import "$register" --test --test-timeout=120000 'test/**/*.ts'
           suite ai-a-n push_ai services/ai \
             env PYTHONPATH="$GITHUB_WORKSPACE/scripts/sql-check" uv run --no-sync pytest -q -rs -p sql_capture -o 'python_files=test_[a-n]*.py' \
             --ignore=tests/test_fill_secret.py

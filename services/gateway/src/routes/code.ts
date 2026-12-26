@@ -13,6 +13,7 @@ import { CODE_PLAN_MESSAGE, codePlan } from "../../../code-api/src/plan.ts";
 import { errorResponse, finishError, unavailable } from "../http.ts";
 import { requireUser } from "../middleware/auth.ts";
 import type { Deps, FrontEnv } from "../types.ts";
+import { errorForLog } from "../error-log.ts";
 
 /** Host/path used for service-binding fetches. The worker routes on `/internal/*`, not `/api/v1/*`. */
 const CODE_WORKER_URL = (workerPath: string): string => `https://code-api.internal${workerPath}`;
@@ -27,7 +28,7 @@ export async function proxyInternalCodeSession(
     return errorResponse(500, "NOT_CONFIGURED", "code api is not configured", rid);
   }
   if (origin && !origin.startsWith("https://")) {
-    return errorResponse(500, "INTERNAL", "internal error", rid);
+    throw new Error("the code api origin is not HTTPS");
   }
   const verified = await verifyCodeRequest(request, secret, now().getTime());
   if (verified instanceof Response) {return verified;}
@@ -64,7 +65,8 @@ export async function proxyInternalCodeSession(
       return new Response(null, { status: res.status, headers: out });
     }
     return new Response(res.body, { status: res.status, statusText: res.statusText, headers: out });
-  } catch {
+  } catch (error) {
+    console.warn(`code api not reached rid=${rid}: ${errorForLog(error)}`);
     return unavailable(rid);
   }
 }
@@ -101,7 +103,7 @@ export async function proxyCode(
     return errorResponse(500, "NOT_CONFIGURED", "code api is not configured", rid);
   }
   if (origin && !origin.startsWith("https://")) {
-    return errorResponse(500, "INTERNAL", "internal error", rid);
+    throw new Error("the code api origin is not HTTPS");
   }
   const url = new URL(request.url);
   const limit = maxBodyBytes(url.pathname);
@@ -144,7 +146,8 @@ export async function proxyCode(
     res = env.CODE
       ? await env.CODE.fetch(new Request(target, init))
       : await (deps.fetch ?? fetch)(target, init);
-  } catch {
+  } catch (error) {
+    console.warn(`code api not reached rid=${rid}: ${errorForLog(error)}`);
     return unavailable(rid);
   }
   const out = new Headers(res.headers);

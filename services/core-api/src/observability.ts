@@ -10,6 +10,7 @@ import type { ErrorEvent, EventHint } from "@sentry/cloudflare";
 
 import { codeOf, errorDetail, typeOf } from "./error-log.ts";
 import type { ErrorDetail } from "./error-log.ts";
+import { HttpError } from "./http.ts";
 
 export type AppCrashEvent = {
   message: string;
@@ -117,19 +118,43 @@ export function reportError(
   traceId = "",
 ): void {
   const detail = errorDetail(error);
+  const route = { method: request.method, path: pathOf(request), status: error instanceof HttpError ? error.status : 500 };
   const fields = {
     event: "request_error",
     service: config.service,
     env: config.environment,
     request_id: rid,
-    method: request.method,
-    path: pathOf(request),
+    ...route,
     error: detail,
   };
   if (traceId) {Object.assign(fields, { trace_id: traceId });}
   console.error(JSON.stringify(fields));
-  (opts.capture ?? captureToSentry)(error, { request_id: rid, service: config.service });
+  (opts.capture ?? captureToSentry)(error, { request_id: rid, service: config.service, ...route, status: String(route.status) });
   shipLogs(config, fields, opts.waitUntil);
+}
+
+/** The log line of a 5xx that names what refused it. No Sentry event and no message text. */
+export function logRefusal(
+  refusal: { status: number; code: string },
+  config: ObservabilityConfig,
+  request: Request,
+  rid: string,
+  waitUntil?: (promise: Promise<unknown>) => void,
+  traceId = "",
+): void {
+  const fields = {
+    event: "request_refused",
+    service: config.service,
+    env: config.environment,
+    request_id: rid,
+    method: request.method,
+    path: pathOf(request),
+    status: refusal.status,
+    code: refusal.code,
+  };
+  if (traceId) {Object.assign(fields, { trace_id: traceId });}
+  console.warn(JSON.stringify(fields));
+  shipLogs(config, fields, waitUntil);
 }
 
 /** One structured line per finished request, plus the same fields to Datadog when configured. */

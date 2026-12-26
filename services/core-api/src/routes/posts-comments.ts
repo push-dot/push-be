@@ -67,7 +67,7 @@ export async function createComment(ctx: Ctx, idRaw: string): Promise<Response> 
   if ((body.parentId !== null && body.parentId !== undefined) && body.parentId !== "") {
     parentId = requireUuid(String(body.parentId), "parentId");
   }
-  const commentId = crypto.randomUUID();
+  const commentId = ctx.rowId ?? crypto.randomUUID();
   const now = ctx.now.toISOString();
   // The post row lock orders this against a delete, so a reply never loses its place.
   const parentAuthor = await inTransactionOf(ctx, async (q) => {
