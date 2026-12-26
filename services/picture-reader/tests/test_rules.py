@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 from made import packed, page, scene
-from PIL import Image
+from PIL import Image, ImageFilter
 from reader.mask import mask_picture
 from reader.read import Line, Refused, decode
 from reader.sure import judge
@@ -43,9 +43,9 @@ def line(text: str, score: float = 0.99, height: float = 30) -> Line:
 WRITTEN = decode(packed(page(["1234 5678"], 30)))
 
 
-def why(lines: list[Line], again: list[Line] | None = None, picture: Image.Image = WRITTEN) -> str:
+def why(lines: list[Line], again: list[Line] | None = None, picture: Image.Image = WRITTEN, faint: bool = False) -> str:
     try:
-        judge(picture, lines, lambda: again or [])
+        judge(picture, lines, lambda small: (again or [], 2.0), lambda: faint)
     except Refused as refused:
         return refused.why
     return "ok"
@@ -55,12 +55,17 @@ def test_judge() -> None:
     assert why([line("번호 123", 0.79)]) == "UNSURE"
     assert why([line("abcdefgh", 0.79)]) == "UNSURE"
     assert why([line("ab 12", 0.2)]) == "ok"
-    assert why([line("123", height=12)], [line("123", height=24)]) == "ok"
-    assert why([line("123", height=12)], [line("123", 0.5, 24)]) == "UNSURE"
-    assert why([line("123", height=6)], [line("123", height=12)]) == "UNSURE"
+    # The second read is at twice the size and its boxes come back in the pixels of the first.
+    assert why([line("123", height=12)], [line("123", height=12)]) == "ok"
+    assert why([line("123", height=12)], [line("123", 0.5, 12)]) == "UNSURE"
+    assert why([line("123", height=6)], [line("123", height=6)]) == "UNSURE"
     assert why([line("123", height=12)], []) == "UNSURE"
     assert why([]) == "NOTHING_READ"
     assert why([], picture=scene()) == "ok"
+    soft = scene().filter(ImageFilter.GaussianBlur(8))
+    assert why([], picture=soft) == "ok"
+    assert why([], picture=soft, faint=True) == "BLURRED"
+    assert why([line("ab")], picture=soft) == "BLURRED"
     assert why([], picture=Image.new("RGB", (400, 300), "white")) == "ok"
 
 

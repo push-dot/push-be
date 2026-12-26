@@ -29,3 +29,7 @@ def test_a_number_that_stays_is_counted() -> None:
     assert measure([case], lambda data: (1.0, answer), str)["left in full"] == 1
     answer = {"ok": True, "text": "주민 900101-*******"}
     assert measure([case], lambda data: (1.0, answer), str)["left in part"] == 1
+    # Six digits of the number also stand in a phone number, which stays.
+    case = Case("x", case.data, ("910213-2473491",))
+    answer = {"ok": True, "text": "연락처 010-2132-1807 주민 ******-*******"}
+    assert measure([case], lambda data: (1.0, answer), str)["left in part"] == 0

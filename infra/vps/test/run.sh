@@ -58,7 +58,7 @@ docker compose --env-file "$env_file" -f compose.staging.yaml config --format js
 docker compose --env-file "$env_file" -f compose.staging.yaml config --format json | jq -e '
   .services["staging-picture-reader"] as $r
   | ($r.mem_limit | tonumber) == 1258291200 and ($r.memswap_limit | tonumber) == 1258291200
-    and ($r.cpus | tonumber) == 0.75 and ($r.cpu_shares | tonumber) == 256 and ($r.pids_limit | tonumber) == 128
+    and ($r.cpus | tonumber) == 1 and ($r.cpu_shares | tonumber) == 256 and ($r.pids_limit | tonumber) == 128
     and ($r.ports // []) == [] and ($r.networks | keys) == ["reader"] and .networks.reader.internal == true
     and ([.services | to_entries[] | select(.value.networks | has("reader")) | .key] | sort)
       == ["staging-ingest-worker", "staging-picture-reader", "staging-push-bot"]
