@@ -464,7 +464,7 @@ export interface paths {
         put?: never;
         /**
          * Set new password with reset token
-         * @description Revokes every session of the user. 400 PASSWORD_COMMON for a very common password, and 400 PASSWORD_IS_EMAIL when it is the email address or the part before the @ (details.field password; the link stays usable). 410 TOKEN_EXPIRED (details.email, the account email) when the token is unused and past expiry. Unknown or used token is 401 UNAUTHENTICATED.
+         * @description Revokes every session of the user. 400 PASSWORD_COMMON for a very common password or one of only spaces, and 400 PASSWORD_IS_EMAIL when it is the email address or the part before the @ (details.field password; the link stays usable). 410 TOKEN_EXPIRED (details.email, the account email) when the token is unused and past expiry. Unknown or used token is 401 UNAUTHENTICATED.
          */
         post: operations["postAuthEmailPasswordResetConfirm"];
         delete?: never;
@@ -624,7 +624,7 @@ export interface paths {
         put?: never;
         /**
          * Verify email and create the account
-         * @description Takes the token from POST /auth/email/signup/code and the password the person chooses. With the business and phone steps done it creates, in one statement, the EMPLOYER user (with the verified phone), its verified company and the ADMIN membership, and logs in; 409 SIGNUP_STEP_REQUIRED (details.step BUSINESS or PHONE) before that, and 409 COMPANY_EXISTS if the number was taken meanwhile. A link mailed before signup moved to codes (24 hours) still creates the employer account alone; it verifies the business later with POST /companies/verify. A password of 8 to 128 characters is required (400 VALIDATION_ERROR, details.field password, and the link stays usable); a signup made before this change may omit it and keeps the password it was made with. 400 PASSWORD_COMMON for a very common password, and 400 PASSWORD_IS_EMAIL when it is the email address or the part before the @ (details.field password; the link stays usable). 409 EMAIL_TAKEN (details.accountType) if a user already has that email. 410 TOKEN_EXPIRED (details.email, the signup email) when the token is unused and past expiry. Unknown or used token is 401 UNAUTHENTICATED.
+         * @description Takes the token from POST /auth/email/signup/code and the password the person chooses. With the business and phone steps done it creates, in one statement, the EMPLOYER user (with the verified phone), its verified company and the ADMIN membership, and logs in; 409 SIGNUP_STEP_REQUIRED (details.step BUSINESS or PHONE) before that, and 409 COMPANY_EXISTS if the number was taken meanwhile. A link mailed before signup moved to codes (24 hours) still creates the employer account alone; it verifies the business later with POST /companies/verify. A password of 8 to 128 characters is required (400 VALIDATION_ERROR, details.field password, and the link stays usable); a signup made before this change may omit it and keeps the password it was made with. 400 PASSWORD_COMMON for a very common password or one of only spaces, and 400 PASSWORD_IS_EMAIL when it is the email address or the part before the @ (details.field password; the link stays usable). 409 EMAIL_TAKEN (details.accountType) if a user already has that email. 410 TOKEN_EXPIRED (details.email, the signup email) when the token is unused and past expiry. Unknown or used token is 401 UNAUTHENTICATED.
          */
         post: operations["postAuthEmailVerify"];
         delete?: never;

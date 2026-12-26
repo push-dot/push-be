@@ -61,7 +61,7 @@ export const requirePassword = (value: unknown): string => {
   if (typeof value !== "string" || length < PASSWORD_MIN || length > PASSWORD_MAX) {
     throw fieldError("password", "must be 8 to 128 characters");
   }
-  if (COMMON_PASSWORDS.has(value.toLowerCase())) {throw new HttpError(400, "PASSWORD_COMMON", "password is too common", { field: "password" });}
+  if (value.trim() === "" || COMMON_PASSWORDS.has(value.toLowerCase())) {throw new HttpError(400, "PASSWORD_COMMON", "password is too common", { field: "password" });}
   return value;
 };
 
