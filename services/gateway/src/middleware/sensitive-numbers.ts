@@ -17,8 +17,11 @@ const KEPT: ReadonlySet<string> = new Set(PROGRAM);
  */
 const KEPT_AUTH: ReadonlySet<string> = new Set([...PROGRAM, "password", "code", "codeVerifier", "refreshToken", "identityToken", "nonce", "phone", "email", "bNo"]);
 const KEPT_VAULT: ReadonlySet<string> = new Set([...PROGRAM, "password", "code", "username", "value", "requestId"]);
+/** A person's own API key for Push Code: a secret a program made. */
+const KEPT_CODE_KEY: ReadonlySet<string> = new Set([...PROGRAM, "key"]);
 const keptOf = (path: string): ReadonlySet<string> => {
   if (path.startsWith("/api/v1/auth/")) {return KEPT_AUTH;}
+  if (path.startsWith("/api/v1/me/code-keys/")) {return KEPT_CODE_KEY;}
   return path.startsWith("/api/v1/vault/") ? KEPT_VAULT : KEPT;
 };
 

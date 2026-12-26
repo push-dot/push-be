@@ -46,6 +46,8 @@ test("signed webhooks and signed worker calls go on as they are", async () => {
 test("tokens, hashes and storage keys a program made arrive unchanged", async () => {
   const program = JSON.stringify({ token: "ab900101-1234567cd", payloadHash: "f9001011234567e", imageKey: "images/4111111111111111" });
   assert.equal(await sent("/api/v1/me/devices", program), program);
+  const key = JSON.stringify({ key: "sk-4111111111111111" });
+  assert.equal(await sent("/api/v1/me/code-keys/openai", key), key);
 });
 
 /** One case of the fixed list for every kind, and a resident number in full-width digits. */
