@@ -15,7 +15,7 @@ export type Masked = { text: string; kinds: Array<SensitiveKind> };
 /** Indexes are of the folded text. `near`: how far the word that names the kind stands, Infinity without one. */
 type Found = { kind: SensitiveKind; start: number; end: number; hide: Array<number>; near: number };
 /** `at[i]`..`to[i]`: where folded character i stands in the original. `coded`: it was percent-encoded there. */
-type Folded = { text: string; at: Array<number>; to: Array<number>; coded: Set<number> };
+type Folded = { text: string; at: Array<number> | Int32Array; to: Array<number> | Int32Array; coded: Set<number> };
 
 const INVISIBLE = /[\u200b-\u200d\u2060\ufeff\u00ad]/u;
 const DASH = /[\u2010-\u2015\u2212\u30fc\ufe58\ufe63\uff70]/u;
@@ -35,7 +35,15 @@ const foldChar = (char: string): string => {
   return SPACE.test(char) ? " " : char;
 };
 
+/** Every character that the fold changes or leaves out is one of these. */
+const FOLDABLE = /[\t\u00a0\u00ad\u00b7\u0660-\u0669\u06f0-\u06f9\u1680\u2000-\u2015\u2024\u202f\u205f\u2060\u2212\u2215\u223c\u3000\u301c\u30fb\u30fc\ufe58\ufe63\ufeff\uff01-\uff5e\uff70\ud800-\udfff]/;
+const BETWEEN = /(?<=\d {0,3})[._~/](?= {0,3}\d)/g;
 const fold = (text: string): Folded => {
+  // Most texts have none: the places stay as they are, without a list built character by character.
+  if (!FOLDABLE.test(text)) {
+    const at = new Int32Array(text.length).map((_, index) => index);
+    return { text: text.replaceAll(BETWEEN, "-"), at, to: at.map((place) => place + 1), coded: new Set() };
+  }
   const chars: Array<string> = [];
   const at: Array<number> = [];
   const to: Array<number> = [];
@@ -53,7 +61,7 @@ const fold = (text: string): Folded => {
     }
     index = end;
   }
-  const joined = chars.join("").replaceAll(/(?<=\d {0,3})[._~/](?= {0,3}\d)/g, "-");
+  const joined = chars.join("").replaceAll(BETWEEN, "-");
   return { text: joined, at, to, coded: new Set() };
 };
 
@@ -65,12 +73,8 @@ const HEAD = String.raw`(?<!\d)(?<!\d-)`;
 const TAIL = String.raw`(?!\d)(?!-\d)`;
 
 const WORDS: Readonly<Record<"RESIDENT" | "PASSPORT" | "LICENCE" | "CARD" | "ACCOUNT" | "HEALTH", RegExp>> = {
-  RESIDENT: /주민|외국인|resident|rrn|jumin/gi,
-  PASSPORT: /여권|passport/gi,
-  LICENCE: /면허|licen[cs]e/gi,
-  CARD: /카드|card/gi,
-  ACCOUNT: /계좌|account|은행|뱅크|bank/gi,
-  HEALTH: /건강 ?보험/g,
+  RESIDENT: /주민|외국인|resident|rrn|jumin/gi, PASSPORT: /여권|passport/gi, LICENCE: /면허|licen[cs]e/gi,
+  CARD: /카드|card/gi, ACCOUNT: /계좌|account|은행|뱅크|bank/gi, HEALTH: /건강 ?보험/g,
 };
 const SHORT_BANK = /(?:국민|신한|하나|우리|기업|농협|수협|신협|새마을|우체국|씨티|케이|토스|카카오|부산|대구|광주|전북|경남|제주|산업)[ :|\n]{0,3}$/;
 /** How far before a number its word may stand. */
@@ -136,6 +140,25 @@ const luhn = (digits: string): boolean => {
 const RESIDENT = new RegExp(String.raw`${HEAD}(\d{6}|\d\d[ -]\d\d[ -]\d\d|\d(?:[ \n\r|-]{1,3}\d){5})${SEP}\d(?:${SEP}\d){6}${TAIL}`, "g");
 const BACK_HALF = /뒷 ?자리[^\d\n]{0,8}(?<!\d)([1-8]\d{6})(?!\d)/g;
 
+// Digits with any mix of blanks, line ends and signs between them.
+const LOOSE = /(?<!\d)\d(?:[ \n\r|._~/-]{0,8}\d)*/g;
+const LOOSE_SIGNS = /[ \n\r|._~/-]+/g;
+const WRITTEN_DATE = /^(?:19|20)\d\d[ -]{1,3}(?:0?[1-9]|1[0-2])[ -]{1,3}(?:0?[1-9]|[12]\d|3[01])(?!\d)/;
+const LOOSE_PHONE = /^0(?:1[016789]|2|[3-6][1-5]|70|80|50\d)\d{7,8}$/;
+
+type Run = { start: number; end: number; written: string; places: Array<number> };
+const says = (words: RegExp, text: string): boolean => text.search(words) >= 0;
+/** Each run of at least `least` digits, with the places of its first 14: they stand within its first 130 characters. */
+const loose = (text: string, least: number): Array<Run> => Array.from(text.matchAll(LOOSE))
+  .filter((match) => match[0].length >= least)
+  .map((match) => ({ start: match.index, end: match.index + match[0].length, written: match[0], places: digitsAt(text, match.index, Math.min(match.index + match[0].length, match.index + 130)).slice(0, 14) }))
+  .filter((run) => run.places.length >= least);
+
+/** A run of exactly `count` digits behind the word of its kind. */
+const behind = (text: string, words: RegExp, count: number): Array<Run & { near: number }> => (says(words, text) ? loose(text, count) : [])
+  .map((run) => ({ ...run, near: nearest(words, before(text, run.start)) }))
+  .filter((run) => run.places.length === count && run.near <= CONTEXT);
+
 const residents = (text: string, now: Date): Array<Found> => {
   const found: Array<Found> = [];
   for (const match of text.matchAll(RESIDENT)) {
@@ -148,6 +171,13 @@ const residents = (text: string, now: Date): Array<Found> => {
     const plain = isBirthday(digits, digits.charAt(6), now) && !isCompany(digits) && !(match[0].length === 13 && isClock(digits, now));
     if (near <= CONTEXT || plain) {found.push({ kind: "RESIDENT_NUMBER", start, end, hide: digitsAt(text, start, end).slice(-6), near });}
   }
+  for (const { start, places } of loose(text, 13)) {
+    const digits = places.slice(0, 13).map((place) => text.charAt(place)).join("");
+    const near = nearest(WORDS.RESIDENT, before(text, start));
+    // Without its word the run has to be these 13 digits and no more: a column of a table goes on.
+    const plain = places.length === 13 && isBirthday(digits, digits.charAt(6), now) && !isCompany(digits) && !isClock(digits, now);
+    if (near <= CONTEXT || plain) {found.push({ kind: "RESIDENT_NUMBER", start, end: (places[12] ?? start) + 1, hide: places.slice(7, 13), near });}
+  }
   for (const match of text.matchAll(BACK_HALF)) {
     const end = match.index + match[0].length;
     const start = end - (match[1] ?? "").length;
@@ -159,13 +189,8 @@ const residents = (text: string, now: Date): Array<Found> => {
 };
 
 /** Letters and digits of a passport number: all but the first are hidden. */
-const lettersAt = (text: string, start: number, end: number): Array<number> => {
-  const places: Array<number> = [];
-  for (let index = start + 1; index < end; index += 1) {
-    if (text[index] !== " ") {places.push(index);}
-  }
-  return places;
-};
+const lettersAt = (text: string, start: number, end: number): Array<number> =>
+  Array.from({ length: end - start - 1 }, (_, at) => start + 1 + at).filter((index) => text[index] !== " ");
 
 const PASSPORT = /(?<![A-Za-z0-9])[MSROD](?: ?\d{4} ?\d{4}|\d{3}[A-Z]\d{4})(?![A-Za-z0-9])/g;
 const PASSPORT_NAMED = /(?<![A-Za-z0-9])(?:[A-Za-z]{1,2} ?\d{3,4} ?\d{4}|[A-Za-z]\d{3}[A-Za-z]\d{4}|\d{9})(?![A-Za-z0-9])/g;
@@ -185,6 +210,9 @@ const passports = (text: string): Array<Found> => {
   for (const match of text.matchAll(PASSPORT_NAMED)) {
     const near = nearest(WORDS.PASSPORT, before(text, match.index));
     if (near <= CONTEXT) {add(match.index, match[0], near);}
+  }
+  for (const { start, end, written, places, near } of behind(text, WORDS.PASSPORT, 9)) {
+    if (!WRITTEN_DATE.test(written)) {found.push({ kind: "PASSPORT", start, end, hide: places.slice(1), near });}
   }
   return found;
 };
@@ -216,8 +244,7 @@ const licences = (text: string): Array<Found> => {
   return found;
 };
 
-const CARD = new RegExp(
-  String.raw`${HEAD}(?<!\+)(?:\d{14,16}|\d{4}${GAP}\d{4}${GAP}\d{4}${GAP}\d{4}|\d{4}${GAP}\d{6}${GAP}\d{4,5}|\d(?:[ \n\r|-]\d){15})${TAIL}`, "g");
+const CARD = new RegExp(String.raw`${HEAD}(?<!\+)(?:\d{14,16}|\d{4}${GAP}\d{4}${GAP}\d{4}${GAP}\d{4}|\d{4}${GAP}\d{6}${GAP}\d{4,5}|\d(?:[ \n\r|-]\d){15})${TAIL}`, "g");
 
 /** A card issued here: 16 digits from 9 in four groups of four count with a wrong check digit too. */
 const LOCAL_CARD = /^9\d{3}(?:[ -]\d{4}){3}$/;
@@ -244,21 +271,17 @@ const CODES = [
   new RegExp(String.raw`(?:유효 ?기간|valid ?thru|good ?thru|expiry)${LINK_WORD}((?:0[1-9]|1[0-2])(?:[ ]{0,2}-[ ]{0,2}(?:20)?\d\d|\d\d))${TAIL}`, "gi"),
 ];
 
-const cardCodes = (text: string): Array<Found> => {
-  const found: Array<Found> = [];
-  for (const rule of CODES) {
-    for (const match of text.matchAll(rule)) {
-      const end = match.index + match[0].length;
-      const start = end - (match[1] ?? "").length;
-      found.push({ kind: "CARD_CODE", start, end, hide: digitsAt(text, start, end), near: 0 });
-    }
-  }
-  return found;
-};
+const cardCodes = (text: string): Array<Found> => CODES.flatMap((rule) => Array.from(text.matchAll(rule), (match): Found => {
+  const end = match.index + match[0].length;
+  const start = end - (match[1] ?? "").length;
+  return { kind: "CARD_CODE", start, end, hide: digitsAt(text, start, end), near: 0 };
+}));
 
 const ACCOUNT = new RegExp(String.raw`${HEAD}\d{1,16}(?:(?:-[ ]?\n?| )\d{1,16}){0,7}${TAIL}`, "g");
 const PHONE = /^(?:01[016789]-?\d{3,4}-?\d{4}|0(?:2|[3-6][1-5]|70|80|50\d)-\d{3,4}-\d{4})$/;
 const COMPANY_NUMBER = /^\d{3}-\d\d-\d{5}$/;
+/** Beside a word for an account a line end parts the groups of one number too. */
+const ACCOUNT_LINES = new RegExp(String.raw`${HEAD}\d{1,16}(?:(?:-[ ]?\n?| ?\r?\n ?| )\d{1,16}){0,7}${TAIL}`, "g");
 
 /** A company's registration number (3-2-5) has a check digit. */
 const isCompanyNumber = (written: string): boolean => {
@@ -269,19 +292,24 @@ const isCompanyNumber = (written: string): boolean => {
   return (10 - total % 10) % 10 === digits[9];
 };
 
-const accounts = (text: string): Array<Found> => {
+const accounts = (text: string, hidden: ReadonlySet<number>): Array<Found> => {
   const found: Array<Found> = [];
-  for (const match of text.matchAll(ACCOUNT)) {
+  const crossing = text.includes("\n") && says(WORDS.ACCOUNT, text) ? Array.from(text.matchAll(ACCOUNT_LINES)) : [];
+  const lines = crossing.filter((match) => match[0].length >= 10 && match[0].includes("\n") && nearest(WORDS.ACCOUNT, before(text, match.index)) <= CONTEXT);
+  for (const match of [...text.matchAll(ACCOUNT), ...lines]) {
+    if (match[0].length < 10) {continue;}
     const start = match.index;
     const end = start + match[0].length;
-    const written = match[0].replaceAll(/[ \n]/g, "");
+    const written = match[0].replaceAll(/[ \r\n]/g, "");
     const count = onlyDigits(written).length;
-    if (count < 10 || count > 16 || PHONE.test(written) || notANumber(match[0]) || isCompanyNumber(written) || /^ ?원/.test(text.slice(end, end + 2)) || text[start - 1] === "+") {continue;}
+    // An amount is written whole; a number with 원 behind it and parted into groups is no amount.
+    const amount = written === match[0] && !written.includes("-") && /^ ?원/.test(text.slice(end, end + 2));
+    if (count < 10 || count > 16 || PHONE.test(written) || notANumber(match[0]) || isCompanyNumber(written) || amount || text[start - 1] === "+") {continue;}
     const lead = before(text, start);
     let near = nearest(WORDS.ACCOUNT, lead);
     if (near > CONTEXT && written.includes("-") && SHORT_BANK.test(lead)) {near = 0;}
-    // A word after the number counts only when no other word before it says what the number is.
-    if (near > CONTEXT && ![WORDS.RESIDENT, WORDS.PASSPORT, WORDS.LICENCE, WORDS.CARD, WORDS.HEALTH].some((words) => nearest(words, lead) <= CONTEXT)) {
+    // A word after the number: not where another word before it and that word's own rule name the number.
+    if (near > CONTEXT && !([WORDS.RESIDENT, WORDS.PASSPORT, WORDS.LICENCE, WORDS.CARD, WORDS.HEALTH].some((words) => nearest(words, lead) <= CONTEXT) && digitsAt(text, start, end).some((place) => hidden.has(place)))) {
       const after = text.slice(end, end + CONTEXT + 8).split("\n")[0] ?? "";
       const word = after.search(new RegExp(WORDS.ACCOUNT.source, "i"));
       if (word >= 0 && word <= CONTEXT) {near = word;}
@@ -300,12 +328,16 @@ const insurances = (text: string): Array<Found> => {
     const end = match.index + match[0].length;
     if (near <= CONTEXT && !notANumber(match[0])) {found.push({ kind: "HEALTH_INSURANCE", start: match.index, end, hide: digitsAt(text, match.index, end), near });}
   }
+  for (const { start, end, written, places, near } of behind(text, WORDS.HEALTH, 11)) {
+    if (!LOOSE_PHONE.test(written.replaceAll(LOOSE_SIGNS, "")) && !notANumber(written.replaceAll(LOOSE_SIGNS, "-"))) {found.push({ kind: "HEALTH_INSURANCE", start, end, hide: places, near });}
+  }
   return found;
 };
 
-const search = (text: string, now: Date): Array<Found> => [
-  ...residents(text, now), ...passports(text), ...licences(text), ...cards(text, now), ...cardCodes(text), ...accounts(text), ...insurances(text),
-];
+const search = (text: string, now: Date): Array<Found> => {
+  const found = [...residents(text, now), ...passports(text), ...licences(text), ...cards(text, now), ...cardCodes(text), ...insurances(text)];
+  return [...found, ...accounts(text, new Set(found.flatMap((find) => find.hide)))];
+};
 
 /** Of the finds on the same digits, the one that hides most gives the mask and the one whose word is nearest the kind. */
 const settle = (found: Array<Found>): Array<Found> => {
@@ -340,13 +372,15 @@ const percentDecoded = (raw: string): string => {
 
 /** A link with its percent-encoding read: each decoded character remembers the three or more it stood for. */
 const decodeLink = (folded: Folded, from: number, to: number): Folded => {
-  const out: Folded = { text: "", at: [], to: [], coded: new Set() };
+  const starts: Array<number> = [];
+  const ends: Array<number> = [];
+  const coded = new Set<number>();
   const chars: Array<string> = [];
   const link = folded.text.slice(from, to);
   const push = (char: string, start: number, end: number): void => {
     chars.push(char);
-    out.at.push(start);
-    out.to.push(end);
+    starts.push(start);
+    ends.push(end);
   };
   let index = 0;
   while (index < link.length) {
@@ -357,7 +391,7 @@ const decodeLink = (folded: Folded, from: number, to: number): Folded => {
       const raw = link.slice(index, index + 3 * size);
       const decoded = percentDecoded(raw);
       if (decoded.length === 1) {
-        out.coded.add(chars.length);
+        coded.add(chars.length);
         push(foldChar(decoded), folded.at[from + index] ?? 0, folded.to[from + index + raw.length - 1] ?? 0);
         index += raw.length;
         continue;
@@ -366,8 +400,7 @@ const decodeLink = (folded: Folded, from: number, to: number): Folded => {
     push(link.charAt(index), folded.at[from + index] ?? 0, folded.to[from + index] ?? 0);
     index += 1;
   }
-  out.text = chars.join("").replaceAll(/(?<=\d)[._~/](?=\d{7}(?!\d))/g, (sign) => (sign === "/" ? sign : "-"));
-  return out;
+  return { text: chars.join("").replaceAll(/(?<=\d)[._~/](?=\d{7}(?!\d))/g, (sign) => (sign === "/" ? sign : "-")), at: starts, to: ends, coded };
 };
 
 const IN_LINK = /(?<![^/?=&#;])\d{6}-\d{7}(?![^/?=&#;])/g;
@@ -406,15 +439,12 @@ const LINK = /https?:\/\/[^\s"'<>()[\]{}|`,]+/g;
 const UUID = /(?<![0-9a-f])[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?![0-9a-f])/gi;
 
 type Cut = { from: number; to: number; stars: number };
-
 const cutsOf = (folded: Folded, finds: Array<Found>, cuts: Array<Cut>): void => {
-  for (const find of finds) {
-    for (const place of find.hide) {
-      const from = folded.at[place] ?? 0;
-      const to = folded.to[place] ?? 0;
-      // One "*" for a character, however many units it takes; one for each character of an encoded one.
-      cuts.push({ from, to, stars: folded.coded.has(place) ? to - from : 1 });
-    }
+  for (const place of finds.flatMap((find) => find.hide)) {
+    const from = folded.at[place] ?? 0;
+    const to = folded.to[place] ?? 0;
+    // One "*" for a character, however many units it takes; one for each character of an encoded one.
+    cuts.push({ from, to, stars: folded.coded.has(place) ? to - from : 1 });
   }
 };
 
@@ -448,20 +478,6 @@ export const maskSensitive = (text: string, now: Date = new Date()): Masked => {
   }
   parts.push(text.slice(at));
   return { text: parts.join(""), kinds: SENSITIVE_KINDS.filter((kind) => kinds.has(kind)) };
-};
-
-/** What is stored as the reason an original is gone. */
-export const removalReason = (kinds: ReadonlyArray<SensitiveKind>): "RESIDENT_NUMBER" | "SENSITIVE_NUMBER" =>
-  (kinds.every((kind) => kind === "RESIDENT_NUMBER") ? "RESIDENT_NUMBER" : "SENSITIVE_NUMBER");
-
-/** Kinds from several places, each once and in the order above. */
-export const joinKinds = (...lists: ReadonlyArray<ReadonlyArray<string>>): Array<SensitiveKind> =>
-  SENSITIVE_KINDS.filter((kind) => lists.some((list) => list.includes(kind)));
-
-/** The kinds in the answer of a file check. An AI service from before the key only ever found resident numbers. */
-export const checkedKinds = (kinds: unknown, found: boolean): Array<SensitiveKind> => {
-  const named = Array.isArray(kinds) ? joinKinds(kinds.map(String)) : [];
-  return found && !named.length ? ["RESIDENT_NUMBER"] : named;
 };
 
 export const maskSensitiveNumbers = (text: string, now: Date = new Date()): string => maskSensitive(text, now).text;

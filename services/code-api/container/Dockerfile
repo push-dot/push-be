@@ -23,7 +23,7 @@ RUN apt-get update \
  && chown agent:agent /workspace
 
 # The last gate before a file tool writes (guard.ts). Root owns it, so the agent cannot change it.
-# sensitive-numbers.ts is a copy of packages/contracts/src: test/guard.test.ts fails when they differ.
+# sensitive-numbers.ts is a copy of packages/contracts/src: test/model-gate.test.ts fails when they differ.
 COPY guard.ts guard-plugin.ts sensitive-numbers.ts /usr/local/share/push/
 
 WORKDIR /workspace
