@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+from typing import Any
 
 from pydantic import BaseModel
 
@@ -34,10 +35,10 @@ _AUDIT_REFUSALS = {
 }
 
 
-def _audit_site(action: str) -> Callable[[ToolContext, BaseModel, dict], Awaitable[None]]:
+def _audit_site(action: str) -> Callable[[ToolContext, BaseModel, dict[str, Any]], Awaitable[None]]:
     """I-10 for the legacy site tools: action, label and outcome only, never input values."""
 
-    async def audit(ctx: ToolContext, args: BaseModel, result: dict) -> None:
+    async def audit(ctx: ToolContext, args: BaseModel, result: dict[str, Any]) -> None:
         from app.browser.action_record import record_action
 
         status = str(result.get("status") or "")

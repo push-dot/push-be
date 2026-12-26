@@ -37,11 +37,11 @@ async def _audit_read(ctx: ToolContext, event_code: str, step: str, target_id: s
         return
 
 
-def _svc():
+def _svc() -> Any:
     return bound_services.get()
 
 
-def _cell(row, key):
+def _cell(row: Any, key: str) -> Any:
     try:
         return row[key]
     except (KeyError, IndexError, TypeError):

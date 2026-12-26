@@ -2,12 +2,15 @@ from __future__ import annotations
 
 import logging
 from datetime import UTC, date, datetime, time, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from app.framework.untrusted import as_data
 from app.harness.personal.tasks import other_active_jobs
+
+if TYPE_CHECKING:
+    from app.db import DB
 
 KST = ZoneInfo("Asia/Seoul")
 WEEKDAYS = "월화수목금토일"
@@ -37,7 +40,7 @@ _APPLICATIONS = (
 )
 
 
-def _uuid(value) -> UUID | None:
+def _uuid(value: object) -> UUID | None:
     try:
         return value if isinstance(value, UUID) else UUID(str(value))
     except (TypeError, ValueError):
@@ -51,7 +54,7 @@ def _field(row: Any, key: str) -> Any:
         return None
 
 
-def _as_datetime(value) -> datetime | None:
+def _as_datetime(value: object) -> datetime | None:
     if isinstance(value, datetime):
         return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
     if isinstance(value, str):
@@ -63,7 +66,7 @@ def _as_datetime(value) -> datetime | None:
     return None
 
 
-def _as_date(value) -> date | None:
+def _as_date(value: object) -> date | None:
     if isinstance(value, datetime):
         return value.date()
     if isinstance(value, date):
@@ -85,7 +88,7 @@ def _format_date(value: date) -> str:
     return f"{value.month}월 {value.day}일({WEEKDAYS[value.weekday()]})"
 
 
-async def _rows(db, sql: str, *args) -> list:
+async def _rows(db: DB, sql: str, *args: object) -> list[Any]:
     try:
         return list(await db.q().fetch(sql, *args) or [])
     except Exception as exc:
@@ -93,7 +96,7 @@ async def _rows(db, sql: str, *args) -> list:
         return []
 
 
-def _event_lines(rows: list) -> list[str]:
+def _event_lines(rows: list[Any]) -> list[str]:
     lines = []
     for row in rows:
         starts_at = _as_datetime(_field(row, "starts_at"))
@@ -152,7 +155,7 @@ def _deadline_lines(rows: list[Any], now: datetime | None = None) -> list[str]:
     return lines
 
 
-def _application_lines(rows: list) -> list[str]:
+def _application_lines(rows: list[Any]) -> list[str]:
     lines = []
     for row in rows:
         company = str(_field(row, "company") or "").strip()
@@ -167,7 +170,7 @@ def _section(title: str, lines: list[str]) -> str | None:
     return "\n".join([title, *lines]) if lines else None
 
 
-async def upcoming_context(db, user_id, conversation_id, conversation, *, now=None) -> str | None:
+async def upcoming_context(db: DB | None, user_id: UUID | str | None, conversation_id: UUID | str | None, conversation: object, *, now: datetime | None = None) -> str | None:
     """The Push Bot's first-turn-of-the-KST-day schedule block, or None."""
     if not isinstance(conversation, dict) or conversation.get("company_id"):
         return None
