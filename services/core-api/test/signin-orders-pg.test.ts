@@ -234,6 +234,28 @@ for (const heldVerify of [false, true]) {
 
 const forget = (token: string, extra?: Extra) => call("me", undefined, extra, { token, method: "DELETE" });
 
+// What the purge does to an account whose deletion nobody cancelled.
+const purge = async (made: { id: string }): Promise<Answer> => {
+  await pg!.query("DELETE FROM users WHERE id = $1 AND deletion_requested_at < now() - interval '30 days'", [made.id]);
+  return { status: 204 };
+};
+const signInDeleted = (made: { email: string }, on: Side) => login(made.email, OLD, on.deps);
+const markedAccount = async () => {
+  const made = await account(OLD);
+  await pg!.query("UPDATE users SET deletion_requested_at = now() - interval '31 days' WHERE id = $1", [made.id]);
+  return made;
+};
+
+test("a sign-in beside the purge of its account: signed in to a kept account, or 401", SKIP, async (t) => {
+  assert.deepEqual(await orders((line) => t.diagnostic(line), "purge", markedAccount, signInDeleted, purge,
+    async (made, signed) => {
+      const faults = allowed([signed], ["200", "401 INVALID_CREDENTIALS", "401 UNAUTHENTICATED"]);
+      const left = (await rows("SELECT id FROM users WHERE id = $1", [made.id])).length;
+      if (left !== (signed.status === 200 ? 1 : 0)) {faults.push(`${said(signed)} with ${left} account rows`);}
+      return faults;
+    }), []);
+});
+
 for (const [name, other] of [
   ["a sign-in", (made: { email: string }, on: Side) => login(made.email, OLD, on.deps)],
   ["a refresh", (made: { kept: string }, on: Side) => refresh(made.kept, on.deps)],
