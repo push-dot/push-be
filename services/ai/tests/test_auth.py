@@ -46,7 +46,7 @@ async def test_resolve_access_token_is_one_lookup():
 
     async def get_user_by_access_token(token_hash):
         calls.append(token_hash)
-        return user, datetime.now(UTC) + timedelta(minutes=5)
+        return user, datetime.now(UTC) + timedelta(minutes=5), False
 
     sessions.get_user_by_access_token = get_user_by_access_token
     svc = _svc(sessions, user)
@@ -62,7 +62,7 @@ async def test_resolve_access_token_expired_and_missing():
     sessions = StubSessionStore()
 
     async def expired(token_hash):
-        return user, datetime.now(UTC) - timedelta(seconds=1)
+        return user, datetime.now(UTC) - timedelta(seconds=1), False
 
     sessions.get_user_by_access_token = expired
     svc = _svc(sessions, user)

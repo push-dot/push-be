@@ -148,12 +148,12 @@ for (const [provider, mailed] of [["google", true], ["apple", false]] as const) 
 });
 }
 
+// The second use replaces the pair of the first, which nobody has used (refresh-repeat-pg.test.ts).
 test("one refresh token used twice: at most one session stays", SKIP, async (t) => {
   assert.deepEqual(await orders((line) => t.diagnostic(line), "refresh", accountToRefresh, refreshKept, refreshKept, async (made, a, b) => {
-    const faults = allowed([a, b], ["200", "401 SESSION_REPLACED"]);
+    const faults = allowed([a, b], ["200"]);
     const [refreshes, accesses] = await live(made.id);
     t.diagnostic(`  sessions left: ${refreshes} refresh, ${accesses} access`);
-    if ([a, b].filter((answer) => answer.status === 200).length !== 1) {faults.push("not one answer with a session");}
     if (refreshes > 1 || accesses > 1) {faults.push(`${refreshes} refresh and ${accesses} access tokens live`);}
     return faults;
   }), []);
