@@ -1,7 +1,7 @@
 import type { BrowserActionInput, BrowserUsageInput } from "./core.ts";
 import type { BrowserDriver } from "./driver.ts";
 import { isRecord } from "./policy.ts";
-import type { BrowserEnv, StorageState } from "./types.ts";
+import type { ActionResult, BrowserEnv, StorageState } from "./types.ts";
 
 export interface DoStorage {
   get(key: string): Promise<StoredValue>;
@@ -30,7 +30,10 @@ export type StoredSession = {
 /** Time that could not be reported to core yet. */
 export type Unpaid = BrowserUsageInput & { userId: string };
 
-export type StoredValue = StoredSession | Array<Unpaid> | number | null;
+/** What a submit under one approval came to; "unknown" from just before the click until then. */
+export type SubmitMark = Extract<ActionResult, { status: "unknown" | "refused" | "submitted" }>;
+
+export type StoredValue = StoredSession | Array<Unpaid> | SubmitMark | number | null;
 
 export interface CoreLike {
   loadStorage(domain: string): Promise<StorageState>;

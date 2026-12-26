@@ -14,6 +14,7 @@ from typing import Any
 
 import httpx
 
+from app.browser.action_record import SUBMIT_UNKNOWN
 from app.config import load_config
 
 _TIMEOUT = 45.0
@@ -157,6 +158,8 @@ class BrowserWorkerClient:
 
 def _flatten(result: dict[str, Any]) -> dict[str, Any]:
     """The worker's {status, snapshot, snapshotId} as the local gateway's flat shape."""
+    if result.get("status") == "unknown":
+        return dict(SUBMIT_UNKNOWN)
     snapshot = result.get("snapshot")
     out = {key: value for key, value in result.items() if key != "snapshot"}
     if isinstance(snapshot, dict):

@@ -88,5 +88,6 @@ export type ActionResult =
   | { status: "refused"; reason: string }
   | { status: "changed"; snapshot: Snapshot }
   | { status: "submitted"; snapshot: Snapshot | null }
+  | { status: "unknown" }
   | { status: "closed" }
   | { status: "live_view"; url: string; expiresInMs: number };
