@@ -86,7 +86,10 @@
       ],
       "triggers": { "crons": ["*/15 * * * *"] },
       "vars": {
-        "APP_ENV": "development"
+        "APP_ENV": "development",
+        // No machine starts unless CODE_MACHINES_UNTIL, set by hand, is still ahead.
+        "CODE_MACHINES": "closed",
+        "CODE_IDLE_MS": "300000"
       }
     }
   }

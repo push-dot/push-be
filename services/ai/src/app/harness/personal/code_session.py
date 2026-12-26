@@ -91,6 +91,7 @@ PLAN_NOTE = (
 _TAP_FAILED = {
     "PLAN_REQUIRED": "Code 세션은 PRO 또는 ULTRA 플랜에서 쓸 수 있어요.",
     "CODE_UNAVAILABLE": "지금은 Code를 쓸 수 없어요.",
+    "CODE_MACHINES_OFF": "지금은 이 서버에서 Code를 실행할 수 없어요.",
     "ALREADY_OPENED": "이 대화에서 이미 Code 세션을 열었어요.",
     "": "Code 세션을 열지 못했어요. 잠시 뒤에 다시 눌러 주세요.",
 }

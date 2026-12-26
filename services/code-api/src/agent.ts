@@ -292,8 +292,11 @@ export class ContainerRunner implements AgentRunner {
     }
     const failure = failureOf(keyStop.signal.aborted ? keyStop.signal.reason : error, wall.aborted && !keyStop.signal.aborted, state.scrub);
     console.error(`code run ${runId} failed: ${failure.code}`);
+    // We refused the start ourselves: the run costs nothing and its machine was not lost.
+    const refused = failure.code === "CODE_MACHINES_OFF";
+    if (refused) {state.waive = true;}
     // The container is gone, and neither the person's program nor a limit of the run took it down: our fault.
-    const lost = state.started &&!wall.aborted && !keyStop.signal.aborted && !(error instanceof HttpError) && !this.outOfRoom
+    const lost = state.started && !refused && !wall.aborted && !keyStop.signal.aborted && !(error instanceof HttpError) && !this.outOfRoom
       && !OUT_OF_ROOM.test(String(failure.message)) && await this.sandbox.alive?.() === false;
     let payload = failure;
     if (lost) {

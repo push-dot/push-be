@@ -4,6 +4,8 @@
  * answers carry a model key and a repository token that must not cross it.
  */
 
+import { isNotRead } from "../../../packages/contracts/src/upload-messages.ts";
+import type { NotRead } from "../../../packages/contracts/src/upload-messages.ts";
 import { errorForLog } from "./error-log.ts";
 import { HttpError, base64Of, isJsonObject } from "./http.ts";
 import type { Json, JsonObject } from "./http.ts";
@@ -112,6 +114,8 @@ export interface PdfCheck {
   scannedPage: boolean;
   /** The text with its registration number masked; null when it holds none. */
   maskedText: string | null;
+  /** Why the file was not read whole; null when it was. */
+  notRead: NotRead | null;
 }
 
 /** What an attached PDF holds, read on Push's own server. No answer is a 503, so nothing unchecked is attached. */
@@ -125,7 +129,7 @@ export async function checkPdf(tools: ToolEnv, userId: string, pdf: Uint8Array):
   if (typeof answer.readable !== "boolean" || typeof answer.scannedPage !== "boolean") {
     throw new HttpError(503, "TEMPORARILY_UNAVAILABLE", "the PDF could not be checked right now", { retryAfterSec: 5 });
   }
-  return { readable: answer.readable, scannedPage: answer.scannedPage, maskedText: typeof answer.text === "string" ? answer.text : null };
+  return { readable: answer.readable, scannedPage: answer.scannedPage, maskedText: typeof answer.text === "string" ? answer.text : null, notRead: isNotRead(answer.notRead) ? answer.notRead : null };
 }
 
 /** What a push is about: how a run ended, or an action waiting for approval. */

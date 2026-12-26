@@ -306,9 +306,17 @@
  },
  {
   "name": "source content pdf",
-  "status": 200,
-  "contentType": "application/octet-stream",
-  "base64": "JVBERi0xLjQK"
+  "status": 409,
+  "body": {
+   "error": {
+    "code": "FILE_NOT_CHECKED",
+    "message": "파일을 확인하고 있어요. 잠시 뒤에 다시 해 주세요.",
+    "requestId": "parity",
+    "details": {
+     "sourceId": "f1000000-0000-4000-8000-000000000002"
+    }
+   }
+  }
  },
  {
   "name": "source content other",
@@ -377,7 +385,7 @@
     "size": 20,
     "sha256": "023874a4991eb404b2ec6c43d136999f73c24b88f6fab29aaba3adcc1f70d740",
     "status": "STORED",
-    "textQuality": "UNKNOWN","originalRemovedReason":null
+    "textQuality": "UNREADABLE","originalRemovedReason":null
    }
   }
  },
@@ -1163,7 +1171,7 @@
      "mimeType": "text/plain",
      "size": 20,
      "pageCount": null,
-     "textQuality": "UNKNOWN",
+     "textQuality": "UNREADABLE",
      "originalRemovedReason": null,
      "createdAt": "2026-10-22T12:00:00Z",
      "origin": "UPLOAD",

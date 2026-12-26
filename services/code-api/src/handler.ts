@@ -20,7 +20,7 @@ import type { KeyState } from "./key-state.ts";
 import { keyCompanyOf, keySourceOf, modelFor } from "./models.ts";
 import type { KeyCompany, KeySource } from "./models.ts";
 import { presentPublish } from "./publish.ts";
-import { CODE_OFF_MESSAGE, CODE_PLAN_MESSAGE, codeOff, codePlan } from "./plan.ts";
+import { CODE_MACHINES_OFF_MESSAGE, CODE_OFF_MESSAGE, CODE_PLAN_MESSAGE, codeOff, codePlan, machinesOff } from "./plan.ts";
 import { terms14Apply } from "./terms.ts";
 import { callPushAppTool } from "./push-app.ts";
 import { disablePlugin, enablePlugin, installPlugin, listPlugins, parseConfig, uninstallPlugin } from "./plugins.ts";
@@ -110,6 +110,9 @@ function present(session: Session): SessionBody {
 /** A new session and every message: what the user writes goes to a model. */
 const TO_MODEL = /^(\/api\/v1|\/internal)\/code\/sessions(\/[^/]+\/messages\/stream)?$/;
 
+/** The POSTs that can end in a machine start: a new session, a message, publishing. */
+const STARTS_MACHINE = /^(\/api\/v1|\/internal)\/code\/sessions(\/[^/]+\/(messages\/stream|publish\/approve))?$/;
+
 /** Core ends the running turn of a session with an error of its own: the user deleted the API key it runs on. */
 const END_RUN = /^\/internal\/code\/sessions\/([^/]+)\/end$/;
 
@@ -188,6 +191,10 @@ export async function handle(request: Request, env: CodeEnv, deps: CodeDeps): Pr
     const notTheirs = changes && !STOPS.test(path) && !END_RUN.test(path)
       && !terms14Apply(await deps.termsOf(verified.userId), env, deps.now());
     if ((changes && codeOff(env)) || notTheirs) {return errorResponse(403, "CODE_UNAVAILABLE", CODE_OFF_MESSAGE, rid);}
+    // Before the nonce, any row and any reservation.
+    if (request.method === "POST" && STARTS_MACHINE.test(path) && machinesOff(env, deps.nowMs())) {
+      return errorResponse(403, "CODE_MACHINES_OFF", CODE_MACHINES_OFF_MESSAGE, rid);
+    }
     if (tracksNonce(request.method, path, verified.idempotencyKey)) {
       if (!parseUuid(verified.nonce)) {
         return errorResponse(401, "UNAUTHENTICATED", "unauthenticated", rid);
@@ -258,8 +265,8 @@ async function route(request: Request, url: URL, path: string, verified: Verifie
     const stored = await storeUpload(store, deps.bucket, verified.userId, verified.bodyBytes, request.headers.get("content-type") || "", now(), (pdf) => {
       if (!deps.tools) {throw new HttpError(503, "NOT_CONFIGURED", "PDF checks need the CORE binding");}
       return checkPdf(deps.tools, verified.userId, pdf);
-    });
-    return data(201, presentAttachment(stored), rid);
+    }, request.headers.get("accept-language"));
+    return data(201, { ...presentAttachment(stored), originalRemovedReason: stored.originalRemovedReason }, rid);
   }
   if (path === "/api/v1/code/sessions" && request.method === "GET") {
     const limit = limitOf(url);

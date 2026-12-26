@@ -42,6 +42,21 @@ export const sniffImage = (b: Uint8Array): string | null => {
 export const isPdf = (b: Uint8Array): boolean => b.length >= 5 && ascii(b, 0, 5) === "%PDF-";
 
 const DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+/** The check that looks at a file of this type before it is stored, or null. */
+export const documentKind = (mime: string): "pdf" | "docx" | null => {
+  if (mime === "application/pdf") {return "pdf";}
+  return mime === DOCX ? "docx" : null;
+};
+
+/** The name of the masked text that is kept in place of a file with a resident registration number. */
+export const maskedTextName = (fileName: string): string => fileName.replace(/\.[^.]{1,5}$/, "") + ".txt";
+
+export const unreadable = (field: string): HttpError =>
+  new HttpError(422, "UNREADABLE_SOURCE", "the source has no readable text", { field, textQuality: "UNREADABLE" });
+
+export const fileNotChecked = (language: string, sourceId: string): HttpError => new HttpError(409, "FILE_NOT_CHECKED", language === "en"
+  ? "We are still checking this file. Please try again in a moment." : "파일을 확인하고 있어요. 잠시 뒤에 다시 해 주세요.", { sourceId });
+
 const DOCX_PART = [...new TextEncoder().encode("word/document.xml")];
 
 const contains = (hay: Uint8Array, needle: Array<number>): boolean => {

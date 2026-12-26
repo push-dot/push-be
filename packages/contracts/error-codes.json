@@ -34,6 +34,7 @@
   "CODE_KEY_REFUSED": {"status":[409],"ko":"AI 회사가 이 API 키를 거절했어요. 키를 다시 저장해 주세요.","en":"The AI company refused this API key. Please save it again."},
   "CODE_KEY_REQUIRED": {"status":[409],"ko":"이 모델에 쓸 API 키를 먼저 저장해 주세요.","en":"Save an API key for this model first."},
   "CODE_LIMIT_REACHED": {"status":[429],"ko":"Code를 쓸 수 있는 만큼 다 썼어요. 한도가 다시 열리면 이어서 할 수 있어요.","en":"You've used all your Code for now. You can continue when the limit opens again.","reasons":{"RUNNING":{"ko":"다른 Code 작업이 끝나면 다시 보내 주세요.","en":"Please send it again when your other Code run is done."}}},
+  "CODE_MACHINES_OFF": {"status":[403],"ko":"지금은 이 서버에서 Code를 실행할 수 없어요. 저장된 대화는 그대로 볼 수 있어요.","en":"Code can't run on this server right now. You can still read your saved sessions."},
   "CODE_UNAVAILABLE": {"status":[403],"ko":"지금은 Code를 쓸 수 없어요. 준비되면 알려 드릴게요.","en":"Code isn't available right now. We'll let you know when it is."},
   "COMPANY_EXISTS": {"status":[409],"ko":"이미 등록된 회사예요. 기존 회사에서 이어서 해 주세요.","en":"This company is already registered. Continue from the existing one."},
   "COMPANY_NOT_VERIFIED": {"status":[403],"ko":"회사 확인이 끝나야 쓸 수 있어요. 확인을 마친 뒤 다시 해 주세요.","en":"Company verification is required. Finish verification and try again."},

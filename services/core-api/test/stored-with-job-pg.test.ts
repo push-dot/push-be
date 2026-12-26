@@ -9,6 +9,7 @@ import { seal } from "../src/token-seal.ts";
 import { MemoryBucket } from "../test-support/memory-bucket.ts";
 import { botsPg } from "../test-support/bots-pg.ts";
 import type { BotsPg, Person } from "../test-support/bots-pg.ts";
+import { checkResponse } from "../test-support/upload-check.ts";
 
 const URL_ = process.env.BILLING_PG_URL;
 const SKIP = URL_ ? false : "set BILLING_PG_URL to a migrated Postgres";
@@ -55,7 +56,7 @@ const outside = (kicks: Array<string>): typeof fetch => async (input) => {
     kicks.push(url.pathname);
     return Response.json({});
   }
-  if (url.origin === ENV.AI_ORIGIN) {return Response.json({ data: { readable: true, scannedPage: false, residentNumber: false, text: null } });}
+  if (url.origin === ENV.AI_ORIGIN) {return checkResponse();}
   if (url.pathname.endsWith(`/pages/${PAGE}`)) {return Response.json({ url: "https://notion.so/page", properties: {} });}
   if (url.pathname.endsWith("/children")) {
     return Response.json({ results: [{ type: "paragraph", paragraph: { rich_text: [{ plain_text: "본문" }] } }], has_more: false });

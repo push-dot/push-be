@@ -203,7 +203,7 @@ export const routes: Array<Route> = [
   post("core", "/api/v1/conversations/{id}/attachments", {
     tag: "conversations",
     summary: "Upload a PDF attachment",
-    description: "Company members only. A personal conversation, or one the caller cannot see, is 404. An unverified company is 403 BUSINESS_NOT_VERIFIED. pdf_attachment requires ULTRA, else 403 PLAN_REQUIRED with details.requiredPlan. PDF only, else 400. Over 10 MiB is 413 PAYLOAD_TOO_LARGE.",
+    description: "Company members only. A personal conversation, or one the caller cannot see, is 404. An unverified company is 403 BUSINESS_NOT_VERIFIED. pdf_attachment requires ULTRA, else 403 PLAN_REQUIRED with details.requiredPlan. PDF only, else 400. Over 10 MiB is 413 PAYLOAD_TOO_LARGE. The PDF is checked before it is stored, by the same rule as every upload: a page that is a picture of text is 422 UNREADABLE_SOURCE with details.reason SCANNED_PAGE, and so is no readable text at all, without a reason (details.field file); so is a PDF that cannot be read to the end, with details.reason LOCKED_OR_DAMAGED or TOO_LONG. 503 TEMPORARILY_UNAVAILABLE when it could not be checked. Nothing is stored on any of these. A PDF with a resident registration number is kept only as its masked text: mimeType text/plain, a name ending in .txt, originalRemovedReason RESIDENT_NUMBER. The fileName in the answer is the stored one, with a number in it masked.",
     params: [id],
     body: {
       required: true,
@@ -213,7 +213,7 @@ export const routes: Array<Route> = [
         },
       },
     },
-    responses: { 201: ok(obj({ id: uuid, fileName: str, mimeType: enumOf("application/pdf"), size: { type: "integer", description: "Stored PDF size in bytes" } }, ["id", "fileName", "mimeType"]), "Created") },
+    responses: { 201: ok(obj({ id: uuid, fileName: str, mimeType: enumOf("application/pdf", "text/plain"), size: { type: "integer", description: "Stored size in bytes" }, originalRemovedReason: { ...nullable(enumOf("RESIDENT_NUMBER")), description: "As on GET /sources." } }, ["id", "fileName", "mimeType", "originalRemovedReason"]), "Created") },
   }),
   post("core", "/api/v1/conversations/{id}/approvals/{approvalId}", {
     tag: "conversations",
