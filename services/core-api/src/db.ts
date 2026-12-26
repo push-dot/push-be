@@ -31,6 +31,12 @@ export function isUnique(err: unknown): boolean {
   return e?.code === "23505" || /23505|duplicate key|unique constraint/i.test(text);
 }
 
+/** A unique error about the row made from this id: Postgres names the taken key in `detail`. */
+export const takenBy = (err: unknown, rowId: string): boolean => {
+  const detail = typeof err === "object" && err !== null && "detail" in err ? String(err.detail) : "";
+  return isUnique(err) && detail.replaceAll("-", "").includes(rowId.replaceAll("-", ""));
+};
+
 /** 42703: a column the code expects is not migrated yet. */
 export function isUndefinedColumn(err: unknown): boolean {
   const e = errorInfo(err);

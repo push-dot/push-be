@@ -250,6 +250,7 @@ export class CloudflareBrowserDriver implements BrowserDriver {
         }
       } catch (error) {
         if (error instanceof DriverError) {throw error;}
+        console.warn("browser field not filled", errorForLog(error));
         throw new DriverError("FILL_FAILED");
       }
     }
@@ -265,7 +266,8 @@ export class CloudflareBrowserDriver implements BrowserDriver {
     try {
       await this.locator(element.i).click({ timeout: 10_000 });
       await this.activePage.waitForLoadState("domcontentloaded", { timeout: 15_000 });
-    } catch {
+    } catch (error) {
+      console.warn("browser button not clicked", errorForLog(error));
       throw new DriverError("CLICK_FAILED");
     }
   }

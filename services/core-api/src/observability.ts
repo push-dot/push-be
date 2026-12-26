@@ -15,7 +15,6 @@ import { HttpError } from "./http.ts";
 export type AppCrashEvent = {
   message: string;
   stack: string;
-  breadcrumbs: Array<string>;
   tags: Record<string, string>;
   occurredAt: string;
 };
@@ -196,7 +195,6 @@ export function captureAppCrash(report: AppCrashEvent): void {
     // The app's type alone would put every TypeError into one issue.
     scope.setFingerprint(["app", report.message, ...report.stack.split("\n").slice(0, 3)]);
     scope.setExtra("stack", report.stack);
-    for (const breadcrumb of report.breadcrumbs) {scope.addBreadcrumb({ message: breadcrumb, category: "app" });}
     captureMessage(report.message, "error");
   });
 }

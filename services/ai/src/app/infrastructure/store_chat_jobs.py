@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from datetime import datetime
 from typing import Any
 from uuid import NAMESPACE_URL, UUID, uuid5
@@ -121,13 +122,16 @@ class ChatJobStore:
         now = utcnow()
         owns = (_PERSONAL_ONLY if self.audience == "personal"
                 else _COMPANY_ONLY if self.audience == "company" else "")
-        await self.db.pool.execute(
+        dead = await self.db.pool.fetch(
             "UPDATE chat_jobs SET status='FAILED', error='worker died', "
             "updated_at=$1 WHERE status='RUNNING' AND ("
             "attempt >= 3 OR COALESCE((checkpoint->>'fails')::int, 0) >= 3) "
             "AND updated_at <= now() - make_interval(secs => $2::double precision)"
-            + owns,
+            + owns + " RETURNING id, attempt",
             now, age)
+        for row in dead:
+            logging.getLogger(__name__).error(
+                "job failed: worker died type=chat id=%s attempt=%s", row["id"], row["attempt"])
         val = await self.db.pool.fetchval(
             "WITH r AS (UPDATE chat_jobs SET status='PENDING', run_at=now(), "
             "updated_at=$1, "

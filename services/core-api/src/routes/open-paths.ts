@@ -53,9 +53,11 @@ const TERMS_OPEN = new Set([
   "GET /api/v1/me/consents",
   "PUT /api/v1/me/consents",
   "PUT /api/v1/me/consents/terms",
+  "GET /api/v1/me/bot-access",
+  "POST /api/v1/me/contact/phone",
 ]);
 
-// The terms screen, account deletion, and sign-out must work before the terms are accepted.
+// The phone step, the terms screen, account deletion, and sign-out must work before the terms are accepted.
 export const termsOpen = (method: string, path: string): boolean =>
   TERMS_OPEN.has(`${method} ${path}`) || path.startsWith("/api/v1/auth/");
 

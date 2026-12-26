@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any, cast
 from uuid import NAMESPACE_URL, UUID, uuid5
@@ -10,12 +11,15 @@ from app.api import schemas as s
 from app.api.deps import ai_options
 from app.domain.errors import DomainError
 from app.jsonutil import to_jsonable
+from app.queue.job_report import report_job
 from app.queue.worker import JobFailed
 
 if TYPE_CHECKING:
     from app.domain import entities as ent
     from app.domain.services.document import DocumentService
     from app.queue.worker import JobContext
+
+logger = logging.getLogger(__name__)
 
 
 def make_document(documents: DocumentService) -> Callable[[JobContext], Awaitable[Any]]:
@@ -32,6 +36,7 @@ def make_document(documents: DocumentService) -> Callable[[JobContext], Awaitabl
         except ValidationError as err:
             raise JobFailed({"code": "VALIDATION_ERROR", "message": str(err.errors()[0]["msg"])}) from err
         except DomainError as err:
+            report_job(logger, ctx.job, err)
             raise JobFailed({"code": err.code, "message": err.message, "details": err.details}) from err
         return to_jsonable({"operationId": op.id, **cast("ent.OperationResult", op.result).value})
     return document

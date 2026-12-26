@@ -307,3 +307,37 @@ for (const [name, fixture] of [["comment", comment], ["offer message", offerMess
     assert.equal(await call.told(), 1);
   });
 }
+
+test("a key whose run wrote its row and then failed answers 409 on the retry, and keeps that answer", skip, async () => {
+  const call = await comment();
+  const key = randomUUID();
+  const real = db!.queryAs(call.user, false, true);
+  const failed = await db!.call(call.user, "POST", call.path, call.body(), {
+    query: async (sql, params) => {
+      if (sql.includes("notifications")) {throw new Error("the database went away");}
+      return real(sql, params);
+    },
+  }, { realKeys: true, headers: { "idempotency-key": key } });
+  assert.equal(failed.status, 500);
+  assert.equal(await call.count(), 1, "the row is written");
+  for (const attempt of ["retried", "replayed"]) {
+    const again = await send(call, key);
+    assert.deepEqual([again.status, again.error?.code], [409, "IDEMPOTENCY_CONFLICT"], `${attempt}: ${JSON.stringify(again.body)}`);
+    assert.match(JSON.stringify(again.body), /its answer was not kept/, attempt);
+  }
+  assert.equal(await call.count(), 1);
+});
+
+test("an old pending key is not taken over with another body", skip, async () => {
+  const call = await comment();
+  const key = randomUUID();
+  assert.equal((await send(call, key)).status, 201);
+  await loseAnswer(call.user, key);
+  const stored = () => db!.pg.query("SELECT id, request_hash FROM idempotency_keys WHERE user_id = $1 AND key = $2", [call.user.id, key]);
+  const before_ = (await stored()).rows;
+  const other = await send({ ...call, body: () => ({ body: "다른 댓글" }) }, key);
+  assert.deepEqual([other.status, other.error?.code], [409, "IDEMPOTENCY_CONFLICT"]);
+  assert.match(JSON.stringify(other.body), /idempotency key conflict/);
+  assert.deepEqual((await stored()).rows, before_, "the old key stays");
+  assert.equal(await call.count(), 1);
+});

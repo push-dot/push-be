@@ -31,6 +31,7 @@ from app.framework.provider_failure import (
 from app.framework.tasks import spawn
 from app.framework.turn_times import log_first_word, mark
 from app.harness.reply_lang import resolve_lang
+from app.queue.job_report import report_job
 
 _CANCEL_CHECK_SECONDS: Final = 1.0
 # Tokens are stored as one chat_events row per batch, not per model chunk.
@@ -150,7 +151,9 @@ async def _end_failed(
             "job_id": str(job["id"]), "code": err.code, "retry": retry})
         if retry:
             raise BackgroundRetry(err.code) from None
+        report_job(logger, job, err)
         raise JobFailed(error) from None
+    report_job(logger, job, err)
     said = FAILED_REPLY
     refused = (err.details or {}).get("cause") == CREDIT
     if refused:

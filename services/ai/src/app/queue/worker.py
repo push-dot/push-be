@@ -27,6 +27,7 @@ from app.queue.circuit import ProviderCircuit
 from app.queue.config import QUEUE_GROUPS, TURN_QUEUES, job_deadlines
 from app.queue.fairness import refresh_slot, release_slot, try_slot
 from app.queue.job_ends import JobEnds, provider_error
+from app.queue.job_report import report_job
 from app.queue.load_log import load_loop
 from app.queue.locks import LockBusy, job_lock
 from app.queue.provider_hold import ProviderHold
@@ -365,6 +366,7 @@ class Worker(ProviderHold):
                 return "delayed", None
             return await self.ends.failed(job, msg, err.error), None
         except DomainError as err:
+            report_job(logger, job, err)
             error = {"code": err.code, "message": err.message, "details": err.details}
             return await self.ends.fail_now(job, msg, error), None
         finally:
@@ -380,6 +382,7 @@ class Worker(ProviderHold):
                 return "delayed"
             return await self.ends.fail_now(job, msg, error)
         if missing_provider_key(err):
+            report_job(logger, job, err)
             return await self.ends.fail_now(job, msg, {
                 "code": "NOT_CONFIGURED",
                 "message": "managed AI is not configured",
@@ -387,6 +390,7 @@ class Worker(ProviderHold):
             })
         if streamed:
             # Reply text already reached the user; running the turn again would repeat it.
+            report_job(logger, job, err)
             return await self.ends.fail_now(job, msg, {
                 "code": "TURN_INTERRUPTED",
                 "message": "the reply stopped partway; send the message again",
@@ -395,6 +399,7 @@ class Worker(ProviderHold):
         delay = retry_delay(
             err, int(job.get("attempts") or 0) + 1, str(job.get("type") or "chat"))
         if delay is None:
+            report_job(logger, job, err)
             return await self.ends.fail_now(job, msg, {
                 "code": "RATE_LIMITED",
                 "message": "the AI provider is busy; try again in a few minutes",
