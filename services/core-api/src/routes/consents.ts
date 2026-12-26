@@ -1,6 +1,6 @@
 import { one, query } from "../db.ts";
 import { HttpError, asBool, data, fieldError } from "../http.ts";
-import { enqueueIngest } from "../jobs/ingest.ts";
+import { enqueueIngestAfterSave } from "../jobs/ingest.ts";
 import { stopRuns } from "../stop-runs.ts";
 import { ts } from "../page.ts";
 import { agreedTermsVersion, compareVersions, termsValid } from "../terms-versions.ts";
@@ -136,7 +136,7 @@ const readScansNow = async (ctx: Ctx): Promise<void> => {
   const { rows } = await query(ctx.deps.query,
     "SELECT id FROM sources WHERE user_id = $1 AND mime_type = 'application/pdf' AND text_quality = 'UNREADABLE' AND ocr_text IS NULL ORDER BY created_at DESC LIMIT 20",
     [ctx.user.id]);
-  for (const row of rows) {await enqueueIngest(ctx, { sourceId: String(row.id) });}
+  for (const row of rows) {await enqueueIngestAfterSave(ctx, { sourceId: String(row.id) });}
 };
 
 const putConsents = async (ctx: Ctx): Promise<Response> => {

@@ -2,7 +2,7 @@ import { likeContains } from "../hangul.ts";
 import { one, query } from "../db.ts";
 import type { QueryResult } from "../db.ts";
 import { HttpError, data, jsonList, pageBody, requireUuid } from "../http.ts";
-import { enqueueIngest } from "../jobs/ingest.ts";
+import { enqueueIngestAfterSave } from "../jobs/ingest.ts";
 import { pageOf, pageResult, revisionUpdate, ts } from "../page.ts";
 import type { Ctx } from "../types.ts";
 import { readObject } from "./recruiting-shared.ts";
@@ -112,7 +112,7 @@ export async function createJob(ctx: Ctx): Promise<Response> {
   await query(ctx.deps.query,
     "INSERT INTO jobs (id, user_id, revision, company, title, source_kind, source_url, source_text, requirements, preferred, keywords, risks, deadline, language, archived, created_at, updated_at) VALUES ($1,$2,1,$3,$4,$5,$6,$7,$8::jsonb,$9::jsonb,'[]'::jsonb,'[]'::jsonb,$10,$11,false,$12,$12)",
     [id, ctx.user.id, company, title, kind, sourceUrl, sourceText, JSON.stringify(requirements), JSON.stringify(preferred), deadline, body.language, now]);
-  await enqueueIngest(ctx, { jobId: id });
+  await enqueueIngestAfterSave(ctx, { jobId: id });
   return data(201, jobDto({
     id, revision: 1, company, title, source_kind: kind, source_url: sourceUrl, source_text: sourceText,
     requirements, preferred, keywords: [], risks: [], deadline, language: body.language, created_at: now, updated_at: now,
@@ -165,7 +165,7 @@ export async function patchJob(ctx: Ctx, idRaw: string): Promise<Response> {
       JSON.stringify(jsonList(current.keywords)), JSON.stringify(jsonList(current.risks)),
       deadline, current.language, current.archived === true || current.archived === "t", now, body.expectedRevision],
     id, ctx.user.id);
-  await enqueueIngest(ctx, { jobId: id });
+  await enqueueIngestAfterSave(ctx, { jobId: id });
   return data(200, jobDto(updated), ctx.rid);
 }
 

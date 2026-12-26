@@ -26,10 +26,15 @@ export type EnqueueInput = {
   liveOwner?: boolean;
   /** The request-key row and the provider block, when the caller has just read them with `enqueueReads`. */
   reads?: EnqueueReads;
+  /** Written also while a provider block is open: the worker keeps it queued until it can run. */
+  whileBlocked?: true;
 };
 
 // FOR SHARE: a deletion request in flight either commits first and this finds no row, or waits until the job exists.
 const LIVE_OWNER = "SELECT id FROM users WHERE id = $1 AND deletion_requested_at IS NULL FOR SHARE";
+
+// Under the company row lock a removal has committed, or cancels the job written here once it commits.
+const STILL_MEMBER = "SELECT 1 AS member FROM company_members WHERE company_id = $1 AND user_id = $2";
 
 const EXISTING = "SELECT id, queue FROM ai_jobs WHERE user_id = $1 AND idempotency_key = $2";
 
@@ -195,7 +200,7 @@ export const enqueueJob = async (db: Query, input: EnqueueInput, transaction?: T
   const existing = input.reads ? input.reads.existing : await existingOf(db, input.userId, input.idempotencyKey);
   if (existing) {return { ...queued(existing), existed: true };}
   // Only the job types the worker holds behind the provider circuit (ai queue/worker.py _provider_of) are refused.
-  const block = input.reads ? input.reads.block : await blockOf(db, input.type);
+  const block = input.whileBlocked ? undefined : input.reads ? input.reads.block : await blockOf(db, input.type);
   if (block) {
     throw new HttpError(503, "NEEDS_PERSON", "AI provider needs an operator", {
       cause: String(block.cause),
@@ -236,6 +241,9 @@ export const enqueueJob = async (db: Query, input: EnqueueInput, transaction?: T
       }
       if (!hold) {return one(tx, openSql, params);}
       await lockOwner(tx, audience, input.companyId ?? input.userId);
+      if (input.companyId && input.conversationId && !(await one(tx, STILL_MEMBER, [input.companyId, input.userId]))) {
+        throw new HttpError(404, "NOT_FOUND", "resource not found");
+      }
       await ensureMonthlyGrant(tx, {
         audience,
         plan: input.plan,
@@ -259,7 +267,8 @@ export const enqueueJob = async (db: Query, input: EnqueueInput, transaction?: T
     if (isLockTimeout(error)) {throw new HttpError(429, "QUEUE_BUSY", "billing is busy", { retryAfterSec: 5, ahead: 0, reason: "BILLING_LOCKED" });}
     if (!isUnique(error) || !input.idempotencyKey) {throw error;}
     const raced = await one(db, EXISTING, [input.userId, input.idempotencyKey]);
-    if (!raced) {throw error;}
+    // The earlier send's job went again in between, with its chat.
+    if (!raced) {throw new HttpError(409, "IDEMPOTENCY_CONFLICT", "idempotency key conflict");}
     return { ...queued(raced), existed: true };
   }
 };

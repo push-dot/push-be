@@ -3,7 +3,7 @@ import type { Query } from "../db.ts";
 import { boundTransaction, lockOwner } from "../billing/credits.ts";
 import { applyConsentOf } from "../apply-consent.ts";
 import { missingContact } from "./contact.ts";
-import { enqueueIngest } from "../jobs/ingest.ts";
+import { enqueueIngestAfterSave } from "../jobs/ingest.ts";
 import { searchFields } from "../hangul.ts";
 import { HttpError, asBool, data, fieldError, jsonList, noContent, requireUuid } from "../http.ts";
 import { ts } from "../page.ts";
@@ -255,14 +255,15 @@ export async function applyPosting(ctx: Ctx, idRaw: string): Promise<Response> {
     // A concurrent apply for the same posting won; answer with its application.
     const winner = await existingApplication(ctx, id);
     if (!winner) {
-      // The write takes the same condition: the deadline passed or moved since the check.
-      const late = await one(ctx.deps.query, `SELECT 1 AS late FROM job_postings p WHERE p.id = $1 AND NOT ${takesApplication("$2", "$3", "$1")}`,
+      // The write takes the same conditions: the posting went, or its deadline passed or moved, since the check.
+      const left = await one(ctx.deps.query, `SELECT NOT ${takesApplication("$2", "$3", "$1")} AS late FROM job_postings p WHERE p.id = $1`,
         [id, now, ctx.user.id]);
-      throw late ? deadlinePassed(language) : new HttpError(500, "INTERNAL", "internal error");
+      if (!left) {throw notFound();}
+      throw asBool(left.late) ? deadlinePassed(language) : new HttpError(500, "INTERNAL", "internal error");
     }
     return data(201, applicationDto(notWithdrawn(winner, language)), ctx.rid);
   }
-  await enqueueIngest(ctx, { jobId });
+  await enqueueIngestAfterSave(ctx, { jobId });
   return data(201, applicationDto({
     id: applicationId, revision: 1, job_id: jobId, posting_id: id, source_url: null, company: posting.company, title: posting.title,
     stage: "APPLIED", notes: "", applied_at: now, next_action_at: null, imported: false, created_at: now, updated_at: now,

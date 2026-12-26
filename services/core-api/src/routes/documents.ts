@@ -2,7 +2,7 @@ import { strictBody } from "../body.ts";
 import { isUnique, one, query } from "../db.ts";
 import { blocksOf, computeQuality } from "../document-content.ts";
 import { HttpError, data, fieldError, hashJson, pageBody, parseUuid, requireUuid } from "../http.ts";
-import { enqueueIngest } from "../jobs/ingest.ts";
+import { enqueueIngestAfterSave } from "../jobs/ingest.ts";
 import { listPage, pageOf, pageResult, ts } from "../page.ts";
 import type { Ctx } from "../types.ts";
 import {
@@ -247,7 +247,7 @@ export const unarchiveDoc = async (ctx: Ctx, id: string, revision: number | null
     throw error;
   }
   if (!row) {return null;}
-  await enqueueIngest(ctx, { documentId: id });
+  await enqueueIngestAfterSave(ctx, { documentId: id });
   return String(row.status);
 };
 

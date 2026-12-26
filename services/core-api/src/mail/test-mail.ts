@@ -19,6 +19,18 @@ export const isMadeUp = (address: string): boolean => {
   return normal.includes("@") && (domain === MADE_UP || domain.endsWith(`.${MADE_UP}`));
 };
 
+// No real number starts with +82100000.
+export const isMadeUpPhone = (phone: string): boolean => /^\+82100000\d{4}$/.test(phone);
+
+const CHECK_WEIGHTS = [1, 3, 7, 1, 3, 7, 1, 3, 5];
+export const businessCheckDigit = (bNo: string): number => {
+  const sum = CHECK_WEIGHTS.reduce((total, weight, i) => total + Number(bNo[i]) * weight, Math.floor((Number(bNo[8]) * 5) / 10));
+  return (10 - (sum % 10)) % 10;
+};
+
+// No real number starts with 000, and none has a wrong check digit.
+export const isMadeUpBusiness = (bNo: string): boolean => /^000\d{7}$/.test(bNo) && Number(bNo[9]) !== businessCheckDigit(bNo);
+
 export const purgeTestMails = async (q: Query): Promise<void> => {
   await query(q, PURGE);
 };
