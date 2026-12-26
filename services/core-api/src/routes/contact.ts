@@ -1,5 +1,6 @@
 import { isUnique, one, query } from "../db.ts";
 import { HttpError, data } from "../http.ts";
+import { termsValid } from "../terms-versions.ts";
 import type { Ctx } from "../types.ts";
 import { revokeAll, userById } from "./auth.ts";
 import { bindIdentity, checkPhoneCode, codeOf, consumePhoneCode, hasSocial, phoneOf, taken } from "./phone-auth.ts";
@@ -99,6 +100,10 @@ const setPhone = async (ctx: Ctx, phone: string): Promise<void> => {
 const verifyPhone = async (ctx: Ctx): Promise<Response> => {
   personal(ctx);
   const body = await readObject(ctx.request);
+  // The phone step is open before the terms; moving what another account holds is not.
+  if (body.moveDocuments === true && !termsValid(ctx.user.termsVersion ?? null, ctx.env, ctx.now)) {
+    throw new HttpError(403, "TERMS_REQUIRED", "terms and age confirmation are required");
+  }
   const phone = phoneOf(body);
   const codeId = await checkPhoneCode(ctx, phone, codeOf(body));
   const owner = await one(ctx.deps.query, BY_PHONE, [phone]);

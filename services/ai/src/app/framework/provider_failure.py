@@ -5,6 +5,7 @@ import re
 from typing import Any, cast
 
 from app.domain.errors import DomainError, provider_error
+from app.framework.error_log import failure_level
 
 log = logging.getLogger(__name__)
 
@@ -131,8 +132,8 @@ def provider_failure(err: BaseException, provider: str, model: str,
     status = _status_of(err)
     category = category_of(err)
     user_msg = "AI provider credits are insufficient for this request" if category == CREDIT else msg
-    log.error(
-        "provider call failed",
+    log.log(
+        failure_level(err, status), "provider call failed",
         extra={"provider": provider, "model": model, "providerStatus": status, "cause": category,
                "providerCode": _safe_code(err), "errorType": type(err).__name__})
     error = provider_error(user_msg)

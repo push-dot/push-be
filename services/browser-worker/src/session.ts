@@ -233,10 +233,8 @@ export class BrowserSession {
       }
     } catch (error) {
       const code = error instanceof DriverError ? error.code : "BROWSER_ERROR";
-      if (!(error instanceof DriverError)) {
-        console.error("browser session error", errorForLog(error));
-      }
       const status = code === "NO_SESSION" ? 404 : code === "BAD_ELEMENT" ? 400 : 500;
+      if (status === 500) {console.error("browser session error", errorForLog(error));}
       return json({ error: { code } }, status);
     }
   }
@@ -328,6 +326,7 @@ export class BrowserSession {
     try {
       await driver.fillFields(fields);
     } catch (error) {
+      if (!(error instanceof DriverError)) {console.error("browser fill failed", errorForLog(error));}
       const code = error instanceof DriverError ? error.code : "FILL_FAILED";
       return json({ status: "refused", reason: code } satisfies ActionResult);
     }
@@ -399,6 +398,7 @@ export class BrowserSession {
     try {
       await driver.clickSubmit(label);
     } catch (error) {
+      if (!(error instanceof DriverError)) {console.error("browser click failed", errorForLog(error));}
       const code = error instanceof DriverError ? error.code : "CLICK_FAILED";
       const refused = { status: "refused", reason: code } satisfies ActionResult;
       await this.state.storage.put(mark, refused);

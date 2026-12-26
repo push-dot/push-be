@@ -12,7 +12,7 @@ from uuid import UUID, uuid4
 
 from starlette.types import Message, Receive, Scope, Send
 
-from app.api.errors import error_body
+from app.api.errors import error_body, route_of
 from app.api.gateway_secret import secrets_match
 from app.domain.entities import IdempotencyRecord
 from app.domain.errors import DomainError
@@ -99,8 +99,8 @@ class ApiMiddleware:
             return
         except Exception as e:
             logger.error(
-                "auth failed rid=%s path=%s err=%s",
-                rid, path, e)
+                "auth failed rid=%s %s %s status=500",
+                rid, scope.get("method", ""), route_of(scope), exc_info=e)
             await self._error(send, 500, "INTERNAL", "internal error", rid)
             return
         scope.setdefault("state", {})["user"] = user
@@ -153,8 +153,8 @@ class ApiMiddleware:
             inserted = await idem.insert_pending(rec)
         except Exception as e:
             logger.error(
-                "idempotency insert failed rid=%s path=%s err=%s",
-                rid, path, e)
+                "idempotency insert failed rid=%s POST %s status=500",
+                rid, route_of(scope), exc_info=e)
             await self._error(send, 500, "INTERNAL", "internal error", rid)
             return
         if not inserted:
@@ -162,8 +162,8 @@ class ApiMiddleware:
                 existing = await idem.get(user.id, "POST", path, key)
             except Exception as e:
                 logger.error(
-                    "idempotency read failed rid=%s path=%s err=%s",
-                    rid, path, e)
+                    "idempotency read failed rid=%s POST %s status=500",
+                    rid, route_of(scope), exc_info=e)
                 await self._error(send, 500, "INTERNAL", "internal error", rid)
                 return
             if existing.response_status is None and datetime.now(
@@ -220,7 +220,7 @@ class ApiMiddleware:
         try:
             await self.app(scope, replay_receive, capture_send)
         except Exception:
-            logger.exception("idempotent handler failed rid=%s %s", rid, path)
+            logger.exception("idempotent handler failed rid=%s POST %s status=500", rid, route_of(scope))
             handler_failed = True
         if handler_failed or not (200 <= status < 300):
             try:

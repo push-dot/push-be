@@ -28,6 +28,8 @@ _CODE: Final = re.compile(r"[A-Z][A-Z0-9_]{2,63}")
 _SQLSTATE: Final = re.compile(r"[0-9A-Z]{5}")
 _MAX_FRAMES: Final = 40
 _MAX_CHAIN: Final = 5
+# An outside service that refuses or does not answer: one log line, no Sentry event.
+_OUTSIDE: Final = frozenset({402, 429, 502})
 
 
 def _root(name: str | None) -> str:
@@ -47,6 +49,13 @@ def error_code(exc: BaseException) -> str:
     except Exception:  # a property of a foreign error may itself fail
         return ""
     return str(status) if isinstance(status, int) and 100 <= status <= 599 else ""
+
+
+def failure_level(exc: BaseException, status: int | None = None) -> int:
+    """WARNING for a refusal of an outside service; ERROR, which Sentry reports, for everything else."""
+    found = (status or getattr(exc, "status_code", None) or getattr(exc, "status", None)
+             or getattr(getattr(exc, "response", None), "status_code", None))
+    return logging.WARNING if found in _OUTSIDE else logging.ERROR
 
 
 def error_name(exc: BaseException) -> str:

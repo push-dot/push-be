@@ -142,8 +142,8 @@ async def test_notify_timeout_warns_and_retries_once_in_background(monkeypatch, 
     assert len(core.calls) == 2
     messages = [r.message for r in caplog.records if r.name == "app.queue.worker"]
     assert messages == [
-        "ai-done notify failed, retrying once",
-        "ai-done notify retry failed",
+        "ai-done notify failed, retrying once: ReadTimeout",
+        "ai-done notify retry failed: ReadTimeout",
     ]
     assert exception_calls == []
 
@@ -161,7 +161,7 @@ async def test_notify_non_transport_error_warns_without_retry(monkeypatch, caplo
     assert db.jobs[FIRST]["status"] == "DONE"
     assert len(core.calls) == 1
     messages = [r.message for r in caplog.records if r.name == "app.queue.worker"]
-    assert messages == ["ai-done notify failed"]
+    assert messages == ["ai-done notify failed: RuntimeError"]
     assert exception_calls == []
 
 

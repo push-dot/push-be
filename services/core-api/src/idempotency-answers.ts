@@ -1,4 +1,4 @@
-import { isUnique, one, query } from "./db.ts";
+import { isUnique, takenBy, one, query } from "./db.ts";
 import { HttpError, errorOf, errorResponse, parseUuid, uuid5Url } from "./http.ts";
 import type { Ctx } from "./types.ts";
 import { errorForLog } from "./error-log.ts";
@@ -113,7 +113,7 @@ export async function idempotent(ctx: Ctx, path: string, route: (ctx: Ctx, path:
       return errorResponse(409, "IDEMPOTENCY_CONFLICT", "idempotency key conflict", ctx.rid);
     }
     const pending = (existing.response_status === null || existing.response_status === undefined);
-    const stale = pending && ctx.now.getTime() - Date.parse(String(existing.created_at)) > PENDING_MS;
+    const stale = pending && String(existing.request_hash) === requestHash && ctx.now.getTime() - Date.parse(String(existing.created_at)) > PENDING_MS;
     if (stale) {
       await query(ctx.deps.query, "DELETE FROM idempotency_keys WHERE id = $1 AND response_status IS NULL", [String(existing.id)]);
       return idempotent(live, path, route, true, unrecorded);
@@ -139,8 +139,8 @@ export async function idempotent(ctx: Ctx, path: string, route: (ctx: Ctx, path:
   try {
     response = await route(live, path);
   } catch (error) {
-    // The run whose pending key this one took over had already written the row.
-    if (tookOver && isUnique(error)) {
+    // An earlier run of this key, taken over or failed and released, had already written the row.
+    if ((tookOver && isUnique(error)) || takenBy(error, live.rowId ?? "")) {
       const refusal = notKept(ctx.rid);
       await keepAnswer(ctx, id, refusal.status, new Uint8Array(await refusal.clone().arrayBuffer()), [...refusal.headers.entries()]);
       return refusal;

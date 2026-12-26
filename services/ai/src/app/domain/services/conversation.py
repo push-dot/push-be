@@ -15,6 +15,7 @@ from app.domain.managed_ai import with_managed_default
 from app.domain.services.ai import AIGate
 from app.domain.services.interview import InterviewService
 from app.domain.ui_text import english_text
+from app.framework.error_log import error_name
 from app.framework.tasks import spawn
 from app.harness.reply_lang import resolve_lang
 from app.infrastructure.store_ai import AiUsageStore
@@ -25,6 +26,7 @@ from app.infrastructure.store_documents import DocumentStore
 from app.infrastructure.store_evidence import EvidenceStore
 from app.infrastructure.store_operations import OperationStore
 from app.jobs import Scheduler, get_job_scheduler, set_job_scheduler
+from app.queue.job_report import report_job
 from app.rag.store import RagNodeStore
 
 if TYPE_CHECKING:
@@ -353,6 +355,7 @@ class ConversationService:
                     await self._notify_ai_done(job, done)
                     terminal = True
         except DomainError as e:
+            report_job(log, job, e)
             await self._drop_enqueued_user_message(job_id)
             await self.jobs.emit(
                 job_id,
@@ -365,8 +368,8 @@ class ConversationService:
             await self._notify_ai_done(job, None, "failed")
             terminal = True
         except Exception as e:
-            log.exception("chat job %s failed", job_id)
             if missing_provider_key(e):
+                report_job(log, job, e)
                 await self.jobs.emit(
                     job_id,
                     "error",
@@ -383,9 +386,11 @@ class ConversationService:
                 await self._notify_ai_done(job, None, "failed")
                 terminal = True
             elif job["attempt"] < 3:
+                log.warning("job retries type=chat id=%s attempt=%s: %s", job_id, job["attempt"], error_name(e))
                 await self.jobs.requeue(job_id, 2.0 * job["attempt"])
             else:
                 # The cause can hold SQL or provider text; only the job row keeps it.
+                report_job(log, job, e)
                 await self.jobs.emit(
                     job_id, "error", {"error": {"code": "INTERNAL", "message": "internal error"}}
                 )

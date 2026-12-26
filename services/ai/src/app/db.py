@@ -195,7 +195,8 @@ class DB:
         except (DomainError, LostClaim):
             raise
         except Exception as err:
-            logger.exception("transaction failed")
+            # The request or the job that ends with this reports it, with the cause.
+            logger.warning("transaction failed", exc_info=True)
             raise internal() from err
 
     async def revision_guard(self, table: str, id_: UUID, user_id: UUID) -> None:
