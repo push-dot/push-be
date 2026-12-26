@@ -190,10 +190,40 @@ test("a company attachment is checked like every upload", skip, async () => {
   const [row] = await stored();
   assert.deepEqual([row?.mime_type, Number(row?.size), row?.file_name], ["text/plain", MASKED.length, out.data.fileName]);
 
+  const held = await attach(HOLDING);
+  assert.deepEqual([held.data.mimeType, held.data.originalRemovedReason, held.data.maskedKinds], ["text/plain", "HOLDS_FILES", []]);
+
   // Without a number in the file, a number in the name is masked in the answer too.
   const clean = await attach(CLEAN);
   assert.deepEqual([clean.data.mimeType, clean.data.originalRemovedReason], ["application/pdf", null]);
   assert.ok(!String(clean.data.fileName).includes(NUMBER));
+});
+
+const HOLDING: CheckAnswer = { ...CLEAN, holdsFiles: true, text: TEXT };
+
+test("a file with another file inside is kept as its text alone on every upload path, and is not sent", skip, async () => {
+  const { id, token } = await person();
+  const bucket = new RecordingBucket();
+  for (const body of [readPdf, () => form("PK\u0003\u0004 word/document.xml", "a.docx", DOCX), phoneScan]) {
+    const out = await send("POST", "/sources", token, { bucket, answer: HOLDING, body: body() });
+    assert.equal(out.status, 201, out.message);
+    assert.deepEqual([out.data.mimeType, out.data.originalRemovedReason, out.data.maskedKinds], ["text/plain", "HOLDS_FILES", []]);
+  }
+  assert.ok(bucket.puts.every((put) => put === TEXT));
+  assert.deepEqual((await rowsOf(id)).map((row) => row.original_removed), ["HOLDS_FILES", "HOLDS_FILES", "HOLDS_FILES"]);
+  const numbered = await send("POST", "/sources", token, { bucket, answer: { ...FOUND, holdsFiles: true }, body: readPdf() });
+  assert.deepEqual([numbered.data.originalRemovedReason, numbered.data.maskedKinds], ["RESIDENT_NUMBER", ["RESIDENT_NUMBER"]]);
+  const textless = await send("POST", "/sources", token, { bucket, answer: { ...HOLDING, text: null }, body: readPdf() });
+  assert.equal(textless.status, 503);
+
+  const [posting, company] = [randomUUID(), randomUUID()];
+  await api.run("INSERT INTO companies (id, name, verified_at) VALUES ($1,'co',now())", [company]);
+  await api.run("INSERT INTO job_postings (id, company, title, job_category, career_min, location, employment_type, description, company_id, status) VALUES ($1,'co',$2,'dev',0,'Seoul','full_time','d',$3,'OPEN')", [posting, "p-" + posting, company]);
+  await api.run("UPDATE users SET contact_email = $2, contact_email_verified_at = now() WHERE id = $1", [id, `${id}@example.com`]);
+  const [held] = await api.run("SELECT id FROM sources WHERE user_id = $1 AND original_removed = 'HOLDS_FILES' LIMIT 1", [id]);
+  const applied = await send("POST", `/postings/${posting}/apply`, token, { bucket, body: { sourceIds: [String(held?.id)], documentIds: [] } });
+  assert.deepEqual([applied.status, applied.code], [409, "FILE_ORIGINAL_REMOVED"]);
+  assert.ok(applied.message.includes("다른 파일"), applied.message);
 });
 
 test("an upload nobody has looked at is not downloaded or sent, however old; a new name is masked", skip, async () => {

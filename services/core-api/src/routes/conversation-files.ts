@@ -39,9 +39,9 @@ export const postAttachment = async (ctx: Ctx, idRaw: string): Promise<Response>
   if (!isPdf(content)) {
     throw new HttpError(400, "VALIDATION_ERROR", "only pdf files are accepted", { field: "file" });
   }
-  // Nobody can look at a scanned page, so no such file is kept. With a sensitive number only the masked text is.
+  // Nobody can look at a scanned page, so no such file is kept. With a sensitive number or a file inside only the masked text is.
   const found = await checkUploadedDocument(ctx, "pdf", content);
-  const masked = found.residentNumber ? found.text : null;
+  const masked = found.residentNumber || found.holdsFiles ? found.text : null;
   const mime = masked === null ? "application/pdf" : "text/plain";
   const stored = masked === null ? content : new TextEncoder().encode(masked);
   const fileName = masked === null ? file.name : maskedTextName(file.name);

@@ -292,6 +292,14 @@ test("a PDF with a registration number is stored as its masked text", async () =
   assert.deepEqual([...(api.bucket?.objects.values() ?? [])], [{ bytes: new TextEncoder().encode(text), contentType: "text/plain" }]);
 });
 
+test("a PDF with a file inside is stored as its masked text", async () => {
+  const text = "Kim, a plain cover letter";
+  const api = app(true, { ...READABLE_PDF, holdsFiles: true, kinds: [], text });
+  const body = await dataOf(await upload(api, PDF, "contract.pdf", "application/pdf"));
+  assert.deepEqual([body.name, body.mediaType, body.originalRemovedReason, body.maskedKinds], ["contract.txt", "text/plain", "HOLDS_FILES", []]);
+  assert.deepEqual([...(api.bucket?.objects.values() ?? [])], [{ bytes: new TextEncoder().encode(text), contentType: "text/plain" }]);
+});
+
 test("a registration number in a text file is masked; the file keeps its name and type", async () => {
   const api = app();
   const res = await upload(api, new TextEncoder().encode("# 계약\n900101-1234567\n"), "a.md", "text/markdown");

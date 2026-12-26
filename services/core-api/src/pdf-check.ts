@@ -18,7 +18,9 @@ export interface PdfCheck {
   /** It holds a sensitive number of any kind. */
   residentNumber: boolean;
   kinds: Array<SensitiveKind>;
-  /** The masked text, only with residentNumber. */
+  /** A file is inside, which nobody has read. An AI service from before the key answers none. */
+  holdsFiles: boolean;
+  /** The masked text, only with residentNumber or holdsFiles: all that may be kept then. */
   text: string | null;
   /** Why the file was not read whole; the fields above then say nothing about it. */
   notRead: NotRead | null;
@@ -49,9 +51,10 @@ export const checkDocument = async (ctx: Ctx, kind: DocumentKind, bytes: Uint8Ar
     || !("residentNumber" in found) || typeof found.residentNumber !== "boolean"
     || !("notRead" in found) || (found.notRead !== null && !isNotRead(found.notRead))) {throw unavailable();}
   const text = "text" in found && typeof found.text === "string" ? found.text : null;
-  if (found.residentNumber && text === null) {throw unavailable();}
+  const holdsFiles = "holdsFiles" in found && found.holdsFiles === true;
+  if ((found.residentNumber || holdsFiles) && text === null) {throw unavailable();}
   const kinds = checkedKinds("kinds" in found ? found.kinds : undefined, found.residentNumber);
-  return { readable: found.readable, scannedPage: found.scannedPage, residentNumber: found.residentNumber, kinds, text, notRead: found.notRead };
+  return { readable: found.readable, scannedPage: found.scannedPage, residentNumber: found.residentNumber, kinds, holdsFiles, text, notRead: found.notRead };
 };
 
 const refused = (ctx: Ctx, reason: NotRead | "SCANNED_PAGE"): HttpError => {

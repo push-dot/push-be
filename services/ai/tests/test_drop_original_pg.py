@@ -92,6 +92,16 @@ async def test_every_copy_and_the_bin_hold_the_masked_text_and_the_original_is_g
     assert await db.q().fetchval("SELECT original_removed FROM sources WHERE id = $1", other) is None
 
 
+async def test_an_original_with_a_file_inside_takes_its_own_reason(db, bucket):
+    user = await person(db)
+    key = f"sources/{user}/sha256/held"
+    bucket[key] = b"%PDF"
+    source = await upload(db, user, key)
+    await SourceStore(db).drop_original(user, source, "이력서 본문", [])
+    row = await db.q().fetchrow("SELECT original_removed, masked_kinds FROM sources WHERE id = $1", source)
+    assert (row["original_removed"], row["masked_kinds"]) == ("HOLDS_FILES", None)
+
+
 async def test_the_original_stays_only_for_an_application_that_was_sent_with_it(db, bucket):
     user = await person(db)
     key = f"sources/{user}/sha256/sent"

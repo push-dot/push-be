@@ -39,7 +39,7 @@ test("such a file is not sent to a company, nor one that is still being checked"
 
   const refused = await apply([fresh, gone]);
   assert.deepEqual([refused.status, refused.error?.code, refused.error?.details.sourceId], [409, "FILE_ORIGINAL_REMOVED", gone]);
-  assert.match(JSON.stringify(refused.body), /주민등록번호가 있어서 원본 파일을 지웠어요/);
+  assert.match(JSON.stringify(refused.body), /민감한 번호를 가린 파일이라 지원서에 넣을 수 없어요/);
   const early = await apply([fresh]);
   assert.deepEqual([early.status, early.error?.code], [409, "FILE_NOT_CHECKED"]);
   assert.equal((await db!.pg.query("SELECT 1 FROM applications WHERE user_id = $1::uuid", [user.id])).rows.length, 0);

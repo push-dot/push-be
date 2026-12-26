@@ -3,11 +3,11 @@ is in the file but on no page."""
 
 from __future__ import annotations
 
-import contextlib
 import io
 import json
 import sys
 import unicodedata
+import zlib
 from collections.abc import Iterator
 from typing import Any, Final
 from urllib.parse import unquote
@@ -106,9 +106,78 @@ def _annotation_text(page: Any) -> Iterator[str]:
             yield unquote(address)
 
 
+def _outline_text(root: Any) -> Iterator[str]:
+    """The titles of the bookmarks and where they lead."""
+    waiting, seen = [_at(_dict(_at(root, "/Outlines")), "/First")], set()
+    while waiting:
+        item = waiting.pop()
+        key = getattr(getattr(item, "indirect_reference", None), "idnum", id(item))
+        if not isinstance(item, dict) or key in seen:
+            continue
+        seen.add(key)
+        yield from _strings(_at(item, "/Title"))
+        for address in _strings(_at(_dict(_at(item, "/A")), "/URI")):
+            yield unquote(address)
+        waiting += [_at(item, "/Next"), _at(item, "/First")]
+
+
+def _tree_entries(node: Any) -> Iterator[tuple[Any, Any]]:
+    """(name, file specification) of the name tree of embedded files."""
+    waiting, seen = [node], set()
+    while waiting:
+        current = _dict(waiting.pop())
+        if id(current) in seen:
+            continue
+        seen.add(id(current))
+        names = _list(_at(current, "/Names"))
+        yield from zip(names[::2], names[1::2], strict=False)
+        waiting.extend(kid.get_object() for kid in _list(_at(current, "/Kids")))
+
+
+def attached_files(reader: Any) -> Iterator[tuple[list[Any], Any]]:
+    """(names, content stream) of each file in the name tree or pinned to a page. No stream: nothing here to read."""
+    entries = list(_tree_entries(_at(_dict(_at(reader.trailer["/Root"], "/Names")), "/EmbeddedFiles")))
+    for page in reader.pages:
+        for reference in _list(_at(page, "/Annots")):
+            note = _dict(reference.get_object())
+            if _at(note, "/Subtype") == "/FileAttachment":
+                entries.append((None, _at(note, "/FS")))
+    seen: set[int] = set()
+    for name, reference in entries:
+        spec = _dict(reference.get_object() if reference is not None else None)
+        embedded = _dict(_at(spec, "/EF"))
+        stream = _at(embedded, "/UF") or _at(embedded, "/F")
+        number = getattr(getattr(stream, "indirect_reference", None), "idnum", None)
+        if number is not None and number in seen:
+            continue
+        seen.add(number or 0)
+        yield [name, _at(spec, "/F"), _at(spec, "/UF")], stream
+
+
+def unpacked(stream: Any, limit: int) -> bytes | None:
+    """The content, never unpacked past `limit`. None: over it, or packed in a way that cannot be counted."""
+    packing = _at(stream, "/Filter")
+    if isinstance(packing, list) and len(packing) == 1:
+        packing = packing[0]
+    raw: bytes = stream._data
+    if not packing:
+        return raw if len(raw) <= limit else None
+    if packing != "/FlateDecode" or _at(stream, "/DecodeParms"):
+        return None
+    inflate = zlib.decompressobj()
+    content = inflate.decompress(raw, limit + 1)
+    return content if inflate.eof and len(content) <= limit else None
+
+
+def has_attached_file(data: bytes) -> bool:
+    from pypdf import PdfReader
+
+    return next(attached_files(PdfReader(io.BytesIO(data))), None) is not None
+
+
 def other_text(data: bytes) -> Iterator[str]:
-    """Text of the file that is on no page: properties, XMP, form fields, annotations, names and text of embedded
-    files."""
+    """Text of the file that is on no page: properties, XMP, bookmarks, form fields, annotations and the names of
+    attached files."""
     from pypdf import PdfReader
 
     reader = PdfReader(io.BytesIO(data))
@@ -120,6 +189,7 @@ def other_text(data: bytes) -> Iterator[str]:
         metadata = _at(holder, "/Metadata")
         if hasattr(metadata, "get_data"):
             yield from _xml_text(metadata.get_data())
+    yield from _outline_text(root)
     form = _dict(_at(root, "/AcroForm"))
     yield from _field_values(_at(form, "/Fields"))
     for packet in _list(_at(form, "/XFA")):
@@ -128,11 +198,9 @@ def other_text(data: bytes) -> Iterator[str]:
             yield from _xml_text(stream.get_data())
     for page in reader.pages:
         yield from _annotation_text(page)
-    for name, contents in reader.attachments.items():
-        yield name
-        for content in contents:
-            with contextlib.suppress(UnicodeDecodeError):  # bytes that are not text are read by nobody here
-                yield content.decode("utf-8")
+    for names, _stream in attached_files(reader):
+        for name in names:
+            yield from _strings(name)
 
 
 def inspect_pdf(data: bytes) -> dict[str, Any]:
@@ -160,31 +228,39 @@ def inspect_pdf(data: bytes) -> dict[str, Any]:
                 size += len(text)
                 if size > MAX_TEXT_CHARS:
                     return {"tooLong": True}
-        return {"text": "\n".join(parts), "other": "\n".join(other), "scannedPage": scanned}
+        return {"text": "\n".join(parts), "other": "\n".join(other), "scannedPage": scanned,
+                "holdsFiles": has_attached_file(data)}
     finally:
         pdf.close()
 
 
 def not_read(reason: str) -> dict[str, Any]:
-    return {"readable": False, "scannedPage": False, "residentNumber": False, "kinds": [], "text": None, "notRead": reason}
+    return {"readable": False, "scannedPage": False, "residentNumber": False, "kinds": [], "holdsFiles": False,
+            "text": None, "notRead": reason}
 
 
-def looked_at(text: str, scanned_page: bool, shown: str | None = None) -> dict[str, Any]:
-    """The answer about a file that was read whole."""
-    from app.domain.sensitive_numbers import mask_sensitive, mask_sensitive_numbers
+def looked_at(text: str, scanned_page: bool, shown: str | None = None, holds_files: bool = False,
+              inside: str = "") -> dict[str, Any]:
+    """The answer about a file that was read whole. With a number or an unread file inside, `text` is what may be kept.
+    `inside` is the text of the files in it: it counts for the number and is never kept."""
+    from app.domain.sensitive_numbers import SENSITIVE_KINDS, mask_sensitive, mask_sensitive_numbers
     from app.ingest.text_quality import READABLE, assess_text_quality
 
     masked, kinds = mask_sensitive(text)
-    number = masked != text
+    inner, inner_kinds = mask_sensitive(inside)
+    number = masked != text or inner != inside
+    kinds = [kind for kind in SENSITIVE_KINDS if kind in kinds or kind in inner_kinds]
     read = masked if shown is None else mask_sensitive_numbers(shown)
     return {"readable": assess_text_quality(read) == READABLE, "scannedPage": scanned_page,
-            "residentNumber": number, "kinds": kinds, "text": masked if number else None, "notRead": None}
+            "residentNumber": number, "kinds": kinds, "holdsFiles": holds_files,
+            "text": masked if number or holds_files else None, "notRead": None}
 
 
 async def check_pdf(data: bytes) -> dict[str, Any]:
-    """readable, scannedPage, residentNumber and, only with such a number, the masked text. notRead says why a PDF
-    was not read whole: LOCKED_OR_DAMAGED or TOO_LONG."""
+    """readable, scannedPage, residentNumber, holdsFiles (a file inside was not read) and, only with a number or such
+    a file, the masked text. notRead says why a PDF was not read whole: LOCKED_OR_DAMAGED or TOO_LONG."""
     # Imported here: the child runs this file as a script and has no app package.
+    from app.ingest.inside import read_inside
     from app.ingest.pdf_text import TooSlow, run_child
 
     try:
@@ -196,18 +272,34 @@ async def check_pdf(data: bytes) -> dict[str, Any]:
     if found.get("tooLong"):
         return not_read("TOO_LONG")
     # Text on no page counts for the number, not for whether the file can be read.
-    return looked_at("\n".join(filter(None, (found["text"], found["other"]))), found["scannedPage"], found["text"])
+    text = "\n".join(filter(None, (found["text"], found["other"])))
+    unread, inside = await read_inside(data) if found["holdsFiles"] else (False, "")
+    return looked_at(text, found["scannedPage"], found["text"], unread, inside)
 
 
-def _child_main(cpu_seconds: int) -> None:
+async def pdf_holds_files(data: bytes) -> bool:
+    """For a PDF that is stored already. One that cannot be read counts as holding none."""
+    from app.ingest.pdf_text import run_child
+
+    try:
+        return await run_child(__file__, data, "files") == b"1"
+    except ValueError:
+        return False
+
+
+def _child_main(cpu_seconds: int, files_only: bool) -> None:
     import resource
 
     resource.setrlimit(resource.RLIMIT_CPU, (cpu_seconds, cpu_seconds))
     if sys.platform == "linux":  # macOS does not enforce RLIMIT_AS
         resource.setrlimit(resource.RLIMIT_AS, (1 << 30, 1 << 30))
+    data = sys.stdin.buffer.read()
+    if files_only:
+        sys.stdout.buffer.write(b"1" if has_attached_file(data) else b"0")
+        return
     # ensure_ascii: a lone surrogate from a broken font stays valid JSON.
-    sys.stdout.buffer.write(json.dumps(inspect_pdf(sys.stdin.buffer.read())).encode())
+    sys.stdout.buffer.write(json.dumps(inspect_pdf(data)).encode())
 
 
 if __name__ == "__main__":
-    _child_main(int(sys.argv[1]))
+    _child_main(int(sys.argv[1]), sys.argv[2:] == ["files"])
