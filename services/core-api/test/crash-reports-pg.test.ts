@@ -52,6 +52,24 @@ test("a valid report answers 202 and forwards one event with its type and places
   }
 });
 
+test("a sentence a person typed leaves in no part of the forwarded event", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const user = await db.person("PRO");
+  const events: Array<AppCrashEvent> = [];
+  const typed = "the blue heron counted nine paper lanterns";
+
+  const res = await db.call(user, "POST", "/me/crash-reports", {
+    ...validBody(),
+    message: `TypeError: ${typed}`,
+    stack: `TypeError: ${typed}\n    at parse (index.ios.bundle:10:5)`,
+    breadcrumbs: [`typed: ${typed}`],
+  }, { crash: (event) => events.push(event) });
+
+  assert.equal(res.status, 202);
+  assert.equal(events.length, 1);
+  assert.equal(JSON.stringify(events[0]).includes(typed), false);
+});
+
 test("an unauthenticated report answers 401 and forwards nothing", async (t) => {
   if (!db) {return t.skip(SKIP);}
   const events: Array<AppCrashEvent> = [];

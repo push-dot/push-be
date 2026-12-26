@@ -185,7 +185,7 @@ export const routes: Array<Route> = [
   post("core", "/api/v1/me/crash-reports", {
     tag: "auth",
     summary: "Relay an app crash report",
-    description: "Forwards one app crash to error monitoring after scrubbing emails, phone numbers, tokens and long secrets. Nothing is stored. 202 when accepted. 400 VALIDATION_ERROR for a missing or oversized appVersion, build, osVersion or message, a platform outside ios and android, a stack over 65536 UTF-8 bytes, breadcrumbs that are not an array of at most 50 strings of 500 characters, or an occurredAt that is not a parseable date-time. 401 when the bearer token is missing or invalid. 429 RATE_LIMITED with details.reason TOO_MANY_REPORTS and details.maxPerHour 20 when the caller sent more than 20 reports in the last hour.",
+    description: "Forwards one app crash to error monitoring after scrubbing emails, phone numbers, tokens and long secrets. Nothing is stored. breadcrumbs are accepted and not kept. 202 when accepted. 400 VALIDATION_ERROR for a missing or oversized appVersion, build, osVersion or message, a platform outside ios and android, a stack over 65536 UTF-8 bytes, breadcrumbs that are not an array of at most 50 strings of 500 characters, or an occurredAt that is not a parseable date-time. 401 when the bearer token is missing or invalid. 429 RATE_LIMITED with details.reason TOO_MANY_REPORTS and details.maxPerHour 20 when the caller sent more than 20 reports in the last hour.",
     body: body(crashReportBody),
     responses: {
       202: accepted,
