@@ -248,8 +248,8 @@ class DocumentService:
             try:
                 saved = await self.ops.get(user_id, operation_id)
             except NotFoundError:
-                pass
-            else:
+                saved = None
+            if saved is not None:
                 await request_ingest(self.core, user_id, {"documentId": str(doc_id)})
                 return saved
         await self.ai.check(user_id, ai)
