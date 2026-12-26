@@ -31,6 +31,9 @@ export type EnqueueInput = {
 // FOR SHARE: a deletion request in flight either commits first and this finds no row, or waits until the job exists.
 const LIVE_OWNER = "SELECT id FROM users WHERE id = $1 AND deletion_requested_at IS NULL FOR SHARE";
 
+// Under the company row lock a removal has committed, or cancels the job written here once it commits.
+const STILL_MEMBER = "SELECT 1 AS member FROM company_members WHERE company_id = $1 AND user_id = $2";
+
 const EXISTING = "SELECT id, queue FROM ai_jobs WHERE user_id = $1 AND idempotency_key = $2";
 
 // 2-8: the worker writes provider_blocks when the provider circuit opens and clears it on a probe.
@@ -236,6 +239,9 @@ export const enqueueJob = async (db: Query, input: EnqueueInput, transaction?: T
       }
       if (!hold) {return one(tx, openSql, params);}
       await lockOwner(tx, audience, input.companyId ?? input.userId);
+      if (input.companyId && input.conversationId && !(await one(tx, STILL_MEMBER, [input.companyId, input.userId]))) {
+        throw new HttpError(404, "NOT_FOUND", "resource not found");
+      }
       await ensureMonthlyGrant(tx, {
         audience,
         plan: input.plan,

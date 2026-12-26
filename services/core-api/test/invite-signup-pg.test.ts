@@ -219,15 +219,16 @@ test("two requests at the same moment make one account", skip, async () => {
   assert.deepEqual(await written(keyed.email), ONE);
 });
 
+const keyedSignup = (which: 0 | 1) => (made: { token: string; keys: ReadonlyArray<string | undefined> }, on: Side) =>
+  signup(made.token, { key: made.keys[which], query: on.deps.query, extra: on.deps });
+
 for (const [name, keysOf] of [
   ["the same key", () => { const same = key(); return [same, same]; }],
   ["two keys", () => [key(), key()]],
   ["no key", () => [undefined, undefined]],
 ] as const) {
   test(`signup with ${name}: every order of two requests makes one account and answers no server error`, skip, async (t) => {
-    const run = (which: 0 | 1) => (made: { token: string; keys: ReadonlyArray<string | undefined> }, on: Side) =>
-      signup(made.token, { key: made.keys[which], query: on.deps.query, extra: on.deps });
-    const orders = await everyOrder(db!.pg, async () => ({ ...(await invited()), keys: keysOf() }), run(0), run(1));
+    const orders = await everyOrder(db!.pg, async () => ({ ...(await invited()), keys: keysOf() }), keyedSignup(0), keyedSignup(1));
     assert.ok(orders.length > 3);
     for (const { at, statement, held, free, waited, errors, made } of orders) {
       const line = `held before ${at} "${statement}": held ${answered(held)}, other ${answered(free)}${waited ? " (waited)" : ""}; server: ${errors.join(" | ") || "no error"}`;
