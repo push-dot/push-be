@@ -109,7 +109,7 @@ ignore_missing_imports = true
 
 # Everything listed has all its hints, app.harness apart.
 [[tool.mypy.overrides]]
-module = ["app.*"]
+module = ["app.*", "push_bot.*"]
 disallow_untyped_defs = true
 disallow_incomplete_defs = true
 disallow_any_generics = true
