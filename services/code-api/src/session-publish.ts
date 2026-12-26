@@ -26,6 +26,8 @@ export interface PublishDeps {
 export async function savePublish(deps: PublishDeps, bucket: BlobBucket, session: Session, draft: PublishDraft): Promise<Publish> {
   const id = crypto.randomUUID();
   const key = publishKey(session.ownerUserId, session.id, id);
+  // Queued before the put, so a stop before the row leaves no object nothing removes; the row takes it off.
+  await deps.store.queuePurge(key, deps.now().toISOString());
   await bucket.put(key, draft.bundle, { httpMetadata: { contentType: "application/x-git-bundle" } });
   const row: Publish = {
     id, sessionId: session.id, runId: draft.runId, status: "PENDING", repo: draft.repo, branch: draft.branch,

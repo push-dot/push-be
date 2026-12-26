@@ -872,6 +872,8 @@ test("a diff that cannot be removed after its row was not written is named in th
   });
   await textOf(await call(rt, "/message", "POST", USER, repo, JSON.stringify({ text: "a" })));
   assert.ok(logged.mock.calls.some((one) => String(one.arguments[0]).startsWith("diff of a failed publish not removed: Error")));
+  // The object left without a row is on the purge queue.
+  assert.equal((await store.pendingPurges(10, "9999")).filter((key) => key.startsWith(`publishes/${USER}/${repo}/`)).length, 1);
 });
 
 test("a message sent again with its key starts no second run and answers that run", async () => {

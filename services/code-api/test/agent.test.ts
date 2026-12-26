@@ -1086,6 +1086,8 @@ test("through the session runtime: a published project is posted to core once, a
   const id = await liveSession(store);
   await post(rt, "/start", id, JSON.stringify({ text: "add a test" }));
   await until(async () => (await store.getSession(id))?.status === "completed");
+  // The row of the publish took its bundle off the purge queue.
+  assert.deepEqual(await store.pendingPurges(10, "9999"), []);
   const approved = await approve(rt, id, "key-1");
   assert.equal(approved.status, 200);
   await Promise.all(tasks);
