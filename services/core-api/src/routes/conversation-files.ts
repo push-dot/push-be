@@ -1,13 +1,14 @@
 import { maskResidentNumbers } from "../../../../packages/contracts/src/resident-number.ts";
 import { one, query } from "../db.ts";
+import type { Query } from "../db.ts";
 import { attachmentObjectKey, objectKeyOf, readFile, requireFilesBucket } from "../files.ts";
 import { HttpError, data, downloadHeaders, requireUuid } from "../http.ts";
 import { assertPlanAllows } from "../jobs/config.ts";
+import { kickAfterCommit } from "../jobs/enqueue.ts";
 import { enqueueIngest } from "../jobs/ingest.ts";
 import type { Ctx } from "../types.ts";
 import { DOCUMENT_MAX_BYTES, assertCompanyStorageRoom, declaredTooLarge, isPdf } from "../upload-rules.ts";
 import { readForm } from "./recruiting-shared.ts";
-import { errorForLog } from "../error-log.ts";
 import { memberOfCaller } from "./conversation-shared.ts";
 import { ignored } from "../ignored.ts";
 
@@ -43,12 +44,14 @@ export const postAttachment = async (ctx: Ctx, idRaw: string): Promise<Response>
   const key = attachmentObjectKey(conversationId, id);
   await bucket.put(key, content, { httpMetadata: { contentType: mime } });
   try {
-    await query(ctx.deps.query,
-      "INSERT INTO conversation_attachments (id, conversation_id, company_id, file_name, mime_type, object_key, size, uploaded_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
-      [id, conversationId, String(row.company_id), maskResidentNumbers(file.name), mime, key, content.byteLength, ctx.user.id]);
-    await enqueueIngest(ctx, { attachmentId: id });
+    const work = async (q: Query): Promise<void> => {
+      await query(q,
+        "INSERT INTO conversation_attachments (id, conversation_id, company_id, file_name, mime_type, object_key, size, uploaded_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
+        [id, conversationId, String(row.company_id), maskResidentNumbers(file.name), mime, key, content.byteLength, ctx.user.id]);
+      await enqueueIngest({ ...ctx, deps: { ...ctx.deps, query: q } }, { attachmentId: id }, true);
+    };
+    await kickAfterCommit(() => (ctx.deps.transaction ?? ((run: typeof work) => run(ctx.deps.query)))(work));
   } catch (error) {
-    await query(ctx.deps.query, "DELETE FROM conversation_attachments WHERE id = $1", [id]).catch((error: unknown) => { console.error(`attachment row of a failed upload not removed: ${errorForLog(error)}`); });
     await bucket.delete(key).catch(() => ignored("the storage sweep removes an object without a row"));
     throw error;
   }
