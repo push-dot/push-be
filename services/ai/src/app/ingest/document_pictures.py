@@ -11,6 +11,7 @@ import io
 import json
 import sys
 import zipfile
+from collections.abc import Iterator
 from typing import Any, Final
 
 MAX_SCANNED_PAGES: Final = 5
@@ -33,10 +34,30 @@ def _png(image: Any) -> bytes:
     return out.getvalue()
 
 
+def _large_pictures(page: Any) -> Iterator[tuple[Any, int, int]]:
+    """(picture object, width, height) of each picture of a page that is larger than a rule or a bullet."""
+    import pypdfium2.raw as pdfium_c
+
+    for found in page.get_objects(filter=(pdfium_c.FPDF_PAGEOBJ_IMAGE,), max_depth=5):
+        width, height = found.get_px_size()
+        if width > MIN_WIDTH and height > MIN_HEIGHT:
+            yield found, width, height
+
+
+def has_large_picture(data: bytes) -> bool:
+    """Without drawing it: for a PDF inside a document, whose pictures nobody reads."""
+    import pypdfium2 as pdfium
+
+    pdf = pdfium.PdfDocument(data)
+    try:
+        return any(next(_large_pictures(page), None) is not None for page in pdf)
+    finally:
+        pdf.close()
+
+
 def draw_pdf(data: bytes, scans: list[int]) -> dict[str, Any]:
     """The scanned pages drawn whole, and the pictures of the other pages; `unread` when not all of them are here."""
     import pypdfium2 as pdfium
-    import pypdfium2.raw as pdfium_c
 
     pdf = pdfium.PdfDocument(data)
     pages: list[bytes] = []
@@ -47,10 +68,7 @@ def draw_pdf(data: bytes, scans: list[int]) -> dict[str, Any]:
             if index in scans:
                 pages.append(_png(page.render(scale=PAGE_DPI / 72).to_pil()))
             else:
-                for found in page.get_objects(filter=(pdfium_c.FPDF_PAGEOBJ_IMAGE,), max_depth=5):
-                    width, height = found.get_px_size()
-                    if width <= MIN_WIDTH or height <= MIN_HEIGHT:
-                        continue
+                for found, width, height in _large_pictures(page):
                     if width * height > MAX_PIXELS or len(pictures) > MAX_DOC_PICTURES:
                         unread = True
                         continue

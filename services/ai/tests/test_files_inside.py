@@ -23,7 +23,7 @@ from app.ingest.docx_check import check_docx
 from app.ingest.pdf_check import check_pdf, pdf_holds_files
 from app.rag import readers
 from tests.test_docx_check import _docx, _part, _run
-from tests.test_pdf_check import NUMBER, TEXT, _pdf
+from tests.test_pdf_check import NUMBER, TEXT, _file, _pdf
 from tests.test_pdf_other_text import MASKED, _dictionary, _made
 
 BODY = _part(_run(TEXT))
@@ -228,3 +228,23 @@ def test_the_reason_without_a_number_is_the_files():
 async def test_a_file_inside_with_pictures_is_not_read(name, content):
     found = await check_docx(_resume(name, content))
     assert (found["holdsFiles"], found["residentNumber"]) == (True, False) and found["text"]
+
+
+def _pdf_beside_text(size: tuple[int, int] | None) -> bytes:
+    """One page of text, with a picture of this size drawn on it or with none."""
+    commands = b"BT /F 12 Tf 50 750 Td (%s) Tj ET" % TEXT.encode()
+    if size is None:
+        return _file((commands, b""))
+    return _file((commands + b"\nq 300 0 0 200 50 300 cm /P Do Q", bytes(size[0] * size[1])), size=size)
+
+
+def _pdf_with_attachment(content: bytes) -> bytes:
+    return _made(lambda writer: writer.add_attachment("paper.pdf", content))
+
+
+@pytest.mark.parametrize(("size", "unread"), [((200, 100), True), ((400, 4), False), ((40, 50), False), (None, False)])
+async def test_a_pdf_inside_with_a_large_picture_beside_its_text_is_not_read(size, unread):
+    content = _pdf_beside_text(size)
+    in_docx = await check_docx(_resume("word/embeddings/paper.pdf", content))
+    in_pdf = await check_pdf(_pdf_with_attachment(content))
+    assert [found["holdsFiles"] for found in (in_docx, in_pdf)] == [unread, unread]
