@@ -1,0 +1,1196 @@
+{
+ "today": "2026-12-23",
+ "masked": [
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "주민번호는 900101-1234567 이야",
+   "masked": "주민번호는 900101-1****** 이야"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "주민번호는9001011234567이에요",
+   "masked": "주민번호는9001011******이에요"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "900101 2234567",
+   "masked": "900101 2******"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "900101 - 1234567",
+   "masked": "900101 - 1******"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "900101–1234567.",
+   "masked": "900101–1******."
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "(051231-3234567)",
+   "masked": "(051231-3******)"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "외국인등록번호 850715-5123456, 010715-8123456",
+   "masked": "외국인등록번호 850715-5******, 010715-8******"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "920229-1234567",
+   "masked": "920229-1******"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "첫째 900101-1234567 둘째 910202-2345678",
+   "masked": "첫째 900101-1****** 둘째 910202-2******"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "주민등록번호 110111-3123455",
+   "masked": "주민등록번호 110111-3******"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "151225-3234567",
+   "masked": "151225-3******"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "RRN: 9001011234567",
+   "masked": "RRN: 9001011******"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "카드 말고 주민번호 9001011234567",
+   "masked": "카드 말고 주민번호 9001011******"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "주문번호 2401013234567",
+   "masked": "주문번호 2401013******"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "주문번호: 240101-3234567",
+   "masked": "주문번호: 240101-3******"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "order no. 2401013234567",
+   "masked": "order no. 2401013******"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "운송장 9001011234567",
+   "masked": "운송장 9001011******"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "IMG_9001011234567.png",
+   "masked": "IMG_9001011******.png"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "이력서_900101-1234567.pdf",
+   "masked": "이력서_900101-1******.pdf"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "hong900101-1234567.docx",
+   "masked": "hong900101-1******.docx"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "법인등록번호 110111-3123450",
+   "masked": "법인등록번호 110111-3******"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "주민번호 901301-1234567",
+   "masked": "주민번호 901301-1******"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "주민등록번호: 900101-9234567",
+   "masked": "주민등록번호: 900101-9******"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "주민번호 앞자리 900101 뒷자리 1234567",
+   "masked": "주민번호 앞자리 900101 뒷자리 1******"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "주민번호 뒷자리는 1234567이에요",
+   "masked": "주민번호 뒷자리는 1******이에요"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "resident number 900230-1234567",
+   "masked": "resident number 900230-1******"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "https://form.example/?rrn=900101-1234567",
+   "masked": "https://form.example/?rrn=900101-1******"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "https://form.example/apply/900101-1234567",
+   "masked": "https://form.example/apply/900101-1******"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "https://form.example/900101-1234567/step2?x=1",
+   "masked": "https://form.example/900101-1******/step2?x=1"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "https://form.example/a#900101-1234567",
+   "masked": "https://form.example/a#900101-1******"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "https://form.example/?q=900101-1234567&page=2",
+   "masked": "https://form.example/?q=900101-1******&page=2"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "https://form.example/?id=900101%2D1234567",
+   "masked": "https://form.example/?id=900101%2D1******"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "https://form.example/?q=９００１０１－１２３４５６７",
+   "masked": "https://form.example/?q=９００１０１－１******"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "https://form.example/?rrn=9001011234567",
+   "masked": "https://form.example/?rrn=9001011******"
+  },
+  {
+   "kinds": [
+    "CARD"
+   ],
+   "text": "https://pay.example/?card=4111111111111111",
+   "masked": "https://pay.example/?card=************1111"
+  },
+  {
+   "kinds": [
+    "PASSPORT"
+   ],
+   "text": "https://visa.example/?passport=M12345678&x=1",
+   "masked": "https://visa.example/?passport=M********&x=1"
+  },
+  {
+   "kinds": [
+    "ACCOUNT"
+   ],
+   "text": "https://pay.example/?account=110-123-456789",
+   "masked": "https://pay.example/?account=***-***-***789"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "https://form.example/?q=%EF%BC%99%EF%BC%90%EF%BC%90%EF%BC%91%EF%BC%90%EF%BC%91%EF%BC%8D%EF%BC%91%EF%BC%92%EF%BC%93%EF%BC%94%EF%BC%95%EF%BC%96%EF%BC%97",
+   "masked": "https://form.example/?q=%EF%BC%99%EF%BC%90%EF%BC%90%EF%BC%91%EF%BC%90%EF%BC%91%EF%BC%8D%EF%BC%91******************************************************"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "９００１０１－１２３４５６７",
+   "masked": "９００１０１－１******"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "𝟗𝟎𝟎𝟏𝟎𝟏-𝟏𝟐𝟑𝟒𝟓𝟔𝟕",
+   "masked": "𝟗𝟎𝟎𝟏𝟎𝟏-𝟏******"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "900101—1234567",
+   "masked": "900101—1******"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "900101−1234567",
+   "masked": "900101−1******"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "900101ー1234567",
+   "masked": "900101ー1******"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "900101.1234567",
+   "masked": "900101.1******"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "900101·1234567",
+   "masked": "900101·1******"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "900101/1234567",
+   "masked": "900101/1******"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "900101_1234567",
+   "masked": "900101_1******"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "900101~1234567",
+   "masked": "900101~1******"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "900101-1 234567",
+   "masked": "900101-1 ******"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "900101-123 4567",
+   "masked": "900101-1** ****"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "90 01 01 - 1234567",
+   "masked": "90 01 01 - 1******"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "90.01.01-1234567",
+   "masked": "90.01.01-1******"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "9 0 0 1 0 1 - 1 2 3 4 5 6 7",
+   "masked": "9 0 0 1 0 1 - 1 * * * * * *"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "900101 -  1234567",
+   "masked": "900101 -  1******"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "900101 - 1234567",
+   "masked": "900101 - 1******"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "900101-\n1234567",
+   "masked": "900101-\n1******"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "900101\n-1234567",
+   "masked": "900101\n-1******"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "900101\r\n1234567",
+   "masked": "900101\r\n1******"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "주민등록번호\n900101-123\n4567",
+   "masked": "주민등록번호\n900101-1**\n****"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "| 주민등록번호 | 900101 | 1234567 |",
+   "masked": "| 주민등록번호 | 900101 | 1****** |"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "주민등록번호\t900101\t1234567",
+   "masked": "주민등록번호\t900101\t1******"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "9|0|0|1|0|1|-|1|2|3|4|5|6|7",
+   "masked": "9|0|0|1|0|1|-|1|*|*|*|*|*|*"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "9\n0\n0\n1\n0\n1\n1\n2\n3\n4\n5\n6\n7",
+   "masked": "9\n0\n0\n1\n0\n1\n1\n*\n*\n*\n*\n*\n*"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "900101-12​3​4567",
+   "masked": "900101-1*​*​****"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "9001​01-1234567",
+   "masked": "9001​01-1******"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "900101­-123⁠4567",
+   "masked": "900101­-1**⁠****"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "900101-1234567﻿",
+   "masked": "900101-1******﻿"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "성명 홍길동 900101-1234567남",
+   "masked": "성명 홍길동 900101-1******남"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "{\"rrn\":\"900101-1234567\"}",
+   "masked": "{\"rrn\":\"900101-1******\"}"
+  },
+  {
+   "kinds": [
+    "PASSPORT"
+   ],
+   "text": "M12345678",
+   "masked": "M********"
+  },
+  {
+   "kinds": [
+    "PASSPORT"
+   ],
+   "text": "여권번호: M12345678",
+   "masked": "여권번호: M********"
+  },
+  {
+   "kinds": [
+    "PASSPORT"
+   ],
+   "text": "M123A4567",
+   "masked": "M********"
+  },
+  {
+   "kinds": [
+    "PASSPORT"
+   ],
+   "text": "여권번호 M123A4567 입니다",
+   "masked": "여권번호 M******** 입니다"
+  },
+  {
+   "kinds": [
+    "PASSPORT"
+   ],
+   "text": "S12345678",
+   "masked": "S********"
+  },
+  {
+   "kinds": [
+    "PASSPORT"
+   ],
+   "text": "Ｍ１２３４５６７８",
+   "masked": "Ｍ********"
+  },
+  {
+   "kinds": [
+    "PASSPORT"
+   ],
+   "text": "M1234​5678",
+   "masked": "M****​****"
+  },
+  {
+   "kinds": [
+    "PASSPORT"
+   ],
+   "text": "M 1234 5678",
+   "masked": "M **** ****"
+  },
+  {
+   "kinds": [
+    "PASSPORT"
+   ],
+   "text": "여권사본_M12345678.jpg",
+   "masked": "여권사본_M********.jpg"
+  },
+  {
+   "kinds": [
+    "PASSPORT"
+   ],
+   "text": "passport no. m12345678",
+   "masked": "passport no. m********"
+  },
+  {
+   "kinds": [
+    "PASSPORT"
+   ],
+   "text": "Passport Number: AB1234567",
+   "masked": "Passport Number: A********"
+  },
+  {
+   "kinds": [
+    "PASSPORT"
+   ],
+   "text": "여권 E12345678",
+   "masked": "여권 E********"
+  },
+  {
+   "kinds": [
+    "PASSPORT"
+   ],
+   "text": "여권번호\nK1234567",
+   "masked": "여권번호\nK*******"
+  },
+  {
+   "kinds": [
+    "PASSPORT"
+   ],
+   "text": "passport 512345678",
+   "masked": "passport 5********"
+  },
+  {
+   "kinds": [
+    "PASSPORT"
+   ],
+   "text": "| 여권번호 | M12345678 |",
+   "masked": "| 여권번호 | M******** |"
+  },
+  {
+   "kinds": [
+    "PASSPORT"
+   ],
+   "text": "M70689098<4KOR9001011M2901012<<<<<<<<<<<<<<04",
+   "masked": "M********************************************"
+  },
+  {
+   "kinds": [
+    "DRIVER_LICENCE"
+   ],
+   "text": "11-12-123456-78",
+   "masked": "11-**-******-**"
+  },
+  {
+   "kinds": [
+    "DRIVER_LICENCE"
+   ],
+   "text": "운전면허 11-12-123456-78",
+   "masked": "운전면허 11-**-******-**"
+  },
+  {
+   "kinds": [
+    "DRIVER_LICENCE"
+   ],
+   "text": "운전면허번호: 111212345678",
+   "masked": "운전면허번호: 11**********"
+  },
+  {
+   "kinds": [
+    "DRIVER_LICENCE"
+   ],
+   "text": "면허증 번호 28 05 123456 78",
+   "masked": "면허증 번호 28 ** ****** **"
+  },
+  {
+   "kinds": [
+    "DRIVER_LICENCE"
+   ],
+   "text": "driver's license 111212345678",
+   "masked": "driver's license 11**********"
+  },
+  {
+   "kinds": [
+    "DRIVER_LICENCE"
+   ],
+   "text": "서울 12-123456-78",
+   "masked": "서울 **-******-**"
+  },
+  {
+   "kinds": [
+    "DRIVER_LICENCE"
+   ],
+   "text": "운전면허 경기-05-123456-78",
+   "masked": "운전면허 경기-**-******-**"
+  },
+  {
+   "kinds": [
+    "DRIVER_LICENCE"
+   ],
+   "text": "１１－１２－１２３４５６－７８",
+   "masked": "１１－**－******－**"
+  },
+  {
+   "kinds": [
+    "DRIVER_LICENCE"
+   ],
+   "text": "11–12–123456–78",
+   "masked": "11–**–******–**"
+  },
+  {
+   "kinds": [
+    "DRIVER_LICENCE"
+   ],
+   "text": "운전면허 11-12-\n123456-78",
+   "masked": "운전면허 11-**-\n******-**"
+  },
+  {
+   "kinds": [
+    "DRIVER_LICENCE"
+   ],
+   "text": "운전면허_11-12-123456-78.pdf",
+   "masked": "운전면허_11-**-******-**.pdf"
+  },
+  {
+   "kinds": [
+    "CARD"
+   ],
+   "text": "4111111111111111",
+   "masked": "************1111"
+  },
+  {
+   "kinds": [
+    "CARD"
+   ],
+   "text": "4111 1111 1111 1111",
+   "masked": "**** **** **** 1111"
+  },
+  {
+   "kinds": [
+    "CARD"
+   ],
+   "text": "4111-1111-1111-1111",
+   "masked": "****-****-****-1111"
+  },
+  {
+   "kinds": [
+    "CARD"
+   ],
+   "text": "카드 5555 5555 5555 4444",
+   "masked": "카드 **** **** **** 4444"
+  },
+  {
+   "kinds": [
+    "CARD"
+   ],
+   "text": "3782 822463 10005",
+   "masked": "**** ****** *0005"
+  },
+  {
+   "kinds": [
+    "CARD"
+   ],
+   "text": "30569309025904",
+   "masked": "**********5904"
+  },
+  {
+   "kinds": [
+    "CARD"
+   ],
+   "text": "9410 0112 3456 7892",
+   "masked": "**** **** **** 7892"
+  },
+  {
+   "kinds": [
+    "CARD"
+   ],
+   "text": "４１１１　１１１１　１１１１　１１１１",
+   "masked": "****　****　****　１１１１"
+  },
+  {
+   "kinds": [
+    "CARD"
+   ],
+   "text": "4111​1111​1111​1111",
+   "masked": "****​****​****​1111"
+  },
+  {
+   "kinds": [
+    "CARD"
+   ],
+   "text": "4111.1111.1111.1111",
+   "masked": "****.****.****.1111"
+  },
+  {
+   "kinds": [
+    "CARD"
+   ],
+   "text": "4111–1111–1111–1111",
+   "masked": "****–****–****–1111"
+  },
+  {
+   "kinds": [
+    "CARD"
+   ],
+   "text": "4111 1111\n1111 1111",
+   "masked": "**** ****\n**** 1111"
+  },
+  {
+   "kinds": [
+    "CARD"
+   ],
+   "text": "| 4111 | 1111 | 1111 | 1111 |",
+   "masked": "| **** | **** | **** | 1111 |"
+  },
+  {
+   "kinds": [
+    "CARD"
+   ],
+   "text": "신한카드 4101-0112-3456-7890",
+   "masked": "신한카드 ****-****-****-7890"
+  },
+  {
+   "kinds": [
+    "CARD"
+   ],
+   "text": "card number 4101011234567891",
+   "masked": "card number ************7891"
+  },
+  {
+   "kinds": [
+    "CARD"
+   ],
+   "text": "영수증_4111111111111111.pdf",
+   "masked": "영수증_************1111.pdf"
+  },
+  {
+   "kinds": [
+    "CARD"
+   ],
+   "text": "4 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1",
+   "masked": "* * * * * * * * * * * * 1 1 1 1"
+  },
+  {
+   "kinds": [
+    "CARD_CODE"
+   ],
+   "text": "CVC 123",
+   "masked": "CVC ***"
+  },
+  {
+   "kinds": [
+    "CARD_CODE"
+   ],
+   "text": "cvv: 1234",
+   "masked": "cvv: ****"
+  },
+  {
+   "kinds": [
+    "CARD_CODE"
+   ],
+   "text": "CVC번호는 123이야",
+   "masked": "CVC번호는 ***이야"
+  },
+  {
+   "kinds": [
+    "CARD_CODE"
+   ],
+   "text": "CVC2 １２３",
+   "masked": "CVC2 ***"
+  },
+  {
+   "kinds": [
+    "CARD_CODE"
+   ],
+   "text": "유효기간 12/28",
+   "masked": "유효기간 **/**"
+  },
+  {
+   "kinds": [
+    "CARD_CODE"
+   ],
+   "text": "유효기간: 12/2028",
+   "masked": "유효기간: **/****"
+  },
+  {
+   "kinds": [
+    "CARD_CODE"
+   ],
+   "text": "카드 유효기간 03 / 29",
+   "masked": "카드 유효기간 ** / **"
+  },
+  {
+   "kinds": [
+    "CARD_CODE"
+   ],
+   "text": "유효기간\n1228",
+   "masked": "유효기간\n****"
+  },
+  {
+   "kinds": [
+    "CARD_CODE"
+   ],
+   "text": "valid thru 12/28",
+   "masked": "valid thru **/**"
+  },
+  {
+   "kinds": [
+    "CARD",
+    "CARD_CODE"
+   ],
+   "text": "카드 4111-1111-1111-1111 유효기간 12/28 CVC 123",
+   "masked": "카드 ****-****-****-1111 유효기간 **/** CVC ***"
+  },
+  {
+   "kinds": [
+    "ACCOUNT"
+   ],
+   "text": "계좌 110-123-456789",
+   "masked": "계좌 ***-***-***789"
+  },
+  {
+   "kinds": [
+    "ACCOUNT"
+   ],
+   "text": "계좌번호 110123456789",
+   "masked": "계좌번호 *********789"
+  },
+  {
+   "kinds": [
+    "ACCOUNT"
+   ],
+   "text": "계좌번호 9001011234567",
+   "masked": "계좌번호 **********567"
+  },
+  {
+   "kinds": [
+    "ACCOUNT"
+   ],
+   "text": "국민 123456-04-123456",
+   "masked": "국민 ******-**-***456"
+  },
+  {
+   "kinds": [
+    "ACCOUNT"
+   ],
+   "text": "국민은행 123456-04-123456",
+   "masked": "국민은행 ******-**-***456"
+  },
+  {
+   "kinds": [
+    "ACCOUNT"
+   ],
+   "text": "국민은행 12345604123456",
+   "masked": "국민은행 ***********456"
+  },
+  {
+   "kinds": [
+    "ACCOUNT"
+   ],
+   "text": "카카오뱅크 3333-01-1234567",
+   "masked": "카카오뱅크 ****-**-****567"
+  },
+  {
+   "kinds": [
+    "ACCOUNT"
+   ],
+   "text": "신한 110-123-456789 홍길동",
+   "masked": "신한 ***-***-***789 홍길동"
+  },
+  {
+   "kinds": [
+    "ACCOUNT"
+   ],
+   "text": "110-123-456789 (신한은행)",
+   "masked": "***-***-***789 (신한은행)"
+  },
+  {
+   "kinds": [
+    "ACCOUNT"
+   ],
+   "text": "110-123-456789 계좌로 보내주세요",
+   "masked": "***-***-***789 계좌로 보내주세요"
+  },
+  {
+   "kinds": [
+    "ACCOUNT"
+   ],
+   "text": "토스뱅크 1000-1234-5678",
+   "masked": "토스뱅크 ****-****-*678"
+  },
+  {
+   "kinds": [
+    "ACCOUNT"
+   ],
+   "text": "급여계좌: 농협 302-1234-5678-91",
+   "masked": "급여계좌: 농협 ***-****-***8-91"
+  },
+  {
+   "kinds": [
+    "ACCOUNT"
+   ],
+   "text": "bank account 1234567890",
+   "masked": "bank account *******890"
+  },
+  {
+   "kinds": [
+    "ACCOUNT"
+   ],
+   "text": "account no. 110-123-456789",
+   "masked": "account no. ***-***-***789"
+  },
+  {
+   "kinds": [
+    "ACCOUNT"
+   ],
+   "text": "계좌 110 123 456789",
+   "masked": "계좌 *** *** ***789"
+  },
+  {
+   "kinds": [
+    "ACCOUNT"
+   ],
+   "text": "계좌번호 １１０－１２３－４５６７８９",
+   "masked": "계좌번호 ***－***－***７８９"
+  },
+  {
+   "kinds": [
+    "ACCOUNT"
+   ],
+   "text": "| 계좌번호 | 110-123-456789 |",
+   "masked": "| 계좌번호 | ***-***-***789 |"
+  },
+  {
+   "kinds": [
+    "ACCOUNT"
+   ],
+   "text": "계좌번호\n110-123-\n456789",
+   "masked": "계좌번호\n***-***-\n***789"
+  },
+  {
+   "kinds": [
+    "ACCOUNT"
+   ],
+   "text": "계좌 110-123​-456789",
+   "masked": "계좌 ***-***​-***789"
+  },
+  {
+   "kinds": [
+    "ACCOUNT"
+   ],
+   "text": "계좌_110123456789.pdf",
+   "masked": "계좌_*********789.pdf"
+  },
+  {
+   "kinds": [
+    "HEALTH_INSURANCE"
+   ],
+   "text": "건강보험증 번호 1-1234567890",
+   "masked": "건강보험증 번호 *-**********"
+  },
+  {
+   "kinds": [
+    "HEALTH_INSURANCE"
+   ],
+   "text": "건강보험 12345678901",
+   "masked": "건강보험 ***********"
+  },
+  {
+   "kinds": [
+    "HEALTH_INSURANCE"
+   ],
+   "text": "건강보험증번호: １－１２３４５６７８９０",
+   "masked": "건강보험증번호: *－**********"
+  },
+  {
+   "kinds": [
+    "HEALTH_INSURANCE"
+   ],
+   "text": "| 건강보험증 | 1-1234567890 |",
+   "masked": "| 건강보험증 | *-********** |"
+  },
+  {
+   "kinds": [
+    "HEALTH_INSURANCE"
+   ],
+   "text": "건강보험\n8-0123456789",
+   "masked": "건강보험\n*-**********"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER",
+    "ACCOUNT"
+   ],
+   "text": "주민번호 900101-1234567, 계좌 신한 110-123-456789",
+   "masked": "주민번호 900101-1******, 계좌 신한 ***-***-***789"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER",
+    "PASSPORT",
+    "DRIVER_LICENCE"
+   ],
+   "text": "900101-1234567 / M12345678 / 11-12-123456-78",
+   "masked": "900101-1****** / M******** / 11-**-******-**"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "{\"url\":\"https://a.example\",\"rrn\":\"900101-1234567\"}",
+   "masked": "{\"url\":\"https://a.example\",\"rrn\":\"900101-1******\"}"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "[글](https://a.example)900101-1234567",
+   "masked": "[글](https://a.example)900101-1******"
+  },
+  {
+   "kinds": [
+    "RESIDENT_NUMBER"
+   ],
+   "text": "https://a.example,900101-1234567",
+   "masked": "https://a.example,900101-1******"
+  },
+  {
+   "kinds": [
+    "ACCOUNT"
+   ],
+   "text": "계좌 821012345678",
+   "masked": "계좌 *********678"
+  },
+  {
+   "kinds": [
+    "ACCOUNT"
+   ],
+   "text": "국민은행 2019-13-2023-02",
+   "masked": "국민은행 ****-**-***3-02"
+  }
+ ],
+ "kept": [
+  "010-1234-5678",
+  "01012345678",
+  "+82 10-1234-5678",
+  "010 1234 5678",
+  "０１０－１２３４－５６７８",
+  "02-123-4567",
+  "031-123-4567",
+  "1588-1234",
+  "계좌 문의 02-123-4567",
+  "국민은행 1588-9999",
+  "신한은행 담당자 010-1234-5678",
+  "건강보험공단 1577-1000",
+  "4101011234567890",
+  "901301-1234567",
+  "900230-1234567",
+  "910229-1234567",
+  "900101-9234567",
+  "900101-0234567",
+  "271231-3234567",
+  "900101-12345678",
+  "1900101-1234567",
+  "240101-1234567-1",
+  "20240101-1234567",
+  "0.9001011234567",
+  "https://shop.example/item/9001011234567?x=1",
+  "https://card.example/4111111111111111",
+  "https://jobs.example/M12345678",
+  "https://jobs.example/wd/123456",
+  "https://jobs.example/view?rec_idx=49876543",
+  "https://jobs.example/GI_Read/45678901?Oem_Code=C1",
+  "https://news.example/article/20240101-1234567",
+  "https://shop.example/order/240101-1234567-1",
+  "https://shop.example/?orderNo=2401013234567",
+  "https://jobs.example/posting/900101-9234567",
+  "https://jobs.example/posting/901301-1234567",
+  "https://jobs.example/a900101-1234567b",
+  "https://pay.example/?ref=4111111111111111",
+  "https://docs.example/d/1AbC900101_1234567xYz/edit",
+  "900101-1******",
+  "110111-3123455",
+  "131111-4000128",
+  "법인등록번호 131111-4000128",
+  "110111-1234567",
+  "ISBN 979-11-1234-567-8",
+  "9788912345678",
+  "ISBN 9788912345678",
+  "사업자등록번호 123-45-67890",
+  "사업자등록번호 123-45-67891",
+  "2026-12-23 10:00",
+  "20261223100000",
+  "1766460000000",
+  "1766460000000000",
+  "2019.03 ~ 2023.02",
+  "2019-03-04 ~ 2023-02-28",
+  "1990년 1월 1일",
+  "생년월일 900101",
+  "생년월일 1990-01-01 (만 36세)",
+  "900101 남",
+  "학번 2015123456",
+  "정보처리기사 자격번호 20201234567B",
+  "간호사 면허번호 123456",
+  "운전면허 1종 보통 2015.03.02",
+  "중심정맥관(CVC) 120건 시행",
+  "자격증 유효기간 2028-12-31",
+  "TOEIC 유효기간 2027.05.30",
+  "계좌 개설 업무 2019-03-04부터",
+  "계좌 잔액 1234567890원",
+  "연봉 45,000,000원",
+  "월 1,234,567원 건강보험료 123,450원",
+  "우리 회사 2015123456",
+  "하나 더, 2015-2016-2017 연속 수상",
+  "주문번호 20261223-0001234",
+  "운송장 123456789012",
+  "550e8400-e29b-41d4-a716-446655440000",
+  "12345678-1234-4123-8123-123456789012",
+  "M20240101",
+  "S20260101 버전",
+  "iPhone M1 Max 2023",
+  "A4 12345678",
+  "서울특별시 강남구 테헤란로 123 101동 1203호 (06234)",
+  "v1.2.3-20261223",
+  "192.168.100.200",
+  "37.5665351234567, 126.9780123456789",
+  "#900101",
+  "CVC",
+  "여권",
+  "여권 만료 2030-01-01",
+  "passport renewed 2024",
+  "1 2 3 4 5 6 7 8 9 10 11 12 13 14 15",
+  "국민은행 2019.03 ~ 2023.02 인턴",
+  "2019.03 ~ 2023.02 국민은행 인턴",
+  "2019.03.04 - 2023.02.28 신한은행",
+  "Account Manager 2019.03 - 2023.02",
+  "국민건강보험공단 2019.3 ~ 2022.12",
+  "Account Manager +82 10-1234-5678",
+  "123-45-67891 (주)국민은행",
+  "국민은행 2019.03~2023.02",
+  "국민은행 2019.03-2023.02 인턴",
+  "신한은행 20190304-20230228",
+  "Account Manager 82 10-1234-5678"
+ ]
+}
