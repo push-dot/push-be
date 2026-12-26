@@ -103,6 +103,10 @@ for (const [name, method] of [["a member removal", "DELETE"], ["an admin transfe
   });
 }
 
+/** Past the 60 seconds an invitation waits before it goes out again. */
+const sentEarlier = (companyId: string) =>
+  db!.pg.query("UPDATE company_invites SET expires_at = expires_at - interval '2 minutes' WHERE company_id = $1::uuid", [companyId]);
+
 test("each invite mail goes out once, after the link it carries is stored", async (t) => {
   if (!db) {return t.skip(SKIP);}
   const { at, admin, companyId } = await company();
@@ -117,9 +121,10 @@ test("each invite mail goes out once, after the link it carries is stored", asyn
   const post = (path: string, body?: unknown) => db!.call(admin, "POST", "/companies/me/invites" + path, body, { mailer: checking });
 
   assert.equal((await post("", { email })).status, 201);
-  assert.equal((await post("", { email })).status, 201, "the same address again");
   const [{ id }] = await rows("SELECT id FROM company_invites WHERE company_id = $1::uuid", [companyId]);
-  await db.pg.query("UPDATE company_invites SET expires_at = expires_at - interval '2 minutes' WHERE id = $1::uuid", [id]);
+  await sentEarlier(companyId);
+  assert.equal((await post("", { email })).status, 201, "the same address again");
+  await sentEarlier(companyId);
   assert.equal((await post(`/${String(id)}/resend`)).status, 200);
 
   assert.deepEqual(stored, [1, 1, 1]);
@@ -127,9 +132,10 @@ test("each invite mail goes out once, after the link it carries is stored", asyn
 
 test("a repeated invite whose mail fails keeps the link sent before", async (t) => {
   if (!db) {return t.skip(SKIP);}
-  const { at, admin, invites } = await company();
+  const { at, admin, companyId, invites } = await company();
   const invite = (send: () => Promise<void>) => db!.call(admin, "POST", "/companies/me/invites", { email: `new@${at}` }, { mailer: { send } });
   assert.equal((await invite(async () => {})).status, 201);
+  await sentEarlier(companyId);
   const before = await invites();
 
   assert.equal((await invite(async () => { throw new Error("down"); })).status, 502);

@@ -4,7 +4,7 @@ import { one } from "./db.ts";
 import type { Query } from "./db.ts";
 import { HttpError } from "./http.ts";
 import { availableMicro } from "./jobs/credits.ts";
-import type { Ctx } from "./types.ts";
+import type { Ctx, JobCtx } from "./types.ts";
 
 /** §6 per-run reservation ceilings in micro-credits. */
 export const RUN_CAP_MICRO = new Map<string, bigint>([
@@ -37,20 +37,25 @@ export const reserveRunCredits = async (ctx: Ctx, runId: string, plan: string): 
     const row = await one(q,
       `INSERT INTO project_run_credits (run_id, user_id, amount_micro, status, charge_rule, created_at, updated_at)
        VALUES ($1, $2, $3, 'RESERVED', $5, $4, $4)
-       ON CONFLICT (run_id) DO NOTHING RETURNING amount_micro`,
+       ON CONFLICT (run_id) DO UPDATE SET amount_micro = EXCLUDED.amount_micro, status = 'RESERVED', charge_rule = EXCLUDED.charge_rule,
+         created_at = EXCLUDED.created_at, updated_at = EXCLUDED.updated_at, managed_key_hash = NULL, key_revoked = false, ended_at = NULL,
+         limit_micro = NULL, table_micro = NULL, container_micro = NULL, settled_micro = NULL,
+         input_tokens = NULL, output_tokens = NULL, cache_read_tokens = NULL, cache_write_tokens = NULL
+       WHERE project_run_credits.status = 'RELEASED' RETURNING amount_micro`,
       [runId, ctx.user.id, amount.toString(), now, RUN_CHARGE_RULE]);
     if (!row) {throw new HttpError(409, "RUN_ALREADY_RESERVED", "this run already reserved credits");}
     return amount;
   });
 };
 
-export const releaseRunCredits = async (ctx: Ctx, runId: string): Promise<void> => {
+/** An ended hold waits for its charge and stays. */
+export const releaseRunCredits = async (ctx: JobCtx, runId: string): Promise<void> => {
   await ctx.deps.query(
-    "UPDATE project_run_credits SET status = 'RELEASED', updated_at = $2 WHERE run_id = $1 AND status = 'RESERVED'",
+    "UPDATE project_run_credits SET status = 'RELEASED', updated_at = $2 WHERE run_id = $1 AND status = 'RESERVED' AND ended_at IS NULL",
     [runId, ctx.now.toISOString()]);
 };
 
-export const managedKeyOf = async (ctx: Ctx, runId: string): Promise<{ hash: string; revoked: boolean } | null> => {
+export const managedKeyOf = async (ctx: JobCtx, runId: string): Promise<{ hash: string; revoked: boolean } | null> => {
   const row = await one(ctx.deps.query,
     "SELECT managed_key_hash, key_revoked FROM project_run_credits WHERE run_id = $1",
     [runId]);

@@ -247,7 +247,7 @@ test("the sweep removes day-old unused uploads and deletes the R2 objects of eve
   assert.equal(await sweepAttachments(api.store, bucket, later), 1);
   assert.deepEqual([...bucket.objects.keys()], [attachmentKey(USER, used)]);
   assert.deepEqual(bucket.deleted, [attachmentKey(USER, unused)]);
-  assert.deepEqual(await api.store.pendingPurges(10), []);
+  assert.deepEqual(await api.store.pendingPurges(10, "9999"), []);
   assert.deepEqual((await api.store.findAttachments(USER, [unused, used])).map((item) => item.id), [used]);
 });
 
@@ -287,4 +287,30 @@ test("a registration number in a text file is masked; the file keeps its name an
   const body = await dataOf(res);
   assert.deepEqual([body.name, body.mediaType, body.kind], ["a.md", "text/markdown", "text"]);
   assert.deepEqual([...(api.bucket?.objects.values() ?? [])].map((item) => new TextDecoder().decode(item.bytes)), ["# 계약\n900101-1******\n"]);
+});
+
+test("an upload that stops after the object is written is deleted by the sweep after 15 minutes", async () => {
+  const store = new MemoryStore();
+  const bucket = new MemoryBucket();
+  // The process is gone: the row is never written and nothing is cleaned up.
+  store.insertAttachment = () => Promise.reject(new Error("gone"));
+  bucket.delete = () => Promise.reject(new Error("gone"));
+  const form = await multipart(PNG, "screen.png", "image/png");
+  await assert.rejects(storeUpload(store, bucket, USER, form.body, form.contentType, NOW, () => Promise.reject(new Error("no PDF"))), /gone/);
+  const later = new MemoryBucket();
+  for (const [key, object] of bucket.objects) {later.objects.set(key, object);}
+  assert.equal(later.objects.size, 1);
+  assert.equal(await sweepAttachments(store, later, new Date(NOW.getTime() + 14 * 60_000)), 0);
+  assert.equal(later.objects.size, 1);
+  assert.equal(await sweepAttachments(store, later, new Date(NOW.getTime() + 16 * 60_000)), 1);
+  assert.equal(later.objects.size, 0);
+});
+
+test("a stored upload leaves nothing queued and keeps its object", async () => {
+  const api = app();
+  const bucket = api.bucket ?? new MemoryBucket();
+  await uploadedId(api, PNG, "screen.png", "image/png");
+  assert.deepEqual(await api.store.pendingPurges(10, "9999"), []);
+  assert.equal(await sweepAttachments(api.store, bucket, new Date(NOW.getTime() + 60 * 60_000)), 0);
+  assert.equal(bucket.objects.size, 1);
 });

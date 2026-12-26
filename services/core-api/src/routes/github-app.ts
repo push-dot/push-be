@@ -2,7 +2,7 @@ import { github } from "../outside.ts";
 import { base64ToBytes } from "../crypto.ts";
 import { HttpError } from "../http.ts";
 import type { JsonObject } from "../json.ts";
-import type { Ctx } from "../types.ts";
+import type { Ctx, JobCtx } from "../types.ts";
 
 export const notConfigured = (message: string): HttpError => new HttpError(503, "NOT_CONFIGURED", message);
 export const unauthenticated = (message: string): HttpError => new HttpError(401, "UNAUTHENTICATED", message);
@@ -64,7 +64,7 @@ export const METADATA_READ = { metadata: "read" } as const;
 /** Reading files of one repository. */
 export const CONTENTS_READ = { contents: "read", metadata: "read" } as const;
 
-export const installationToken = async (ctx: Ctx, installationId: number, scope: TokenScope): Promise<string> => {
+export const installationToken = async (ctx: JobCtx, installationId: number, scope: TokenScope): Promise<string> => {
   if (!ctx.env.GITHUB_APP_ID || !ctx.env.GITHUB_APP_PRIVATE_KEY) {throw notConfigured("github app is not configured");}
   const token = await appToken(ctx);
   const http = github(ctx);
@@ -89,7 +89,7 @@ export const installationToken = async (ctx: Ctx, installationId: number, scope:
   return value;
 };
 
-const appToken = async (ctx: Ctx): Promise<string> => {
+const appToken = async (ctx: JobCtx): Promise<string> => {
   const key = await crypto.subtle.importKey(
     "pkcs8", bytesOf(privateKey(String(ctx.env.GITHUB_APP_PRIVATE_KEY))), { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["sign"],
   );

@@ -240,11 +240,14 @@ class Dispatcher:
                 await db.purge_finished(now)
                 await db.expire_approvals(now)
                 await db.expire_handovers(now)
+                syncs = await db.expire_syncs(now)
                 pool = getattr(db, "conn", None)
                 storage = os.environ.get("STORAGE_DIR") or None
                 delete = os.environ.get("STREAM_EXPIRY") == "delete"
                 expired = await self.queue.expire(now, delete)
-                logger.info(json.dumps({"event": "stream_expiry", "deleted": delete, "streams": expired}))
+                logger.info(json.dumps({
+                    "event": "stream_expiry", "deleted": delete, "streams": expired,
+                    "syncsExpired": syncs}))
                 await sweep(pool)
                 await unhide(pool, self.push)
                 await purge_deleted(pool, storage)

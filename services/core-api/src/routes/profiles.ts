@@ -7,7 +7,7 @@ import { queryForms, searchFields } from "../hangul.ts";
 import { HttpError, asBool, codePoints, data, fieldError, jsonList, noContent, pageBody, parseUuid, requireUuid } from "../http.ts";
 import { pageOf, pageResult, ts } from "../page.ts";
 import type { Ctx } from "../types.ts";
-import { JOB_CATEGORIES, unprocessable, notFound, readObject, rejectFields, textOf, intOf, boolOf, stringList, imageKeyOf, splitList, enumList, pushArray, anyOf, countWhere, relevance, assertSearchCursor, stampSearchCursor, offerDto, OFFER_SQL, notify, senderActs } from "./recruiting-shared.ts";
+import { JOB_CATEGORIES, unprocessable, notFound, readObject, rejectFields, textOf, intOf, boolOf, stringList, imageKeyOf, splitList, enumList, pushArray, anyOf, countWhere, relevance, assertSearchCursor, stampSearchCursor, offerDto, OFFER_SQL, notify, senderActs, withNotice } from "./recruiting-shared.ts";
 import { CAREER_STATUS, viewerCompanyOf, profileSelect, HIDDEN_FROM_VIEWER_COMPANY, profileDto, loadProfile, nameOnly, ensureProfile, isRow, careersOf } from "./profile-view.ts";
 import type { Row } from "./profile-view.ts";
 
@@ -375,15 +375,16 @@ async function offerProfile(ctx: Ctx, idRaw: string): Promise<Response> {
   if (!asBool(profile.open_to_offers)) {throw new HttpError(403, "FORBIDDEN", "profile is not accepting offers");}
   const offerId = crypto.randomUUID();
   const now = ctx.now.toISOString();
-  try {
-    await query(ctx.deps.query,
-      "INSERT INTO offers (id, sender_id, profile_user_id, message, posting_id, status, read_at, created_at, company_id) VALUES ($1,$2,$3,$4,$5,'SENT',NULL,$6,(SELECT company_id FROM company_members WHERE user_id = $2))",
-      [offerId, ctx.user.id, id, message, postingId, now]);
-  } catch (error) {
-    if (isUnique(error)) {throw new HttpError(409, "CONFLICT", "offer already sent");}
-    throw error;
-  }
-  await notify(ctx, id, "OFFER", "새 제안", message, { kind: "offer", id: offerId });
+  await withNotice(ctx, async (q) => {
+    try {
+      await query(q,
+        "INSERT INTO offers (id, sender_id, profile_user_id, message, posting_id, status, read_at, created_at, company_id) VALUES ($1,$2,$3,$4,$5,'SENT',NULL,$6,(SELECT company_id FROM company_members WHERE user_id = $2))",
+        [offerId, ctx.user.id, id, message, postingId, now]);
+    } catch (error) {
+      if (isUnique(error)) {throw new HttpError(409, "CONFLICT", "offer already sent");}
+      throw error;
+    }
+  }, (scoped) => notify(scoped, id, "OFFER", "새 제안", message, { kind: "offer", id: offerId }));
   const row = await one(ctx.deps.query, "SELECT " + OFFER_SQL + " WHERE o.id = $1", [offerId]);
   if (!row) {throw notFound();}
   return data(201, offerDto(row), ctx.rid);

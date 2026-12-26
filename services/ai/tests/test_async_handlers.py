@@ -112,7 +112,7 @@ class Documents:
         self.error = error
         self.calls = []
 
-    async def generate(self, user_id, doc_id, expected, evidence_ids, analysis_id, ai, language):
+    async def generate(self, user_id, doc_id, expected, evidence_ids, analysis_id, ai, language, operation_id=None):
         self.calls.append((user_id, doc_id, expected, evidence_ids, analysis_id, ai, language))
         if self.error:
             raise self.error

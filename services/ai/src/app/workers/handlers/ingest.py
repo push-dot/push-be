@@ -165,6 +165,10 @@ async def _fill_profile_document(
     source = await read_source(conn, source_id)
     if source is None or _uuid(source["user_id"]) != user_id:
         raise _missing()
+    # A run that stopped after its version leaves it as it is, and pays for no second draft.
+    if await conn.fetchrow(
+            "SELECT 1 FROM document_versions WHERE document_id = $1 AND user_id = $2 LIMIT 1", document_id, user_id):
+        return {"documentId": str(document_id)}
     text = source["text"]
     quality = source["text_quality"]
     plan = None

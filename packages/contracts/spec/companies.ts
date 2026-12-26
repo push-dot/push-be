@@ -19,7 +19,7 @@ export const routes: Array<Route> = [
   post("core", "/api/v1/me/company-verification/email", {
     tag: "auth",
     summary: "Send a company mail code",
-    description: "Personal accounts only. Mails a 6-digit code (10 minutes, 5 tries). Resend cooldown 60 seconds (429 RATE_LIMITED, details.retryAfterSec), separate from the contact email code. 422 FREE_MAIL_DOMAIN for a free mail domain (gmail.com, naver.com and others). 409 EMAIL_IN_USE when another account holds a live verification with this email.",
+    description: "Personal accounts only. Mails a 6-digit code (10 minutes, 5 tries). Resend cooldown 60 seconds (429 RATE_LIMITED, details.retryAfterSec), separate from the contact email code. At most 10 codes an hour and 20 in 24 hours per person, 10 in 24 hours per address, contact and company codes counted together (429 RATE_LIMITED at a mail limit, with details.retryAfterSec, details.retryAt and details.reason MAIL_ACCOUNT or MAIL_ADDRESS). 422 FREE_MAIL_DOMAIN for a free mail domain (gmail.com, naver.com and others). 409 EMAIL_IN_USE when another account holds a live verification with this email.",
     body: body(obj({ email }, ["email"])),
     responses: { 202: ok(obj({ cooldownSeconds: int, expiresAt: dateTime }), "Accepted") },
   }),
@@ -109,7 +109,7 @@ export const routes: Array<Route> = [
   post("core", "/api/v1/companies/me/invites/{id}/resend", {
     tag: "companies",
     summary: "Resend an invite",
-    description: "ADMIN only. Rotates the token and expiry (an expired invite is revived) and mails the new link. 404 NOT_FOUND when the invite is unknown, accepted or another company's. 403 SEAT_LIMIT when reviving an expired invite with seats full (checked in the same statement that rotates the token, so concurrent resends cannot overfill). 429 RATE_LIMITED with details.retryAfterSec when the invite was sent less than 60 seconds ago. 502 PROVIDER_ERROR when invite mail fails; the old token stays valid.",
+    description: "ADMIN only. Rotates the token and expiry (an expired invite is revived) and mails the new link. 404 NOT_FOUND when the invite is unknown, accepted or another company's. 403 SEAT_LIMIT when reviving an expired invite with seats full (checked in the same statement that rotates the token, so concurrent resends cannot overfill). 429 RATE_LIMITED with details.retryAfterSec when the invite was sent less than 60 seconds ago. Sends and resends together are limited to 20 an hour and 50 in 24 hours per company, and 3 in 24 hours per address over all companies (429 RATE_LIMITED at a mail limit, with details.retryAfterSec, details.retryAt and details.reason INVITE_COMPANY or MAIL_ADDRESS). 502 PROVIDER_ERROR when invite mail fails; the old token stays valid.",
     params: [inviteIdParam],
     responses: { 200: ok(ref("CompanyInvite")) },
   }),
@@ -123,7 +123,7 @@ export const routes: Array<Route> = [
   post("core", "/api/v1/companies/me/invites", {
     tag: "companies",
     summary: "Invite a member by email",
-    description: "ADMIN only. Re-inviting a pending email resends the link. 422 FREE_MAIL_DOMAIN (details.field email) when the email domain is free mail. 403 SEAT_LIMIT when seats are full. 409 CONFLICT if already a member. 502 PROVIDER_ERROR when invite mail fails. A failed resend leaves the old token in place.",
+    description: "ADMIN only. One open invitation per email: inviting an email that has one, pending or expired, sends it again. 429 RATE_LIMITED with details.retryAfterSec when it was sent less than 60 seconds ago. 20 mails an hour and 50 in 24 hours per company, resends included, and 3 in 24 hours per address over all companies (429 RATE_LIMITED at a mail limit, with details.retryAfterSec, details.retryAt and details.reason INVITE_COMPANY or MAIL_ADDRESS). 422 FREE_MAIL_DOMAIN (details.field email) when the email domain is free mail. 403 SEAT_LIMIT when seats are full. 409 CONFLICT if already a member. 502 PROVIDER_ERROR when invite mail fails. A failed resend leaves the old token in place.",
     body: body(obj({ email })),
     responses: { 201: ok(obj({ email: str }), "Created") },
   }),

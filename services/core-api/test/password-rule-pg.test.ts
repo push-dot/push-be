@@ -62,6 +62,7 @@ const refused = async (path: string, form: Form, email: string, key?: string): P
   const local = email.slice(0, email.indexOf("@"));
   for (const [password, code] of [
     ["password123", "PASSWORD_COMMON"], ["PassWord123", "PASSWORD_COMMON"],
+    ["        ", "PASSWORD_COMMON"], ["\t\u3000\u00a0     ", "PASSWORD_COMMON"],
     [email, "PASSWORD_IS_EMAIL"], [email.toUpperCase(), "PASSWORD_IS_EMAIL"],
     [local, "PASSWORD_IS_EMAIL"], [local.toUpperCase(), "PASSWORD_IS_EMAIL"],
   ]) {
@@ -126,5 +127,6 @@ test("password reset refuses such a password and keeps the link", skip, async ()
   assert.ok(token, mails.at(-1));
   const key = randomUUID();
   await refused("password-reset/confirm", { token }, email, key);
-  assert.equal((await post("password-reset/confirm", { token, password: GOOD }, key)).status, 204);
+  // Spaces among other characters are fine.
+  assert.equal((await post("password-reset/confirm", { token, password: `  ${GOOD}  ` }, key)).status, 204);
 });

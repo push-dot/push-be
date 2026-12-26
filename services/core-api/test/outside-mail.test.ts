@@ -17,9 +17,9 @@ for (const fault of ["hang", "429", "503", "cut", "cut-body"] satisfies Array<Fa
     const ctx = ctxWith({ RESEND_API_KEY: "k" }, {
       fetch: server.fetch,
       query: async (text, values) => {
-        if (text.startsWith("INSERT")) {sentAt = String(values?.[5]);}
+        if (text.startsWith("INSERT INTO contact_email_codes")) {sentAt = String(values?.[5]);}
         if (text.startsWith("UPDATE contact_email_codes SET sent_at")) {sentAt = String(values?.[1]);}
-        return { rows: text.startsWith("SELECT sent_at") && sentAt ? [{ sent_at: sentAt }] : [], rowCount: 0 };
+        return { rows: text.startsWith("SELECT sent_at FROM contact_email_codes") && sentAt ? [{ sent_at: sentAt }] : [], rowCount: 0 };
       },
     });
     const send = () => sendMailCode(ctx, "CONTACT", "a@test.invalid", "s");

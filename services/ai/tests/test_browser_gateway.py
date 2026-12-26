@@ -216,7 +216,7 @@ class FakeQuery:
 
     async def fetchrow(self, sql, *params):
         self.db.executed.append((sql, params))
-        return self.db.approval
+        return None if "FROM browser_actions" in sql else self.db.approval
 
 
 class FakeDB:
@@ -549,9 +549,8 @@ async def test_run_tool_records_legacy_site_submit_without_values(monkeypatch):
     assert ok is True
     assert result["submitted"] is True
     inserts = [params for sql, params in db.executed if "INSERT INTO browser_actions" in sql]
-    assert len(inserts) == 1
-    assert inserts[0][3] == "submit"
-    assert inserts[0][12] == ["이름"]
+    assert [(row[3], row[7]) for row in inserts] == [("submit", "attempted"), ("submit", "submitted")]
+    assert inserts[1][12] == ["이름"]
     assert "홍길동" not in json.dumps(inserts, default=str)
 
 
@@ -731,3 +730,9 @@ async def test_field_labels_are_stored_without_the_characters_postgres_refuses()
     await record_action(ctx_of(db), action="fill", session=session_for(), field_labels=["이\0름", "a\ud83d"])
     stored = [params for sql, params in db.executed if "INSERT INTO browser_actions" in sql]
     assert stored[0][-1] == ["이름", "a\ufffd"]
+
+
+def test_an_unknown_submit_from_the_worker_reads_as_result_unknown():
+    from app.browser.worker_client import _flatten
+
+    assert _flatten({"status": "unknown"})["error"] == "RESULT_UNKNOWN"

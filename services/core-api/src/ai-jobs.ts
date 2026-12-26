@@ -71,7 +71,8 @@ const carried = (raw: DbValue): JsonObject => {
 export const carriedSend = async (ctx: Ctx, conversationId: string, userId: string): Promise<JsonObject> =>
   carried((await one(ctx.deps.query, CONVERSATION, [conversationId, userId]))?.last ?? null);
 
-export const enqueueResumeJob = async (ctx: Ctx, job: ResumeJob): Promise<string> => {
+/** A caller that queues inside its own transaction passes `afterCommit`: the worker cannot claim a row it cannot see yet. */
+export const enqueueResumeJob = async (ctx: Ctx, job: ResumeJob, afterCommit?: Array<() => Promise<void>>): Promise<string> => {
   const conversation = await one(ctx.deps.query, CONVERSATION, [job.conversationId, job.userId]);
   if (!conversation) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
   const payload: JsonObject = { ...carried(conversation.last), text: "", ...job.payload };
@@ -85,7 +86,8 @@ export const enqueueResumeJob = async (ctx: Ctx, job: ResumeJob): Promise<string
   if ((ctx.env.QUEUE_BACKEND || "").trim().toLowerCase() !== "redis") {
     const jobId = crypto.randomUUID();
     await one(ctx.deps.query, LEGACY_INSERT, [jobId, job.userId, job.conversationId, JSON.stringify(payload), WAITING(lang)]);
-    await scheduleChatJob(ctx, jobId, companyId);
+    const wake = () => scheduleChatJob(ctx, jobId, companyId);
+    if (afterCommit) {afterCommit.push(wake);} else {await wake();}
     return jobId;
   }
   const { jobId, queue } = await enqueueJob(ctx.deps.query, {

@@ -34,6 +34,8 @@ const MERGE_WRITE: Permissions = CODE_PUSH;
 const ISSUE_WRITE: Permissions = { issues: "write", metadata: "read" };
 const PULL_COMMENT_WRITE: Permissions = { pull_requests: "write", metadata: "read" };
 
+const CLOCK_SKEW_MS = 60_000;
+const MAX_PAGES = 10;
 const MAX_TITLE = 256;
 const MAX_BODY = 60_000;
 
@@ -240,17 +242,52 @@ const merge = async (ctx: Ctx, sessionId: string): Promise<Response> => {
   throw await failure(res, write.token, "merge the pull request");
 };
 
+const sinceOf = (value: unknown): number | null => {
+  if (value === null || value === undefined) {return null;}
+  const at = Date.parse(String(value));
+  if (Number.isNaN(at)) {throw fieldError("since", "must be a time");}
+  return at - CLOCK_SKEW_MS;
+};
+
+/**
+ * What this app already posted to the list at `url` at or after `floor` that `same` accepts, or null. An approve
+ * repeated after a stop answers with it and posts nothing.
+ */
+const postedSince = async (
+  ctx: Ctx, url: string, token: string, floor: number, same: (item: JsonObject) => boolean,
+): Promise<JsonObject | null> => {
+  for (let page = 1; page <= MAX_PAGES; page += 1) {
+    const res = await github(ctx)(`${url}since=${new Date(floor).toISOString()}&per_page=100&page=${page}`, { headers: githubHeaders(token) });
+    if (!res.ok) {throw await failure(res, token, "look for an earlier post");}
+    const list: unknown = await res.json().catch(() => null);
+    if (!Array.isArray(list)) {break;}
+    const found = list.filter(isObject).find((item) => Date.parse(String(item.created_at)) >= floor
+      && isObject(item.performed_via_github_app) && String(item.performed_via_github_app.id) === ctx.env.GITHUB_APP_ID && same(item));
+    if (found) {return found;}
+    if (list.length < 100) {return null;}
+  }
+  throw new HttpError(502, "GITHUB_CALL_FAILED", "could not look for an earlier post");
+};
+
 const openIssue = async (ctx: Ctx, sessionId: string): Promise<Response> => {
-  const body = await strictBody(ctx.request, { title: { kind: "str", required: true }, body: { kind: "str", nullable: true } });
+  const body = await strictBody(ctx.request, {
+    title: { kind: "str", required: true },
+    body: { kind: "str", nullable: true },
+    since: { kind: "str", nullable: true },
+  });
+  const floor = sinceOf(body.values.since);
   const title = textOf(body.values.title, "title", MAX_TITLE, true) ?? "";
   const text = textOf(body.values.body, "body", MAX_BODY, false) ?? "";
   const session = await sessionOf(ctx, sessionId);
   const { token, as } = await tokenFor(ctx, session.repo, ISSUE_WRITE);
-  const res = await github(ctx)(`https://api.github.com/repos/${session.repo}/issues`, {
-    method: "POST", headers: githubHeaders(token), body: JSON.stringify({ title, body: text }),
-  });
-  if (!res.ok) {throw await failure(res, token, "open the issue");}
-  const issue: unknown = await res.json().catch(() => null);
+  const api = `https://api.github.com/repos/${session.repo}/issues`;
+  let issue: unknown = floor === null ? null : await postedSince(ctx, `${api}?state=all&sort=created&direction=desc&`, token, floor,
+    (item) => item.pull_request === undefined && item.title === title && String(item.body ?? "") === text);
+  if (!issue) {
+    const res = await github(ctx)(api, { method: "POST", headers: githubHeaders(token), body: JSON.stringify({ title, body: text }) });
+    if (!res.ok) {throw await failure(res, token, "open the issue");}
+    issue = await res.json().catch(() => null);
+  }
   const url = isObject(issue) && typeof issue.html_url === "string" ? issue.html_url : "";
   const number = isObject(issue) ? Number(issue.number) : Number.NaN;
   if (!url || !Number.isSafeInteger(number)) {throw new HttpError(502, "GITHUB_CALL_FAILED", "GitHub did not return the issue");}
@@ -262,18 +299,22 @@ const comment = async (ctx: Ctx, sessionId: string): Promise<Response> => {
     kind: { kind: "str", required: true },
     number: { kind: "int", required: true },
     body: { kind: "str", required: true },
+    since: { kind: "str", nullable: true },
   });
+  const floor = sinceOf(body.values.since);
   const kind = String(body.values.kind);
   if (kind !== "pull_request" && kind !== "issue") {throw fieldError("kind", "must be pull_request or issue");}
   const number = numberOf(body.values.number, "number");
   const text = textOf(body.values.body, "body", MAX_BODY, true) ?? "";
   const session = await sessionOf(ctx, sessionId);
   const { token, as } = await tokenFor(ctx, session.repo, kind === "pull_request" ? PULL_COMMENT_WRITE : ISSUE_WRITE);
-  const res = await github(ctx)(`https://api.github.com/repos/${session.repo}/issues/${number}/comments`, {
-    method: "POST", headers: githubHeaders(token), body: JSON.stringify({ body: text }),
-  });
-  if (!res.ok) {throw await failure(res, token, "post the comment");}
-  const posted: unknown = await res.json().catch(() => null);
+  const api = `https://api.github.com/repos/${session.repo}/issues/${number}/comments`;
+  let posted: unknown = floor === null ? null : await postedSince(ctx, `${api}?`, token, floor, (item) => item.body === text);
+  if (!posted) {
+    const res = await github(ctx)(api, { method: "POST", headers: githubHeaders(token), body: JSON.stringify({ body: text }) });
+    if (!res.ok) {throw await failure(res, token, "post the comment");}
+    posted = await res.json().catch(() => null);
+  }
   const url = isObject(posted) && typeof posted.html_url === "string" ? posted.html_url : "";
   const commentId = isObject(posted) ? Number(posted.id) : Number.NaN;
   if (!url || !Number.isSafeInteger(commentId)) {throw new HttpError(502, "GITHUB_CALL_FAILED", "GitHub did not return the comment");}

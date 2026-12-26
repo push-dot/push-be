@@ -345,16 +345,18 @@ export class BrowserSession {
   }
 
   private async submit(body: unknown): Promise<Response> {
+    const approvalId = String(field(body, "approvalId") ?? "");
+    const mark = `submit:${approvalId}`;
+    const earlier = approvalId ? await this.state.storage.get(mark) : null;
+    if (earlier) {return json(earlier);}
     const driver = await this.ensureDriver();
     if (await this.inHandover()) {
       return json({ status: "refused", reason: "HANDOVER" } satisfies ActionResult);
     }
     const rawLabel = field(body, "label");
-    const rawApproval = field(body, "approvalId");
     const rawSnapshotId = field(body, "snapshotId");
     const rawFormHash = field(body, "formHash");
     const label = typeof rawLabel === "string" ? rawLabel.slice(0, 80) : "";
-    const approvalId = typeof rawApproval === "string" ? rawApproval : "";
     if (!label || !/^[0-9a-f-]{36}$/i.test(approvalId)) {
       return json({ status: "refused", reason: "APPROVAL_REQUIRED" } satisfies ActionResult, 403);
     }
@@ -393,12 +395,16 @@ export class BrowserSession {
       console.warn(`browser submit refused: intent audit unavailable (${error instanceof Error ? error.name : "Error"})`);
       return json({ status: "refused", reason: "AUDIT_UNAVAILABLE" } satisfies ActionResult);
     }
+    await this.state.storage.put(mark, { status: "unknown" });
     try {
       await driver.clickSubmit(label);
     } catch (error) {
       const code = error instanceof DriverError ? error.code : "CLICK_FAILED";
-      return json({ status: "refused", reason: code } satisfies ActionResult);
+      const refused = { status: "refused", reason: code } satisfies ActionResult;
+      await this.state.storage.put(mark, refused);
+      return json(refused);
     }
+    await this.state.storage.put(mark, { status: "submitted", snapshot: null });
     const after = await driver.snapshot().catch(() => null);
     const snapshot = after ? await toSnapshot(after) : null;
     this.newSnapshotId();

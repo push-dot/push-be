@@ -7,6 +7,7 @@ import { CANCEL_SQL } from "../../gateway/src/routes/conversation-stream.ts";
 import { botsPg } from "../test-support/bots-pg.ts";
 import type { BotsPg, Person } from "../test-support/bots-pg.ts";
 import { everyOrder } from "../test-support/orders.ts";
+import { stopBefore } from "../test-support/stop.ts";
 import type { Side } from "../test-support/orders.ts";
 
 const URL_ = process.env.BILLING_PG_URL;
@@ -94,4 +95,15 @@ test("a card confirmed beside stop, in every order, leaves no live run that was 
 test("a card confirmed beside deleting its chat, in every order, leaves no run of it", skip, async (t) => {
   assert.deepEqual(await orders((line) => t.diagnostic(line), "delete", remove, (answered, removed, rows) =>
     removed === "204" && ["202", "404 NOT_FOUND", "409 APPROVAL_ALREADY_RESOLVED"].includes(answered) && rows.resumes + rows.holds === 0), []);
+});
+
+test("a stop between the answer and its resume job leaves the card to be answered again", skip, async () => {
+  const made = await prepare();
+  const tap = (extra: Parameters<BotsPg["call"]>[4]) =>
+    db!.call(made.user, "POST", `/conversations/${made.room}/approvals/${made.card}`, { optionId: "approve" }, extra, env);
+  const stopped = await tap({ ...stopBefore("INSERT INTO ai_jobs", db!.queryAs(made.user), db!.pg.transaction!), capture: () => {} });
+  assert.equal(stopped.status, 500);
+  assert.deepEqual(await left(made), { card: "PENDING", resumes: 0, live: 0, holds: 0 });
+  assert.equal((await tap({})).status, 202);
+  assert.deepEqual(await left(made), { card: "APPROVED", resumes: 1, live: 1, holds: 1 });
 });

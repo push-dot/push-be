@@ -214,3 +214,22 @@ test("usedOwnKey asks for one own-key run of the session", async () => {
   assert.match(queries[0]?.text ?? "", /FROM code_run_credits WHERE session_id = \$1 AND own_key IS NOT NULL LIMIT 1/);
   assert.deepEqual(queries[0]?.params, ["s"]);
 });
+
+test("an upload's row takes its key off the purge queue in the same statement, and the sweep reads only older keys", async () => {
+  const queries: Array<string> = [];
+  const sql: Sql = {
+    async query(text) {
+      queries.push(text);
+      return text.includes("INSERT INTO code.code_attachments")
+        ? [{ id: "a", owner_user_id: USER, session_id: null, message_id: null, name: "n", media_type: "image/png", kind: "image", size_bytes: 1, object_key: "k", created_at: AT }]
+        : [];
+    },
+    async transaction() { return []; },
+  };
+  const store = postgresStore(sql);
+  await store.queuePurge("k", AT);
+  await store.insertAttachment({ id: "a", ownerUserId: USER, name: "n", mediaType: "image/png", kind: "image", sizeBytes: 1, objectKey: "k", at: AT });
+  await store.pendingPurges(10, AT);
+  assert.match(queries[1], /^WITH kept AS \(DELETE FROM code\.code_attachment_purges WHERE object_key = \$7\)\s+INSERT INTO code\.code_attachments/);
+  assert.match(queries[2], /WHERE created_at < \$2 /);
+});

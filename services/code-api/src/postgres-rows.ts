@@ -198,6 +198,7 @@ export function actionOf(row: JsonObject): Action {
     idempotencyKey: strOrNull(row, "idempotency_key"),
     createdAt: time(row, "created_at"),
     decidedAt: strOrNull(row, "decided_at") ? time(row, "decided_at") : null,
+    triedAt: typeof row.tried_at === "string" ? row.tried_at : null,
   };
 }
 

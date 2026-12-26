@@ -122,8 +122,8 @@ async function checked(file: Attached, check: (pdf: Uint8Array) => Promise<PdfCh
 }
 
 /**
- * Stores one upload for `userId`: the bytes go to R2 first, then the metadata row. If the row cannot be
- * written, the object is deleted again.
+ * Stores one upload for `userId`: the key is queued for deletion, the bytes go to R2, then the metadata row takes
+ * the key off the queue. If the row cannot be written, the object is deleted again.
  */
 export async function storeUpload(
   store: SessionStore, bucket: BlobBucket | undefined, userId: string, bytes: Uint8Array, contentType: string, now: Date,
@@ -141,6 +141,7 @@ export async function storeUpload(
   }
   const id = crypto.randomUUID();
   const objectKey = attachmentKey(userId, id);
+  await store.queuePurge(objectKey, now.toISOString());
   await bucket.put(objectKey, upload.content, { httpMetadata: { contentType: upload.mediaType } });
   try {
     return await store.insertAttachment({
@@ -176,6 +177,8 @@ export async function readAttachments(bucket: BlobBucket | undefined, items: Arr
 
 const PURGE_BATCH = 500;
 const PURGE_ROUNDS = 10;
+/** Longer than any upload takes between its queue entry and its row. */
+const PURGE_AFTER_MS = 15 * 60_000;
 
 /**
  * Cron: removes uploads no message used within a day, then deletes the R2 objects of every removed
@@ -183,9 +186,10 @@ const PURGE_ROUNDS = 10;
  */
 export async function sweepAttachments(store: SessionStore, bucket: BlobBucket, now: Date): Promise<number> {
   await store.deleteStaleAttachments(new Date(now.getTime() - UNUSED_TTL_MS).toISOString());
+  const before = new Date(now.getTime() - PURGE_AFTER_MS).toISOString();
   let removed = 0;
   for (let round = 0; round < PURGE_ROUNDS; round += 1) {
-    const keys = await store.pendingPurges(PURGE_BATCH);
+    const keys = await store.pendingPurges(PURGE_BATCH, before);
     if (!keys.length) {break;}
     await bucket.delete(keys);
     await store.clearPurges(keys);

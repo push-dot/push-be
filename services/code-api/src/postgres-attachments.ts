@@ -4,13 +4,14 @@ import type { AttachmentMeta, SessionStore } from "./types.ts";
 
 const ATTACHMENT_COLUMNS = "id, owner_user_id, session_id, message_id, name, media_type, kind, size_bytes, object_key, created_at";
 
-type AttachmentQueries = Pick<SessionStore, "insertAttachment" | "attachmentUsage" | "deleteUnusedAttachments" | "findAttachments" | "bindAttachments" | "getAttachments" | "deleteStaleAttachments" | "pendingPurges" | "clearPurges" | "sessionAttachments">;
+type AttachmentQueries = Pick<SessionStore, "insertAttachment" | "attachmentUsage" | "deleteUnusedAttachments" | "findAttachments" | "bindAttachments" | "getAttachments" | "deleteStaleAttachments" | "queuePurge" | "pendingPurges" | "clearPurges" | "sessionAttachments">;
 
 export function attachmentQueries(q: Sql["query"]): AttachmentQueries {
   return {
     async insertAttachment(row): Promise<AttachmentMeta> {
       const rows = await q(
-        `INSERT INTO code.code_attachments (id, owner_user_id, name, media_type, kind, size_bytes, object_key, created_at)
+        `WITH kept AS (DELETE FROM code.code_attachment_purges WHERE object_key = $7)
+         INSERT INTO code.code_attachments (id, owner_user_id, name, media_type, kind, size_bytes, object_key, created_at)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
          RETURNING ${ATTACHMENT_COLUMNS}`,
         [row.id, row.ownerUserId, row.name, row.mediaType, row.kind, row.sizeBytes, row.objectKey, row.at],
@@ -61,8 +62,11 @@ export function attachmentQueries(q: Sql["query"]): AttachmentQueries {
     async deleteStaleAttachments(before): Promise<void> {
       await q(`DELETE FROM code.code_attachments WHERE message_id IS NULL AND created_at < $1`, [before]);
     },
-    async pendingPurges(limit): Promise<Array<string>> {
-      const rows = await q(`SELECT object_key FROM code.code_attachment_purges ORDER BY created_at LIMIT $1`, [limit]);
+    async queuePurge(objectKey, at): Promise<void> {
+      await q(`INSERT INTO code.code_attachment_purges (object_key, created_at) VALUES ($1, $2) ON CONFLICT (object_key) DO NOTHING`, [objectKey, at]);
+    },
+    async pendingPurges(limit, before): Promise<Array<string>> {
+      const rows = await q(`SELECT object_key FROM code.code_attachment_purges WHERE created_at < $2 ORDER BY created_at LIMIT $1`, [limit, before]);
       return rows.map((row) => str(row, "object_key"));
     },
     async clearPurges(keys): Promise<void> {
