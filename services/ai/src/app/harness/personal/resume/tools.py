@@ -5,7 +5,7 @@ import io
 import json
 import re
 from types import SimpleNamespace
-from typing import Literal
+from typing import Any, Literal
 from urllib.parse import urlsplit
 from uuid import NAMESPACE_URL, UUID, uuid5
 
@@ -204,6 +204,7 @@ async def _read_github(ctx: ToolContext, args: RepoFileArgs) -> dict:
         return {"error": "NOT_FOUND"}
     lines = text.splitlines()
     start = max(0, args.offset)
+    out: list[Any]
     out, size = [], 0
     for line in lines[start:]:
         if size + len(line) > _GITHUB_PAGE and out:

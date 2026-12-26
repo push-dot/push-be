@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.domain.ui_text import english_text
-from app.harness.personal.resume import closing, graph, phase_model
+from app.harness.personal.resume import closing, phase_model
 from tests.test_harness_resume import (
     _Approvals,
     _base,

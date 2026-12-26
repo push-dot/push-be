@@ -1,9 +1,9 @@
 from uuid import uuid4
 
 import pytest
-from fakeredis.aioredis import FakeRedis
 
 from app.queue.streams import StreamQueue
+from tests.queue_redis import GroupCheckedRedis as FakeRedis
 
 
 class RecordingRedis(FakeRedis):

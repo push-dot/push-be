@@ -115,14 +115,14 @@ async def test_a_turn_is_charged_two_and_a_half_times_the_reported_cost(name, us
 
 
 async def test_both_ways_to_call_the_model_keep_the_cost():
-    gate, _router, model = _turn(DEEPSEEK, _usage(100, 10, 0.001), _usage(100, 10, 0.002))
+    _gate, _router, model = _turn(DEEPSEEK, _usage(100, 10, 0.001), _usage(100, 10, 0.002))
     await model.ainvoke([HumanMessage("hi")])
     await _say(model)
     assert model.turn["spent"] == 3000
 
 
 async def test_a_small_step_is_charged_at_its_own_cost_inside_a_claude_turn():
-    _gate, router, model = _turn(SONNET, _usage(1_000, 10, 0.0021))
+    _gate, _router, model = _turn(SONNET, _usage(1_000, 10, 0.0021))
     await _say(model)
     small = _OpenRouter(_usage(500, 2, 0.00012))
 

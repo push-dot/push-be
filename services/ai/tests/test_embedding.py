@@ -52,7 +52,7 @@ async def test_cache_hits_skip_remote():
     assert first == [[1.0, 1.0], [1.0, 2.0]]
     assert second == [[1.0, 2.0], [1.0, 1.0], [1.0, 3.0]]
     key = cache_key("BAAI/bge-m3", "a")
-    assert key.endswith(hashlib.sha256("BAAI/bge-m3\na".encode()).hexdigest())
+    assert key.endswith(hashlib.sha256(b"BAAI/bge-m3\na").hexdigest())
     assert 0 < await redis.ttl(key) <= 2_592_000
 
 

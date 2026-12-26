@@ -1,7 +1,6 @@
 import { allowedModels, defaultModel, keyCompanyOf } from "../../code-api/src/models.ts";
 import { instanceOf } from "../../code-api/src/sandbox.ts";
 import type { KeyCompany } from "../../code-api/src/models.ts";
-import { codePlan } from "../../code-api/src/plan.ts";
 import { requireAgentConsent } from "./agent-consent.ts";
 import { strictBody } from "./body.ts";
 import { containerHoldMicro } from "./code-run-prices.ts";
@@ -9,11 +8,11 @@ import { CONNECTION_CONSENT_VERSION, requireConnectionConsent, withdrawConnectio
 import { one, query } from "./db.ts";
 import type { Query } from "./db.ts";
 import { HttpError, data, fieldError, noContent, rateLimited } from "./http.ts";
+import { refusalOf, requireOwnKeys } from "./own-keys-access.ts";
 import { ts } from "./page.ts";
 import { allow } from "./ratelimit.ts";
 import { stopOwnKeyRuns } from "./stop-runs.ts";
 import { switchedOff, termsApply } from "./switches.ts";
-import { TERMS_1_4 } from "../../code-api/src/terms.ts";
 import type { Ctx } from "./types.ts";
 import { dataKeyOf, openFields, ringFromEnv, sealFields } from "./vault/crypto.ts";
 
@@ -47,24 +46,7 @@ const CREDIT_MICRO = 6000;
 
 const aadOf = (userId: string, company: KeyCompany): string => `${userId}|code-api-key|${company}`;
 
-type Refusal = "NOT_AVAILABLE" | "PLAN_REQUIRED" | "TERMS_UPDATE_REQUIRED";
-
-/** Why this user cannot use own keys now, or null. */
-const refusalOf = (ctx: Ctx): Refusal | null => {
-  if (switchedOff(ctx.env, "OWN_CODE_KEYS_ENABLED")) {return "NOT_AVAILABLE";}
-  if (!codePlan(ctx.user.plan)) {return "PLAN_REQUIRED";}
-  return termsApply(ctx) ? null : "TERMS_UPDATE_REQUIRED";
-};
-
 export const ownKeysAvailable = (ctx: Ctx): boolean => refusalOf(ctx) === null;
-
-/** Before a key is saved, its agreement is stored or a run starts on it. */
-export const requireOwnKeys = async (ctx: Ctx): Promise<void> => {
-  const refusal = refusalOf(ctx);
-  if (refusal === "NOT_AVAILABLE") {throw new HttpError(403, "FEATURE_DISABLED", "this feature is not available yet");}
-  if (refusal === "PLAN_REQUIRED") {throw new HttpError(403, "PLAN_REQUIRED", "own API keys need the PRO plan", { requiredPlan: "PRO" });}
-  if (refusal) {throw new HttpError(403, refusal, "agree to the current terms first", { version: TERMS_1_4 });}
-};
 
 /** Before a run starts on the user's key: the feature, the agreement for the company and a key that was not refused. */
 export const requireOwnKey = async (ctx: Ctx, model: string): Promise<KeyCompany> => {
@@ -216,4 +198,3 @@ export const dispatchCodeKeys = async (ctx: Ctx, path: string): Promise<Response
   if (company && method === "DELETE") {return deleteKey(ctx, company);}
   return null;
 };
-

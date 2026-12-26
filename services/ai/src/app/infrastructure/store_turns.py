@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from typing import cast
 from uuid import UUID
 
 from app.db import DB
@@ -73,7 +74,7 @@ class TurnStore:
             return []
         return [dict(row) for row in await self.db.q().fetch(_EVENTS, job_ids)]
 
-    async def cards(self, conversation_id: UUID, card_ids: list) -> list[dict]:
+    async def cards(self, conversation_id: UUID | None, card_ids: list) -> list[dict]:
         ids = [found for found in map(_uuid, card_ids) if found is not None]
         if not ids:
             return []
@@ -91,11 +92,11 @@ class TurnStore:
         row = await self.db.q().fetchrow(_BOT_THREAD, user_id, bot_id)
         return None if row is None else dict(row)
 
-    async def turn_messages(self, conversation_id: UUID, job_ids: list[UUID]) -> dict[UUID, dict]:
+    async def turn_messages(self, conversation_id: UUID | None, job_ids: list[UUID]) -> dict[UUID, dict]:
         """The USER and ASSISTANT rows the jobs wrote, by message id."""
         wanted = [make(job) for job in job_ids for make in (user_message_id, assistant_message_id)]
         if not wanted:
             return {}
         rows = [dict(row) for row in await self.db.q().fetch(_TURN_MESSAGES, conversation_id, wanted)]
         await add_unread_reasons(self.db.q(), rows)
-        return {_uuid(row["id"]): row for row in rows}
+        return {cast("UUID", _uuid(row["id"])): row for row in rows}

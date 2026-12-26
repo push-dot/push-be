@@ -2,12 +2,18 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Request
 
-from app.domain.errors import validation_field
 from app.api import schemas as s
-from app.api.deps import (deps,
-    bind_json, current_user, data, optional_query_uuid, page_body,
-    page_request, param_id,
+from app.api.deps import (
+    bind_json,
+    current_user,
+    data,
+    deps,
+    optional_query_uuid,
+    page_body,
+    page_request,
+    param_id,
 )
+from app.domain.errors import validation_field
 
 router = APIRouter()
 

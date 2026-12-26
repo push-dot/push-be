@@ -35,7 +35,7 @@ async def _update_stage(ctx: ToolContext, args: StageArgs) -> dict:
     row = await ctx.db.q().fetchrow(_APPLICATION_FOR_STAGE, args.application_id, ctx.user_id)
     if row is None:
         raise CoreError(404, "NOT_FOUND", "resource not found")
-    body = {"stage": args.stage, "expectedRevision": int(_cell(row, "revision"))}
+    body: dict[str, Any] = {"stage": args.stage, "expectedRevision": int(_cell(row, "revision"))}
     if args.note:
         existing = str(_cell(row, "notes") or "")
         body["notes"] = f"{existing}\n{args.note}" if existing else args.note

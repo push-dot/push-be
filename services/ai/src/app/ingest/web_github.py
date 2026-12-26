@@ -6,6 +6,7 @@ import asyncio
 import logging
 import os
 import re
+from typing import Any
 from urllib.parse import quote
 
 import httpx
@@ -102,7 +103,7 @@ def _commit_head(item: dict) -> dict:
 
 async def fetch_github_commits(owner: str, repo: str, *, author: str = "", path: str = "",
                                per_page: int = 50, transport=None) -> list[dict]:
-    params = {"per_page": per_page}
+    params: dict[str, Any] = {"per_page": per_page}
     if author:
         params["author"] = author
     if path:

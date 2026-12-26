@@ -1,12 +1,12 @@
 from __future__ import annotations
+
 from datetime import datetime
-from typing import Optional
 from uuid import UUID
 
 from app.domain.entities import CalendarEvent, InterviewSession
 from app.domain.pagination import Cursor, Page, new_page
-from app.jsonutil import dump
 from app.infrastructure.store_common import Conds, Store
+from app.jsonutil import dump
 
 _INTERVIEW_COLS = ("id, user_id, revision, application_id, title, scheduled_at, "
                    "duration_minutes, event_id, evidence_ids, company_sources, notes, "
@@ -35,8 +35,8 @@ class InterviewStore(Store):
             f"SELECT {_INTERVIEW_COLS} FROM interviews WHERE id = $1 AND user_id = $2",
             id_, user_id))
 
-    async def list(self, user_id: UUID, application_id: Optional[UUID],
-                   from_: Optional[datetime], to: Optional[datetime], page) -> Page:
+    async def list(self, user_id: UUID, application_id: UUID | None,
+                   from_: datetime | None, to: datetime | None, page) -> Page:
         c = Conds()
         c.add("user_id = {}", user_id)
         if application_id:

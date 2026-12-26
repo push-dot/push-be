@@ -57,7 +57,7 @@ infra/               로컬 compose, VPS 운영 구성
 | `npm test` | 게이트웨이·코어 테스트 |
 | `npm run typecheck` / `npm run contracts` | 타입 검사 / OpenAPI·타입 생성 |
 | `cd services/ai && uv run pytest` | AI 테스트 |
-| `cd services/ai && uv run ruff check . && uv run mypy` | AI 린트 (CI는 실패해도 넘어가요) |
+| `cd services/ai && uv run ruff check . && uv run mypy` | AI 린트 (CI는 ruff나 mypy가 실패하면 멈춰요) |
 
 CI는 `.github/workflows/ci.yml`이 맡아요. 바뀐 경로의 테스트만 돌리고, DB 검사와 VPS compose 검사도 함께 해요.
 

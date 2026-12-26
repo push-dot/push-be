@@ -1,12 +1,12 @@
 """Rows and reads of the credit tests on a migrated Postgres."""
 
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 from app.queue.credits import available_micro, settle_job
 
-NOW = datetime(2026, 11, 9, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 11, 9, 12, 0, tzinfo=UTC)
 
 
 async def grant(pool, amount, user=None, company=None):

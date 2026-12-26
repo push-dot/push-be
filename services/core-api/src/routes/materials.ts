@@ -6,11 +6,11 @@ import { enqueueIngest } from "../jobs/ingest.ts";
 import { pageOf, ts } from "../page.ts";
 import { encodeCursor } from "../time.ts";
 import type { Ctx } from "../types.ts";
-import { botRef, resolveBot } from "./bots.ts";
 import { DEADLINE_EVENT_COLS, ON_DEADLINE_EVENT, deadlineEventSelect } from "./calendar.ts";
 import { archiveDoc, unarchiveDoc } from "./documents.ts";
 import { softDeleteLink, undeleteLink } from "./me.ts";
 import { CITING_EVIDENCE, refuseCited } from "./sources.ts";
+import { botRef, resolveBot } from "./bot-resolve.ts";
 
 const KIND_NAMES = ["file", "document", "posting", "link"] as const;
 type Kind = (typeof KIND_NAMES)[number];

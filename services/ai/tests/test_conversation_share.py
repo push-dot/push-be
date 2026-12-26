@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from fastapi import FastAPI
@@ -29,10 +29,10 @@ MSG_LATE_2 = UUID("00000000-0000-4000-8000-000000000004")
 MSG_EARLY = UUID("00000000-0000-4000-8000-000000000001")
 MSG_MID_HI = UUID("00000000-0000-4000-8000-000000000012")
 MSG_MID_LO = UUID("00000000-0000-4000-8000-000000000011")
-T0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
-T_EARLY = datetime(2026, 1, 2, tzinfo=timezone.utc)
-T_MID = datetime(2026, 1, 3, tzinfo=timezone.utc)
-T_LATE = datetime(2026, 1, 4, tzinfo=timezone.utc)
+T0 = datetime(2026, 1, 1, tzinfo=UTC)
+T_EARLY = datetime(2026, 1, 2, tzinfo=UTC)
+T_MID = datetime(2026, 1, 3, tzinfo=UTC)
+T_LATE = datetime(2026, 1, 4, tzinfo=UTC)
 
 
 def _iso(value: datetime) -> str:

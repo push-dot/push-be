@@ -8,6 +8,7 @@ import logging
 import os
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from typing import Any, cast
 
 from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
 from pydantic import BaseModel, Field
@@ -16,7 +17,7 @@ from app.claimctx import ends_the_run
 from app.domain.resident_number import mask_resident_numbers_in
 from app.framework.models import _content
 from app.framework.untrusted import DATA_RULE, as_data
-from app.harness.evidence_loop.ledger import quoted_in, squash  # noqa: F401 - squash is re-exported for callers
+from app.harness.evidence_loop.ledger import quoted_in
 from app.harness.policy import Tier
 from app.harness.reply_lang import phase_note
 from app.harness.tools import ToolSpec, to_structured_tool
@@ -29,7 +30,7 @@ _FINAL = "도구 없이 지금까지 찾은 것으로 결과 JSON 하나만 써�
 
 Emit = Callable[[dict], None]
 # (args model, run, target line, result line)
-Tool = tuple[type[BaseModel], Callable[[BaseModel], Awaitable[dict]], Callable[[BaseModel], str], Callable[[dict], str]]
+Tool = tuple[type[BaseModel], Callable[[Any], Awaitable[dict]], Callable[[Any], str], Callable[[dict], str]]
 
 
 @dataclass(frozen=True)
@@ -94,9 +95,9 @@ def _derived(chat, tier: str, update: dict):
         def bind_tools(self, tools, **kwargs):
             return _Tier(self.gate, self.user_id, self.ai, self.job_id, self.turn, tools, self.cls)
 
-        async def _open(self, messages, *, tools: bool = True, hold: bool = True):
+        async def _open(self, messages, *, tools: bool = True, hold: bool = True, model: str | None = None):
             await self._hold(messages, chat.ai)
-            return await super()._open(messages, tools=tools, hold=False)
+            return await super()._open(messages, tools=tools, hold=False, model=model)
 
     _Tier.tier = tier
     derived = _Tier(chat.gate, chat.user_id, chat.ai, chat.job_id, chat.turn, chat.tools, chat.cls)
@@ -156,7 +157,7 @@ async def run_subagent(model, name: str, summary: str, system: str, brief: dict,
                        corpus: Corpus, budget: SubBudget, emit: Emit, findings: list[dict]) -> dict:
     """A small tool loop: the subagent picks what to read, keeps findings with `finding`, and answers
     with one JSON object. Calls in one step run together; old tool results are cut to keep it short."""
-    specs = [ToolSpec(tool, Tier.READ, spec[0], _never, lambda _args, tool=tool: tool) for tool, spec in tools.items()]
+    specs = [ToolSpec(tool, Tier.READ, spec[0], _never, cast("Any", lambda _args, tool=tool: tool)) for tool, spec in tools.items()]
     specs.append(ToolSpec("finding", Tier.READ, FindingArgs, _never, lambda _args: "finding"))
     bound = [to_structured_tool(spec) for spec in specs]
     messages: list = [SystemMessage(content=system + "\n\n" + DATA_RULE + phase_note()),
@@ -165,6 +166,7 @@ async def run_subagent(model, name: str, summary: str, system: str, brief: dict,
 
     async def run(call: dict) -> dict:
         tool = call.get("name")
+        args: Any
         if tool == "finding":
             try:
                 args = FindingArgs.model_validate(call.get("args") or {})

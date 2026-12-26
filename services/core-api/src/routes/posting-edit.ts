@@ -1,5 +1,4 @@
 import { isUndefinedColumn, one, query } from "../db.ts";
-import { langOf } from "./agenda.ts";
 import type { JsonObject } from "../json.ts";
 import { enqueueIngest } from "../jobs/ingest.ts";
 import { searchFields } from "../hangul.ts";
@@ -12,6 +11,7 @@ import {
   stringList, imageKeyOf, jsonObject, isJsonObject, postingDto, POSTING_COLS, withPublicStatus,
 } from "./recruiting-shared.ts";
 import { EMPLOYMENT, DRAFT_SOURCE_COL, postingFlags, applicantCountSql } from "./posting-lists.ts";
+import { langOf } from "../reply-lang.ts";
 
 const DRAFT_SOURCES = new Set(["AGENT", "MANUAL"]);
 

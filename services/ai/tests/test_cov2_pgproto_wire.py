@@ -8,7 +8,7 @@ import hashlib
 import hmac
 import math
 import struct
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta, timezone
 from uuid import UUID
 
 import pytest
@@ -177,7 +177,7 @@ class ScramServer:
         client_key = hmac.new(self.salted, b"Client Key", hashlib.sha256).digest()
         stored = hashlib.sha256(client_key).digest()
         client_sig = hmac.new(stored, auth_msg, hashlib.sha256).digest()
-        recovered = bytes(a ^ b for a, b in zip(base64.b64decode(proof_b64), client_sig))
+        recovered = bytes(a ^ b for a, b in zip(base64.b64decode(proof_b64), client_sig, strict=False))
         self.proof_ok = hashlib.sha256(recovered).digest() == stored
         server_key = hmac.new(self.salted, b"Server Key", hashlib.sha256).digest()
         sig = hmac.new(server_key, auth_msg, hashlib.sha256).digest()
@@ -294,12 +294,12 @@ async def test_fetch_decodes_typed_columns():
             ("at", 1184), ("ids", 2951), ("null", 25), ("missing", 25)]
     c = conn(msg(b"1"), msg(b"2"), rowdesc(*cols),
              datarow(str(U1).encode(), b"7", b"t", b'{"a": 1}', b"\\x00ff",
-                     b"2026-10-17 12:30:00+00", ("{%s,%s}" % (U1, U2)).encode(), None),
+                     b"2026-10-17 12:30:00+00", f"{{{U1},{U2}}}".encode(), None),
              complete("SELECT 1"), READY)
     row = await c.fetchrow("SELECT ...")
     assert dict(row) == {
         "id": U1, "n": 7, "flag": True, "note": {"a": 1}, "blob": b"\x00\xff",
-        "at": datetime(2026, 10, 17, 12, 30, tzinfo=timezone.utc),
+        "at": datetime(2026, 10, 17, 12, 30, tzinfo=UTC),
         "ids": [U1, U2], "null": None, "missing": None,
     }
 
@@ -419,7 +419,7 @@ async def test_failed_rollback_marks_connection_closed():
     (1700, "12.50", 12.5),
     (114, "[1, 2]", [1, 2]),
     (1082, "2026-10-17", date(2026, 10, 17)),
-    (1114, "2026-10-17 12:30:00", datetime(2026, 10, 17, 12, 30, tzinfo=timezone.utc)),
+    (1114, "2026-10-17 12:30:00", datetime(2026, 10, 17, 12, 30, tzinfo=UTC)),
     (17, "\\x6869", b"hi"),
     (17, "zz", b"zz"),
     (1009, '{a,"b,c","d\\"e",""}', ["a", "b,c", 'd"e', ""]),
@@ -462,9 +462,9 @@ class _Custom:
     (datetime(2026, 1, 2, tzinfo=timezone(timedelta(hours=9))),
      (0, b"2026-01-02T00:00:00+09:00")),
     (bytearray(b"\x00\xff"), (17, b"\\x00ff")),
-    ({"k": U1}, (3802, ('{"k": "%s"}' % U1).encode())),
+    ({"k": U1}, (3802, f'{{"k": "{U1}"}}'.encode())),
     ([], (2951, b"{}")),
-    ((U1, U2), (2951, ("{%s,%s}" % (U1, U2)).encode())),
+    ((U1, U2), (2951, f"{{{U1},{U2}}}".encode())),
     ([1, True, 3], (1016, b"{1,1,3}")),
     (["a", 'b"c', 1], (1009, b'{"a","b\\"c","1"}')),
     (_Custom(), (0, b"custom")),
@@ -572,6 +572,6 @@ async def test_scram_rejects_ok_without_a_final_message():
 
 def test_array_null_elements():
     assert _parse_array('{a,NULL,"NULL"}') == ["a", None, "NULL"]
-    assert _decode_text(2951, "{%s,NULL}" % U1) == [U1, None]
+    assert _decode_text(2951, f"{{{U1},NULL}}") == [U1, None]
     assert _decode_text(1007, "{1,NULL}") == [1, None]
     assert _bind_param(["a", None]) == (1009, b'{"a",NULL}')

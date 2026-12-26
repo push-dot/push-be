@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Optional
 from uuid import UUID
 
 from app.clock import utcnow
@@ -24,7 +23,7 @@ from app.infrastructure.store_conversations import ConversationStore
 from app.infrastructure.store_documents import DocumentStore
 from app.infrastructure.store_evidence import EvidenceStore
 from app.infrastructure.store_operations import OperationStore
-from app.jobs import get_job_scheduler, set_job_scheduler
+from app.jobs import Scheduler, get_job_scheduler, set_job_scheduler
 from app.rag.store import RagNodeStore
 
 _LIVE_EVENT_TYPES = frozenset(
@@ -160,11 +159,11 @@ class ConversationService:
         self.application_svc = application_svc
         self.interviews = InterviewService(db, ai)
         self._sem = asyncio.Semaphore(MAX_INFLIGHT_JOBS)
-        self._worker_task: Optional[asyncio.Task] = None
+        self._worker_task: asyncio.Task | None = None
         self._inflight: set[asyncio.Task] = set()
         self._wake = asyncio.Event()
         self._scheduler_installed = False
-        self._prev_scheduler = None
+        self._prev_scheduler: Scheduler | None = None
         self._checkpointer = checkpointer
 
     @property

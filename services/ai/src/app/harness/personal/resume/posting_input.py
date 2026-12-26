@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from typing import Any
 
 from app.domain.posting_text import (
     posting_terms,
@@ -22,6 +23,7 @@ _POSTING_CAP = 6000
 
 def _job_terms(analysis: dict) -> list:
     jobs = analysis.get("jobs") if isinstance(analysis, dict) else None
+    nodes: list[Any]
     if isinstance(jobs, dict):
         nodes = [jobs]
     elif isinstance(jobs, list):
@@ -97,8 +99,8 @@ def _gathered(nodes: list[dict], *keys: str) -> list[str]:
 
 
 def _posting_page_text(inputs: dict) -> str:
-    pages = inputs.get("pages") if isinstance(inputs.get("pages"), dict) else {}
-    posting = inputs.get("posting") if isinstance(inputs.get("posting"), dict) else {}
+    pages: Any = inputs.get("pages") if isinstance(inputs.get("pages"), dict) else {}
+    posting: Any = inputs.get("posting") if isinstance(inputs.get("posting"), dict) else {}
     chunks = [posting.get("description")] + [
         body for url, body in pages.items() if "github.com" not in str(url).lower()
     ]
@@ -113,7 +115,7 @@ def normalize_analysis(inputs: dict, output: dict) -> dict:
     required = _gathered(nodes, "requirements", "required")
     preferred = _gathered(nodes, "preferred")
     keywords = _gathered(nodes, "keywords")
-    posting = bag.get("posting") if isinstance(bag.get("posting"), dict) else {}
+    posting: Any = bag.get("posting") if isinstance(bag.get("posting"), dict) else {}
     if not (required or preferred or keywords):
         if posting.get("requirements") or posting.get("preferred"):
             required = _gathered([posting], "requirements")
@@ -135,7 +137,7 @@ def normalize_analysis(inputs: dict, output: dict) -> dict:
     return {**rest, "jobs": job}
 
 
-def posting_unreadable(inputs: dict, analysis: dict | None) -> bool:
+def posting_unreadable(inputs: dict | None, analysis: dict | None) -> bool:
     found = analysis if isinstance(analysis, dict) else {}
     bag = inputs if isinstance(inputs, dict) else {}
     steps, _added = analyze_steps(bag, found)
@@ -187,7 +189,7 @@ def _has_posting(state) -> bool:
     inputs = state.get("inputs") if isinstance(state.get("inputs"), dict) else {}
     if any(inputs.get(key) for key in ("postingId", "posting", "requirements")):
         return True
-    pages = inputs.get("pages") if isinstance(inputs.get("pages"), dict) else {}
+    pages: Any = inputs.get("pages") if isinstance(inputs.get("pages"), dict) else {}
     if any("github.com" not in str(url).lower() for url in pages):
         return True
     return any(_fit_posting(state).values())
@@ -241,7 +243,7 @@ def _readable_posting_page(inputs: dict) -> bool:
     Apply the same test to the prefetched text: an empty fetch or a JS shell yields none, so
     intake must still ask for the posting.
     """
-    pages = inputs.get("pages") if isinstance(inputs.get("pages"), dict) else {}
+    pages: Any = inputs.get("pages") if isinstance(inputs.get("pages"), dict) else {}
     text = "\n".join(
         body
         for url, body in pages.items()
@@ -257,11 +259,11 @@ async def _remember_pasted_posting(db, user_id, state, text) -> str | None:
     """The stage-one reader saves URL pages; this saves a posting the user pasted as text."""
     pasted = str(text or "").strip()
     bag = state if isinstance(state, dict) else {}
-    inputs = bag.get("inputs") if isinstance(bag.get("inputs"), dict) else {}
+    inputs: Any = bag.get("inputs") if isinstance(bag.get("inputs"), dict) else {}
     if not pasted or inputs.get("postingId"):
         return None
-    analysis = bag.get("analysis") if isinstance(bag.get("analysis"), dict) else {}
-    jobs = analysis.get("jobs") if isinstance(analysis.get("jobs"), dict) else {}
+    analysis: Any = bag.get("analysis") if isinstance(bag.get("analysis"), dict) else {}
+    jobs: Any = analysis.get("jobs") if isinstance(analysis.get("jobs"), dict) else {}
     title = str(jobs.get("title") or "").strip()
     if not title:
         title = next((line.strip() for line in pasted.splitlines() if line.strip()), "")

@@ -1,4 +1,5 @@
 from __future__ import annotations
+
 VALIDATION = "VALIDATION_ERROR"
 UNAUTHENTICATED = "UNAUTHENTICATED"
 TOKEN_EXPIRED = "TOKEN_EXPIRED"
@@ -39,6 +40,8 @@ EMPTY_REPLY = "EMPTY_REPLY"
 
 
 class DomainError(Exception):
+    charged: bool  # set only on an error of a turn: whether the turn used any tokens
+
     def __init__(self, status: int, code: str, message: str, details: dict | None = None):
         super().__init__(f"{code}: {message}")
         self.status = status

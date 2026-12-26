@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta
-from typing import Optional
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -27,8 +26,8 @@ class User(Model):
     locale: str = "ko"
     plan: str = Field(exclude=True, default="FREE")
     subscription_status: str = Field(exclude=True, default="NONE")
-    stripe_customer_id: Optional[str] = Field(exclude=True, default=None)
-    period_ends_at: Optional[datetime] = Field(exclude=True, default=None)
+    stripe_customer_id: str | None = Field(exclude=True, default=None)
+    period_ends_at: datetime | None = Field(exclude=True, default=None)
     created_at: datetime
 
 
@@ -50,7 +49,7 @@ class IdempotencyRecord(BaseModel):
     method: str
     path: str
     request_hash: str
-    response_status: Optional[int] = None
-    response_body: Optional[bytes] = None
-    response_headers: Optional[list] = None
+    response_status: int | None = None
+    response_body: bytes | None = None
+    response_headers: list | None = None
     created_at: datetime

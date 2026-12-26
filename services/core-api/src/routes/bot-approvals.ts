@@ -2,7 +2,7 @@ import { one, query } from "../db.ts";
 import { HttpError, data, fieldError, noContent, requireUuid } from "../http.ts";
 import { ts } from "../page.ts";
 import type { Ctx } from "../types.ts";
-import { resolveBot } from "./bots.ts";
+import { resolveBot } from "./bot-resolve.ts";
 
 const notFound = (): HttpError => new HttpError(404, "NOT_FOUND", "resource not found");
 

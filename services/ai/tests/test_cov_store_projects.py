@@ -5,9 +5,12 @@ import pytest
 from app.db import ConflictError, NotFoundError
 from app.domain.entities import BLUEPRINT_ARCHIVED, CliRun, ProjectBlueprint, ProjectEvidence
 from app.infrastructure.store_projects import (
-    _BP_COLS, _PEV_COLS, _RUN_COLS, ProjectStore,
+    _BP_COLS,
+    _PEV_COLS,
+    _RUN_COLS,
+    ProjectStore,
 )
-from tests.cov_fakes import USER,assert_scoped, entity, fake_db, row
+from tests.cov_fakes import USER, assert_scoped, entity, fake_db, row
 
 PROJECT = uuid4()
 

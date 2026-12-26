@@ -2,13 +2,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Optional
 from uuid import UUID, uuid4
 
 from app.clock import utcnow
 from app.db import DB, NotFoundError
 from app.domain import entities as ent
 from app.domain.errors import integration_required, internal, unreadable_source, validation_field
+from app.domain.pagination import Page
 from app.domain.resident_number import mask_resident_numbers
 from app.domain.validators import code_point_len, hash_bytes, validate_https_url
 from app.infrastructure.store_evidence import EvidenceStore, SourceStore
@@ -36,8 +36,8 @@ async def request_ingest(core, user_id: UUID, target: dict) -> None:
 
 
 def validate_evidence_input(kind: str, title: str, source_text: str,
-                            source_url: Optional[str], skills: list[str],
-                            supersedes_id: Optional[UUID]) -> None:
+                            source_url: str | None, skills: list[str],
+                            supersedes_id: UUID | None) -> None:
     if not ent.valid_evidence_kind(kind):
         raise validation_field("kind", "unsupported kind")
     if not 1 <= len(title) <= 200:
@@ -52,7 +52,7 @@ def validate_evidence_input(kind: str, title: str, source_text: str,
         try:
             validate_https_url(source_url)
         except ValueError:
-            raise validation_field("sourceUrl", "must be an http(s) URL without credentials")
+            raise validation_field("sourceUrl", "must be an http(s) URL without credentials") from None
 
 
 class EvidenceService:
@@ -63,14 +63,14 @@ class EvidenceService:
         self.ops = OperationStore(db)
         self.core = None
 
-    async def list(self, user_id: UUID, kind: Optional[str], query: str, page) -> ent.Page:
+    async def list(self, user_id: UUID, kind: str | None, query: str, page) -> Page:
         try:
             return await self.evidence.list(user_id, kind, query, page)
-        except Exception:
-            raise internal()
+        except Exception as err:
+            raise internal() from err
 
-    async def import_(self, user_id: UUID, source_id: Optional[UUID], text: str,
-                      source_url: Optional[str], content_hash: str,
+    async def import_(self, user_id: UUID, source_id: UUID | None, text: str,
+                      source_url: str | None, content_hash: str,
                       format_: str, kind: str = "", title: str = "") -> ent.Operation:
         if format_ not in IMPORT_FORMATS:
             raise validation_field("format", "unsupported format")
@@ -80,7 +80,7 @@ class EvidenceService:
             try:
                 validate_https_url(source_url)
             except ValueError:
-                raise validation_field("sourceUrl", "must be an http(s) URL without credentials")
+                raise validation_field("sourceUrl", "must be an http(s) URL without credentials") from None
         if source_id is not None and not text:
             text = await self._source_text(user_id, source_id)
         now = utcnow()
@@ -107,13 +107,13 @@ class EvidenceService:
         try:
             src = await self.sources.get(user_id, source_id)
         except NotFoundError:
-            raise validation_field("sourceId", "source not found")
-        except Exception:
-            raise internal()
+            raise validation_field("sourceId", "source not found") from None
+        except Exception as err:
+            raise internal() from err
         try:
             data = await self.sources.content(user_id, source_id)
-        except Exception:
-            raise internal()
+        except Exception as err:
+            raise internal() from err
         if not data:
             raise unreadable_source()
         if src.mime_type == "application/pdf":
@@ -134,7 +134,7 @@ class EvidenceService:
         raise validation_field(
             "sourceId", "cannot extract text from " + src.mime_type)
 
-    async def _persist_import_result(self, op: ent.Operation) -> Optional[UUID]:
+    async def _persist_import_result(self, op: ent.Operation) -> UUID | None:
         if op.status != ent.OP_SUCCEEDED or op.result is None:
             return None
         ev_list = (op.result.value or {}).get("evidence") or []
@@ -186,7 +186,7 @@ class EvidenceService:
         op.status = ent.OP_SUCCEEDED
         op.updated_at = now
 
-    async def complete_import_input(self, op: ent.Operation, fields: dict) -> Optional[UUID]:
+    async def complete_import_input(self, op: ent.Operation, fields: dict) -> UUID | None:
         p = op.pending_payload if isinstance(op.pending_payload, dict) else {}
         allowed = {f.name for f in (op.input_request.fields if op.input_request else [])}
         for k, v in fields.items():

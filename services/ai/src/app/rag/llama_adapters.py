@@ -37,7 +37,7 @@ class TeiRerank(BaseNodePostprocessor):
     _reranker: Any = PrivateAttr()
 
     def __init__(self, reranker: Any, top_n: int = 5, **kwargs: Any) -> None:
-        super().__init__(top_n=top_n, **kwargs)
+        super().__init__(top_n=top_n, **kwargs)  # type: ignore[call-arg]  # pydantic model: top_n is a field
         self._reranker = reranker
 
     def _postprocess_nodes(
@@ -55,7 +55,7 @@ class TeiRerank(BaseNodePostprocessor):
         scores = await self._reranker.rerank(query, texts)
         if len(scores) != len(nodes):
             raise ValueError(
-                "reranker returned %d scores for %d nodes" % (len(scores), len(nodes)))
+                f"reranker returned {len(scores)} scores for {len(nodes)} nodes")
         order = sorted(
             range(len(nodes)), key=lambda index: scores[index], reverse=True)[: self.top_n]
         return [

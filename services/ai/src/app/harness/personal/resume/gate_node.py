@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import json
+from typing import cast
 from uuid import (
+    UUID,
     uuid4,
 )
 
@@ -162,7 +164,7 @@ async def accepted(run: ResumeRun, current: dict, gate_id: str, answer: dict) ->
         blueprint_id = uuid4()
         title = str(project.get("title") or project.get("name") or "").strip() or "프로젝트 기획서"
         await ProjectStore(run.db).create_graph_blueprint(
-            blueprint_id, merged.get("user_id"), merged.get("conversation_id"), title, project
+            blueprint_id, cast("UUID", merged.get("user_id")), merged.get("conversation_id"), title, project
         )
         update["blueprint_id"] = str(blueprint_id)
         merged = {**merged, "blueprint_id": str(blueprint_id)}

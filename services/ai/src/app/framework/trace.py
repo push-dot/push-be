@@ -7,6 +7,7 @@ behaviour.
 from __future__ import annotations
 
 from contextvars import ContextVar
+from typing import Literal
 
 _trace_id: ContextVar[str | None] = ContextVar("trace_id", default=None)
 
@@ -21,7 +22,7 @@ class _TraceBinding:
     def __enter__(self) -> str | None:
         return self.value
 
-    def __exit__(self, *_exc: object) -> bool:
+    def __exit__(self, *_exc: object) -> Literal[False]:
         _trace_id.reset(self._token)
         return False
 

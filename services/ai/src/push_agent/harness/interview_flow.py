@@ -5,13 +5,13 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from app.harness.evidence_loop.final import Final, render
+from app.harness.evidence_loop.subagent import line
+from app.harness.tools import emit
 from push_agent.harness import nodes
 from push_agent.harness.flow_run import FlowRun
 from push_agent.harness.flow_values import _done, _title_key, flow_of, kit_text, plan_allows
 from push_agent.harness.schemas import Flag, InterviewKit
-from app.harness.evidence_loop.final import Final, render
-from app.harness.evidence_loop.subagent import line
-from app.harness.tools import emit
 from push_agent.infrastructure.store_employer import posting_text
 
 

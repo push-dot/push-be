@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import re
 from collections.abc import Awaitable
+from typing import Any
 
 from pydantic import BaseModel, Field
 
@@ -115,6 +116,7 @@ class _Repo(Corpus):
             self.texts[path] = text
         lines = self.texts[path].splitlines()
         start = max(0, offset)
+        out: list[Any]
         out, size, end = [], 0, start
         for line in lines[start:]:
             if size + len(line) > _PAGE_CHARS and out:

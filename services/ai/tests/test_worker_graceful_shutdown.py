@@ -7,10 +7,10 @@ import contextlib
 import logging
 
 import pytest
-from fakeredis.aioredis import FakeRedis
 
 from app.db import is_pool_closed_error
 from app.queue.worker import JobContext
+from tests.queue_redis import GroupCheckedRedis as FakeRedis
 from tests.test_queue_worker import FIRST, MemoryJobs, queued, worker
 
 

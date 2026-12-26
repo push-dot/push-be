@@ -1,6 +1,7 @@
-from typing import Any
+from typing import Any, cast
 from uuid import UUID, uuid4
 
+from app.db import DB
 from app.domain.errors import DomainError
 from app.domain.profile_draft import draft_to_document
 from app.domain.resident_number import mask_resident_numbers
@@ -33,11 +34,11 @@ class _QueryDB:
 
 
 def _sources(query) -> SourceStore:
-    return SourceStore(_QueryDB(query))
+    return SourceStore(cast("DB", _QueryDB(query)))
 
 
 def _attachments(query) -> AttachmentStore:
-    return AttachmentStore(_QueryDB(query))
+    return AttachmentStore(cast("DB", _QueryDB(query)))
 
 
 async def _ocr_or_consent(db, user_id, source_id, **kw) -> tuple[str, str | None]:
@@ -85,7 +86,7 @@ async def reindex_all(query, store, ingestor, heartbeat, config=None) -> int:
             text = source["text"]
             quality = source["text_quality"]
             if source.get("resident_number"):
-                await source_store.drop_original(_uuid(row["user_id"]), row["id"], text)
+                await source_store.drop_original(cast("UUID", _uuid(row["user_id"])), row["id"], text)
             elif quality == UNREADABLE:
                 recovered, _ = await _ocr_or_consent(
                     _QueryDB(query), _uuid(row["user_id"]), row["id"],
@@ -93,7 +94,7 @@ async def reindex_all(query, store, ingestor, heartbeat, config=None) -> int:
                 if recovered:
                     text = recovered
                     quality = assess_text_quality(text)
-            await source_store.set_text_quality(_uuid(row["user_id"]), row["id"], quality)
+            await source_store.set_text_quality(cast("UUID", _uuid(row["user_id"])), row["id"], quality)
             await ingestor.ingest_text(
                 Tenant(user_id=_uuid(row["user_id"])), "source", row["id"], text)
         else:
@@ -226,12 +227,12 @@ def make_ingest(query, store, ingestor, *, parse_draft=None, config=None):
             blocked = None
             # Before the quality is set: a client takes a set quality as "the file has been checked".
             if source.get("resident_number"):
-                await sources.drop_original(user_id, source_id, text)
+                await sources.drop_original(cast("UUID", user_id), source_id, text)
             elif quality == UNREADABLE:
                 text, blocked = await _ocr_or_consent(
                     sources, user_id, source_id, config=config, plan="FREE")
                 quality = assess_text_quality(text) if text else UNREADABLE
-            await sources.set_text_quality(user_id, source_id, quality)
+            await sources.set_text_quality(cast("UUID", user_id), source_id, quality)
             if quality == UNREADABLE:
                 await ingestor.ingest_text(
                     Tenant(user_id=user_id, company_id=company_id), "source", source_id, "")

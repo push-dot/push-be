@@ -6,6 +6,7 @@ import asyncio
 import logging
 import os
 from collections.abc import Awaitable, Callable
+from typing import Any
 from urllib.parse import urldefrag
 
 from app.ingest.web_address import _PORTS, AllowHop, _assert_public_sync, _resolve_public
@@ -185,8 +186,8 @@ async def _render_with_browser(
             args = list(_CHROMIUM_ARGS)
             if os.environ.get("PLAYWRIGHT_NO_SANDBOX") == "1":
                 args += ["--no-sandbox", "--disable-dev-shm-usage"]
-            launch = {"proxy": {"server": f"http://127.0.0.1:{proxy_port}"},
-                      "args": args}
+            launch: dict[str, Any] = {"proxy": {"server": f"http://127.0.0.1:{proxy_port}"},
+                                      "args": args}
             browser = await p.chromium.launch(**launch)
             try:
                 page = await browser.new_page(

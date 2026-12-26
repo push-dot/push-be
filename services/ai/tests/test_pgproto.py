@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import os
 import socket
 import ssl
 import struct
 import subprocess
 import threading
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
@@ -87,17 +88,16 @@ async def test_roundtrip_types_transaction_and_unique():
             "blob bytea, at timestamptz, ids uuid[], tags jsonb)")
         uid = uuid4()
         other = uuid4()
-        when = datetime(2026, 10, 17, 12, 30, tzinfo=timezone.utc)
-        async with pool.acquire() as conn:
-            async with conn.transaction():
-                await conn.execute(
-                    f"INSERT INTO {name} (id, n, flag, note, blob, at, ids, tags) "
-                    "VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
-                    uid, 7, True, {"a": 1}, b"\x00\xff", when, [uid, other], [])
-                row = await conn.fetchrow(
-                    f"SELECT id, n, flag, note, blob, at, ids, tags "
-                    f"FROM {name} WHERE id=$1",
-                    uid)
+        when = datetime(2026, 10, 17, 12, 30, tzinfo=UTC)
+        async with pool.acquire() as conn, conn.transaction():
+            await conn.execute(
+                f"INSERT INTO {name} (id, n, flag, note, blob, at, ids, tags) "
+                "VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
+                uid, 7, True, {"a": 1}, b"\x00\xff", when, [uid, other], [])
+            row = await conn.fetchrow(
+                f"SELECT id, n, flag, note, blob, at, ids, tags "
+                f"FROM {name} WHERE id=$1",
+                uid)
         assert row["id"] == uid
         assert row["n"] == 7
         assert row["flag"] is True
@@ -109,12 +109,11 @@ async def test_roundtrip_types_transaction_and_unique():
         assert await pool.fetchval(f"SELECT count(*) FROM {name}") == 1
 
         with pytest.raises(RuntimeError):
-            async with pool.acquire() as conn:
-                async with conn.transaction():
-                    await conn.execute(
-                        f"INSERT INTO {name} (id, n, flag) VALUES ($1,$2,$3)",
-                        uuid4(), 1, False)
-                    raise RuntimeError("rollback")
+            async with pool.acquire() as conn, conn.transaction():
+                await conn.execute(
+                    f"INSERT INTO {name} (id, n, flag) VALUES ($1,$2,$3)",
+                    uuid4(), 1, False)
+                raise RuntimeError("rollback")
         assert await pool.fetchval(f"SELECT count(*) FROM {name}") == 1
 
         with pytest.raises(UniqueViolationError):
@@ -286,6 +285,10 @@ def _self_signed(tmp: Path) -> tuple[Path, Path]:
     return cert, key
 
 
+def _has_openssl() -> bool:
+    return subprocess.run(["openssl", "version"], capture_output=True).returncode == 0
+
+
 def _listen() -> socket.socket:
     sock = socket.create_server(("127.0.0.1", 0))
     sock.settimeout(10)
@@ -293,8 +296,7 @@ def _listen() -> socket.socket:
 
 
 async def test_tcp_tls_is_started_by_asyncio_not_a_prewrapped_socket(tmp_path, monkeypatch):
-    openssl = subprocess.run(["openssl", "version"], capture_output=True)
-    if openssl.returncode != 0:
+    if not _has_openssl():
         pytest.skip("openssl is not available")
     cert, key = _self_signed(tmp_path)
     server_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -317,10 +319,8 @@ async def test_tcp_tls_is_started_by_asyncio_not_a_prewrapped_socket(tmp_path, m
                 finally:
                     tls.close()
             finally:
-                try:
+                with contextlib.suppress(OSError):
                     conn.close()
-                except OSError:
-                    pass
         except Exception as exc:
             seen["error"] = exc
         finally:

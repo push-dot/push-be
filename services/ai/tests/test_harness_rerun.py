@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from typing import ClassVar
 
 import httpx
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
@@ -19,7 +20,7 @@ POSTING = "11111111-1111-4111-8111-111111111111"
 
 
 class SeenLC(ScriptedLC):
-    seen: list = []
+    seen: ClassVar[list] = []
 
     async def ainvoke(self, messages, **kwargs):
         type(self).seen.append(list(messages))

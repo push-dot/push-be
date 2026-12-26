@@ -1,12 +1,8 @@
 """Questions to the person and their answers."""
 from __future__ import annotations
 
-from collections.abc import (
-    Mapping,
-)
-from typing import (
-    Any,
-)
+from collections.abc import Mapping
+from typing import Any
 from uuid import (
     NAMESPACE_URL,
     UUID,
@@ -24,9 +20,7 @@ from app.harness.evidence_loop.ask import (
     ask_title,
     needs_ask,
 )
-from app.harness.evidence_loop.subagent import (
-    squash,
-)
+from app.harness.evidence_loop.ledger import squash
 from app.harness.personal.resume.file_names import (
     resume_source,
 )
@@ -49,7 +43,7 @@ _PREVENTION_IDS = (
     "maintainability",
     "data_integrity",
 )
-_GATES = {
+_GATES: dict[str, dict[str, Any]] = {
     "mode_select": {
         "title": "어떻게 진행할까요?",
         "recommended": "resume_based",
@@ -209,13 +203,13 @@ _GATES = {
 }
 
 
-def _ask_of(state: dict) -> dict:
-    analysis = state.get("analysis") if isinstance(state.get("analysis"), dict) else {}
+def _ask_of(state: Mapping[str, Any]) -> dict:
+    analysis: Any = state.get("analysis") if isinstance(state.get("analysis"), dict) else {}
     ask = analysis.get("ask")
     return ask if isinstance(ask, dict) else {}
 
 
-def _gate_options(state: dict, phase: str) -> list[dict]:
+def _gate_options(state: Mapping[str, Any], phase: str) -> list[dict]:
     if phase == "ask":
         options = [str(item).strip() for item in _ask_of(state).get("options") or [] if str(item).strip()]
         return [{"id": f"o{index}", "label": label} for index, label in enumerate(options[:3], 1)]
@@ -246,7 +240,7 @@ _TEMPLATE_MAKE = {
 }
 
 
-def _choice_id(state: dict, phase: str, *, cycle: int | None = None) -> str:
+def _choice_id(state: Mapping[str, Any], phase: str, *, cycle: int | None = None) -> str:
     seed = f"push:resume-gate:{state.get('conversation_id')}:{state.get('job_id')}:{phase}"
     epoch = int(state.get("gate_epoch") or 0)
     if epoch:
@@ -286,7 +280,7 @@ def _answered_ask(current: dict, answer: dict) -> dict:
 
 
 def _choice(
-    state: dict,
+    state: Mapping[str, Any],
     phase: str,
     *,
     auto: bool,
@@ -374,7 +368,7 @@ async def _save_choice(db: Any, state: Mapping[str, Any], event: dict[str, Any])
     return True
 
 
-def _targets(state: dict) -> list[str]:
+def _targets(state: Mapping[str, Any]) -> list[str]:
     picked = [str(item) for item in (state.get("output_targets") or []) if str(item) in _TARGET_IDS]
     return picked or ["resume"]
 
@@ -388,7 +382,7 @@ def _strategy_items(output: dict) -> list[dict]:
     return [{"id": f"s{index}", **item} for index, item in enumerate(sections or [], 1) if isinstance(item, dict)]
 
 
-def strategy_asks(output: dict, said: list[str]) -> list[dict]:
+def strategy_asks(output: dict, said: list[str]) -> list[Any]:
     """Sections the plan removes or condenses that the user named in their own words: the only ask."""
     heard = [squash(text).casefold() for text in said]
     items = []
@@ -401,8 +395,8 @@ def strategy_asks(output: dict, said: list[str]) -> list[dict]:
     return needs_ask(items)
 
 
-def _strategy_ask(state: dict) -> list[dict]:
-    strategy = state.get("strategy") if isinstance(state.get("strategy"), dict) else {}
+def _strategy_ask(state: Mapping[str, Any]) -> list[Any]:
+    strategy: Any = state.get("strategy") if isinstance(state.get("strategy"), dict) else {}
     items = strategy.get("ask_items")
     return [item for item in items if isinstance(item, dict)] if isinstance(items, list) else []
 

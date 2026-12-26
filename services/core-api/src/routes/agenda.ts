@@ -7,6 +7,8 @@ import { decodeCursor, encodeCursor } from "../time.ts";
 import type { Ctx } from "../types.ts";
 import { VAULT_KINDS } from "../vault/guards.ts";
 import { vaultFrame } from "./vault-requests.ts";
+import { langOf } from "../reply-lang.ts";
+import type { Lang } from "../reply-lang.ts";
 
 const SECTIONS = ["needs_me", "in_progress", "done_today"] as const;
 type Section = (typeof SECTIONS)[number];
@@ -42,7 +44,6 @@ const SUGGESTION_ROWS = `SELECT id, bot_id, item_key, title, body, source_kind, 
 
 const APPLICATION_ROWS = `SELECT id, company FROM applications WHERE user_id = $1 AND id = ANY($2::uuid[])`;
 
-export type Lang = "ko" | "en";
 type Title = { ko: string; en: string };
 
 const CHECK_TITLES = new Map<string, Title>([
@@ -73,13 +74,6 @@ const SUGGESTION_ACTION_LABELS = {
   dismiss: { ko: "관심 없어요", en: "Not interested" },
 } as const;
 const OPERATION_TITLE_FALLBACK: Title = { ko: "작업", en: "Task" };
-
-export const langOf = (acceptLanguage: string | null, userLocale: string | null | undefined): Lang => {
-  const first = (acceptLanguage ?? "").split(",")[0]?.trim().toLowerCase() ?? "";
-  if (first.startsWith("en")) {return "en";}
-  if (first.startsWith("ko")) {return "ko";}
-  return (userLocale ?? "").toLowerCase().startsWith("en") ? "en" : "ko";
-};
 
 const UNCHECKED_CHECKS = `SELECT a.id, k.key, a.updated_at
   FROM applications a

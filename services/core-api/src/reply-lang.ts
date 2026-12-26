@@ -7,3 +7,10 @@ export const waitingText = (lang: Lang): string => (lang === "en" ? "Waiting" : 
 
 export const aheadText = (lang: Lang, ahead: number): string =>
   lang === "en" ? `${ahead} ahead of you` : `앞에 ${ahead}개 대기`;
+
+export const langOf = (acceptLanguage: string | null, userLocale: string | null | undefined): Lang => {
+  const first = (acceptLanguage ?? "").split(",")[0]?.trim().toLowerCase() ?? "";
+  if (first.startsWith("en")) {return "en";}
+  if (first.startsWith("ko")) {return "ko";}
+  return (userLocale ?? "").toLowerCase().startsWith("en") ? "en" : "ko";
+};

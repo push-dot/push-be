@@ -553,6 +553,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/email/signup/invite": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sign up through a company invitation
+         * @description For an invited person without an account: creates an EMPLOYER user with the invitation's email (taken as verified) as MEMBER of the inviting company, accepts the invitation and logs in. Email, company and role come from the invitation only; any other body field is ignored. Show GET /companies/invites/{token} first. 404 NOT_FOUND, the same for an unknown, expired, used, deleted or replaced token and for a company pending deletion. 409 EMAIL_TAKEN (details.accountType) when a user already has the email: the invitation stays open, so sign in and POST /companies/invites/{token}/accept. 400 VALIDATION_ERROR (details.field displayName, password, agreeTerms, termsVersion) before the token is read. 429 RATE_LIMITED (details.retryAfterSec 60) after 10 per minute from one IP.
+         */
+        post: operations["postAuthEmailSignupInvite"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/email/signup/phone": {
         parameters: {
             query?: never;
@@ -11025,6 +11045,49 @@ export interface operations {
                         data: {
                             token: string;
                         };
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    postAuthEmailSignupInvite: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description UUID, one per entry. For 10 minutes after a success, the same key and body answer as the first try did (a session or token is a new one) without spending anything. Another body with that key, or a first try still running, is 409 IDEMPOTENCY_CONFLICT. A failed try keeps nothing. Without the header, or with one that is no UUID, a repeat is a new try. */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /**
+                     * @description The user checked one box: 만 14세 이상이며 이용약관과 개인정보 처리방침에 동의.
+                     * @enum {boolean}
+                     */
+                    agreeTerms: true;
+                    /** @description Trimmed. Blank after trim is rejected. */
+                    displayName: string;
+                    /** @description 8 to 128 code points */
+                    password: string;
+                    /** @description The terms version the screen showed (GET /legal version). Omitted means 1.3. */
+                    termsVersion?: string;
+                    token: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["AuthTokens"];
                     };
                 };
             };

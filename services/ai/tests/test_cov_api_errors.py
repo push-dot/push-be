@@ -10,8 +10,13 @@ from pydantic import BaseModel
 from starlette.exceptions import HTTPException
 
 from app.api.errors import (
-    BodyLimitMiddleware, RequestIDMiddleware, domain_error_handler, error_body,
-    http_error_handler, unhandled_error_handler, validation_error_handler,
+    BodyLimitMiddleware,
+    RequestIDMiddleware,
+    domain_error_handler,
+    error_body,
+    http_error_handler,
+    unhandled_error_handler,
+    validation_error_handler,
 )
 from app.domain.errors import DomainError
 

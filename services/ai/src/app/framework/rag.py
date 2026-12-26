@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import os
 
+
 def format_section(hits: list[dict]) -> str:
     if not hits:
         return ""

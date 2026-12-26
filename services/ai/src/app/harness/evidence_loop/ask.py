@@ -2,7 +2,7 @@
 fixed shape through the existing choice card. Everything else is assumed and logged."""
 from __future__ import annotations
 
-from typing import TypedDict
+from typing import Any, TypedDict
 
 _MAX = 3
 _HEAD = "이렇게 정했어요. 괜찮으면 '그대로', 다시 넣을 게 있으면 알려 주세요."
@@ -25,7 +25,7 @@ def ask_once(notes) -> bool:
     return notes.get("ask") is None
 
 
-def ask_title(items: list[AskItem]) -> str:
+def ask_title(items: list[Any]) -> str:
     lines = [f"{index}. {item['what']} — {item['why']}" for index, item in enumerate(items[:_MAX], 1)]
     return "\n".join([_HEAD, *lines])
 

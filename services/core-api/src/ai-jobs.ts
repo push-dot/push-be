@@ -5,8 +5,7 @@ import { planTier } from "./jobs/config.ts";
 import { enqueueJob, kickDispatcher, withDispatcher } from "./jobs/enqueue.ts";
 import { scheduleChatJob } from "./conversations/schedule-chat-job.ts";
 import type { Json, JsonObject } from "./json.ts";
-import { waitingText } from "./reply-lang.ts";
-import { langOf } from "./routes/agenda.ts";
+import { langOf, waitingText } from "./reply-lang.ts";
 import type { Lang } from "./reply-lang.ts";
 import type { Ctx } from "./types.ts";
 

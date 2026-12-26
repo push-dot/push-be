@@ -1,18 +1,17 @@
 """ApiMiddleware at the ASGI level: auth, public paths, rate limits, idempotency."""
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
 
-from app.api import middleware as mw
 from app.api.middleware import ApiMiddleware, _client_ip, _is_public
-from app.ratelimit import reset_for_tests
 from app.domain.entities import IdempotencyRecord, User
 from app.domain.errors import token_expired
+from app.ratelimit import reset_for_tests
 
-USER = User(id=uuid4(), display_name="u", created_at=datetime.now(timezone.utc))
+USER = User(id=uuid4(), display_name="u", created_at=datetime.now(UTC))
 KEY = str(uuid4())
 
 
@@ -142,9 +141,9 @@ def test_client_ip_trusts_cloudflare_header_only_with_the_gateway_secret(monkeyp
     assert _client_ip({"headers": forged, "client": ("4.4.4.4", 5)}) == "4.4.4.4"
     monkeypatch.setenv("AI_SHARED_SECRET", "s3cret")
     assert _client_ip({"headers": forged, "client": ("4.4.4.4", 5)}) == "4.4.4.4"
-    wrong = forged + [(b"x-push-ai-secret", b"nope")]
+    wrong = [*forged, (b"x-push-ai-secret", b"nope")]
     assert _client_ip({"headers": wrong, "client": ("4.4.4.4", 5)}) == "4.4.4.4"
-    right = forged + [(b"x-push-ai-secret", b"s3cret")]
+    right = [*forged, (b"x-push-ai-secret", b"s3cret")]
     assert _client_ip({"headers": right, "client": ("4.4.4.4", 5)}) == "1.1.1.1"
     only_xff = [(b"x-forwarded-for", b"2.2.2.2"), (b"x-push-ai-secret", b"s3cret")]
     assert _client_ip({"headers": only_xff, "client": ("4.4.4.4", 5)}) == "4.4.4.4"
@@ -168,7 +167,7 @@ async def test_non_http_and_missing_deps_and_non_api_pass_through():
 
 async def test_public_path_skips_auth_until_ip_limit():
     reset_for_tests()
-    app, seen = inner(200)
+    app, _seen = inner(200)
     m = ApiMiddleware(app)
     d = deps()
     for _ in range(60):
@@ -327,7 +326,7 @@ def _existing(**kw):
     import hashlib
     base = dict(id=uuid4(), user_id=USER.id, key=uuid4(), method="POST", path="/api/v1/x",
                 request_hash=hashlib.sha256(b"{}").hexdigest(),
-                created_at=datetime.now(timezone.utc))
+                created_at=datetime.now(UTC))
     base.update(kw)
     return IdempotencyRecord(**base)
 
@@ -365,7 +364,7 @@ async def test_conflicting_or_in_flight_key_is_409(rec_kw):
 
 async def test_stale_pending_is_replaced_and_rerun():
     app, seen = inner(201)
-    rec = _existing(created_at=datetime.now(timezone.utc) - timedelta(minutes=6))
+    rec = _existing(created_at=datetime.now(UTC) - timedelta(minutes=6))
     idem = Idem((False, True), rec)
     status, _, _ = await call(ApiMiddleware(app), deps(idem=idem), headers=AUTH)
     assert status == 201 and idem.deleted == [rec.id] and seen["calls"] == 1
@@ -373,7 +372,7 @@ async def test_stale_pending_is_replaced_and_rerun():
 
 async def test_stale_pending_cleanup_failure_is_conflict():
     app, seen = inner(201)
-    rec = _existing(created_at=datetime.now(timezone.utc) - timedelta(minutes=6))
+    rec = _existing(created_at=datetime.now(UTC) - timedelta(minutes=6))
     idem = Idem((False,), rec, delete_err=RuntimeError("x"))
     status, _, _ = await call(ApiMiddleware(app), deps(idem=idem), headers=AUTH)
     assert status == 409 and seen["calls"] == 0

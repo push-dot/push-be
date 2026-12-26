@@ -1,4 +1,6 @@
 from __future__ import annotations
+
+from typing import Any, cast
 from urllib.parse import urlparse
 
 from app.domain.entities import Block
@@ -94,7 +96,7 @@ def build_excerpt_content(entries: list) -> tuple[dict, list[Block]]:
                       "content": [{"type": "text", "text": e.text}]})
         blocks.append(Block(
             id=bid, text=e.text,
-            evidence_refs=[{"evidenceId": e.evidence_id, "start": e.start, "end": e.end}],
+            evidence_refs=cast("Any", [{"evidenceId": e.evidence_id, "start": e.start, "end": e.end}]),
             claim_status="SUPPORTED"))
     return {"type": "doc", "content": nodes}, blocks
 

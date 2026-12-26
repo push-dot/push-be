@@ -83,6 +83,10 @@ src = ["src", "."]
 
 [tool.ruff.lint]
 select = ["E", "W", "F", "I", "UP", "B", "ASYNC", "SIM", "RUF"]
+# Long lines are no fault, and the code is not formatted by a tool.
+ignore = ["E501"]
+# Dashes, quotes and marks that Korean text for people and the patterns that read it use on purpose.
+allowed-confusables = ["–", "−", "‐", "‑", "’", "›", "？"]
 
 # Ruff sees a pydantic field as a plain class attribute unless BaseModel is in the same file.
 [tool.ruff.lint.per-file-ignores]
@@ -93,6 +97,12 @@ python_version = "3.12"
 mypy_path = "src"
 packages = ["app", "push_bot", "push_agent"]
 strict = true
+# Missing hints follow folder by folder.
+disallow_untyped_defs = false
+disallow_incomplete_defs = false
+disallow_any_generics = false
+disallow_untyped_calls = false
+warn_return_any = false
 warn_unreachable = true
 # Most third-party packages here ship no stubs.
 ignore_missing_imports = true

@@ -1,6 +1,7 @@
 """What a confirm card shows."""
 from __future__ import annotations
 
+from typing import Any
 from uuid import UUID
 
 from app.harness.approval import approval_conversation_id
@@ -107,7 +108,7 @@ async def _stage_rows(args, db) -> list[dict]:
     if row is None:
         return []
     old = str(_cell(row, "stage") or "")
-    rows = [
+    rows: list[dict[str, Any]] = [
         {"label": "지원", "value": str(_cell(row, "title") or ""), "verbatim": True},
         {"label": "단계", "value": f"{_STAGE_KO.get(old, old)} → {_STAGE_KO.get(stage, stage)}"},
     ]

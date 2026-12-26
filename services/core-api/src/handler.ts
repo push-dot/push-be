@@ -1,7 +1,6 @@
 import { actAs, releaseApproval, userForActAs } from "./internal-auth.ts";
 import { HttpError, clientIp, errorOf, errorResponse, rateLimited, requestIdOf, traceIdOf } from "./http.ts";
 import { allow, ipLimitKey, USER_LEASE } from "./ratelimit.ts";
-import { resolveUser } from "./routes/auth.ts";
 import { repeatableSignIn } from "./routes/sign-in-repeat.ts";
 import { runTossRenewals } from "./routes/toss-billing.ts";
 import { withApprovalAnswerKey } from "./routes/conversation-approvals.ts";
@@ -25,6 +24,7 @@ import { giveRefreshCookie, takeRefreshCookie } from "./web-session.ts";
 import { isPublic, isGuestRead, termsOpen } from "./routes/open-paths.ts";
 import { idempotent } from "./idempotency-answers.ts";
 import { dispatch } from "./dispatch.ts";
+import { resolveUser } from "./routes/auth-session.ts";
 
 const SERVICE = "core-api";
 const GUEST_ID = "00000000-0000-0000-0000-000000000000";

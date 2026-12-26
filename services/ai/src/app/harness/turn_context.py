@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Mapping
 from typing import Any
 from uuid import UUID
 
@@ -11,9 +12,9 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from app.domain.access_mode import AccessMode
 from app.framework.models import _content
 from app.harness.graph_deps import GraphDeps
-from app.harness.memory import message_text, split_card_line
 from app.harness.policy import Exposure
 from app.harness.status import acting_user
+from app.harness.tool_results import message_text, split_card_line
 from app.harness.tools import ToolContext, call_key
 from app.harness.write_gate import _origin, _seen_text
 from app.infrastructure.store_chat_jobs import user_message_id
@@ -127,7 +128,7 @@ def _job_tool_results(messages: list[Any], job_id: object) -> dict[str, dict]:
             break
     if start is None:
         return {}
-    calls: dict[str, dict] = {}
+    calls: dict[str, Any] = {}
     results: dict[str, Any] = {}
     for message in messages[start + 1:]:
         if isinstance(message, HumanMessage):
@@ -155,7 +156,7 @@ def _job_tool_results(messages: list[Any], job_id: object) -> dict[str, dict]:
     return found
 
 
-def tool_bundle(state: dict[str, Any], names: Any,
+def tool_bundle(state: Mapping[str, Any], names: Any,
                 writes: frozenset[str] = frozenset()) -> set[str]:
     """K-19: a fixed tool set per intent/connection, so the provider's tool schema cache holds.
 
@@ -190,7 +191,7 @@ def tool_bundle(state: dict[str, Any], names: Any,
     return finish(available)
 
 
-def _human_text(state: dict) -> str:
+def _human_text(state: Mapping[str, Any]) -> str:
     for message in reversed(state.get("messages") or []):
         if isinstance(message, HumanMessage):
             return _content(message)
@@ -223,7 +224,7 @@ def _pages_read(messages: list[Any]) -> dict[str, str]:
     return pages
 
 
-def _context(deps: GraphDeps, state: dict[str, Any], call_id: str, mode: AccessMode, exposure: Exposure,
+def _context(deps: GraphDeps, state: Mapping[str, Any], call_id: str, mode: AccessMode, exposure: Exposure,
              supplied: bool | None = None) -> ToolContext:
     bot_raw: Any = state.get("bot")
     bot: dict[str, Any] = bot_raw if isinstance(bot_raw, dict) else {}

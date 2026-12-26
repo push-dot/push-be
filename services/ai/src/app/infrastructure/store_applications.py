@@ -1,11 +1,11 @@
 from __future__ import annotations
-from typing import Optional
+
 from uuid import UUID
 
 from app.domain.entities import Application, ApplicationEvent, Submission, SubmissionDraft
 from app.domain.pagination import Cursor, Page
-from app.jsonutil import dump
 from app.infrastructure.store_common import Conds, Store, like_contains, list_page, to_model
+from app.jsonutil import dump
 
 _APP_COLS = ("id, user_id, revision, job_id, company, title, stage, notes, "
              "applied_at, next_action_at, imported, created_at, updated_at")
@@ -30,7 +30,7 @@ class ApplicationStore(Store):
         return to_model(Application, await self.one(
             f"SELECT {_APP_SELECT} FROM applications WHERE id = $1 AND user_id = $2", id_, user_id))
 
-    async def list(self, user_id: UUID, stage: Optional[str], query: str, page) -> Page:
+    async def list(self, user_id: UUID, stage: str | None, query: str, page) -> Page:
         c = Conds()
         c.add("user_id = {}", user_id)
         if stage:

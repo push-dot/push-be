@@ -4,6 +4,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from collections.abc import Mapping
+from typing import Any
 from uuid import (
     UUID,
 )
@@ -99,7 +101,7 @@ from app.jsonutil import (
 )
 
 
-def _fit_user(state: dict):
+def _fit_user(state: Mapping[str, Any]):
     raw = state.get("user_id")
     if not raw:
         return None
@@ -128,14 +130,14 @@ def _strategy_usable(output: dict) -> bool:
 
 def _user_words(state: dict, notes) -> list[str]:
     """What the user said in this flow: steering messages and gate answers typed in."""
-    inputs = state.get("inputs") if isinstance(state.get("inputs"), dict) else {}
+    inputs: Any = state.get("inputs") if isinstance(state.get("inputs"), dict) else {}
     said = [*(inputs.get("steer") or []), inputs.get("gate_text") or "", *(notes.get("steer") or [])]
     return list(dict.fromkeys(str(item) for item in said if str(item).strip()))
 
 
 async def _emit_papers(db, state: dict, stored: dict) -> None:
     version = int(state.get("draft_version") or 1)
-    drafts = stored.get("drafts") if isinstance(stored.get("drafts"), dict) else {}
+    drafts: Any = stored.get("drafts") if isinstance(stored.get("drafts"), dict) else {}
     markdown = draft_text(drafts)
     if not isinstance(markdown, str) or not markdown.strip():
         return
@@ -147,7 +149,7 @@ async def _emit_papers(db, state: dict, stored: dict) -> None:
             emit(event)
 
 
-async def user_plan(run: ResumeRun, state: dict) -> str:
+async def user_plan(run: ResumeRun, state: Mapping[str, Any]) -> str:
     from app.infrastructure.posting_fit_cache import read_plan
 
     return await read_plan(None if run.db is None else run.db.q(), _fit_user(state)) or ""
@@ -155,9 +157,10 @@ async def user_plan(run: ResumeRun, state: dict) -> str:
 
 async def explore(run: ResumeRun, chat, current: dict) -> dict:
     ctx = _context(run.db, current)
-    terms = _job_terms(current.get("analysis") or {}) if isinstance(current.get("analysis"), dict) else []
+    terms: list[str] = _job_terms(current.get("analysis") or {}) if isinstance(current.get("analysis"), dict) else []
     if not terms:
-        terms = posting_terms(" ".join(str(text) for text in ((current.get("inputs") or {}).get("pages") or {}).values()))
+        posted = posting_terms(" ".join(str(text) for text in ((current.get("inputs") or {}).get("pages") or {}).values()))
+        terms = list(dict.fromkeys([*posted["required"], *posted["preferred"]]))
 
     async def agent(repo: str, focus: str) -> dict:
         target = await _repo_target(ctx, repo)
@@ -168,7 +171,7 @@ async def explore(run: ResumeRun, chat, current: dict) -> dict:
         targets = await _github_targets(ctx)
         logins = list(dict.fromkeys(item for item, linked in targets if linked is None))
         found = await github_agent(light_model(chat) or chat, owner, name, logins=logins, emit=emit,
-                                   focus=focus or ", ".join(list(terms)[:15]))
+                                   focus=focus or ", ".join(terms[:15]))
         if "error" not in found:
             await save_artifact(ctx, f"01_github_{owner}_{name}.json",
                                 json.dumps(found, ensure_ascii=False))
@@ -294,7 +297,7 @@ async def reviewed_strategy(run: ResumeRun, chat, current: dict, output: dict) -
     said = _user_words(current, notes)
     count = budget_for(await user_plan(run, current)).reviewers if _strategy_usable(output) else 0
     if count:
-        analysis = current.get("analysis") if isinstance(current.get("analysis"), dict) else {}
+        analysis: Any = current.get("analysis") if isinstance(current.get("analysis"), dict) else {}
         subject = {"items": _strategy_items(output), "posting": analysis.get("jobs") or {},
                    "ledger": ledger_text(notes), "steer": said}
         reviewed = await _soft(run_reviewers(mid_model(chat), list(_REVIEWERS[:count]), subject, emit), {})
@@ -319,6 +322,6 @@ async def resume_text(run: ResumeRun, state: dict) -> str:
     return await resume_text_for(run.db, state, ctx=_context(run.db, state))
 
 
-async def save_named(run: ResumeRun, state: dict, name: str, payload: dict | list) -> str:
+async def save_named(run: ResumeRun, state: Mapping[str, Any], name: str, payload: dict | list) -> str:
     body = json.dumps(payload, ensure_ascii=False)
     return await save_artifact(_context(run.db, state), name, body)

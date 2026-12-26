@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 from types import SimpleNamespace
-from typing import Optional
+from typing import cast
 from uuid import UUID
 
 from app.clock import utcnow
@@ -48,12 +48,12 @@ class OperationService:
         try:
             return await self.ops.get(user_id, id_)
         except NotFoundError:
-            raise not_found()
-        except Exception:
-            raise internal()
+            raise not_found() from None
+        except Exception as err:
+            raise internal() from err
 
     async def submit_input(self, user_id: UUID, id_: UUID, fields: dict,
-                           source_id: Optional[UUID]) -> ent.Operation:
+                           source_id: UUID | None) -> ent.Operation:
         out = None
         created = None
 
@@ -64,7 +64,7 @@ class OperationService:
             try:
                 op = await self.ops.get(user_id, id_)
             except NotFoundError:
-                raise not_found()
+                raise not_found() from None
             if ent.terminal_operation_status(op.status):
                 raise invalid_transition("operation already finished")
             if op.status != ent.OP_NEEDS_INPUT or op.input_request is None:
@@ -91,7 +91,7 @@ class OperationService:
             await request_ingest(self.evidence.core, user_id, {"evidenceId": str(created)})
         if out is not None and out.type == ent.OP_BROWSER_HANDOVER:
             await self._end_handover(user_id)
-        return out
+        return cast("ent.Operation", out)
 
     async def cancel(self, user_id: UUID, id_: UUID) -> tuple[ent.Operation, bool]:
         out = None
@@ -103,7 +103,7 @@ class OperationService:
             try:
                 op = await self.ops.get(user_id, id_)
             except NotFoundError:
-                raise not_found()
+                raise not_found() from None
             if ent.terminal_operation_status(op.status):
                 out = op
                 return
@@ -114,4 +114,4 @@ class OperationService:
             changed = True
 
         await self.db.run(work)
-        return out, changed
+        return cast("ent.Operation", out), changed

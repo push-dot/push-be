@@ -79,7 +79,7 @@ async def test_text_read_from_a_pdf_is_masked(monkeypatch):
         returncode = 0
 
         async def communicate(self, data):
-            return "900101-1234567".encode(), b""
+            return b"900101-1234567", b""
 
     async def spawn(*args, **kwargs):
         return Child()

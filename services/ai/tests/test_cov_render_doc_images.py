@@ -1,13 +1,12 @@
 from __future__ import annotations
 
-import pytest
-
 import io
 import struct
 import zipfile
 import zlib
 from xml.etree import ElementTree as ET
 
+import pytest
 from pypdf import PdfReader
 
 from app.infrastructure import doc_render

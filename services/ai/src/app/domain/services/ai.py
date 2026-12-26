@@ -2,11 +2,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from dataclasses import dataclass
-from datetime import datetime
 from fractions import Fraction
-from typing import Final, Optional
-from uuid import UUID, uuid4, uuid5
+from typing import Final
+from uuid import UUID, uuid5
 
 import httpx
 
@@ -19,67 +17,31 @@ from app.domain.errors import (
     PROVIDER_ERROR,
     DomainError,
     feature_disabled,
-    internal,
     not_configured,
     not_found,
     provider_error,
-    validation_field,
 )
 from app.domain.plan_levers import PlanLevers, levers_for
+from app.domain.services.usage_rows import (
+    _USAGE_NS,
+    UsageHold,
+    _cost_of,
+    _credits,
+    managed_allowance,
+    usage_row_id,
+    validate_ai_options,
+)
 from app.domain.validators import code_point_len
 from app.framework.permit import AiPermit
 from app.framework.provider_failure import category_of, provider_failure, provider_request_id
 from app.framework.tasks import spawn
 from app.infrastructure.store_ai import AiUsageStore
-from app.infrastructure.store_applications import ApplicationStore
 from app.infrastructure.store_auth import UserStore
-from app.infrastructure.store_operations import OperationStore
 from app.jobs import queue_backend
 
 _SEARCH_MODEL = "deepseek/deepseek-v4.1-flash-1017"
 # OpenRouter has the cost of a cut request on record about 5 seconds later (2026-12-23).
 _RECORD_DELAYS_S: Final = (5, 10, 30, 60)
-_USAGE_NS = UUID("6ba7b811-9dad-11d1-80b4-00c04fd430c8")
-
-
-def usage_row_id(job_id, purpose: str) -> UUID:
-    """One ai_usage row per chat job and purpose, stable across retries."""
-    if not job_id:
-        return uuid4()
-    return uuid5(_USAGE_NS, f"push:ai-usage:{job_id}:{purpose}")
-
-
-@dataclass(frozen=True)
-class UsageHold:
-    """The usage row this attempt reserved, and the generation it must release."""
-
-    id: UUID
-    generation: int
-
-
-
-def managed_allowance(plan: str | None) -> int:
-    return ent.PLAN_CREDITS_MICRO.get(plan or ent.PLAN_FREE, 0)
-
-
-def validate_ai_options(ai: Optional[ent.AiOptions]) -> None:
-    if ai is None:
-        return
-    if not ent.valid_effort(ai.effort):
-        raise validation_field("ai.effort", "unsupported effort")
-
-
-def _cost_of(model: str, c: ent.AICompletion) -> Fraction:
-    return ent.model_cost_micro(
-        model, {"input_tokens": c.input_tokens, "output_tokens": c.output_tokens, **c.usage})
-
-
-def _credits(model: str, input_tokens: int, output_tokens: int, cost: Fraction | None) -> int:
-    if cost is None:
-        cost = ent.model_cost_micro(model, {"input_tokens": input_tokens, "output_tokens": output_tokens})
-    return ent.credits_for(cost)
-
-
 class AIGate:
     def __init__(self, db: DB, managed_key: str, chat, config=None):
         self.db = db
@@ -98,7 +60,7 @@ class AIGate:
         from app.config import Config
         return Config()
 
-    async def _meter(self, user_id: Optional[UUID], model: str,
+    async def _meter(self, user_id: UUID | None, model: str,
                      input_tokens: int, output_tokens: int,
                      job_id=None, *, cost: Fraction | None = None) -> None:
         if user_id is None:
@@ -123,7 +85,7 @@ class AIGate:
 
     async def company_research(self, company: str, model: str = "",
                                context: str = "",
-                               user_id: Optional[UUID] = None,
+                               user_id: UUID | None = None,
                                job_id=None, purpose: str = "채용 지원을 돕기 위해") -> str:
         if not self.managed_key or self.chat is None:
             return ""
@@ -150,14 +112,14 @@ class AIGate:
                           c.input_tokens, c.output_tokens, job_id, cost=_cost_of(name, c))
         return c.text
 
-    async def check(self, user_id: UUID, ai: Optional[ent.AiOptions]) -> None:
+    async def check(self, user_id: UUID, ai: ent.AiOptions | None) -> None:
         if ai is None:
             return
         validate_ai_options(ai)
         try:
             u = await self.users.get(user_id)
         except NotFoundError:
-            raise not_found()
+            raise not_found() from None
         # Client-sent provider and model are ignored: the plan picks the managed model.
         bound = current_employer_plan()
         if bound is not None:
@@ -313,7 +275,7 @@ class AIGate:
 
         return await self.db.run(work)
 
-    async def _settle(self, usage_id: Optional[UUID], model: str,
+    async def _settle(self, usage_id: UUID | None, model: str,
                       input_tokens: int, output_tokens: int,
                       generation: int | None = None, *, cost: Fraction | None = None) -> None:
         if usage_id is None:
@@ -339,7 +301,7 @@ class AIGate:
             logging.getLogger(__name__).exception(
                 "usage settle failed id=%s", usage_id)
 
-    async def _release(self, usage_id: Optional[UUID], generation: int | None = None) -> None:
+    async def _release(self, usage_id: UUID | None, generation: int | None = None) -> None:
         if usage_id is None:
             return
         try:
@@ -348,7 +310,7 @@ class AIGate:
             logging.getLogger(__name__).exception(
                 "usage release failed id=%s", usage_id)
 
-    async def _fail_usage(self, usage_id: Optional[UUID], user_id: Optional[UUID],
+    async def _fail_usage(self, usage_id: UUID | None, user_id: UUID | None,
                           model: str, err: BaseException,
                           generation: int | None = None) -> None:
         cause = category_of(err)
@@ -379,8 +341,8 @@ class AIGate:
                     self.managed_key, _SEARCH_MODEL + ":online", system, user)
         except DomainError:
             raise
-        except Exception:
-            raise provider_error("web search failed")
+        except Exception as err:
+            raise provider_error("web search failed") from err
         await self._meter(user_id, _SEARCH_MODEL,
                           c.input_tokens, c.output_tokens, job_id, cost=_cost_of(_SEARCH_MODEL, c))
         return "\n\n[웹 검색 결과]\n" + c.text
@@ -536,52 +498,3 @@ class AIGate:
         finally:
             if not settled:
                 await self._release(usage_id, generation)
-
-
-async def record_usage(usage: AiUsageStore, user_id: UUID, op_id: UUID,
-                       ai: ent.AiOptions, c: ent.AICompletion,
-                       usage_ids=(), job_id=None) -> None:
-    await usage.attach_operations(op_id, list(usage_ids))
-
-
-class AIService:
-    def __init__(self, db: DB, gate: AIGate):
-        self.db = db
-        self.gate = gate
-        self.ops = OperationStore(db)
-        self.usage = AiUsageStore(db)
-        self.applications = ApplicationStore(db)
-
-    async def generate(self, user_id: UUID, ai: Optional[ent.AiOptions], prompt: str,
-                       application_id: UUID, evidence_ids: list[UUID]) -> ent.Operation:
-        if ai is None:
-            raise validation_field("ai", "required")
-        if not prompt or code_point_len(prompt) > 20000:
-            raise validation_field("prompt", "prompt must be 1-20000 characters")
-        try:
-            await self.applications.get(user_id, application_id)
-        except NotFoundError:
-            raise not_found()
-        except Exception:
-            raise internal()
-        c = await self.gate.complete(user_id, ai, "", prompt)
-        op = None
-
-        async def work():
-            nonlocal op
-            now = utcnow()
-            op_id = uuid4()
-            op = ent.Operation(
-                id=op_id, user_id=user_id, type=ent.OP_AI_GENERATE,
-                application_id=application_id, status=ent.OP_SUCCEEDED,
-                result=ent.OperationResult(kind=ent.OP_AI_GENERATE, value={
-                    "text": c.text, "citations": [],
-                    "usage": {"inputTokens": c.input_tokens,
-                              "outputTokens": c.output_tokens}}),
-                created_at=now, updated_at=now)
-            await self.ops.create(op)
-            await record_usage(self.usage, user_id, op_id, ai, c,
-                               [c.usage_id] if c.usage_id else [])
-
-        await self.db.run(work)
-        return op

@@ -5,7 +5,7 @@ import json
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Annotated, Any
+from typing import TYPE_CHECKING, Annotated, Any, cast
 from uuid import UUID
 
 from langchain_core.runnables.config import RunnableConfig, ensure_config, merge_configs
@@ -103,8 +103,8 @@ class ToolSpec:
     name: str
     tier: Tier
     args_model: type[BaseModel]
-    run: Callable[[ToolContext, BaseModel], Awaitable[dict]]
-    summarize: Callable[[BaseModel], str]
+    run: Callable[[ToolContext, Any], Awaitable[dict]]
+    summarize: Callable[[Any], str]
     approval_kind: str = "TOOL_ACTION"
     # display(args, db) -> rows for the approval card. Most tools have none.
     display: Callable[[Any, Any], Awaitable[list]] | None = None
@@ -198,7 +198,7 @@ class _ToolDone:
 
 def _description(spec: ToolSpec) -> str:
     try:
-        text = spec.summarize(None)
+        text = spec.summarize(cast("BaseModel", None))
     except Exception:
         text = ""
     if isinstance(text, str) and text.strip():
@@ -240,7 +240,7 @@ async def call_retrying(
     spec: ToolSpec,
     args: BaseModel,
     ctx: ToolContext,
-) -> tuple[dict, bool, bool]:
+) -> tuple[Any, bool, bool]:
     result, ok = await call_structured(spec, args, ctx)
     if ok or spec.tier is not Tier.READ or result.get("error") != "TOOL_FAILED":
         return result, ok, False

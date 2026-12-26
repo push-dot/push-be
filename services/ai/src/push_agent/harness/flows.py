@@ -17,6 +17,7 @@ approval cards whose answers resume the same thread.
 from __future__ import annotations
 
 from functools import partial
+from typing import cast
 
 from langgraph.graph import END, START, StateGraph
 
@@ -68,7 +69,7 @@ def build_flows(
         flow = flow_of(state)
         if flow.get("status") in ("done", "cancelled"):
             return END
-        return _POSTING_STEPS.get(flow.get("step"), END)
+        return _POSTING_STEPS.get(cast("str", flow.get("step")), END)
 
     posting = StateGraph(EmployerState)
     for name, fn in (
@@ -84,7 +85,7 @@ def build_flows(
         posting.add_node(name, fn)
         posting.add_conditional_edges(name, after_posting)
     posting.add_conditional_edges(
-        START, lambda s: _POSTING_STEPS.get(flow_of(s).get("step"), "pf_research")
+        START, lambda s: _POSTING_STEPS.get(cast("str", flow_of(s).get("step")), "pf_research")
     )
 
     # ---- review ------------------------------------------------------------------
@@ -93,7 +94,7 @@ def build_flows(
         if flow.get("status") in ("done", "cancelled") or flow.get("name") != "review":
             return END
         return {"match": "rv_match", "verify": "rv_verify", "next": "rv_next"}.get(
-            flow.get("step"), END
+            cast("str", flow.get("step")), END
         )
 
     review = StateGraph(EmployerState)
@@ -108,7 +109,7 @@ def build_flows(
     review.add_conditional_edges(
         START,
         lambda s: {"match": "rv_match", "verify": "rv_verify", "next": "rv_next"}.get(
-            flow_of(s).get("step"), "rv_read"
+            cast("str", flow_of(s).get("step")), "rv_read"
         ),
     )
 
@@ -123,7 +124,7 @@ def build_flows(
         flow = flow_of(state)
         if flow.get("status") in ("done", "cancelled"):
             return END
-        return _SOURCING_STEPS.get(flow.get("step"), END)
+        return _SOURCING_STEPS.get(cast("str", flow.get("step")), END)
 
     sourcing = StateGraph(EmployerState)
     for name, fn in (
@@ -135,7 +136,7 @@ def build_flows(
         sourcing.add_node(name, fn)
         sourcing.add_conditional_edges(name, after_sourcing)
     sourcing.add_conditional_edges(
-        START, lambda s: _SOURCING_STEPS.get(flow_of(s).get("step"), "sc_search")
+        START, lambda s: _SOURCING_STEPS.get(cast("str", flow_of(s).get("step")), "sc_search")
     )
 
     return EmployerState, {

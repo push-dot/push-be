@@ -9,7 +9,7 @@ import time
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal, cast
 from urllib.parse import urlsplit
 
 from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
@@ -76,7 +76,7 @@ GITHUB_AGENT_SPEC = ToolSpec("github_agent", Tier.READ, GithubAgentArgs, _never,
 
 def _line(name: str, state: str, summary: str, target: str, result: str = "",
           extra: list[str] | None = None, warning: str = "") -> dict:
-    line = {"type": "tool", "name": name, "state": state, "summary": summary, "tier": "READ"}
+    line: dict[str, Any] = {"type": "tool", "name": name, "state": state, "summary": summary, "tier": "READ"}
     if target:
         line["target"] = target
     if result:
@@ -237,14 +237,14 @@ class _Run:
         if name in _DEDUPE and key in self.notes["read"]:
             return {"note": "이미 읽었어요. 메모를 보세요."}
         if name == "github_agent":
-            emit(_line(name, "run", GITHUB_AGENT_SPEC.summarize(None), target))
+            emit(_line(name, "run", GITHUB_AGENT_SPEC.summarize(cast("BaseModel", None)), target))
             try:
                 result = await self._github(GithubAgentArgs.model_validate(raw))
             except Exception as exc:
                 logging.getLogger(__name__).warning("GitHub agent failed: %s", type(exc).__name__)
                 result = {"error": "TOOL_FAILED"}
             claims = [item["claim"] for item in result.get("evidence") or []]
-            emit(_line(name, "err" if "error" in result else "ok", GITHUB_AGENT_SPEC.summarize(None), target,
+            emit(_line(name, "err" if "error" in result else "ok", GITHUB_AGENT_SPEC.summarize(cast("BaseModel", None)), target,
                        result.get("error") or f"근거 {len(claims)}개 찾음", claims))
             self._left_out(name, raw, result)
             # A repo with a failed part is read again on the next call.
@@ -345,11 +345,13 @@ async def run_explore(model, state: dict, ctx: ToolContext, *, budget: Budget,
             add_evidence(notes, str(item.get("kind") or "posting"), str(item.get("source") or ""),
                          str(item.get("quote") or ""), str(item.get("claim") or ""), text=str(item.get("text") or ""))
         failed = [str(name) for name in staged.get("failed") or []]
+        done: Any
         done = [f"{_STAGE_KEY}:{name}" for name in missing if name not in failed]
         notes["read"] += [key for key in done if key not in notes["read"]]
         run.late += [str(name) for name in staged.get("late") or []]
         run.failed += failed
         await save_notes(ctx, notes)
+    body: Any
     if stage is not None:
         for name in _READERS:
             if name not in missing and (body := await load_json(ctx, entry(name))):

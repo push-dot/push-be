@@ -6,8 +6,8 @@ import { readObject } from "./recruiting-shared.ts";
 import { SIGN_IN_REPEAT_MS, conflict, purgeSignInRepeats } from "../sign-in-repeat.ts";
 import type { Claim } from "../sign-in-repeat.ts";
 import type { Ctx } from "../types.ts";
-import { issue } from "./auth.ts";
 import { issueEmailToken } from "./email-auth.ts";
+import { issue } from "./auth-session.ts";
 
 // A first try still "running" after this is taken to be gone.
 const RUNNING_MS = 60 * 1000;
@@ -24,6 +24,10 @@ const session = async (ctx: Ctx, row: Row): Promise<Awaited<ReturnType<typeof is
 const REPLAYS = new Map<string, Replay>([
   ["/api/v1/auth/email/password-reset/confirm", async (ctx) => noContent(ctx.rid)],
   ["/api/v1/auth/email/verify", async (ctx, row) => {
+    const body = await session(ctx, row);
+    return body ? data(200, body, ctx.rid) : null;
+  }],
+  ["/api/v1/auth/email/signup/invite", async (ctx, row) => {
     const body = await session(ctx, row);
     return body ? data(200, body, ctx.rid) : null;
   }],
@@ -47,7 +51,7 @@ const claimRow = async (ctx: Ctx, claim: Claim, bodyHash: string): Promise<boole
   [claim.path, claim.key, bodyHash, claim.at]));
 
 /**
- * The five sign-in calls that spend a code or a token honour Idempotency-Key, before any limit or attempt count.
+ * The six sign-in calls that spend a code or a token honour Idempotency-Key, before any limit or attempt count.
  * Without the header, or with one that is no UUID, `run` is all that happens.
  */
 export const repeatableSignIn = async (ctx: Ctx, path: string, run: (inner: Ctx) => Promise<Response>): Promise<Response> => {

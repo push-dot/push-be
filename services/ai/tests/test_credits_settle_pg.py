@@ -4,9 +4,10 @@ Runs on a migrated Postgres (BILLING_PG_URL, set by the CI test-db job) and skip
 """
 
 import asyncio
+import contextlib
 import json
 import random
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
@@ -311,7 +312,7 @@ async def test_a_fit_judge_on_a_cancelled_job_releases_its_reservation(credit_db
     await judge_fit([], ["Python"], "", "Python", "FREE", permit=PERMIT, cls=Cancelled, gate=gate, job_id=jid, user_id=user)
     # The fit judge never settles after the call, so the callback must not leave the row RESERVED.
     assert await pool.fetchval("SELECT status FROM ai_usage WHERE job_id = $1", jid) == "RELEASED"
-    month = datetime.now(timezone.utc).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    month = datetime.now(UTC).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     assert await AiUsageStore(DB(pool)).sum_cost_since(user, month) == 0
     assert await available(pool, user) == 100
 
@@ -369,15 +370,13 @@ async def test_usage_racing_a_close_never_leaves_a_negative_balance(credit_db):
         jid = await job(pool, user, rng.randint(0, credits), 0, company=company)
         store = AiUsageStore(DB(pool))
 
-        async def write(cost, delay):
+        async def write(cost, delay, store=store, user=user, jid=jid):
             # Spread the writes before, during and after the close.
             await asyncio.sleep(delay)
-            try:
+            with contextlib.suppress(LostClaim):
                 await store.create_for_job(usage(user, cost), jid)
-            except LostClaim:
-                pass
 
-        async def finish():
+        async def finish(jid=jid):
             await pool.execute("UPDATE ai_jobs SET status = 'DONE' WHERE id = $1", jid)
             await settle(pool, jid)
 
@@ -674,7 +673,7 @@ async def test_the_free_blank_day_starts_at_kst_midnight(credit_db):
     user = await new_user()
     await grant(pool, 1000, user=user)
     # 2026-11-09 01:00 KST: today in Korea, still 2026-11-08 in UTC.
-    kst_today = datetime(2026, 11, 8, 16, 0, tzinfo=timezone.utc)
+    kst_today = datetime(2026, 11, 8, 16, 0, tzinfo=UTC)
     for _ in range(3):
         jid = await job(pool, user, 80, 30, status="FAILED", error=empty_reply_error())
         async with pool.acquire() as conn:
@@ -864,7 +863,7 @@ async def queued_behind_owner(pool, user, *calls):
     row in this order."""
     async def waiting(count):
         sql = "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
-        while await pool.fetchval(sql) < count:
+        while await pool.fetchval(sql) < count:  # noqa: ASYNC110 - the database is polled; no event tells
             await asyncio.sleep(0.02)
 
     tasks = []

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from typing import Any, cast
 from urllib.parse import urljoin
 
 import httpx
@@ -10,8 +11,8 @@ try:  # Pyodide (Cloudflare Workers) ships httpx without httpcore.
     import httpcore
     from httpcore._backends.auto import AutoBackend
 except ImportError:  # pragma: no cover - Workers only
-    httpcore = None
-    AutoBackend = None
+    httpcore = cast("Any", None)
+    AutoBackend = None  # type: ignore[assignment,misc]  # the class is absent on Workers
 
 from app.ingest.web_address import AllowHop, HopCheck, _url_host
 from app.ingest.web_robots import _UA, _pause_site
@@ -42,7 +43,7 @@ class _PinnedBackend:
     def __getattr__(self, name: str):
         return getattr(self._inner, name)
 
-    async def connect_tcp(self, host: str, port: int, timeout=None,
+    async def connect_tcp(self, host: str, port: int, timeout=None,  # noqa: ASYNC109 - httpcore's signature
                           local_address=None, socket_options=None):
         ips = self._pins.get(host.lower())
         if not ips:
@@ -54,14 +55,14 @@ class _PinnedBackend:
                     ip, port, timeout, local_address, socket_options)
             except Exception as e:
                 err = e
-        raise err
+        raise cast("Exception", err)
 
 
 class _PinnedTransport(httpx.AsyncBaseTransport):
     def __init__(self):
         self.pins: dict[str, list[str]] = {}
         self._pool = httpcore.AsyncConnectionPool(
-            network_backend=_PinnedBackend(self.pins))
+            network_backend=cast("Any", _PinnedBackend(self.pins)))
 
     async def handle_async_request(self, request: httpx.Request):
         from httpx._transports.default import AsyncResponseStream, map_httpcore_exceptions
@@ -79,7 +80,7 @@ class _PinnedTransport(httpx.AsyncBaseTransport):
             resp = await self._pool.handle_async_request(req)
         return httpx.Response(
             status_code=resp.status, headers=resp.headers,
-            stream=AsyncResponseStream(resp.stream),
+            stream=AsyncResponseStream(cast("Any", resp.stream)),
             extensions=resp.extensions)
 
     async def aclose(self) -> None:

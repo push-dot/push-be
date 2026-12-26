@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 
 from app import korean_style
-from app.domain import a2ui
+from app.domain import a2ui_cards
 from app.graphs.resume_prompt import phase_prompt_for_harness
 from app.harness import approval, quick_start_resume, status, turn_notes
 from app.harness.evidence_loop import ask as evidence_ask
@@ -134,15 +134,15 @@ def fixed_strings() -> dict[str, str]:
         bag,
         "a2ui",
         [
-            a2ui.CHOICE_QUESTION,
-            a2ui.MULTI_PICK_SUBMIT,
-            a2ui.UNDO_LABEL,
-            a2ui.APPLY_LABEL,
-            a2ui.SAVE_FAIL_TEXT,
-            a2ui.SAVE_RETRY,
-            a2ui._FIT_PARTS,
-            a2ui._TAG_TONES,
-            a2ui._CLOSERS,
+            a2ui_cards.CHOICE_QUESTION,
+            a2ui_cards.MULTI_PICK_SUBMIT,
+            a2ui_cards.UNDO_LABEL,
+            a2ui_cards.APPLY_LABEL,
+            a2ui_cards.SAVE_FAIL_TEXT,
+            a2ui_cards.SAVE_RETRY,
+            a2ui_cards._FIT_PARTS,
+            a2ui_cards._TAG_TONES,
+            a2ui_cards._CLOSERS,
         ],
     )
     _add(bag, "personal_tools", [tool_core.CARD_LABEL, card_rows._PROFILE_FIELDS])
@@ -374,7 +374,7 @@ def test_button_labels_are_short_actions():
     labels.extend(option["label"] for option in code_session.OPEN_CODE_OPTIONS)
     labels.extend(option["label"] for option in evidence_ask.ask_options())
     labels.extend(
-        [a2ui.MULTI_PICK_SUBMIT, a2ui.UNDO_LABEL, a2ui.APPLY_LABEL, a2ui.SAVE_RETRY["label"]]
+        [a2ui_cards.MULTI_PICK_SUBMIT, a2ui_cards.UNDO_LABEL, a2ui_cards.APPLY_LABEL, a2ui_cards.SAVE_RETRY["label"]]
     )
     too_long = [label for label in labels if len(label) > MAX_BUTTON_LABEL]
     assert not too_long, too_long

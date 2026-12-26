@@ -1,11 +1,10 @@
 from __future__ import annotations
 
+from collections.abc import Hashable, Mapping
 from functools import (
     partial,
 )
-from typing import (
-    Any,
-)
+from typing import Any
 
 from langgraph.graph import (
     END,
@@ -63,12 +62,12 @@ from app.harness.status import (
 )
 
 
-def _capped(state: dict, phase: str) -> bool:
+def _capped(state: Mapping[str, Any], phase: str) -> bool:
     failures = int(state.get("validation_failures") or 0)
     return state.get("phase") == phase and failures >= _VALIDATE_CAP
 
 
-_EXITS = {
+_EXITS: dict[Hashable, str] = {
     "end": END,
     "g_tone": "g_tone",
     "g_intake": "g_intake",
@@ -84,8 +83,8 @@ _EXITS = {
 }
 
 
-def _quality_pending(state: dict) -> bool:
-    review = state.get("review") if isinstance(state.get("review"), dict) else {}
+def _quality_pending(state: Mapping[str, Any]) -> bool:
+    review: Any = state.get("review") if isinstance(state.get("review"), dict) else {}
     if "apply" in review:
         return False
     recs = review.get("recommendations")

@@ -1,11 +1,9 @@
 from __future__ import annotations
-from app.clock import utcnow
-from datetime import datetime
-from typing import Optional
+
+from typing import cast
 from uuid import UUID, uuid4
 
-from app.jsonutil import to_jsonable
-
+from app.clock import utcnow
 from app.db import DB, NotFoundError
 from app.domain import entities as ent
 from app.domain.errors import DomainError, not_found, validation_field
@@ -16,7 +14,7 @@ from app.domain.services.document import MAX_DOCUMENT_TITLE, DocumentService
 from app.domain.services.evidence import EvidenceService
 from app.domain.services.job import JobService
 from app.infrastructure.store_operations import OperationStore
-
+from app.jsonutil import to_jsonable
 
 
 class ResumeWorkflowService:
@@ -43,15 +41,15 @@ class ResumeWorkflowService:
             user_id, a.id, a.revision, ent.APPROVAL_APPROVED)
 
     async def run(self, user_id: UUID, application_id: UUID,
-                  ai: Optional[ent.AiOptions]) -> ent.Operation:
+                  ai: ent.AiOptions | None) -> ent.Operation:
         try:
             app = await self.applications.get(user_id, application_id)
         except NotFoundError:
-            raise not_found()
+            raise not_found() from None
         try:
             j = await self.jobs.get(user_id, app.job_id)
         except NotFoundError:
-            raise not_found()
+            raise not_found() from None
         pool = await self._evidence_pool(user_id)
         denied = await self.approvals.denied_evidence(user_id, app.id)
         eids = []
@@ -73,14 +71,14 @@ class ResumeWorkflowService:
                 "evidenceIds", "이력서나 근거를 먼저 등록해 주세요.")
         analyze_op = await self.jobs.analyze(
             user_id, j.id, app.id, j.revision, eids, ai)
-        analysis = analyze_op.result.value
+        analysis = cast("ent.OperationResult", analyze_op.result).value
         title = f"{app.company} {app.title}"[:MAX_DOCUMENT_TITLE - 4] + " 이력서"
         d = await self.documents.create(
             user_id, app.id, title, "RESUME", "CLASSIC", "ko")
         gen_op = await self.documents.generate(
             user_id, d.id, d.revision, eids, analysis["id"], ai, None)
-        doc = gen_op.result.value["document"]
-        version = gen_op.result.value["version"]
+        doc = cast("ent.OperationResult", gen_op.result).value["document"]
+        version = cast("ent.OperationResult", gen_op.result).value["version"]
         version_id = UUID(str(version["id"]))
         fa = await self._approve(
             user_id, ent.APPROVAL_DOCUMENT_FINALIZE, app.id, version_id)

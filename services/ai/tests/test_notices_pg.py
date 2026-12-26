@@ -7,13 +7,13 @@ from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
-from fakeredis.aioredis import FakeRedis
 
 from app.queue.admin import AdminJobs
 from app.queue.dispatcher import Dispatcher, kick_app
 from app.queue.notices import dated, parse_notice, send_due_notices
 from app.queue.pg_jobs import PgJobs
 from app.queue.streams import StreamQueue
+from tests.queue_redis import GroupCheckedRedis as FakeRedis
 
 asyncpg = pytest.importorskip("asyncpg")
 URL = os.environ.get("BILLING_PG_URL", "")

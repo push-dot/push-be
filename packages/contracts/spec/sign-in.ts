@@ -167,6 +167,21 @@ export const routes: Array<Route> = [
     body: body(obj({ token: str, password }, ["token"])),
     responses: { 200: ok(ref("AuthTokens")) },
   }),
+  post("core", "/api/v1/auth/email/signup/invite", {
+    tag: "auth",
+    summary: "Sign up through a company invitation",
+    auth: "public",
+    description: "For an invited person without an account: creates an EMPLOYER user with the invitation's email (taken as verified) as MEMBER of the inviting company, accepts the invitation and logs in. Email, company and role come from the invitation only; any other body field is ignored. Show GET /companies/invites/{token} first. 404 NOT_FOUND, the same for an unknown, expired, used, deleted or replaced token and for a company pending deletion. 409 EMAIL_TAKEN (details.accountType) when a user already has the email: the invitation stays open, so sign in and POST /companies/invites/{token}/accept. 400 VALIDATION_ERROR (details.field displayName, password, agreeTerms, termsVersion) before the token is read. 429 RATE_LIMITED (details.retryAfterSec 60) after 10 per minute from one IP.",
+    params: [signInKey],
+    body: body(obj({
+      token: str,
+      displayName: { type: "string", minLength: 1, maxLength: 80, description: "Trimmed. Blank after trim is rejected." },
+      password,
+      agreeTerms: { type: "boolean", enum: [true], description: "The user checked one box: 만 14세 이상이며 이용약관과 개인정보 처리방침에 동의." },
+      termsVersion: { type: "string", minLength: 1, maxLength: 64, description: "The terms version the screen showed (GET /legal version). Omitted means 1.3." },
+    }, ["token", "displayName", "password", "agreeTerms"])),
+    responses: { 200: ok(ref("AuthTokens")) },
+  }),
   post("core", "/api/v1/auth/email/login", {
     tag: "auth",
     summary: "Email login",

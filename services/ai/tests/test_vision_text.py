@@ -418,7 +418,7 @@ async def test_ocr_call_records_a_settled_usage_row_with_the_real_model(monkeypa
         "OPENAI", "deepseek/deepseek-v4.1-flash-1017", 1200, 300
     )
     # A retry for the same source targets the same row, and it differs from chat/meter ids.
-    from app.domain.services.ai import usage_row_id
+    from app.domain.services.usage_rows import usage_row_id
     assert usage_id != usage_row_id(SOURCE, "chat")
     assert db.executed[0][0].startswith("UPDATE sources SET ocr_text")
 

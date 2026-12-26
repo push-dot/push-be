@@ -1,6 +1,9 @@
 """Which phase comes next, and whether the flow stops to ask."""
 from __future__ import annotations
 
+from collections.abc import Mapping
+from typing import Any
+
 from app.harness.personal.resume.drafts import (
     drafts_from_chosen,
 )
@@ -21,7 +24,7 @@ _ORDER = (
 _SKIP_C = {"strategy", "craft"}
 
 
-def _scenario_letter(state: dict) -> str:
+def _scenario_letter(state: Mapping[str, Any]) -> str:
     raw = state.get("scenario") or (state.get("inputs") or {}).get("scenario") or "A"
     letter = str(raw).strip().upper()[:1]
     return letter if letter in "ABCDEF" else "A"
@@ -62,7 +65,7 @@ DECISION_GATES = frozenset({"output_targets", "strategy", "review", "projects", 
 _BLOCKED_GATES = frozenset({"mode_select", "validate_cap", "ask"})
 
 
-def _must_stop(state: dict, phase: str) -> bool:
+def _must_stop(state: Mapping[str, Any], phase: str) -> bool:
     if len(_gate_options(state, phase)) < 2:
         return False
     if phase in _BLOCKED_GATES:
@@ -105,6 +108,7 @@ def _advance(merged: dict, gate_id: str, update: dict) -> dict:
     if gate_id in _INTAKE_NEXT:
         return {**update, "status": "active", "phase": "intake", "goto": _INTAKE_NEXT[gate_id]}
     if gate_id == "approach":
+        nxt: str | None
         nxt = "g_level" if merged.get("approach") == "bottleneck" else "g_prevention"
         return {**update, "status": "active", "phase": "approach", "goto": nxt}
     if gate_id in {"level", "prevention"}:

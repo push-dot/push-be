@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from typing import Any
 
 from app.domain.entities import Block
 
@@ -12,7 +13,7 @@ _YEAR_MONTH_DAY = re.compile(r"^(\d{4})[.-](\d{1,2})[.-](\d{1,2})$")
 
 
 def parse_profile_draft(text: str) -> dict:
-    draft = {
+    draft: dict[str, Any] = {
         "displayName": "",
         "headline": "",
         "tenureYears": None,
@@ -142,7 +143,7 @@ def draft_to_document(draft: dict, raw_text: str) -> tuple[dict, list[Block]]:
 
     def add(kind: str, text: str, level: int | None = None) -> None:
         block_id = f"block-{len(blocks) + 1}"
-        attrs = {"blockId": block_id}
+        attrs: dict[str, Any] = {"blockId": block_id}
         if level is not None:
             attrs["level"] = level
         nodes.append({"type": kind, "attrs": attrs,

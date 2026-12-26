@@ -1,5 +1,5 @@
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from uuid import uuid4
 
 logger = logging.getLogger(__name__)
@@ -11,8 +11,8 @@ _BLANK_FREE_PER_DAY = 3
 
 def _kst_day_start(now: datetime) -> datetime:
     if now.tzinfo is None:
-        now = now.replace(tzinfo=timezone.utc)
-    return now.astimezone(_KST).replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
+        now = now.replace(tzinfo=UTC)
+    return now.astimezone(_KST).replace(hour=0, minute=0, second=0, microsecond=0).astimezone(UTC)
 
 # Keep in step with core-api jobs/credits.ts availableMicro: ledger credits - settled usage - open reservations.
 _USER = (
@@ -248,20 +248,21 @@ async def charge_late(conn, store, usage, job_id, turn_row=None, generation=None
     True: the try still runs, so nothing is known yet and the caller asks again.
     Run it in a transaction: the owner row stays locked from the balance read to the write."""
     if job_id and await conn.fetchval(_EMPTY_REPLY_ENDED, job_id):
-        return
+        return None
     company_id = await conn.fetchval("SELECT company_id FROM credit_reservations WHERE job_id = $1", job_id)
     await lock_owner(conn, usage.user_id, company_id)
     if job_id and turn_row:
         status = await conn.fetchval("SELECT status FROM ai_jobs WHERE id = $1", job_id)
         current = await conn.fetchval("SELECT reservation_gen FROM ai_usage WHERE id = $1", turn_row)
         if status in ("QUEUED", "RETRY") or current not in (None, generation):
-            return
+            return None
         if status == "RUNNING":
             return True
     left = await available_micro(conn, usage.user_id, company_id, unused_holds=True)
     cost = min(usage.cost_micro_credits, left)
     if cost > 0:
         await store.add_once(usage.model_copy(update={"cost_micro_credits": cost}))
+    return None
 
 
 async def settle_job(conn, job_id, now) -> int:

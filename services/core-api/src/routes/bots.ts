@@ -1,12 +1,14 @@
 import { boundTransaction, lockOwner } from "../billing/credits.ts";
 import { isLockTimeout, one, query } from '../db.ts';
-import type { Query, Row, Transaction } from '../db.ts';
+import type { Query, Transaction } from '../db.ts';
 import type { JsonObject } from '../json.ts';
-import { HttpError, asBool, data, fieldError, jsonResponse, noContent, requireUuid, uuid5Url } from "../http.ts";
+import { HttpError, asBool, data, fieldError, jsonResponse, noContent, requireUuid, } from "../http.ts";
 import { pageOf, pageResult, revisionUpdate, ts } from "../page.ts";
 import type { Ctx } from "../types.ts";
 import { readObject, rejectFields, textOf, httpsUrl } from "./recruiting-shared.ts";
 import { requireAgentConsent } from "../agent-consent.ts";
+import { botRef, ensurePushBot, notFound, resolveBot } from "./bot-resolve.ts";
+import type { BotRow } from "./bot-resolve.ts";
 import { materialCountOf } from "./materials.ts";
 import { dispatchBotServices } from "./bot-services.ts";
 
@@ -18,16 +20,12 @@ type BotColor = (typeof BOT_COLORS)[number];
 const COMPANY_LIMIT = { FREE: 3, PRO: 20, ULTRA: null } as const;
 type Plan = keyof typeof COMPANY_LIMIT;
 
-const PUSH_LABEL = "Push Bot";
-const PUSH_ADDRESS = "push";
 const DISPLAY_NAME_MAX = 120;
 const COMPANY_NAME_MAX = 200;
 const SEARCH_Q_MAX = 200;
 const SEARCH_LIMIT = { default: 20, max: 50 };
 const SNIPPET = { before: 30, after: 60 };
 const UUID_IN_PATH = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
-
-const pushBotId = (userId: string): Promise<string> => uuid5Url(`push:bot:${userId}`);
 
 /** A plan the table does not name gets the FREE limit, and is reported as FREE. */
 const isPlan = (tier: string): tier is Plan => tier in COMPANY_LIMIT;
@@ -58,8 +56,6 @@ const postingIdFromUrl = (url: string): string | null => {
     return null;
   }
 };
-
-const notFound = (): HttpError => new HttpError(404, "NOT_FOUND", "resource not found");
 
 const closedBody = (body: JsonObject, allowed: Array<string>): void => {
   const extra = Object.keys(body).find((key) => !allowed.includes(key));
@@ -104,17 +100,7 @@ export const plainLine = (text: string): string =>
     .replaceAll(/\s{2,}/g, " ")
     .trim();
 
-type BotRow = Row;
-
 const textOrNull = (value: unknown): string | null => ((value === null || value === undefined) ? null : String(value));
-
-/** Columns bot_id, kind, display_name and color of any row to the BotRef of the contract. */
-export const botRef = (row: BotRow): JsonObject => ({
-  id: String(row.bot_id),
-  kind: String(row.kind),
-  displayName: String(row.display_name ?? ""),
-  color: String(row.kind) === "push" ? null : String(row.color),
-});
 
 const ASK_EDIT = "이 변경을 이력서에 반영할까요?";
 const ASK_PAGE = "이 사이트를 열어도 될까요?";
@@ -177,39 +163,6 @@ const botDetailDto = (row: BotRow): JsonObject => ({
   },
   fit: (row.fit_score === null || row.fit_score === undefined) ? null : { score: Number(row.fit_score) },
 });
-
-const BOT_COLS = "b.id, b.kind, b.company_id, b.company_name, b.color, b.posting_id, b.posting_url, b.display_name, b.avatar_key, b.mascot_key, b.notifications_muted, b.revision, b.created_at, b.updated_at";
-
-// No conflict target: two first requests at once collide on the one-Push-Bot-per-user index as well as on the id.
-const ensurePushBot = async (ctx: Ctx): Promise<string> => {
-  const id = await pushBotId(ctx.user.id);
-  const now = ctx.now.toISOString();
-  await query(ctx.deps.query,
-    `INSERT INTO bots (id, user_id, kind, company_name, display_name, created_at, updated_at)
-     VALUES ($1,$2,'push','', $3,$4,$4)
-     ON CONFLICT DO NOTHING`,
-    [id, ctx.user.id, PUSH_LABEL, now]);
-  return id;
-};
-
-/**
- * `{id}` of a /bots/{id} route to a live bot the caller owns, or 404. `push` is the caller's Push Bot,
- * which is inserted when a read finds it missing, so every route works before the first GET /bots.
- */
-export const resolveBot = async (ctx: Ctx, raw: string): Promise<BotRow> => {
-  const pushId = await pushBotId(ctx.user.id);
-  const id = raw === PUSH_ADDRESS ? pushId : requireUuid(raw, "id");
-  const select = () => one(ctx.deps.query,
-    `SELECT ${BOT_COLS} FROM bots b WHERE b.id = $1 AND b.user_id = $2 AND b.deleted_at IS NULL`,
-    [id, ctx.user.id]);
-  let row = await select();
-  if (!row && id === pushId) {
-    await ensurePushBot(ctx);
-    row = await select();
-  }
-  if (!row) {throw notFound();}
-  return row;
-};
 
 // Every bot read is bot_state_v filtered on its own user_id. The filter then reaches the scan of bots
 // inside the view, and only the caller's bots are evaluated.

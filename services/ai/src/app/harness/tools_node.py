@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 import logging
-from typing import TYPE_CHECKING, Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
 from langchain_core.messages import ToolMessage
 from langgraph.types import Command, interrupt
@@ -251,7 +251,7 @@ async def _hold(deps: GraphDeps, state: HarnessState, one: One, exposure: Exposu
         asks
         and not ungrounded
         and not write_needs_approval(
-            mode, meta["tier"], quick, tool.name, **page, origin=origin)
+            mode, meta["tier"], quick, tool.name, **cast("dict[str, Any]", page), origin=origin)
     ):
         logging.getLogger(__name__).warning(
             "tool %s held for the user: untrusted text in the thread (%s)",

@@ -55,7 +55,7 @@ class SlidingWindow:
     used key is dropped in O(1), so a flood of new keys never costs a sweep.
     """
 
-    __slots__ = ("window_s", "max_keys", "_hits")
+    __slots__ = ("_hits", "max_keys", "window_s")
 
     def __init__(self, window_s: float = 60.0, max_keys: int = 10_000) -> None:
         self.window_s = window_s

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from typing import Optional
 from uuid import UUID
 
 from app.domain.entities import GapAnalysis, JobPosting
@@ -44,7 +43,7 @@ class JobStore(Store):
         return _job(await self.one(
             f"SELECT {_JOB_COLS} FROM jobs WHERE id = $1 AND user_id = $2", id_, user_id))
 
-    async def list(self, user_id: UUID, archived: Optional[bool], query: str, page) -> Page:
+    async def list(self, user_id: UUID, archived: bool | None, query: str, page) -> Page:
         c = Conds()
         c.add("user_id = {}", user_id)
         if archived is not None:

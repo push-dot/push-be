@@ -1,11 +1,11 @@
 from __future__ import annotations
-from typing import Optional
+
 from uuid import UUID
 
 from app.domain.entities import Document, DocumentExport, DocumentVersion, RevisionProposal
 from app.domain.pagination import Cursor, Page
-from app.jsonutil import dump
 from app.infrastructure.store_common import Conds, Store, list_page, to_model
+from app.jsonutil import dump
 
 _DOC_COLS = ("id, user_id, revision, application_id, title, kind, template, language, status, "
              "latest_version_id, finalized_version_id, created_at, updated_at")
@@ -42,7 +42,7 @@ class DocumentStore(Store):
         return to_model(Document, await self.one(
             f"SELECT {_DOC_COLS} FROM documents WHERE id = $1 AND user_id = $2", id_, user_id))
 
-    async def list(self, user_id: UUID, application_id: Optional[UUID], kind: Optional[str], page) -> Page:
+    async def list(self, user_id: UUID, application_id: UUID | None, kind: str | None, page) -> Page:
         c = Conds()
         c.add("user_id = {}", user_id)
         c.add("status <> 'ARCHIVED'")

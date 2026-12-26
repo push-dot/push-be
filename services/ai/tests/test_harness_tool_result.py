@@ -11,10 +11,10 @@ from langgraph.checkpoint.memory import MemorySaver
 from langgraph.types import Command
 
 from app.harness.graph import astream_harness, build_harness_graph
-from app.harness.memory import split_card_line
 from app.harness.personal.tasks import list_tasks, upsert_task
 from app.harness.personal.tools import PERSONAL_TOOLS
 from app.harness.policy import Tier
+from app.harness.tool_results import split_card_line
 from app.harness.tools import HarnessSpec, ToolContext, ToolSpec
 from tests import test_bot_own_job_pg as own_job
 from tests import test_bot_tasks_pg as tasks_pg
