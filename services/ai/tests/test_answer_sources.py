@@ -54,6 +54,9 @@ class _Exec:
     async def execute(self, sql, *args):
         self.calls.append((sql, args))
 
+    async def fetchrow(self, sql, *args):
+        return None
+
 
 def _bind():
     bucket = TurnSources()
@@ -264,7 +267,7 @@ async def test_saved_file_carries_the_bot_and_a_new_document_is_stamped_once():
     assert empty.list() == []
 
     class _Created:
-        async def create(self, user_id, application_id, title, kind, template, language):
+        async def create(self, user_id, application_id, title, kind, template, language, document_id=None):
             return SimpleNamespace(id=DOCUMENT, revision=1, title=title)
 
         async def create_version(self, *args):

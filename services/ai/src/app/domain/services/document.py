@@ -103,7 +103,7 @@ class DocumentService:
 
     async def create(self, user_id: UUID, application_id: UUID | None,
                      title: str, kind: str, template: str,
-                     language: str) -> ent.Document:
+                     language: str, document_id: UUID | None = None) -> ent.Document:
         if application_id is not None:
             try:
                 await self.applications.get(user_id, application_id)
@@ -115,7 +115,7 @@ class DocumentService:
         template = ent.stored_document_template(template)
         now = utcnow()
         d = ent.Document(
-            id=uuid4(), user_id=user_id, revision=1, application_id=application_id,
+            id=document_id or uuid4(), user_id=user_id, revision=1, application_id=application_id,
             title=title, kind=kind, template=template, language=language,
             status=ent.DOC_DRAFT, created_at=now, updated_at=now)
         try:

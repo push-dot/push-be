@@ -10,6 +10,8 @@ from uuid import uuid4
 import pytest
 
 from app.domain.services.document import DocumentService
+from app.harness.binding import bound_services
+from app.harness.personal.resume.profile_document import save_edited_file, save_profile_document
 from app.workers.handlers.document import make_document
 from app.workers.handlers.ingest import make_ingest
 
@@ -108,3 +110,31 @@ async def test_a_document_job_run_again_answers_the_saved_version_and_asks_for_i
     assert await count(db, "SELECT count(*) FROM document_versions WHERE document_id = $1", document) == 1
     assert ingests == [("/api/v1/internal/ingest", {"documentId": str(document)})] * 2
     assert len(checks) == 1
+
+
+async def test_resume_saves_run_again_keep_one_document_and_file_each(db):
+    user = await seed_user(db)
+
+    class Gate:
+        async def check(self, *_args):
+            pass
+
+    documents = DocumentService(db, None, Gate())
+    state = {"user_id": str(user), "job_id": str(uuid4()), "draft_version": 1,
+             "drafts": {"markdown": "# 이력서\n\n결제 서버를 고쳤어요."}}
+    token = bound_services.set(SimpleNamespace(document_svc=documents, db=db))
+    try:
+        # Each run starts from the same state: the first one's ids never reached a checkpoint.
+        first = await save_edited_file(db, dict(state), "이력서_수정.pdf")
+        again = await save_edited_file(db, dict(state), "이력서_수정.pdf")
+        assert (again["documentId"], again["stored"]) == (first["documentId"], True)
+        assert await count(db, "SELECT count(*) FROM documents WHERE user_id = $1", user) == 1
+        assert await count(db, "SELECT count(*) FROM document_versions WHERE user_id = $1", user) == 1
+        assert await count(db, "SELECT count(*) FROM sources WHERE user_id = $1", user) == 1
+        profile = await save_profile_document(dict(state))
+        assert await save_profile_document(dict(state)) == profile
+        assert profile != first["documentId"]
+        assert await count(db, "SELECT count(*) FROM documents WHERE user_id = $1", user) == 2
+        assert await count(db, "SELECT count(*) FROM document_versions WHERE user_id = $1", user) == 2
+    finally:
+        bound_services.reset(token)
