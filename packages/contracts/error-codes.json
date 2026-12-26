@@ -95,6 +95,8 @@
   "PAYMENTS_DISABLED": {"status":[503],"ko":"지금은 결제를 받을 수 없어요. 나중에 다시 해 주세요.","en":"Payments are unavailable right now. Try again later."},
   "PAYMENT_FAILED": {"status":[402],"ko":"결제가 되지 않았어요. 결제 수단을 확인한 뒤 다시 해 주세요.","en":"The payment didn't go through. Check your payment method and try again."},
   "PAYMENT_IN_PROGRESS": {"status":[409],"ko":"결제가 진행 중이에요. 끝난 뒤에 확인해 주세요.","en":"A payment is in progress. Check back when it finishes."},
+  "PASSWORD_COMMON": {"status":[400],"ko":"많이 쓰는 비밀번호예요. 다른 비밀번호를 입력해 주세요.","en":"That password is very common. Choose another one."},
+  "PASSWORD_IS_EMAIL": {"status":[400],"ko":"메일 주소와 다른 비밀번호를 입력해 주세요.","en":"Choose a password that is not your email address."},
   "PHONE_CODE_EXPIRED": {"status":[400],"ko":"문자로 보낸 번호가 만료됐어요. 번호를 다시 받아 주세요.","en":"The text message code expired. Request a new one."},
   "PHONE_CODE_INVALID": {"status":[400],"ko":"문자로 보낸 번호가 맞지 않아요. 번호를 다시 확인해 주세요.","en":"The text message code doesn't match. Check it and try again."},
   "PHONE_IS_LOGIN": {"status":[409],"ko":"이 번호로만 로그인하고 있어서 지울 수 없어요. 다른 로그인 방법을 먼저 연결해 주세요.","en":"You sign in only with this number, so it can't be removed. Connect another sign-in method first."},

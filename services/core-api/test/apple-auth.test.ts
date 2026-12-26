@@ -648,3 +648,40 @@ test("One Apple identity token signs in once, keyed on its signed part", async (
   }
   assert.equal((await native(db, signJwt(claims()))).status, 200);
 });
+
+const appleSigned = (input: string): string => `${input}.${sign("sha256", Buffer.from(input), privateKey).toString("base64url")}`;
+
+test("a token whose parts cannot be read is refused as unauthenticated, not as a server error", async () => {
+  const [header, payload, signature] = signJwt(claims()).split(".");
+  for (const token of [
+    `${b64url("not json")}.${payload}.${signature}`,
+    `%%%.${payload}.${signature}`,
+    `${header}.${payload}.%%%`,
+    appleSigned(`${header}.${b64url("not json")}`),
+  ]) {
+    prepare();
+    const db = createDb();
+    const res = await native(db, token);
+    assert.deepEqual([res.status, (await errOf(res)).error.code], [401, "UNAUTHENTICATED"], token.slice(0, 12));
+    assert.equal(db.users.length, 0);
+  }
+});
+
+test("a web sign-in whose posted name cannot be read finishes with the placeholder name", async () => {
+  prepare();
+  const db = createDb();
+  db.setToken(signJwt(claims({ aud: CLIENT_ID, nonce: undefined })));
+  const { res } = await webCallback(db, { code: "c", user: "{not json" });
+  assert.match(res.headers.get("location") ?? "", /^push:\/\/auth\/callback\?code=/);
+  assert.equal(db.codes[0]?.display_name, "user");
+});
+
+test("an Apple callback on a server without all of its keys is not configured", async () => {
+  prepare();
+  const res = await handle(new Request("https://core.example/api/v1/auth/apple/callback", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ state: "s", code: "c" }),
+  }), env({ APPLE_PRIVATE_KEY: "" }), deps(createDb()));
+  assert.deepEqual([res.status, (await errOf(res)).error.code], [503, "NOT_CONFIGURED"]);
+});
