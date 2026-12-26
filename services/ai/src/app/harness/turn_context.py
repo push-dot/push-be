@@ -109,7 +109,7 @@ def _call_key(name: str, args: Any) -> str:
     return call_key(name, args)
 
 
-def _job_tool_results(messages: list[Any], job_id: object) -> dict[str, dict]:
+def _job_tool_results(messages: list[Any], job_id: object) -> dict[str, dict[str, Any]]:
     """Successful results of this job's earlier calls, keyed by name and arguments.
 
     A rerun sees the first run's messages after its own USER row. Calls with no ToolMessage
@@ -138,7 +138,7 @@ def _job_tool_results(messages: list[Any], job_id: object) -> dict[str, dict]:
                 calls[str(call.get("id"))] = call
         elif isinstance(message, ToolMessage):
             results[str(message.tool_call_id)] = message
-    found: dict[str, dict] = {}
+    found: dict[str, dict[str, Any]] = {}
     for call_id, call in calls.items():
         message = results.get(call_id)
         if message is None:

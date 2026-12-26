@@ -56,6 +56,7 @@ from app.harness.write_gate import (
 
 if TYPE_CHECKING:
     from app.harness.graph import HarnessState
+    from app.harness.tools import ToolContext
 
 
 def _declined(state: HarnessState, name: str, summary: str, tier: str, call_id: str,
@@ -115,7 +116,7 @@ def _past_the_limits(state: HarnessState, pending: list[Any], used: int) -> Comm
 
 
 def _parse(
-    deps: GraphDeps, state: HarnessState, pending, used: int, mode: AccessMode
+    deps: GraphDeps, state: HarnessState, pending: Any, used: int, mode: AccessMode
 ) -> One | Command[Any]:
     name, raw_args, call_id = _parts(pending)
     tool = _callable(deps, state, name)
@@ -353,7 +354,7 @@ async def _run_one(deps: GraphDeps, state: HarnessState, one: One, hold: Hold, m
     return await _answer(deps, state, one, memo, ctx, result, ok, retried, started)
 
 
-async def _answer(deps: GraphDeps, state: HarnessState, one: One, memo: Memo, ctx, result, ok: bool,
+async def _answer(deps: GraphDeps, state: HarnessState, one: One, memo: Memo, ctx: ToolContext, result: Any, ok: bool,
                   retried: bool, started: str) -> Command[Any]:
     """The events of a call that ran, and what the model reads of it."""
     tool, args, call_id, summary, tier, meta, used, _mode, _source = one

@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, Request
+from fastapi.responses import JSONResponse
 
 from app.api import schemas as s
 from app.api.deps import bind_json, current_user, data, param_id
@@ -29,7 +30,7 @@ def _task_out(task: dict[str, Any]) -> dict[str, Any]:
 
 
 @router.post("/me/tasks/{id}/status")
-async def set_task_status_route(id: str, request: Request):
+async def set_task_status_route(id: str, request: Request) -> JSONResponse:
     req = await bind_json(request, s.TaskStatusReq)
     result = await set_task_status(
         request.app.state.db,

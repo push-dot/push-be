@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 from app.config import load_config
@@ -7,8 +8,11 @@ from app.domain.plan_levers import levers_for
 from app.domain.reference_text import prompt_lines, prompt_samples
 from app.infrastructure.store_jobs import ReferenceSampleStore
 
+if TYPE_CHECKING:
+    from app.db import DB
 
-async def reference_lines(db, user_id, conversation_id=None) -> list[str]:
+
+async def reference_lines(db: DB | None, user_id: UUID | str | None, conversation_id: UUID | str | None = None) -> list[str]:
     if db is None or not user_id:
         return []
     try:
@@ -34,7 +38,7 @@ async def reference_lines(db, user_id, conversation_id=None) -> list[str]:
     return prompt_lines(picked)
 
 
-async def _score(store, user_id, conversation_id):
+async def _score(store: ReferenceSampleStore, user_id: UUID, conversation_id: UUID | str | None) -> Any:
     if not conversation_id:
         return None
     try:

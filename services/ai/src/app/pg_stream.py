@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from app.pg_signin import _negotiate_tls
@@ -44,7 +45,7 @@ class _ReaderStream(ByteStream):
 class BufferedStream(ByteStream):
     """Byte stream over message-oriented sockets (Neon WebSocket frames)."""
 
-    def __init__(self, recv, send, close):
+    def __init__(self, recv: Callable[[], Awaitable[bytes | str]], send: Callable[[bytes], Awaitable[object]], close: Callable[[], Awaitable[object]]):
         self._recv = recv
         self._send = send
         self._close = close
@@ -69,7 +70,7 @@ class BufferedStream(ByteStream):
         await self._close()
 
 
-async def open_tcp_stream(dsn: dict) -> ByteStream:
+async def open_tcp_stream(dsn: dict[str, Any]) -> ByteStream:
     sock, ctx = await asyncio.to_thread(
         _negotiate_tls, dsn["host"], dsn["port"], dsn["sslmode"])
     kwargs: dict[str, Any] = {"sock": sock}
@@ -81,12 +82,12 @@ async def open_tcp_stream(dsn: dict) -> ByteStream:
     return _ReaderStream(reader, writer)
 
 
-def websocket_url(dsn: dict) -> str:
+def websocket_url(dsn: dict[str, Any]) -> str:
     """Neon WebSocket endpoint. The host is whatever DATABASE_URL names."""
     return f"wss://{dsn['host']}/v2"
 
 
-async def open_websocket_stream(dsn: dict) -> ByteStream:
+async def open_websocket_stream(dsn: dict[str, Any]) -> ByteStream:
     return await _open_python_websocket(websocket_url(dsn))
 
 
@@ -95,13 +96,13 @@ async def _open_python_websocket(url: str) -> ByteStream:
 
     ws = await websockets.connect(url, max_size=None, open_timeout=20)
 
-    async def recv():
+    async def recv() -> bytes | str:
         return await ws.recv()
 
-    async def send(data: bytes):
+    async def send(data: bytes) -> None:
         await ws.send(data)
 
-    async def close():
+    async def close() -> None:
         await ws.close()
 
     return BufferedStream(recv, send, close)

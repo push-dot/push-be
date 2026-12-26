@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from dataclasses import (
     replace,
 )
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from langchain_core.messages import (
     AIMessage,
@@ -79,12 +79,15 @@ from app.harness.turn import (
     _CAP,
 )
 
+if TYPE_CHECKING:
+    from app.db import DB
+
 _ARTIFACTS = {
     "present": "06_present.json",
 }
 
 
-def _artifact_body(name: str, output: dict) -> str:
+def _artifact_body(name: str, output: dict[str, Any]) -> str:
     if name.endswith(".md"):
         text = output.get("markdown") or output.get("text")
         if isinstance(text, str) and text.strip():
@@ -92,7 +95,7 @@ def _artifact_body(name: str, output: dict) -> str:
     return json.dumps(output, ensure_ascii=False, indent=2)
 
 
-def _context(db, state: Mapping[str, Any]) -> ToolContext:
+def _context(db: DB | None, state: Mapping[str, Any]) -> ToolContext:
     return ToolContext(
         user_id=str(state.get("user_id") or ""),
         company_id=None,
@@ -105,7 +108,7 @@ def _context(db, state: Mapping[str, Any]) -> ToolContext:
     )
 
 
-def target_body(state: dict, output: dict, target: str, body: str) -> str:
+def target_body(state: dict[str, Any], output: dict[str, Any], target: str, body: str) -> str:
     """markdown holds the first target; documents holds every other one."""
     if target == _targets(state)[0]:
         return body
@@ -114,14 +117,14 @@ def target_body(state: dict, output: dict, target: str, body: str) -> str:
     return text if isinstance(text, str) and text.strip() else body
 
 
-def _draft_bodies(output: dict) -> list[str]:
+def _draft_bodies(output: dict[str, Any]) -> list[str]:
     """Every document body an output carries: markdown and each of documents."""
     documents: Any = output.get("documents") if isinstance(output.get("documents"), dict) else {}
     bodies = (output.get("markdown"), *documents.values())
     return [body for body in bodies if isinstance(body, str) and body.strip()]
 
 
-def _bodies(phase: str, state: dict, output: dict) -> list[tuple[str, str]]:
+def _bodies(phase: str, state: dict[str, Any], output: dict[str, Any]) -> list[tuple[str, str]]:
     if phase == "craft":
         version = int(state.get("draft_version") or 1)
         body = _artifact_body(f"03_draft_resume_v{version}.md", output)
@@ -153,7 +156,7 @@ def _bodies(phase: str, state: dict, output: dict) -> list[tuple[str, str]]:
     return [(name, _artifact_body(name, output))]
 
 
-async def _store_output(db, state: dict, phase: str, output: dict) -> dict:
+async def _store_output(db: DB | None, state: dict[str, Any], phase: str, output: dict[str, Any]) -> dict[str, Any]:
     artifacts = dict(state.get("artifacts") or {})
     ctx = _context(db, state)
     template = state.get("template")
@@ -196,7 +199,7 @@ def _looks_json(text: str) -> bool:
     return text.startswith("{") or text.startswith("[")
 
 
-def _parsed(reply) -> dict | None:
+def _parsed(reply: Any) -> dict[str, Any] | None:
     """A phase answer is one JSON object. Anything else is rejected, never shown as text."""
     if isinstance(reply, dict):
         return reply
@@ -212,7 +215,7 @@ def _parsed(reply) -> dict | None:
     return parsed if isinstance(parsed, dict) else None
 
 
-def _as_ai(reply) -> AIMessage:
+def _as_ai(reply: Any) -> AIMessage:
     if isinstance(reply, AIMessage):
         return reply
     if isinstance(reply, str):
@@ -223,7 +226,7 @@ def _as_ai(reply) -> AIMessage:
 _OBJECT_ONLY = "JSON 객체 하나로만 다시 답해 주세요. 배열이나 목록은 받지 않아요."
 
 
-async def _attached_source_text(db, state: dict) -> str:
+async def _attached_source_text(db: DB | None, state: dict[str, Any]) -> str:
     inputs: Any = state.get("inputs") if isinstance(state.get("inputs"), dict) else {}
     parts = []
     # The closing message says so; a later read that gets every file takes it back.
@@ -249,7 +252,7 @@ async def _attached_source_text(db, state: dict) -> str:
 
 
 async def resume_source_for(
-    db, state: dict, *, ctx: ToolContext | None = None
+    db: DB | None, state: dict[str, Any], *, ctx: ToolContext | None = None
 ) -> tuple[str, str]:
     """(label, text) of the resume source, by priority. Job posting pages are never one."""
     inputs = state.get("inputs") if isinstance(state.get("inputs"), dict) else {}
@@ -285,7 +288,7 @@ async def resume_source_for(
     return "", ""
 
 
-async def resume_text_for(db, state: dict, *, ctx: ToolContext | None = None) -> str:
+async def resume_text_for(db: DB | None, state: dict[str, Any], *, ctx: ToolContext | None = None) -> str:
     return (await resume_source_for(db, state, ctx=ctx))[1]
 
 
@@ -293,7 +296,7 @@ _READ_TOOLS = {tool.name: tool for tool in RESUME_TOOLS if tool.tier is Tier.REA
 _LEDGER_PHASES = frozenset({"strategy", "craft", "review", "publish"})
 
 
-async def _read_tool(call: dict, ctx: ToolContext) -> dict:
+async def _read_tool(call: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     tool = _READ_TOOLS.get(call["name"])
     if tool is None:
         return {"error": "UNKNOWN_TOOL"}
@@ -319,7 +322,7 @@ async def _read_tool(call: dict, ctx: ToolContext) -> dict:
 _RESUME_TEXT_LIMIT = 20_000
 
 
-async def _phase_context(phase: str, state: dict, ctx: ToolContext) -> dict:
+async def _phase_context(phase: str, state: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     context = {
         key: state.get(key)
         for key in (
@@ -358,7 +361,7 @@ async def _phase_context(phase: str, state: dict, ctx: ToolContext) -> dict:
     return context
 
 
-async def _output(model, phase: str, state: dict, ctx: ToolContext) -> dict:
+async def _output(model: Any, phase: str, state: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     if model is None:
         return {"summary": phase}
     context = await _phase_context(phase, state, ctx)

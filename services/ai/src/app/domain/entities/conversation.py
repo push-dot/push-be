@@ -23,7 +23,7 @@ class Conversation(Model):
 
 
 class MessageAttachment(OmitModel):
-    _omit_none: ClassVar[frozenset] = frozenset({"document_id", "title"})
+    _omit_none: ClassVar[frozenset[str]] = frozenset({"document_id", "title"})
     type: str
     id: UUID
     document_id: UUID | None = None

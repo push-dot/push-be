@@ -31,7 +31,7 @@ _failed_at: dict[str, float] = {}
 _inflight: dict[str, asyncio.Task[None]] = {}
 # thread -> (folded ids, base summary, new summary)
 _ready: dict[str, tuple[list[str], str, str]] = {}
-def _prompt(summary: str, prefix: list) -> str:
+def _prompt(summary: str, prefix: list[Any]) -> str:
     folded = "\n".join(message_text(message) for message in prefix)
     return (
         "기존 요약과 접을 대화를 한 요약으로 다시 써. "
@@ -43,7 +43,7 @@ def _prompt(summary: str, prefix: list) -> str:
     )
 
 
-def _config_of(llm):
+def _config_of(llm: Any) -> Any:
     gate = llm.gate
     if hasattr(gate, "_factory_config"):
         return gate._factory_config(getattr(gate, "chat", None))
@@ -54,7 +54,7 @@ def _config_of(llm):
     return Config()
 
 
-async def _invoke(llm: Any, messages: list) -> Any:
+async def _invoke(llm: Any, messages: list[Any]) -> Any:
     if not hasattr(llm, "gate") or not hasattr(llm, "_add_usage"):
         return await llm.ainvoke(messages)
     from app.domain.plan_levers import PlanLevers
@@ -110,7 +110,7 @@ async def _summary_text(
 
 
 async def compact(
-    messages: list, summary: str, llm, thread: str | None = None
+    messages: list[Any], summary: str, llm: Any, thread: str | None = None
 ) -> Compaction | None:
     """Inline: fold the oldest chunk now (no thread id)."""
     prefix = plan_chunk(messages, summary)
@@ -240,8 +240,8 @@ async def settle() -> None:
 
 
 async def memory_update(
-    messages: list, summary: str, llm, thread: str | None = None
-) -> dict | None:
+    messages: list[Any], summary: str, llm: Any, thread: str | None = None
+) -> dict[str, Any] | None:
     if not thread:
         done = await compact(messages, summary, llm)
         if done is None:
@@ -259,7 +259,7 @@ async def memory_update(
     return None
 
 
-def merge_memory(memory: dict | None, result):
+def merge_memory(memory: dict[str, Any] | None, result: Any) -> Any:
     if not memory:
         return result
     removals = list(memory.get("messages") or [])

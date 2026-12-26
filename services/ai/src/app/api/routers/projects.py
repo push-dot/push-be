@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Request
+from fastapi.responses import JSONResponse
 
 from app.api import schemas as s
 from app.api.deps import ai_options, bind_json, current_user, data, deps, param_id
@@ -12,7 +13,7 @@ router = APIRouter()
 
 
 @router.post("/projects/blueprints", status_code=202)
-async def generate_blueprints(request: Request):
+async def generate_blueprints(request: Request) -> JSONResponse:
     d = deps(request)
     req = await bind_json(request, s.BlueprintsReq)
     op = await d.projects.generate_blueprints(
@@ -22,7 +23,7 @@ async def generate_blueprints(request: Request):
 
 
 @router.post("/projects/{id}/evidence/{evidenceId}/verify", status_code=202)
-async def verify_project_evidence(id: str, evidenceId: str, request: Request):
+async def verify_project_evidence(id: str, evidenceId: str, request: Request) -> JSONResponse:
     d = deps(request)
     req = await bind_json(request, s.ExpectedRevisionReq)
     op = await d.projects.verify_evidence(current_user(request).id,

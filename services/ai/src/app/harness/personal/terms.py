@@ -1,12 +1,18 @@
 """Whether terms 1.4 apply to a user. What they describe is on only when its switch is on and they do.
 The same rule as services/code-api/src/terms.ts; db/tests/terms-1-4-cases.json holds both to it."""
 
+from __future__ import annotations
+
 import logging
 import os
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from datetime import UTC, date, datetime, timedelta, timezone
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
+
+if TYPE_CHECKING:
+    from app.db import DB
 
 _NOTICE = timedelta(days=30)
 _KST = timezone(timedelta(hours=9))
@@ -55,7 +61,7 @@ def apply_to_all() -> bool:
     return apply(None, os.environ, datetime.now(UTC))
 
 
-async def terms_apply(db, user_id) -> bool:
+async def terms_apply(db: DB, user_id: UUID | str | None) -> bool:
     """A failed read counts as "do not apply"."""
     if apply_to_all():
         return True
@@ -69,14 +75,14 @@ async def terms_apply(db, user_id) -> bool:
     return apply(version, os.environ, datetime.now(UTC))
 
 
-def withheld_tools(state: Mapping) -> set[str]:
+def withheld_tools(state: Mapping[str, Any]) -> set[str]:
     """The tools this run's user does not get. A run from a checkpoint without the key has not been asked."""
     if state.get("terms_new") or apply_to_all():
         return set()
     return {tool for _name, tools in _SERVICES for tool in tools}
 
 
-def withheld_note(state: Mapping, enabled) -> str | None:
+def withheld_note(state: Mapping[str, Any], enabled: Iterable[str]) -> str | None:
     """What the model says when asked about one of them. `enabled`: the tools this server has switched on."""
     withheld = withheld_tools(state)
     names = [name for name, tools in _SERVICES if tools & withheld & set(enabled)]

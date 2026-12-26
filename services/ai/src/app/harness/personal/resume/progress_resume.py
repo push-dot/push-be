@@ -17,7 +17,7 @@ from app.harness.personal.resume.progress import (
 from app.harness.personal.resume.subject import github_links
 
 
-def _file_name(inputs: dict) -> str:
+def _file_name(inputs: dict[str, Any]) -> str:
     name = inputs.get("fileName") or inputs.get("file_name")
     if isinstance(name, str) and name.strip():
         return name.strip()
@@ -29,7 +29,7 @@ def _file_name(inputs: dict) -> str:
     return ""
 
 
-def resume_line(inputs: dict, analysis: dict) -> dict:
+def resume_line(inputs: dict[str, Any], analysis: dict[str, Any]) -> dict[str, Any]:
     parsed = _dict(analysis.get("resume")) or _dict(analysis.get("parsed_resume")) or analysis
     links = _dict(parsed.get("personal_info")).get("links", parsed.get("links"))
     counts = [
@@ -47,7 +47,7 @@ def resume_line(inputs: dict, analysis: dict) -> dict:
     return _line("read_resume", _RESUME[1], target=_file_name(inputs), resultLine=result)
 
 
-def github_line(analysis: dict) -> dict:
+def github_line(analysis: dict[str, Any]) -> dict[str, Any]:
     found = _dict(analysis.get("github"))
     scanned, matched = found.get("repos_scanned"), found.get("repos_matched")
     result = (
@@ -74,7 +74,7 @@ _TONE_OPTIONS = (
 )
 
 
-def _github_found_label(analysis: dict) -> str:
+def _github_found_label(analysis: dict[str, Any]) -> str:
     found: Any = analysis.get("github") if isinstance(analysis.get("github"), dict) else {}
     url = str(found.get("url") or "").strip()
     if url:
@@ -87,8 +87,8 @@ def _github_found_label(analysis: dict) -> str:
     return f"github.com/{username}"
 
 
-def _material_rows(inputs: dict, analysis: dict) -> list[dict]:
-    rows: list[dict] = []
+def _material_rows(inputs: dict[str, Any], analysis: dict[str, Any]) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
     file_name = _file_name(inputs)
     if file_name:
         sub = SCREENS["documents"].ko if inputs.get("documentId") else "올린 파일"
@@ -133,7 +133,7 @@ _MATERIAL_KEYS = {
 }
 
 
-def without_materials(inputs: dict, skipped: list[str]) -> dict:
+def without_materials(inputs: dict[str, Any], skipped: list[str]) -> dict[str, Any]:
     kept = dict(inputs)
     for material in skipped:
         for key in _MATERIAL_KEYS.get(material, ()):
@@ -145,7 +145,7 @@ def without_materials(inputs: dict, skipped: list[str]) -> dict:
     return kept
 
 
-def intake_panel(inputs: dict | None, analysis: dict | None = None) -> list[dict]:
+def intake_panel(inputs: dict[str, Any] | None, analysis: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     bag = inputs if isinstance(inputs, dict) else {}
     found = analysis if isinstance(analysis, dict) else {}
     sections = [

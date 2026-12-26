@@ -2,8 +2,8 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
-from typing import Any
+from collections.abc import Callable, Mapping
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 from langchain_core.messages import SystemMessage
@@ -13,6 +13,9 @@ from langgraph.types import Command
 from app.harness.reply_lang import named_document_language
 from app.harness.turn_context import _human_text
 from app.harness.turn_notes import _CARRY, _RESUME_FIX
+
+if TYPE_CHECKING:
+    from app.db import DB
 
 _FLOW_DONE = {
     "cancelled": "서류 작성을 그만뒀어요.",
@@ -24,11 +27,11 @@ def _present(value: object) -> bool:
     return value not in (None, "", {}, [])
 
 
-def _carried(current: dict) -> dict:
+def _carried(current: dict[str, Any]) -> dict[str, Any]:
     return {key: current[key] for key in _CARRY if _present(current.get(key))}
 
 
-def quick_start_resume(intent: object, current: dict | None = None) -> dict | None:
+def quick_start_resume(intent: object, current: dict[str, Any] | None = None) -> dict[str, Any] | None:
     if not isinstance(intent, str):
         return None
     current = current if isinstance(current, dict) else {}
@@ -82,14 +85,14 @@ def quick_start_resume(intent: object, current: dict | None = None) -> dict | No
     return {**_carried(current), **seed}
 
 
-def leave_flow(summary: str, **update) -> Command:
+def leave_flow(summary: str, **update: Any) -> Command[Any]:
     return Command(
         update={"messages": [SystemMessage(content=summary)], **update},
         goto="agent",
     )
 
 
-def _resume_dict(state: Mapping[str, Any]) -> dict:
+def _resume_dict(state: Mapping[str, Any]) -> dict[str, Any]:
     raw = state.get("resume") or {}
     if isinstance(raw, str):
         try:
@@ -104,7 +107,7 @@ def _wants_resume_fix(text: str) -> bool:
     return any(mark in folded for mark in _RESUME_FIX)
 
 
-def _attachment_inputs(state: Mapping[str, Any]) -> dict:
+def _attachment_inputs(state: Mapping[str, Any]) -> dict[str, Any]:
     context: Any = state.get("context") if isinstance(state.get("context"), dict) else {}
     attachments = []
     for item in context.get("evidenceIds") or []:
@@ -118,7 +121,7 @@ def _attachment_inputs(state: Mapping[str, Any]) -> dict:
     return inputs
 
 
-async def _resume_from_attachment(db, state: Mapping[str, Any]) -> dict | None:
+async def _resume_from_attachment(db: DB, state: Mapping[str, Any]) -> dict[str, Any] | None:
     if state.get("intent"):
         return None
     if not _wants_resume_fix(_human_text(state)):
@@ -135,7 +138,7 @@ async def _resume_from_attachment(db, state: Mapping[str, Any]) -> dict | None:
     return quick_start_resume("match_posting", {"inputs": found})
 
 
-async def _stored_plan(db, approval_id) -> dict:
+async def _stored_plan(db: DB, approval_id: UUID | str | None) -> dict[str, Any]:
     """The title and brief the plan step stored on the Code-or-close card."""
     try:
         row = await db.q().fetchrow(
@@ -151,13 +154,13 @@ async def _stored_plan(db, approval_id) -> dict:
     return raw if isinstance(raw, dict) else {}
 
 
-def _public_resume(result: dict) -> dict:
+def _public_resume(result: dict[str, Any]) -> dict[str, Any]:
     from app.harness.personal.resume.state import ResumeState
 
     return {key: result[key] for key in ResumeState.model_fields if key in result}
 
 
-def _child_resume(state: Mapping[str, Any]) -> dict:
+def _child_resume(state: Mapping[str, Any]) -> dict[str, Any]:
     child = dict(_resume_dict(state))
     for key in ("conversation_id", "user_id", "access_mode"):
         if not child.get(key):
@@ -179,14 +182,14 @@ def _child_resume(state: Mapping[str, Any]) -> dict:
     return child
 
 
-def _stream_writer():
+def _stream_writer() -> Callable[[Any], object]:
     try:
         return get_stream_writer()
     except Exception:
         return lambda _chunk: None
 
 
-async def _mirror_resume(db, conversation_id: str | None, resume: dict) -> None:
+async def _mirror_resume(db: DB, conversation_id: str | None, resume: dict[str, Any]) -> None:
     if db is None or not conversation_id:
         return
     await db.q().execute(

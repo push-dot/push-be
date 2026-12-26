@@ -46,7 +46,7 @@ def _chips_from_text(text: str) -> list[str]:
     return chips
 
 
-def _career(chip: str):
+def _career(chip: str) -> tuple[int, int | None] | None:
     matched = re.search(r"(\d+)\s*[–\-−]\s*(\d+)", chip)
     if matched:
         return int(matched.group(1)), int(matched.group(2))
@@ -62,7 +62,7 @@ def _hangul(text: str) -> bool:
     return bool(text) and all("가" <= char <= "힣" or char == " " for char in text)
 
 
-def conditions_from_chips(chips: list[str]) -> dict:
+def conditions_from_chips(chips: list[str]) -> dict[str, Any]:
     category = None
     role = None
     career = None
@@ -94,14 +94,14 @@ def conditions_from_chips(chips: list[str]) -> dict:
     }
 
 
-def _document_id(context: dict):
+def _document_id(context: dict[str, Any]) -> str | None:
     value = context.get("documentId") if isinstance(context, dict) else None
     if value in (None, ""):
         return None
     return str(value)
 
 
-def _find_inputs(text: str, context: dict) -> dict:
+def _find_inputs(text: str, context: dict[str, Any]) -> dict[str, Any]:
     parsed = conditions_from_chips(_chips_from_text(text))
     parsed["minFit"] = "적합도 7점" in text
     parsed["documentId"] = _document_id(context)
@@ -112,22 +112,22 @@ def _split_names(body: str) -> list[str]:
     return [part.strip() for part in body.split(",") if part.strip()]
 
 
-def _deadline_inputs(text: str, _context: dict) -> dict:
+def _deadline_inputs(text: str, _context: dict[str, Any]) -> dict[str, Any]:
     matched = re.search(r"마감 임박 공고 \d+개\((.+)\)", text)
     return {"names": _split_names(matched.group(1)) if matched else []}
 
 
-def _application_inputs(text: str, _context: dict) -> dict:
+def _application_inputs(text: str, _context: dict[str, Any]) -> dict[str, Any]:
     matched = re.search(r"(.+) 지원 현황을 정리", text)
     return {"names": _split_names(matched.group(1)) if matched else []}
 
 
-def _calendar_inputs(text: str, _context: dict) -> dict:
+def _calendar_inputs(text: str, _context: dict[str, Any]) -> dict[str, Any]:
     task = text.split(":", 1)[0].strip() if ":" in text else ""
     return {"task": task}
 
 
-def _hub_inputs(text: str, context: dict) -> dict:
+def _hub_inputs(text: str, context: dict[str, Any]) -> dict[str, Any]:
     matched = re.search(r"허브 프로필의 (.+)을 다듬어", text)
     sections = []
     if matched:
@@ -135,7 +135,7 @@ def _hub_inputs(text: str, context: dict) -> dict:
     return {"sections": sections, "documentId": _document_id(context)}
 
 
-def _gaps_inputs(text: str, context: dict) -> dict:
+def _gaps_inputs(text: str, context: dict[str, Any]) -> dict[str, Any]:
     matched = re.search(r"(.+?) 공고 요건에 비해", text)
     posting = context.get("postingId") if isinstance(context, dict) else None
     return {
@@ -145,24 +145,24 @@ def _gaps_inputs(text: str, context: dict) -> dict:
     }
 
 
-def _offer_inputs(text: str, _context: dict) -> dict:
+def _offer_inputs(text: str, _context: dict[str, Any]) -> dict[str, Any]:
     matched = re.search(r"(.+) 님의 제안 [“\"](.+)[”\"]", text)
     if matched is None:
         return {"name": "", "body": ""}
     return {"name": matched.group(1).strip(), "body": matched.group(2).strip()}
 
 
-def _coffee_inputs(text: str, _context: dict) -> dict:
+def _coffee_inputs(text: str, _context: dict[str, Any]) -> dict[str, Any]:
     matched = re.search(r"(.+) 님에게 보낼 커피챗", text)
     return {"name": matched.group(1).strip() if matched else ""}
 
 
-def _post_inputs(text: str, _context: dict) -> dict:
+def _post_inputs(text: str, _context: dict[str, Any]) -> dict[str, Any]:
     matched = re.search(r"[“\"](.+)[”\"]", text)
     return {"topic": matched.group(1).strip() if matched else ""}
 
 
-_SPECS: dict[str, dict[str, Any]] = {
+_SPECS: dict[str | None, dict[str, Any]] = {
     # The first 부족한 점 찾기 of a thread; once an analysis exists the resume flow's strategy step takes over.
     "gaps": {
         "read_tools": ("get_posting", "search_postings", "get_my_profile", "list_documents", "get_document", "get_fit_score"),
@@ -271,7 +271,7 @@ _SPECS: dict[str, dict[str, Any]] = {
 }
 
 
-def quick_start_seed(intent, text, context) -> dict | None:
+def quick_start_seed(intent: str | None, text: str | None, context: Any) -> dict[str, Any] | None:
     spec = _SPECS.get(intent)
     if spec is None:
         return None

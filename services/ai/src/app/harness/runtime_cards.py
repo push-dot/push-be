@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 from types import SimpleNamespace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 from langchain_core.messages import (
@@ -25,8 +25,12 @@ from app.harness.runtime_state import (
 )
 from app.harness.tool_events import _open_calls
 
+if TYPE_CHECKING:
+    from app.db import DB
+    from app.harness.tools import HarnessSpec
 
-def _evidence_added_note(args: dict) -> str:
+
+def _evidence_added_note(args: dict[str, Any]) -> str:
     summary = str(args.get("summary") or "").strip()[:1500]
     return (
         "[시스템] 사용자가 방금 Code에서 만든 프로젝트를 경력에 넣었어요. "
@@ -79,13 +83,13 @@ def _answers_gate(text: str) -> bool:
     return text.strip().startswith(_ANSWER_WORDS)
 
 
-def _without_flow(snapshot):
+def _without_flow(snapshot: Any) -> SimpleNamespace:
     """The snapshot as the new request sees it: the flow the closed card belonged to is over."""
     values = {**(getattr(snapshot, "values", None) or {}), "resume": dict(_CLOSED)}
     return SimpleNamespace(values=values, tasks=(), next=())
 
 
-def _gate_answer(resume: dict) -> dict:
+def _gate_answer(resume: dict[str, Any]) -> dict[str, Any]:
     answer = {"option_id": resume.get("optionId")}
     # A vault card's answer carries the id of the secret it saved, never a value.
     if isinstance(resume.get("secretRef"), str):
@@ -96,7 +100,7 @@ def _gate_answer(resume: dict) -> dict:
     return answer
 
 
-def _pending(snapshot) -> dict | None:
+def _pending(snapshot: Any) -> dict[str, Any] | None:
     for task in getattr(snapshot, "tasks", ()) or ():
         for item in getattr(task, "interrupts", ()) or ():
             if isinstance(item.value, dict):
@@ -122,7 +126,7 @@ def _option_labels(raw: object) -> list[str]:
     return labels
 
 
-def _already_ran(snapshot, job_id) -> bool:
+def _already_ran(snapshot: Any, job_id: UUID | str | None) -> bool:
     """This job's own message is in the thread: a retry of a turn that already ran (a worker
     restart). Its text is the question that opened the waiting gate, never an answer to it."""
     mine = _user_message_id(job_id)
@@ -130,7 +134,7 @@ def _already_ran(snapshot, job_id) -> bool:
     return mine is not None and any(getattr(m, "id", None) == mine for m in messages)
 
 
-def _stale_answers(snapshot, job_id) -> list:
+def _stale_answers(snapshot: Any, job_id: UUID | str | None) -> list[Any]:
     """Removals for the text answers of this job's earlier run: a model that sees its own answer
     comments on it instead of answering again."""
     messages = (getattr(snapshot, "values", None) or {}).get("messages") or []
@@ -142,9 +146,9 @@ def _stale_answers(snapshot, job_id) -> list:
             if isinstance(m, AIMessage) and not m.tool_calls and m.id]
 
 
-def _rejections(values: dict, result: dict | None = None, *,
+def _rejections(values: dict[str, Any], result: dict[str, Any] | None = None, *,
                 tiers: dict[str, Tier] | None = None,
-                write_result: dict | None = None) -> list:
+                write_result: dict[str, Any] | None = None) -> list[Any]:
     content = json.dumps(result or {"rejected": True})
     messages = []
     for call in _open_calls(values):
@@ -156,13 +160,13 @@ def _rejections(values: dict, result: dict | None = None, *,
     return messages
 
 
-async def _is_pending(db, approval_id: str) -> bool:
+async def _is_pending(db: DB, approval_id: str) -> bool:
     row = await db.q().fetchrow(
         "SELECT status FROM approvals WHERE id = $1", UUID(approval_id))
     return row is not None and str(row["status"]) == "PENDING"
 
 
-async def _stored_gate(db, approval_id) -> str:
+async def _stored_gate(db: DB, approval_id: UUID | str | None) -> str:
     if not approval_id:
         return ""
     # A failed read is raised: the job is tried again, never run as if the card were another one.
@@ -184,7 +188,7 @@ async def _stored_gate(db, approval_id) -> str:
     return ""
 
 
-async def _stored_card(db, approval_id) -> tuple[str, dict]:
+async def _stored_card(db: DB, approval_id: UUID | str | None) -> tuple[str, dict[str, Any]]:
     if not approval_id:
         return "", {}
     # A failed read is raised: the job is tried again, never run as if the card were another one.
@@ -209,7 +213,7 @@ async def _stored_card(db, approval_id) -> tuple[str, dict]:
     return str(kind or ""), raw
 
 
-async def _approval_card(db, approval_id: Any) -> tuple[str, list[str]]:
+async def _approval_card(db: DB, approval_id: Any) -> tuple[str, list[str]]:
     if not approval_id:
         return "", []
     try:
@@ -230,7 +234,7 @@ async def _approval_card(db, approval_id: Any) -> tuple[str, list[str]]:
     return str(title or "").strip(), _option_labels(options)
 
 
-async def _card_prompt(db, waiting: dict[str, Any] | None) -> tuple[str, list[str]]:
+async def _card_prompt(db: DB, waiting: dict[str, Any] | None) -> tuple[str, list[str]]:
     """The open card's question and option labels, for deciding whether text belongs to it."""
     if waiting is None:
         return "이력서 작업", []
@@ -243,7 +247,7 @@ async def _card_prompt(db, waiting: dict[str, Any] | None) -> tuple[str, list[st
     return title or "이력서 작업", labels
 
 
-async def _close_code_cards(db, conversation_id) -> None:
+async def _close_code_cards(db: DB, conversation_id: UUID | str) -> None:
     """A new message closes a Code-or-close card nobody tapped; the plan above it stays."""
     await db.q().execute(
         "UPDATE approvals SET status = 'SUPERSEDED', updated_at = now(), "
@@ -254,7 +258,7 @@ async def _close_code_cards(db, conversation_id) -> None:
     )
 
 
-async def _close_card(db, approval_id, conversation_id) -> None:
+async def _close_card(db: DB, approval_id: UUID | str | None, conversation_id: UUID | str | None) -> None:
     """The card the user left unanswered, and the flow it belonged to, end here."""
     if approval_id:
         await db.q().execute(
@@ -271,7 +275,7 @@ async def _close_card(db, approval_id, conversation_id) -> None:
     )
 
 
-async def _supersede_choices(db, conversation_id: Any) -> None:
+async def _supersede_choices(db: DB, conversation_id: Any) -> None:
     """O-60: a new message passes by open choice cards. They are not refusals."""
     await db.q().execute(
         "UPDATE approvals SET status = 'SUPERSEDED', updated_at = now(), "
@@ -281,7 +285,7 @@ async def _supersede_choices(db, conversation_id: Any) -> None:
     )
 
 
-async def _reject_waiting(db, conversation_id) -> None:
+async def _reject_waiting(db: DB, conversation_id: UUID | str) -> None:
     await db.q().execute(
         "UPDATE approvals SET status = 'REJECTED', updated_at = now(), revision = revision + 1 "
         "WHERE conversation_id = $1 AND status = 'PENDING' AND kind NOT IN ('RESUME_GATE', 'EMPLOYER_GATE') "
@@ -290,7 +294,7 @@ async def _reject_waiting(db, conversation_id) -> None:
     )
 
 
-async def _answer_gate(db, approval_id) -> None:
+async def _answer_gate(db: DB, approval_id: UUID | str | None) -> None:
     if not approval_id:
         return
     await db.q().execute(
@@ -301,8 +305,8 @@ async def _answer_gate(db, approval_id) -> None:
 
 
 async def _card_tap(
-    db, spec, payload: dict, waiting, resume: dict
-) -> tuple[dict, dict, str, str | None] | None:
+    db: DB, spec: HarnessSpec, payload: dict[str, Any], waiting: Any, resume: dict[str, Any]
+) -> tuple[dict[str, Any], dict[str, Any], str, str | None] | None:
     """(payload, resume, text, code tap) after a tap on a stored card; None when the tap ends here."""
     text = payload.get("text") or ""
     code_tap = None

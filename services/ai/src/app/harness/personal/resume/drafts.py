@@ -1,7 +1,9 @@
+from typing import Any
+
 _PREFERRED = ("markdown", "text", "summary", "message")
 
 
-def draft_text(drafts) -> str:
+def draft_text(drafts: object) -> str:
     if not isinstance(drafts, dict):
         return ""
     for key in _PREFERRED:
@@ -14,7 +16,7 @@ def draft_text(drafts) -> str:
     return ""
 
 
-def chosen_document_text(inputs) -> str:
+def chosen_document_text(inputs: object) -> str:
     if not isinstance(inputs, dict):
         return ""
     for key in ("document", "markdown", "text"):
@@ -24,7 +26,7 @@ def chosen_document_text(inputs) -> str:
     return ""
 
 
-def drafts_from_chosen(drafts, inputs) -> dict:
+def drafts_from_chosen(drafts: object, inputs: object) -> dict[str, Any]:
     current = dict(drafts) if isinstance(drafts, dict) else {}
     if draft_text(current):
         return current

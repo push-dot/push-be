@@ -1,13 +1,21 @@
+from __future__ import annotations
+
 import json
 import logging
 import os
 from datetime import datetime, timedelta
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 from uuid import uuid4
 
 import httpx
 
 from app.queue.config import ALERT_PREFIX, BALANCE_KEY, QUEUE_GROUPS, SERVER_ERRORS_KEY
+
+if TYPE_CHECKING:
+    from redis.asyncio import Redis
+
+    from app.queue.dispatcher import DispatchStats
+    from app.queue.streams import StreamQueue
 
 logger = logging.getLogger(__name__)
 
@@ -32,7 +40,7 @@ RED = 0xE74C3C
 GREEN = 0x2ECC71
 
 
-async def redis_conditions(queue, now) -> dict:
+async def redis_conditions(queue: StreamQueue, now: datetime) -> dict[str, tuple[bool, str]]:
     waits = {name: (await queue.stream_stats(name, group, now))["oldestAgeSec"]
              for name, group in QUEUE_GROUPS.items()}
     worst = max(waits, key=cast("Any", waits.get))
@@ -50,12 +58,12 @@ async def redis_conditions(queue, now) -> dict:
     }
 
 
-async def record_balance(redis, now, usd: float | None, error: str = "") -> None:
+async def record_balance(redis: Redis, now: datetime, usd: float | None, error: str = "") -> None:
     logger.info(json.dumps({"event": "ai_balance", "usd": usd, "error": error}))
     await redis.set(BALANCE_KEY, json.dumps({"at": now.isoformat(), "usd": usd, "error": error}))
 
 
-async def balance_conditions(redis, now) -> dict:
+async def balance_conditions(redis: Redis, now: datetime) -> dict[str, tuple[bool, str]]:
     """The credit left at OpenRouter as core last reported it. A failed reading changes no low-balance alert."""
     raw = await redis.get(BALANCE_KEY)
     if raw is None:
@@ -72,14 +80,14 @@ async def balance_conditions(redis, now) -> dict:
     return out
 
 
-async def record_server_error(redis, now) -> None:
+async def record_server_error(redis: Redis, now: datetime) -> None:
     moment = now.timestamp()
     await redis.zadd(SERVER_ERRORS_KEY, {f"{moment}:{uuid4().hex}": moment})
     await redis.zremrangebyscore(SERVER_ERRORS_KEY, "-inf", moment - SERVER_ERROR_WINDOW.total_seconds())
     await redis.expire(SERVER_ERRORS_KEY, int(SERVER_ERROR_WINDOW.total_seconds()))
 
 
-async def provider_conditions(client: httpx.AsyncClient, key: str, base_url: str) -> dict:
+async def provider_conditions(client: httpx.AsyncClient, key: str, base_url: str) -> dict[str, tuple[bool, str]]:
     """How much of this key's own limit is used. An answer other than 200 is a failed check, not a recovery."""
     out = {}
     try:
@@ -97,7 +105,7 @@ async def provider_conditions(client: httpx.AsyncClient, key: str, base_url: str
     return out
 
 
-def db_conditions(stats, neon: dict, billing_alerts: int) -> dict:
+def db_conditions(stats: DispatchStats, neon: dict[str, int], billing_alerts: int) -> dict[str, tuple[bool, str]]:
     limit = int(os.environ.get("NEON_STORAGE_LIMIT_BYTES", "") or DB_LIMIT_BYTES)
     size = neon["dbSizeBytes"]
     return {
@@ -112,7 +120,7 @@ def db_conditions(stats, neon: dict, billing_alerts: int) -> dict:
 REPORT_KINDS = {"post": "글", "comment": "댓글", "user": "사람", "message": "AI 답변", "offer": "제안"}
 
 
-def report_conditions(reports: list[tuple[str, str]]) -> dict:
+def report_conditions(reports: list[tuple[str, str]]) -> dict[str, tuple[str, list[str]]]:
     """The one line about open reports: how many of which kind, and their ids so each is told once."""
     counts = {kind: sum(1 for found, _ in reports if found == kind) for kind in REPORT_KINDS}
     kinds = ", ".join(f"{REPORT_KINDS[kind]} {count}" for kind, count in counts.items() if count)
@@ -127,12 +135,12 @@ class Alerts:
         self.resend_key = resend_key
         self.email_from = email_from
         self.email_to = email_to
-        self.active: dict = {}
-        self.told: set = set()
+        self.active: dict[str, datetime] = {}
+        self.told: set[str] = set()
         # Channel -> why its last message was refused, "" when it arrived.
         self.channels: dict[str, str] = {}
 
-    async def evaluate(self, conditions: dict, now, *, redis=None) -> None:
+    async def evaluate(self, conditions: dict[str, tuple[bool, str]], now: datetime, *, redis: Redis | None = None) -> None:
         """With `redis`, the firing state lives in `alert:<name>` keys, so a restart keeps the
         debounce and still sends the recovery; without it, in memory."""
         for name, (firing, detail) in conditions.items():
@@ -142,7 +150,7 @@ class Alerts:
             await self._step(f"alert_{channel}_failed", bool(error), f"alerts by {channel} do not arrive: {error or 'arrive again'}",
                              now, redis)
 
-    async def announce(self, conditions: dict, now, *, redis=None) -> None:
+    async def announce(self, conditions: dict[str, tuple[str, list[str]]], now: datetime, *, redis: Redis | None = None) -> None:
         """Events, not states: sends when an id is new, never repeats and never says it recovered."""
         for name, (detail, ids) in conditions.items():
             if not ids:
@@ -163,7 +171,7 @@ class Alerts:
             else:
                 await redis.srem(key, *new)
 
-    async def _step(self, name: str, firing: bool, detail: str, now, redis) -> None:
+    async def _step(self, name: str, firing: bool, detail: str, now: datetime, redis: Redis | None) -> None:
         last = await self._last(redis, name)
         if firing and (last is None or now - last >= REPEAT.get(name, DEBOUNCE)):
             await self.send(name, detail, now, recovered=False)
@@ -174,7 +182,7 @@ class Alerts:
             await self.send(name, detail, now, recovered=True)
             await self._forget(redis, name)
 
-    async def _last(self, redis, name):
+    async def _last(self, redis: Redis | None, name: str) -> datetime | None:
         if redis is None:
             return self.active.get(name)
         raw = await redis.get(ALERT_PREFIX + name)
@@ -182,26 +190,26 @@ class Alerts:
             return None
         return datetime.fromisoformat(raw.decode() if isinstance(raw, bytes) else raw)
 
-    async def _remember(self, redis, name, now) -> None:
+    async def _remember(self, redis: Redis | None, name: str, now: datetime) -> None:
         self.active[name] = now
         if redis is not None:
             await redis.set(ALERT_PREFIX + name, now.isoformat(), ex=ALERT_TTL)
 
-    async def _forget(self, redis, name) -> None:
+    async def _forget(self, redis: Redis | None, name: str) -> None:
         self.active.pop(name, None)
         if redis is not None:
             await redis.delete(ALERT_PREFIX + name)
 
-    async def send(self, name: str, detail: str, now, *, recovered: bool) -> dict[str, bool]:
+    async def send(self, name: str, detail: str, now: datetime, *, recovered: bool) -> dict[str, bool]:
         """Every channel gets every alert, so a broken one shows at the next alert and not when it is the last one left."""
         return await self._deliver(("[복구] " if recovered else "[경보] ") + name, name, detail, now, recovered)
 
-    async def send_test(self, now) -> dict[str, bool]:
+    async def send_test(self, now: datetime) -> dict[str, bool]:
         """One message to each channel, so an operator sees that both arrive."""
         return await self._deliver(
             "[테스트] alert_test", "alert_test", "운영 알림이 도착하는지 확인하는 테스트예요. 조치할 것은 없어요.", now, True)
 
-    async def _deliver(self, title: str, name: str, detail: str, now, good: bool) -> dict[str, bool]:
+    async def _deliver(self, title: str, name: str, detail: str, now: datetime, good: bool) -> dict[str, bool]:
         answers: dict[str, tuple[bool, int | None]] = {}
         if self.discord_url:
             answers["discord"] = await self._post("discord", self.discord_url, {"embeds": [{
@@ -217,7 +225,7 @@ class Alerts:
                 "text": f"{title}\n{detail}\n{now.isoformat()}",
             }, headers={"authorization": "Bearer " + self.resend_key})
         # What the operator reads in the log: no text of the notice, no address and no answer.
-        line: dict = {"event": "alert.sent", "alert": name, "recovered": good and name != "alert_test"}
+        line: dict[str, Any] = {"event": "alert.sent", "alert": name, "recovered": good and name != "alert_test"}
         for channel in ("discord", "mail"):
             answer = answers.get(channel)
             line[channel] = "off" if answer is None else "sent" if answer[0] else "failed"
@@ -226,7 +234,7 @@ class Alerts:
         logger.info(json.dumps(line))
         return {channel: line[channel] == "sent" for channel in ("discord", "mail")}
 
-    async def _post(self, channel: str, url: str, body: dict, headers: dict | None = None) -> tuple[bool, int | None]:
+    async def _post(self, channel: str, url: str, body: dict[str, Any], headers: dict[str, str] | None = None) -> tuple[bool, int | None]:
         """Whether the channel took it, and the number of its answer."""
         status = None
         try:

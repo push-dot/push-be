@@ -4,8 +4,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import Mapping
-from typing import Any
+from collections.abc import Awaitable, Callable, Mapping
+from typing import TYPE_CHECKING, Any
 from uuid import (
     UUID,
 )
@@ -100,8 +100,11 @@ from app.jsonutil import (
     to_jsonable,
 )
 
+if TYPE_CHECKING:
+    from app.db import DB
 
-def _fit_user(state: Mapping[str, Any]):
+
+def _fit_user(state: Mapping[str, Any]) -> UUID | None:
     raw = state.get("user_id")
     if not raw:
         return None
@@ -111,7 +114,7 @@ def _fit_user(state: Mapping[str, Any]):
         return None
 
 
-async def _soft(run, fallback):
+async def _soft(run: Awaitable[Any], fallback: Any) -> Any:
     """A subagent that fails leaves its part out; the flow goes on."""
     try:
         return await run
@@ -124,18 +127,18 @@ async def _soft(run, fallback):
 _EXPLORE_TOOLS = [tool for name, tool in _READ_TOOLS.items() if name not in {"parse_attachment", "compute_fit"}]
 
 
-def _strategy_usable(output: dict) -> bool:
+def _strategy_usable(output: dict[str, Any]) -> bool:
     return output.get("valid") is not False and bool(_strategy_items(output))
 
 
-def _user_words(state: dict, notes) -> list[str]:
+def _user_words(state: dict[str, Any], notes: Mapping[str, Any]) -> list[str]:
     """What the user said in this flow: steering messages and gate answers typed in."""
     inputs: Any = state.get("inputs") if isinstance(state.get("inputs"), dict) else {}
     said = [*(inputs.get("steer") or []), inputs.get("gate_text") or "", *(notes.get("steer") or [])]
     return list(dict.fromkeys(str(item) for item in said if str(item).strip()))
 
 
-async def _emit_papers(db, state: dict, stored: dict) -> None:
+async def _emit_papers(db: DB | None, state: dict[str, Any], stored: dict[str, Any]) -> None:
     version = int(state.get("draft_version") or 1)
     drafts: Any = stored.get("drafts") if isinstance(stored.get("drafts"), dict) else {}
     markdown = draft_text(drafts)
@@ -155,14 +158,14 @@ async def user_plan(run: ResumeRun, state: Mapping[str, Any]) -> str:
     return await read_plan(None if run.db is None else run.db.q(), _fit_user(state)) or ""
 
 
-async def explore(run: ResumeRun, chat, current: dict) -> dict:
+async def explore(run: ResumeRun, chat: Any, current: dict[str, Any]) -> dict[str, Any]:
     ctx = _context(run.db, current)
     terms: list[str] = _job_terms(current.get("analysis") or {}) if isinstance(current.get("analysis"), dict) else []
     if not terms:
         posted = posting_terms(" ".join(str(text) for text in ((current.get("inputs") or {}).get("pages") or {}).values()))
         terms = list(dict.fromkeys([*posted["required"], *posted["preferred"]]))
 
-    async def agent(repo: str, focus: str) -> dict:
+    async def agent(repo: str, focus: str) -> dict[str, Any]:
         target = await _repo_target(ctx, repo)
         if isinstance(target, dict):
             return target
@@ -194,12 +197,12 @@ async def explore(run: ResumeRun, chat, current: dict) -> dict:
         return await gate.company_research(company, context=f"{posting}\n\n조사 초점: {focus}",
                                            user_id=user_id, job_id=ctx.usage_job_id or None)
 
-    async def stage(documents: list[dict], only: list[str]) -> dict:
+    async def stage(documents: list[dict[str, Any]], only: list[str]) -> dict[str, Any]:
         light = light_model(chat)
         if light is None:
             return {}
 
-        async def save(name: str, body: dict) -> None:
+        async def save(name: str, body: dict[str, Any]) -> None:
             await save_artifact(ctx, name, json.dumps(body, ensure_ascii=False))
             posting_id = (current.get("inputs") or {}).get("postingId")
             if name == "01_agent_posting.json" and not posting_id:
@@ -230,17 +233,17 @@ async def explore(run: ResumeRun, chat, current: dict) -> dict:
     )
 
 
-def attachment_reader(run: ResumeRun, ctx: ToolContext):
-    async def read(attachment_id: str) -> dict:
+def attachment_reader(run: ResumeRun, ctx: ToolContext) -> Callable[[str], Awaitable[dict[str, Any]]]:
+    async def read(attachment_id: str) -> dict[str, Any]:
         spec = _READ_TOOLS["parse_attachment"]
         args = spec.args_model.model_validate({"attachment_id": attachment_id})
-        result: dict = to_jsonable(await spec.run(ctx, args))
+        result: dict[str, Any] = to_jsonable(await spec.run(ctx, args))
         return result
 
     return read
 
 
-async def user_sources(run: ResumeRun, current: dict, ctx: ToolContext, notes) -> str:
+async def user_sources(run: ResumeRun, current: dict[str, Any], ctx: ToolContext, notes: Mapping[str, Any]) -> str:
     """Everything the user gave this flow: the resume source, every attachment, what they
     typed. The job posting page is not resume evidence, so a true fact from it reads as made up."""
     early = await prefetch(current, read=attachment_reader(run, ctx))
@@ -252,14 +255,14 @@ async def user_sources(run: ResumeRun, current: dict, ctx: ToolContext, notes) -
     return "\n\n".join(part for part in parts if part.strip())
 
 
-async def verified_craft(run: ResumeRun, chat, current: dict, output: dict,
-                         phase: str = "craft") -> tuple[dict, list[dict]]:
+async def verified_craft(run: ResumeRun, chat: Any, current: dict[str, Any], output: dict[str, Any],
+                         phase: str = "craft") -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Every document body a phase writes (craft, each boost, publish) passes the same checks;
     one redo, then what is left goes to `verify_left` for the closing message."""
     ctx = _context(run.db, current)
     notes = await load_notes(ctx)
 
-    async def check(result: dict) -> list[dict]:
+    async def check(result: dict[str, Any]) -> list[dict[str, Any]]:
         bodies = _draft_bodies(result)
         if not bodies:
             return []
@@ -281,7 +284,7 @@ async def verified_craft(run: ResumeRun, chat, current: dict, output: dict,
         return found + [{"level": "P0", "rule": "fact_mismatch", "detail": item["sentence"]}
                         for items in checked if isinstance(items, list) for item in items]
 
-    async def redo(findings: list[dict]) -> dict:
+    async def redo(findings: list[dict[str, Any]]) -> dict[str, Any]:
         return await _output(chat, phase, {**current, "verify_feedback": findings}, ctx)
 
     source_text = await user_sources(run, current, ctx, notes)
@@ -290,7 +293,7 @@ async def verified_craft(run: ResumeRun, chat, current: dict, output: dict,
     return {**output, "verify_left": findings}, findings
 
 
-async def reviewed_strategy(run: ResumeRun, chat, current: dict, output: dict) -> dict:
+async def reviewed_strategy(run: ResumeRun, chat: Any, current: dict[str, Any], output: dict[str, Any]) -> dict[str, Any]:
     """Reviewers object, the main model redoes the strategy once, then the ask policy runs."""
     ctx = _context(run.db, current)
     notes = await load_notes(ctx)
@@ -318,10 +321,10 @@ async def reviewed_strategy(run: ResumeRun, chat, current: dict, output: dict) -
     return {**output, "ask_items": items}
 
 
-async def resume_text(run: ResumeRun, state: dict) -> str:
+async def resume_text(run: ResumeRun, state: dict[str, Any]) -> str:
     return await resume_text_for(run.db, state, ctx=_context(run.db, state))
 
 
-async def save_named(run: ResumeRun, state: Mapping[str, Any], name: str, payload: dict | list) -> str:
+async def save_named(run: ResumeRun, state: Mapping[str, Any], name: str, payload: dict[str, Any] | list[Any]) -> str:
     body = json.dumps(payload, ensure_ascii=False)
     return await save_artifact(_context(run.db, state), name, body)

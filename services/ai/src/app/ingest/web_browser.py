@@ -6,12 +6,15 @@ import asyncio
 import logging
 import os
 from collections.abc import Awaitable, Callable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urldefrag
 
 from app.ingest.web_address import _PORTS, AllowHop, _assert_public_sync, _resolve_public
 from app.ingest.web_robots import _UA
 from app.ingest.web_text import _MAX_TEXT, _WS_RE
+
+if TYPE_CHECKING:
+    from playwright.async_api import Route
 
 RENDER_LIMIT_REASON = (
     "이 페이지는 브라우저로 열어야 다 읽을 수 있는데, 이번 달 브라우저 사용 시간을 다 썼어요. "
@@ -27,7 +30,7 @@ _CHROMIUM_ARGS = [
 _RENDER_SLOTS = asyncio.Semaphore(2)
 
 
-async def _pipe(reader, writer):
+async def _pipe(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
     try:
         while data := await reader.read(65536):
             writer.write(data)
@@ -53,7 +56,7 @@ def _parse_connect_target(line: bytes) -> tuple[str, int] | None:
 
 
 async def _start_egress_proxy() -> tuple[asyncio.AbstractServer, int]:
-    async def handle(reader, writer):
+    async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         try:
             line = await asyncio.wait_for(reader.readline(), timeout=10)
             parsed = _parse_connect_target(line) if line.startswith(b"CONNECT ") else None
@@ -136,7 +139,7 @@ async def _render_text(url: str, allow_hop: AllowHop = None,
     def moved(address: str) -> bool:
         return robots_ok is not None and urldefrag(address).url != urldefrag(url).url
 
-    async def guard(route):
+    async def guard(route: Route) -> None:
         req_url = route.request.url
         if not req_url.startswith(("http://", "https://")):
             await route.continue_()
@@ -176,7 +179,7 @@ async def _render_text(url: str, allow_hop: AllowHop = None,
 
 
 async def _render_with_browser(
-        url: str, guard, arrived: Callable[[str], Awaitable[bool]] | None = None) -> str:
+        url: str, guard: Callable[[Route], Awaitable[None]], arrived: Callable[[str], Awaitable[bool]] | None = None) -> str:
     from playwright.async_api import TimeoutError as PlaywrightTimeoutError
     from playwright.async_api import async_playwright
 

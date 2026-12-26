@@ -3,7 +3,7 @@ from __future__ import annotations
 from uuid import UUID
 
 from app.domain.entities import Application, ApplicationEvent, Submission, SubmissionDraft
-from app.domain.pagination import Cursor, Page
+from app.domain.pagination import Cursor, Page, PageRequest
 from app.infrastructure.store_common import Conds, Store, like_contains, list_page, to_model
 from app.jsonutil import dump
 
@@ -30,7 +30,7 @@ class ApplicationStore(Store):
         return to_model(Application, await self.one(
             f"SELECT {_APP_SELECT} FROM applications WHERE id = $1 AND user_id = $2", id_, user_id))
 
-    async def list(self, user_id: UUID, stage: str | None, query: str, page) -> Page:
+    async def list(self, user_id: UUID, stage: str | None, query: str, page: PageRequest) -> Page[Application]:
         c = Conds()
         c.add("user_id = {}", user_id)
         if stage:
@@ -72,7 +72,7 @@ class SubmissionStore(Store):
             dump(s.document_version_ids), s.approval_id, s.receipt_url, s.error_code,
             s.created_at, s.updated_at)
 
-    async def list(self, user_id: UUID, application_id: UUID, page) -> Page:
+    async def list(self, user_id: UUID, application_id: UUID, page: PageRequest) -> Page[Submission]:
         c = Conds()
         c.add("user_id = {}", user_id)
         c.add("application_id = {}", application_id)

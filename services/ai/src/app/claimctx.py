@@ -6,6 +6,7 @@ lost the token stops without emitting, recording usage, or changing status.
 """
 
 from contextvars import ContextVar
+from uuid import UUID
 
 from app.domain.errors import DomainError
 
@@ -23,7 +24,7 @@ claim_token: ContextVar[str] = ContextVar("chat_claim", default="")
 claim_job: ContextVar[str] = ContextVar("chat_claim_job", default="")
 
 
-def bound_claim(job_id) -> str:
+def bound_claim(job_id: UUID | str) -> str:
     token = claim_token.get()
     if token and claim_job.get() == str(job_id):
         return token

@@ -3,7 +3,7 @@ from __future__ import annotations
 import os
 import re
 from collections.abc import Mapping
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 from pydantic import BaseModel, Field
@@ -16,6 +16,9 @@ from app.harness.personal.terms import terms_apply
 from app.harness.status import waiting
 from app.harness.tools import ToolContext, emit
 from app.korean_style import PLAN_STYLE
+
+if TYPE_CHECKING:
+    from app.db import DB
 
 
 class OpenCodeSessionArgs(BaseModel):
@@ -162,7 +165,7 @@ def titled_brief(title: str, plan: str) -> str:
     return f"# {title}\n\n" + "\n".join(body).strip()
 
 
-def blueprint_brief(project: dict) -> str:
+def blueprint_brief(project: dict[str, Any]) -> str:
     """A chosen project blueprint as the plan text a Code card carries."""
     title = str(project.get("title") or project.get("name") or "").strip() or "프로젝트 기획서"
     lines = [f"# {title}"]
@@ -213,7 +216,7 @@ def tap_failure(error: str) -> str:
     return _TAP_FAILED.get(error, _TAP_FAILED[""])
 
 
-async def ask_open_code(db, state: Mapping[str, Any], plan: str) -> None:
+async def ask_open_code(db: DB, state: Mapping[str, Any], plan: str) -> None:
     """Shows the Code-or-close card under the plan. It is asked in every access mode: no graph
     gate answers it, so the user's tap is the only way a Code session opens. No card while Code
     is off for the user."""
@@ -242,7 +245,7 @@ def _event_status(session_status: str) -> str:
     return "ready"
 
 
-def _repo_payload(repo_full_name: str | None, ref: str | None) -> dict | None:
+def _repo_payload(repo_full_name: str | None, ref: str | None) -> dict[str, Any] | None:
     if not repo_full_name or "/" not in repo_full_name:
         return None
     owner, name = repo_full_name.split("/", 1)
@@ -251,18 +254,18 @@ def _repo_payload(repo_full_name: str | None, ref: str | None) -> dict | None:
     return {"owner": owner, "name": name, "ref": ref or ""}
 
 
-async def _user_plan(db, user_id: str) -> str:
+async def _user_plan(db: DB, user_id: str) -> str:
     row = await db.q().fetchrow("SELECT plan FROM users WHERE id = $1::uuid", UUID(user_id))
     return str(row["plan"] if row else "FREE")
 
 
-async def _bot_id(db, conversation_id: str) -> UUID | None:
+async def _bot_id(db: DB, conversation_id: str) -> UUID | None:
     row = await db.q().fetchrow(
         "SELECT bot_id FROM conversations WHERE id = $1::uuid", UUID(conversation_id))
     return row["bot_id"] if row and row["bot_id"] else None
 
 
-async def _already_emitted(db, job_id: str) -> bool:
+async def _already_emitted(db: DB, job_id: str) -> bool:
     row = await db.q().fetchrow(
         "SELECT 1 FROM chat_events WHERE job_id = $1::uuid AND type = 'codeSession' LIMIT 1",
         UUID(job_id))
@@ -275,11 +278,11 @@ def code_off() -> bool:
     return env.get("APP_ENV", "production") != "development" and env.get("CODE_ENABLED") != "true"
 
 
-async def _code_closed(db, user_id) -> bool:
+async def _code_closed(db: DB, user_id: UUID | str | None) -> bool:
     return code_off() or not await terms_apply(db, user_id)
 
 
-async def code_refusal(db, user_id: str, conversation_id: str, job_id: str) -> dict | None:
+async def code_refusal(db: DB, user_id: str, conversation_id: str, job_id: str) -> dict[str, Any] | None:
     """Why no Code session can open for this turn, checked before the user is asked anything."""
     if await _code_closed(db, user_id):
         return {
@@ -298,7 +301,7 @@ async def code_refusal(db, user_id: str, conversation_id: str, job_id: str) -> d
     return None
 
 
-async def code_card(args: OpenCodeSessionArgs, _db) -> list[dict]:
+async def code_card(args: OpenCodeSessionArgs, _db: object) -> list[dict[str, Any]]:
     """Everything that goes to Code, uncut: the user approves this text and no other."""
     sent = {"title": _title(args), "repo_full_name": args.repo_full_name, "ref": args.ref, "prompt": args.prompt}
     rows = [{"label": LABELS[field], "value": value, "verbatim": True} for field, value in sent.items() if value]
@@ -316,7 +319,7 @@ async def open_code_session(
     args: OpenCodeSessionArgs,
     *,
     client: CodeClient | None = None,
-) -> dict:
+) -> dict[str, Any]:
     """Opens a Code session from a bot run and streams a codeSession event to the client."""
     refused = await code_refusal(ctx.db, ctx.user_id, ctx.conversation_id, ctx.job_id)
     if refused is not None:

@@ -2,24 +2,38 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Any
+from collections.abc import Awaitable, Callable
+from typing import TYPE_CHECKING, Any, cast
+from uuid import UUID
+
+import httpx
+
+if TYPE_CHECKING:
+    from langchain_core.language_models import BaseChatModel
+    from langchain_core.messages import BaseMessage
+    from langchain_core.outputs import LLMResult
+    from pydantic import BaseModel
+
+    from app.config import Config
+    from app.domain.plan_levers import PlanLevers
+    from app.framework.permit import AiPermit
 
 _CALLBACK: Any = None
 
 
 def chat_model_for(
-    levers,
+    levers: PlanLevers,
     *,
-    permit,
+    permit: AiPermit,
     web_search: bool = False,
     streaming: bool = True,
-    config,
-    cls=None,
+    config: Config,
+    cls: type[BaseChatModel] | None = None,
     temperature: float | None = None,
     vision: bool = False,
     max_tokens: int | None = None,
-    http_async_client=None,
-):
+    http_async_client: httpx.AsyncClient | None = None,
+) -> BaseChatModel:
     from app.framework.models import chat_model
 
     model = levers.model
@@ -46,7 +60,7 @@ def chat_model_for(
     return chat
 
 
-async def astructured_reply(model, schema, messages, **invoke):
+async def astructured_reply(model: BaseChatModel, schema: type[BaseModel], messages: list[BaseMessage], **invoke: Any) -> tuple[BaseMessage, Any]:
     """Ask for ``schema`` as one tool call; returns ``(raw reply, parsed or None)``.
 
     Paid plans run Claude with a reasoning effort, and Anthropic rejects a forced
@@ -58,7 +72,7 @@ async def astructured_reply(model, schema, messages, **invoke):
     return reply, parse_structured(reply, schema)
 
 
-def _with_tool_rule(messages, schema) -> list:
+def _with_tool_rule(messages: list[BaseMessage], schema: type[BaseModel]) -> list[BaseMessage]:
     from langchain_core.messages import SystemMessage
 
     rule = (
@@ -73,7 +87,7 @@ def _with_tool_rule(messages, schema) -> list:
     return out
 
 
-def parse_structured(reply, schema):
+def parse_structured(reply: Any, schema: type[BaseModel]) -> Any:
     """The schema tool call's args, else a JSON object in the text, else None."""
     import json
 
@@ -100,11 +114,11 @@ def parse_structured(reply, schema):
         return None
 
 
-def _call_usage(response) -> dict:
+def _call_usage(response: LLMResult) -> dict[str, Any]:
     """What model_cost_micro reads, from one finished call."""
     from app.framework.models import _apply_usage
 
-    found: dict = {}
+    found: dict[str, Any] = {}
     for batch in getattr(response, "generations", None) or []:
         for gen in batch or []:
             _apply_usage(getattr(gen, "message", None), found)
@@ -117,7 +131,7 @@ def _call_usage(response) -> dict:
             "output_tokens": int(found.get("output_tokens") or 0)}
 
 
-def _callback_type():
+def _callback_type() -> type[Any]:
     global _CALLBACK
     if _CALLBACK is not None:
         return _CALLBACK
@@ -128,8 +142,8 @@ def _callback_type():
     from app.domain.errors import DomainError
 
     class _AiUsageCallback(AsyncCallbackHandler):
-        def __init__(self, store, user_id, job_id, reservation_id, generation=None,
-                     release_on_error=True, *, model, turn=None, late=None):
+        def __init__(self, store: Any, user_id: UUID | None, job_id: UUID | str | None, reservation_id: UUID | str | None, generation: int | None = None,
+                     release_on_error: bool = True, *, model: str, turn: dict[str, Any] | None = None, late: Callable[[str, str, dict[str, Any]], Awaitable[object]] | None = None) -> None:
             super().__init__()
             # A turn's calls all write its one row; `turn` holds what they used so far in this try.
             self.turn = turn
@@ -146,9 +160,9 @@ def _callback_type():
             # False when the reservation outlives one call (a turn whose subagent calls may
             # fail): its owner settles or releases it, so one failed call must not free it.
             self.release_on_error = release_on_error
-            self._runs: dict = {}
+            self._runs: dict[UUID, str] = {}
 
-        async def _finish(self, run_id, status: str) -> bool:
+        async def _finish(self, run_id: UUID, status: str) -> bool:
             if run_id in self._runs:
                 return False
             self._runs[run_id] = status
@@ -162,7 +176,7 @@ def _callback_type():
                     "usage release failed id=%s", self.reservation_id
                 )
 
-        async def _fail(self, error) -> None:
+        async def _fail(self, error: BaseException) -> None:
             from app.framework.provider_failure import category_of, provider_request_id
 
             cause = category_of(error)
@@ -184,7 +198,7 @@ def _callback_type():
                     "usage failure record failed id=%s", self.reservation_id
                 )
 
-        async def on_llm_end(self, response, *, run_id, **kwargs):
+        async def on_llm_end(self, response: LLMResult, *, run_id: UUID, **kwargs: Any) -> None:
             if not await self._finish(run_id, "settled") or self.reservation_id is None:
                 return
             usage = _call_usage(response)
@@ -210,7 +224,7 @@ def _callback_type():
                     "usage settle failed id=%s", self.reservation_id
                 )
 
-        async def _book(self, usage: dict) -> None:
+        async def _book(self, usage: dict[str, Any]) -> None:
             cost = model_cost_micro(self.model, usage)
             if self.turn is None:
                 await self.store.settle(
@@ -227,7 +241,7 @@ def _callback_type():
                     self.reservation_id, booked["input_tokens"], booked["output_tokens"],
                     credits_for(booked["cost"]), self.generation)
 
-        async def _book_late(self, response, usage: dict, run_id) -> None:
+        async def _book_late(self, response: LLMResult, usage: dict[str, Any], run_id: UUID) -> None:
             ids = [
                 request_id
                 for batch in getattr(response, "generations", None) or []
@@ -236,11 +250,11 @@ def _callback_type():
                     "request_ids", [])
             ]
             try:
-                await self.late(str(ids[0] if ids else run_id), self.model, usage)
+                await cast("Callable[..., Awaitable[object]]", self.late)(str(ids[0] if ids else run_id), self.model, usage)
             except Exception:
                 logging.getLogger(__name__).exception("late usage not booked id=%s", self.reservation_id)
 
-        async def on_llm_error(self, error, *, run_id, **kwargs):
+        async def on_llm_error(self, error: BaseException, *, run_id: UUID, **kwargs: Any) -> None:
             if not await self._finish(run_id, "failed") or not self.release_on_error:
                 return
             # A DomainError (no agreement) is ours: nothing was sent, so the provider did not fail.
@@ -254,8 +268,8 @@ def _callback_type():
 
 
 class AiUsageCallback:
-    def __new__(cls, store, user_id, job_id, reservation_id, generation=None,
-                release_on_error=True, *, model, turn=None, late=None):
+    def __new__(cls, store: Any, user_id: UUID | None, job_id: UUID | str | None, reservation_id: UUID | str | None, generation: int | None = None,
+                release_on_error: bool = True, *, model: str, turn: dict[str, Any] | None = None, late: Callable[[str, str, dict[str, Any]], Awaitable[object]] | None = None) -> Any:
         return _callback_type()(
             store, user_id, job_id, reservation_id, generation, release_on_error, model=model,
             turn=turn, late=late)

@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import io
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
 from app.harness.personal.resume.drafts import draft_text
@@ -11,6 +11,10 @@ from app.harness.source_text import read_source_text
 from app.harness.sources import note, stamp_created_by
 from app.infrastructure import files
 from app.infrastructure.doc_render import tiptap_to_lines
+
+if TYPE_CHECKING:
+    from app.db import DB
+    from app.domain.services.document import DocumentService
 
 _TITLE = "Push 프로필"
 _SOURCE_SQL = (
@@ -21,7 +25,7 @@ _SOURCE_SQL = (
 )
 
 
-async def load_document_markdown(db, state: dict) -> str:
+async def load_document_markdown(db: DB | None, state: dict[str, Any]) -> str:
     inputs: Any = state.get("inputs") if isinstance(state.get("inputs"), dict) else {}
     raw = inputs.get("documentId")
     if not raw or db is None:
@@ -56,7 +60,7 @@ async def load_document_markdown(db, state: dict) -> str:
         return ""
 
 
-async def load_profile_resume(db, user_id) -> tuple[str, str]:
+async def load_profile_resume(db: DB | None, user_id: object) -> tuple[str, str]:
     """(file name, text) of the resume pinned on the user's default profile, or ("", "")."""
     if db is None:
         return "", ""
@@ -87,7 +91,7 @@ async def load_profile_resume(db, user_id) -> tuple[str, str]:
     return str(found.get("title") or ""), str(found.get("text") or "")
 
 
-def _clean(value) -> str:
+def _clean(value: object) -> str:
     return value.strip() if isinstance(value, str) else ""
 
 
@@ -115,7 +119,7 @@ def _page_count(pdf: bytes) -> int:
     return count or 1
 
 
-def _row_text(row, key: str) -> str:
+def _row_text(row: Any, key: str) -> str:
     try:
         return _clean(row[key])
     except (KeyError, IndexError, TypeError):
@@ -127,7 +131,7 @@ _RESUME_MIME = ("pdf", "word", "officedocument")
 _RESUME_SUFFIX = (".pdf", ".docx", ".doc")
 
 
-def _uuid(value):
+def _uuid(value: object) -> UUID | None:
     try:
         return UUID(str(value))
     except (TypeError, ValueError, AttributeError):
@@ -141,7 +145,7 @@ def _uploaded_resume(name: str, mime: str) -> bool:
     return name.lower().endswith(_RESUME_SUFFIX)
 
 
-def _uploaded_ids(inputs: dict) -> list[UUID]:
+def _uploaded_ids(inputs: dict[str, Any]) -> list[UUID]:
     found: list[UUID] = []
     seen: set[UUID] = set()
     for item in inputs.get("attachments") or []:
@@ -158,7 +162,7 @@ def _uploaded_ids(inputs: dict) -> list[UUID]:
     return found
 
 
-async def _source_file(db, source_id: UUID, user_id: UUID):
+async def _source_file(db: DB, source_id: UUID, user_id: UUID) -> Any:
     try:
         return await db.q().fetchrow(_UPLOADED_FILE_SQL, source_id, user_id)
     except Exception:
@@ -166,7 +170,7 @@ async def _source_file(db, source_id: UUID, user_id: UUID):
         raise
 
 
-async def resolve_uploaded_source(db, state: dict) -> dict:
+async def resolve_uploaded_source(db: DB | None, state: dict[str, Any]) -> dict[str, Any]:
     inputs: Any = state.get("inputs") if isinstance(state.get("inputs"), dict) else {}
     if inputs.get("sourceLookup") == "done":
         return {}
@@ -199,7 +203,7 @@ async def resolve_uploaded_source(db, state: dict) -> dict:
     return {"inputs": nxt}
 
 
-async def profile_card_names(db, state: dict) -> tuple[str, str]:
+async def profile_card_names(db: DB | None, state: dict[str, Any]) -> tuple[str, str]:
     inputs: Any = state.get("inputs") if isinstance(state.get("inputs"), dict) else {}
     name = _clean(inputs.get("name") or inputs.get("displayName"))
     headline = _clean(inputs.get("headline") or inputs.get("role"))
@@ -222,7 +226,7 @@ async def profile_card_names(db, state: dict) -> tuple[str, str]:
     return name or _row_text(row, "display_name"), headline or _row_text(row, "headline")
 
 
-async def _insert_source(db, state: dict, file_name: str, pdf: bytes, pages: int) -> bool:
+async def _insert_source(db: DB | None, state: dict[str, Any], file_name: str, pdf: bytes, pages: int) -> bool:
     if db is None:
         return False
     try:
@@ -265,7 +269,7 @@ def _document_title(file_name: str) -> str:
     return file_name
 
 
-async def save_edited_file(db, state: dict, file_name: str) -> dict:
+async def save_edited_file(db: DB | None, state: dict[str, Any], file_name: str) -> dict[str, Any]:
     text = draft_text(state.get("drafts"))
     if not text:
         return {"documentId": "", "fileName": file_name, "pageLine": "", "stored": False}
@@ -281,7 +285,7 @@ async def save_edited_file(db, state: dict, file_name: str) -> dict:
     }
 
 
-async def _draft_document(document_svc, user_id: UUID, known):
+async def _draft_document(document_svc: DocumentService, user_id: UUID, known: object) -> Any:
     """The draft's existing HUB_PROFILE document, so present adds a version instead of a second document."""
     try:
         doc = await document_svc.get(user_id, UUID(str(known)))
@@ -292,7 +296,7 @@ async def _draft_document(document_svc, user_id: UUID, known):
     return doc
 
 
-async def save_profile_document(state: dict, title: str | None = None) -> str:
+async def save_profile_document(state: dict[str, Any], title: str | None = None) -> str:
     from app.harness.binding import bound_services
     from app.infrastructure.resume_workspace import md_to_doc
 

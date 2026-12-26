@@ -1,9 +1,12 @@
+from __future__ import annotations
+
 import logging
 import re
 from collections import Counter
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
@@ -11,6 +14,10 @@ import httpx
 
 from app.clock import utcnow
 from app.workers.handlers.notify import ExpoUnavailable, data_for
+
+if TYPE_CHECKING:
+    from app.queue.admin import AdminJobs
+    from app.queue.pg_jobs import PgJobs
 
 KEY = re.compile(r"^[a-z0-9][a-z0-9.-]{0,63}$")
 PUSH_BATCH = 100
@@ -53,7 +60,7 @@ class Notice:
     push: bool = True
 
     @property
-    def target(self) -> dict:
+    def target(self) -> dict[str, Any]:
         day = self.effective_on.isoformat() if self.effective_on else None
         return {"kind": "notice", "id": self.key, "url": self.url, "effectiveOn": day}
 
@@ -85,7 +92,7 @@ def _instant(raw: object, field: str) -> datetime:
     return value.replace(tzinfo=UTC) if value.tzinfo is None else value
 
 
-def notice_payload(notice: Notice) -> dict:
+def notice_payload(notice: Notice) -> dict[str, Any]:
     """The parsed notice as JSON, so a scheduled row can be sent later."""
     return {
         "key": notice.key,
@@ -102,7 +109,7 @@ def notice_payload(notice: Notice) -> dict:
     }
 
 
-def _row_payload(row) -> dict:
+def _row_payload(row: Any) -> dict[str, Any]:
     payload = row.get("payload")
     if payload:
         return {key: payload.get(key) for key in
@@ -121,14 +128,14 @@ def _row_payload(row) -> dict:
     }
 
 
-def notice_from_row(row) -> Notice:
+def notice_from_row(row: Any) -> Notice:
     raw = _row_payload(row)
     publish_at = raw.pop("publishAt", None)
     notice = parse_notice(raw)
     return replace(notice, publish_at=_instant(publish_at, "publishAt")) if publish_at else notice
 
 
-def edited_notice(row, changes: dict, now: datetime) -> tuple[Notice, Notice]:
+def edited_notice(row: Any, changes: dict[str, Any], now: datetime) -> tuple[Notice, Notice]:
     """The parsed and dated notice after applying the editable fields of a PATCH body."""
     if "publishAt" in changes and not isinstance(changes["publishAt"], str):
         raise NoticeError("publishAt", "must be an ISO timestamp")
@@ -153,18 +160,18 @@ def dated(notice: Notice, now: datetime) -> Notice:
     return replace(notice, title=fill(notice.title), body=fill(notice.body), mail=mail, effective_on=day)
 
 
-def preview(notice: Notice, audience: dict) -> dict:
+def preview(notice: Notice, audience: dict[str, Any]) -> dict[str, Any]:
     mail = notice.mail and {"subject": notice.mail.subject, "text": notice.mail.text}
     return {"key": notice.key, "kind": notice.kind, "effectiveOn": notice.target["effectiveOn"],
             "title": notice.title, "body": notice.body, "target": notice.target, "mail": mail,
             **audience}
 
 
-Push = Callable[[list[dict], Counter[str]], Awaitable[int]]
+Push = Callable[[list[dict[str, Any]], Counter[str]], Awaitable[int]]
 Mail = Callable[[str, list[str], NoticeMail], Awaitable[int]]
 
 
-def _text(raw: dict, field: str, limit: int) -> str:
+def _text(raw: dict[str, Any], field: str, limit: int) -> str:
     value = raw.get(field)
     if not isinstance(value, str) or not value.strip() or len(value) > limit:
         raise NoticeError(field, f"must be a non-empty string of at most {limit} characters")
@@ -236,8 +243,8 @@ def parse_notice(raw: object, now: datetime | None = None) -> Notice:
                   publish_at=publish_at, push=push)
 
 
-async def _deliver(db, notice: Notice, recipients, devices, emails, now, push: Push | None,
-                  mail: Mail | None) -> dict:
+async def _deliver(db: AdminJobs, notice: Notice, recipients: int, devices: list[dict[str, Any]], emails: list[str], now: datetime, push: Push | None,
+                  mail: Mail | None) -> dict[str, Any]:
     messages = [{"app": device["app"], "to": device["token"], "title": notice.title, "body": notice.body,
                  "data": data_for(device["app"], notice.target)} for device in devices] if notice.push else []
     refused: Counter[str]
@@ -257,7 +264,7 @@ async def _deliver(db, notice: Notice, recipients, devices, emails, now, push: P
             "emails": len(emails), "emailed": emailed}
 
 
-async def broadcast(db, notice: Notice, now, push: Push | None, mail: Mail | None) -> dict | None:
+async def broadcast(db: AdminJobs, notice: Notice, now: datetime, push: Push | None, mail: Mail | None) -> dict[str, Any] | None:
     """Writes one NOTICE per selected account in one transaction, then pushes every device and mails
     the recipients. None when the key was sent before. The notice must be dated."""
     claimed = await db.claim_notice(notice, now)
@@ -267,7 +274,7 @@ async def broadcast(db, notice: Notice, now, push: Push | None, mail: Mail | Non
     return await _deliver(db, notice, recipients, devices, emails, now, push, mail)
 
 
-async def send_due_notices(db, now, push: Push | None, mail: Mail | None) -> list[dict]:
+async def send_due_notices(db: PgJobs, now: datetime, push: Push | None, mail: Mail | None) -> list[dict[str, Any]]:
     """Sends scheduled notices whose publish_at has come, one row at a time. The row lock is held
     until the send finishes, so two dispatchers never send the same notice. An ad that comes due
     during quiet hours waits for 08:00 KST."""

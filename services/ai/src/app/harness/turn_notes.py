@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from typing import Any
 
 from app.domain.errors import INSUFFICIENT_CREDITS, DomainError
 from app.framework.models import _content
@@ -32,7 +33,7 @@ _CLOSING_TEXTS = {
 
 
 # A blank answer is retried once, and the retry is still a blank answer when it has no text.
-def _blank(reply) -> bool:
+def _blank(reply: Any) -> bool:
     return reply is None or (
         not getattr(reply, "tool_calls", None) and not _content(reply).strip()
     )

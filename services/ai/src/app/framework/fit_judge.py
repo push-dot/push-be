@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import replace
-from typing import Annotated, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal, cast
+from uuid import UUID
 
 from pydantic import BaseModel, BeforeValidator, Field
 
@@ -21,6 +22,12 @@ from app.domain.posting_fit import (
 from app.framework.llm import AiUsageCallback, astructured_reply, chat_model_for
 from app.framework.permit import AiPermit
 from app.framework.untrusted import DATA_RULE, as_data
+
+if TYPE_CHECKING:
+    from langchain_core.language_models import BaseChatModel
+
+    from app.config import Config
+    from app.domain.services.ai import AIGate
 
 _SYSTEM = (
     "채용 공고와 서류를 비교해요. 총점은 내지 않아요.\n"
@@ -59,7 +66,7 @@ _SYSTEM = (
 )
 
 
-def _level(value):
+def _level(value: Any) -> Any:
     # Snap a stray 7 or "8" to the scale instead of failing the whole judgement.
     try:
         return min(10, max(0, round(float(value) / 2) * 2))
@@ -82,7 +89,7 @@ def _aligned(flags: list[bool], count: int) -> list[bool]:
     return (list(flags) + [False] * count)[:count]
 
 
-def _tier(audience: str, plan) -> str:
+def _tier(audience: str, plan: str | None) -> str:
     if audience == "EMPLOYER":
         return "" if plan is None else str(plan).strip().upper()
     return plan_name(plan)
@@ -92,10 +99,10 @@ _MAX_OUTPUT_TOKENS = 12288  # model limit is 384000 (deepseek-v4.1-flash-1017)
 
 
 async def judge_fit(
-    requirements, keywords, description, content, plan, *,
-    permit: AiPermit, audience="PERSONAL", config=None, cls=None, usage=None,
-    gate=None, job_id=None, user_id=None, preferred=None, purpose=None,
-):
+    requirements: Any, keywords: Any, description: Any, content: Any, plan: str | None, *,
+    permit: AiPermit, audience: str = "PERSONAL", config: Config | None = None, cls: type[BaseChatModel] | None = None, usage: Any = None,
+    gate: AIGate | None = None, job_id: UUID | str | None = None, user_id: UUID | None = None, preferred: Any = None, purpose: str | None = None,
+) -> dict[str, Any]:
     from langchain_core.messages import HumanMessage, SystemMessage
 
     who = (audience or "PERSONAL").strip().upper()
@@ -143,7 +150,7 @@ async def judge_fit(
             fail_usage = getattr(gate, "_fail_usage", None)
             if isinstance(err, Exception) and not isinstance(err, DomainError) and fail_usage is not None:
                 await fail_usage(owned_id, user_id, levers.model, err, generation)
-            await gate._release(owned_id, generation)
+            await cast("AIGate", gate)._release(cast("UUID", owned_id), generation)
         raise
     if scores is None:
         raise ValueError("fit judge returned an unreadable answer")

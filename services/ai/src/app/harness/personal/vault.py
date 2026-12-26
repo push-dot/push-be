@@ -74,17 +74,17 @@ def is_google(domain: str) -> bool:
     return bool(_GOOGLE_HOST.search(host))
 
 
-def _site(arg: SiteArg | None) -> dict | None:
+def _site(arg: SiteArg | None) -> dict[str, Any] | None:
     """The site as a frame carries it, or None when it is no host name."""
     host = canonical_host(arg.domain) if arg else None
     return {"domain": host, "name": (cast("SiteArg", arg).name.strip() or host)} if host else None
 
 
-def _answer(request_id: str) -> dict:
+def _answer(request_id: str) -> dict[str, Any]:
     return interrupt({"approval_id": request_id, "awaiting": "approval", "kind": GATE_KIND}) or {}
 
 
-async def _open(ctx: ToolContext, kind: str, payload: dict) -> dict:
+async def _open(ctx: ToolContext, kind: str, payload: dict[str, Any]) -> dict[str, Any]:
     """The same call twice (a resumed run replays the tool body) gives the same request."""
     return await ctx.core.call(
         "POST", _REQUESTS, user_id=ctx.user_id, company_id=ctx.company_id,
@@ -110,9 +110,9 @@ def _stored_card(frame: dict[str, Any], created: dict[str, Any]) -> dict[str, An
 
 
 async def _ask(
-    ctx: ToolContext, tool: str, kind: str, payload: dict, frame: dict, label: str,
+    ctx: ToolContext, tool: str, kind: str, payload: dict[str, Any], frame: dict[str, Any], label: str,
     frame_of: Callable[[dict[str, Any], dict[str, Any]], dict[str, Any]] | None = None,
-) -> tuple[dict, dict]:
+) -> tuple[dict[str, Any], dict[str, Any]]:
     """Open the request, show the card once, wait. Returns the resolved frame and the answer."""
     created = await _open(ctx, kind, payload)
     if frame_of is not None:
@@ -126,13 +126,13 @@ async def _ask(
     return shown, _answer(request_id)
 
 
-def _resolved(shown: dict, status: str) -> dict:
+def _resolved(shown: dict[str, Any], status: str) -> dict[str, Any]:
     done = {**shown, "status": status}
     emit(done)
     return done
 
 
-async def request_secure_input(ctx: ToolContext, args: SecureInputArgs) -> dict:
+async def request_secure_input(ctx: ToolContext, args: SecureInputArgs) -> dict[str, Any]:
     if asks_forbidden(args.label):
         return {"status": "refused", "note": _CARD_NOT_OPENED}
     if _IDENTITY_LABEL.search(args.label):
@@ -147,7 +147,7 @@ async def request_secure_input(ctx: ToolContext, args: SecureInputArgs) -> dict:
     if args.kind == "login" and site is None:
         return {"status": "refused", "error": "SITE_REQUIRED", "note": _CARD_NOT_OPENED}
     # A saved login is named after its site, not the card title the model wrote.
-    label = f"{cast('dict', site)['name']} 로그인" if args.kind == "login" else args.label
+    label = f"{cast("dict[str, Any]", site)['name']} 로그인" if args.kind == "login" else args.label
     mode = "ephemeral" if args.kind == "otp" else args.mode
     payload = {
         "kind": args.kind, "label": label, "site": site, "mode": mode}
@@ -170,7 +170,7 @@ async def request_secure_input(ctx: ToolContext, args: SecureInputArgs) -> dict:
     return {"status": status}
 
 
-async def request_secret_use(ctx: ToolContext, args: SecretUseArgs) -> dict:
+async def request_secret_use(ctx: ToolContext, args: SecretUseArgs) -> dict[str, Any]:
     site = _site(args.site)
     if site is None or is_google(site["domain"]) or asks_forbidden(args.label):
         return {"status": "refused"}

@@ -11,12 +11,13 @@ import json
 import logging
 import time
 from contextvars import ContextVar
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
 _now = time.monotonic
 # One dict per job taken from the queue. A turn's tasks copy the context, so they share it.
-_turn: ContextVar[dict | None] = ContextVar("turn_times", default=None)
+_turn: ContextVar[dict[str, Any] | None] = ContextVar("turn_times", default=None)
 
 
 def begin() -> None:
@@ -55,7 +56,7 @@ def mark(name: str) -> None:
         logger.debug("turn mark failed", exc_info=True)
 
 
-def note(**values) -> None:
+def note(**values: object) -> None:
     try:
         turn = _turn.get()
         if turn is not None:
@@ -77,14 +78,14 @@ def ran_tools(count: int) -> None:
         turn["tools"] += count
 
 
-def count_query(_record=None) -> None:
+def count_query(_record: object = None) -> None:
     """asyncpg's query logger: one database round trip of this turn."""
     turn = _turn.get()
     if turn is not None:
         turn["queries"] += 1
 
 
-def log_first_word(job: dict) -> None:
+def log_first_word(job: dict[str, Any]) -> None:
     """Once per turn: at its first text, or at its end without one. Numbers and names only."""
     try:
         turn = _turn.get()

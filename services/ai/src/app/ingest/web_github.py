@@ -6,6 +6,7 @@ import asyncio
 import logging
 import os
 import re
+from collections.abc import Iterable
 from typing import Any
 from urllib.parse import quote
 
@@ -70,7 +71,7 @@ def _check_limit(r: httpx.Response) -> httpx.Response:
     return r
 
 
-def _github_headers() -> dict:
+def _github_headers() -> dict[str, str]:
     """GITHUB_TOKEN, when set, lifts the shared 60/h unauthenticated REST budget to 5000/h."""
     headers = {"Accept": "application/vnd.github+json", "User-Agent": _UA}
     token = os.environ.get("GITHUB_TOKEN", "").strip()
@@ -79,7 +80,7 @@ def _github_headers() -> dict:
     return headers
 
 
-async def _github_get(path: str, params: dict | None, transport) -> httpx.Response | None:
+async def _github_get(path: str, params: dict[str, Any] | None, transport: httpx.AsyncBaseTransport | None) -> httpx.Response | None:
     try:
         async with httpx.AsyncClient(timeout=20, follow_redirects=True, transport=transport) as c:
             r = await c.get(f"https://api.github.com{path}", params=params,
@@ -90,7 +91,7 @@ async def _github_get(path: str, params: dict | None, transport) -> httpx.Respon
     return _check_limit(r)
 
 
-def _commit_head(item: dict) -> dict:
+def _commit_head(item: dict[str, Any]) -> dict[str, Any]:
     commit = item.get("commit") or {}
     author = item.get("author") or {}
     return {
@@ -102,7 +103,7 @@ def _commit_head(item: dict) -> dict:
 
 
 async def fetch_github_commits(owner: str, repo: str, *, author: str = "", path: str = "",
-                               per_page: int = 50, transport=None) -> list[dict]:
+                               per_page: int = 50, transport: httpx.AsyncBaseTransport | None = None) -> list[dict[str, Any]]:
     params: dict[str, Any] = {"per_page": per_page}
     if author:
         params["author"] = author
@@ -119,7 +120,7 @@ async def fetch_github_commits(owner: str, repo: str, *, author: str = "", path:
     return rows
 
 
-async def fetch_github_commit(owner: str, repo: str, sha: str, transport=None) -> dict:
+async def fetch_github_commit(owner: str, repo: str, sha: str, transport: httpx.AsyncBaseTransport | None = None) -> dict[str, Any]:
     r = await _github_get(f"/repos/{owner}/{repo}/commits/{sha}", None, transport)
     if r is None or r.status_code != 200:
         return {}
@@ -134,7 +135,7 @@ async def fetch_github_commit(owner: str, repo: str, sha: str, transport=None) -
     return head
 
 
-async def fetch_github_tree(owner: str, repo: str, transport=None) -> list[str]:
+async def fetch_github_tree(owner: str, repo: str, transport: httpx.AsyncBaseTransport | None = None) -> list[str]:
     try:
         async with httpx.AsyncClient(timeout=20, follow_redirects=True, transport=transport) as c:
             r = await c.get(
@@ -153,7 +154,7 @@ async def fetch_github_tree(owner: str, repo: str, transport=None) -> list[str]:
     return kept[:_TREE_LIMIT]
 
 
-async def fetch_github_file(owner: str, repo: str, path: str, transport=None, *, limit: int = _FILE_LIMIT) -> str:
+async def fetch_github_file(owner: str, repo: str, path: str, transport: httpx.AsyncBaseTransport | None = None, *, limit: int = _FILE_LIMIT) -> str:
     # raw.githubusercontent.com is outside the 60/h unauthenticated API budget.
     try:
         async with httpx.AsyncClient(timeout=20, follow_redirects=True, transport=transport) as c:
@@ -166,7 +167,7 @@ async def fetch_github_file(owner: str, repo: str, path: str, transport=None, *,
     return r.text[:limit] if _check_limit(r).status_code == 200 else ""
 
 
-async def fetch_github_context(username: str, transport=None, *, repos=()) -> str:
+async def fetch_github_context(username: str, transport: httpx.AsyncBaseTransport | None = None, *, repos: Iterable[str] = ()) -> str:
     try:
         async with httpx.AsyncClient(timeout=20, follow_redirects=True, transport=transport) as c:
             r = await c.get(

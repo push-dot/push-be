@@ -6,7 +6,7 @@ from uuid import UUID, uuid4
 from app.claimctx import LostClaim, claim_job, claim_token
 from app.clock import utcnow
 from app.domain.entities import AiUsage
-from app.domain.pagination import Cursor, Page
+from app.domain.pagination import Cursor, Page, PageRequest
 from app.infrastructure.store_common import Conds, Store, list_page
 
 _USAGE_COLS = ("id, user_id, operation_id, provider, model, managed, input_tokens, "
@@ -88,7 +88,7 @@ def _as_gen(raw: object) -> int | None:
 
 
 class AiUsageStore(Store):
-    async def create_for_job(self, u: AiUsage, job_id) -> int | None:
+    async def create_for_job(self, u: AiUsage, job_id: UUID | str) -> int | None:
         """Raises LostClaim when the job is not running or has no open reservation: its usage would go uncapped.
 
         Returns the reservation generation. A retry of the same usage id bumps it, so the
@@ -214,7 +214,7 @@ class AiUsageStore(Store):
         return id_
 
     async def attach_operations(self, operation_id: UUID,
-                                usage_ids: list) -> int:
+                                usage_ids: list[UUID]) -> int:
         if not usage_ids:
             return 0
         tag = await self.q().execute(
@@ -230,7 +230,7 @@ class AiUsageStore(Store):
             "AND created_at < now() - interval '10 minutes'")
 
     async def list(self, user_id: UUID, from_: datetime | None,
-                   to: datetime | None, page) -> Page:
+                   to: datetime | None, page: PageRequest) -> Page[AiUsage]:
         c = Conds()
         c.add("user_id = {}", user_id)
         if from_:

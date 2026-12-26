@@ -1,9 +1,15 @@
 """The memory switch in My. Everything the Bot keeps about a user across threads is written and read only
 while it is on: saved memories, topic notes and past turns. Core API: routes/consents.ts."""
 
+from __future__ import annotations
+
 import logging
 import os
+from typing import TYPE_CHECKING, Any, cast
 from uuid import UUID
+
+if TYPE_CHECKING:
+    from app.db import DB
 
 # The wording that also covers saved memories.
 VERSION = "2.0"
@@ -21,15 +27,15 @@ def version_required() -> bool:
     return os.environ.get("MEMORY_CONSENT_2_REQUIRED") == "true"
 
 
-async def is_on(q, uid, lock: str = "") -> bool:
+async def is_on(q: Any, uid: UUID | str | None, lock: str = "") -> bool:
     return bool(await q.fetchval(
         f"SELECT 1 FROM users u WHERE u.id = $1 AND {switch_on(lock)}", uid))
 
 
-async def switch_state(db, user_id) -> bool | None:
+async def switch_state(db: DB | None, user_id: UUID | str | None) -> bool | None:
     """The switch for the prompt. None when it could not be read: the model is then told nothing."""
     try:
-        return await is_on(db.q(), UUID(str(user_id)))
+        return await is_on(cast("DB", db).q(), UUID(str(user_id)))
     except Exception as exc:
         logging.getLogger(__name__).warning("memory switch not read: %s", type(exc).__name__)
         return None

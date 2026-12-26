@@ -2,6 +2,7 @@
 fixed shape through the existing choice card. Everything else is assumed and logged."""
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any, TypedDict
 
 _MAX = 3
@@ -13,14 +14,14 @@ class AskItem(TypedDict):
     why: str
 
 
-def needs_ask(items: list[dict]) -> list[AskItem]:
+def needs_ask(items: list[dict[str, Any]]) -> list[AskItem]:
     """items: {"source": "user"|"harness"|..., "verdict": "keep"|"lighten"|"cut", "what", "why"}."""
     picked = [item for item in items
               if isinstance(item, dict) and item.get("source") == "user" and item.get("verdict") in ("cut", "lighten")]
     return [{"what": str(item.get("what") or ""), "why": str(item.get("why") or "")} for item in picked[:_MAX]]
 
 
-def ask_once(notes) -> bool:
+def ask_once(notes: Mapping[str, Any]) -> bool:
     """False when this flow already asked."""
     return notes.get("ask") is None
 
@@ -30,5 +31,5 @@ def ask_title(items: list[Any]) -> str:
     return "\n".join([_HEAD, *lines])
 
 
-def ask_options() -> list[dict]:
+def ask_options() -> list[dict[str, str]]:
     return [{"id": "keep_plan", "label": "그대로"}, {"id": "restore", "label": "다시 넣기"}]

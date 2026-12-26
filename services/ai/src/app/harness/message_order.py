@@ -7,20 +7,22 @@ move up to their call, missing ones are filled, and results no call owns are lef
 
 from __future__ import annotations
 
+from typing import Any
+
 from langchain_core.messages import AIMessage, ToolMessage
 
 _NOT_RUN = '{"error": "NOT_RUN"}'
 
 
-def _call_id(call) -> str:
+def _call_id(call: Any) -> str:
     return call["id"] if isinstance(call, dict) else call.id
 
 
-def provider_order(messages: list) -> list:
+def provider_order(messages: list[Any]) -> list[Any]:
     """A copy of `messages` where every tool call is directly followed by its own result."""
     messages = list(messages)
     moved: set[int] = set()
-    ordered: list = []
+    ordered: list[Any] = []
     for index, message in enumerate(messages):
         if index in moved:
             continue

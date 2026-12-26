@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from typing import Any
+from uuid import UUID
+
 from app.domain.errors import invalid_transition, not_found
 from app.domain.posting_match import CANDIDATE_CAP
 
@@ -30,7 +33,7 @@ _DOCUMENT_STATUS = "SELECT status FROM documents WHERE id = $1 AND user_id = $2"
 _USER_KINDS = ["document", "evidence"]
 
 
-async def require_live_document(query, user_id, document_id) -> None:
+async def require_live_document(query: Any, user_id: UUID, document_id: UUID) -> None:
     """The caller's document, not archived: core-api rejects the same ids with the same codes."""
     row = await query.fetchrow(_DOCUMENT_STATUS, document_id, user_id)
     if row is None:
@@ -39,7 +42,7 @@ async def require_live_document(query, user_id, document_id) -> None:
         raise invalid_transition("document is archived")
 
 
-async def latest_document_id(query, user_id):
+async def latest_document_id(query: Any, user_id: UUID | None) -> UUID | None:
     if query is None or user_id is None:
         return None
     row = await query.fetchrow(_LATEST_DOCUMENT, user_id)
@@ -48,7 +51,7 @@ async def latest_document_id(query, user_id):
     return row["id"]
 
 
-async def load_corpus(query, user_id, document_id):
+async def load_corpus(query: Any, user_id: UUID | None, document_id: UUID | None) -> tuple[list[dict[str, Any]], list[list[float]]]:
     if query is None or user_id is None:
         return [], []
     rows = await query.fetch(

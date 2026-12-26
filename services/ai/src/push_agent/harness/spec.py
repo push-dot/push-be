@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 from app.framework.untrusted import DATA_RULE, as_data
 from app.harness.registry import register_harness
@@ -31,7 +32,7 @@ def posting_system_prompt() -> str:
     )
 
 
-def employer_start(payload: dict, conversation: dict) -> dict | None:
+def employer_start(payload: dict[str, Any], conversation: dict[str, Any]) -> dict[str, Any] | None:
     """A web entry point (intent) starts an employer flow; plain chat goes to the agent."""
     name = str(payload.get("intent") or "")
     if name not in _FLOW_INTENTS:
@@ -50,7 +51,7 @@ def employer_start(payload: dict, conversation: dict) -> dict | None:
     return start
 
 
-def employer_context(state: dict) -> str | None:
+def employer_context(state: dict[str, Any]) -> str | None:
     """The company's own posting this conversation is about, so the agent works on that id
     instead of finding a posting by title, which two postings can share."""
     posting = state.get("own_posting")

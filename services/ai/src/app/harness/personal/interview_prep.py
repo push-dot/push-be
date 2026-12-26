@@ -7,7 +7,7 @@ from __future__ import annotations
 import contextvars
 import logging
 from collections.abc import Iterator
-from typing import Any
+from typing import Any, cast
 
 from app.domain.content import code_point_slice
 from app.domain.validators import code_point_len
@@ -61,10 +61,10 @@ def _question(requirement: str) -> str:
 
 
 def _cap(text: str) -> str:
-    return code_point_slice(text, 0, _CLAIM_LIMIT) if code_point_len(text) > _CLAIM_LIMIT else text
+    return cast("str", code_point_slice(text, 0, _CLAIM_LIMIT)) if code_point_len(text) > _CLAIM_LIMIT else text
 
 
-async def _read(model, name: str, summary: str, system: str, brief: dict) -> dict:
+async def _read(model: Any, name: str, summary: str, system: str, brief: dict[str, Any]) -> dict[str, Any]:
     emit(line(name, "run", summary, ""))
     try:
         out = await single_call(model, system, brief)
@@ -75,12 +75,12 @@ async def _read(model, name: str, summary: str, system: str, brief: dict) -> dic
     return out
 
 
-def _findings(out: dict) -> list[dict]:
+def _findings(out: dict[str, Any]) -> list[dict[str, Any]]:
     found = out.get("findings")
     return [item for item in found if isinstance(item, dict)] if isinstance(found, list) else []
 
 
-def _field(value) -> tuple[str, list[str]]:
+def _field(value: object) -> tuple[str, list[str]]:
     if isinstance(value, dict):
         cited = value.get("evidence")
         return str(value.get("text") or "").strip(), [str(c) for c in cited] if isinstance(cited, list) else []
@@ -129,7 +129,7 @@ def _ids(cited: Any, ledger: dict[str, Any], allowed: list[str]) -> list[str]:
 
 
 def _answers(draft: dict[str, Any], allowed: list[str]) -> dict[str, dict[str, Any]]:
-    found: dict[str, dict] = {}
+    found: dict[str, dict[str, Any]] = {}
     for item in draft.get("starAnswers") or []:
         if isinstance(item, dict) and str(item.get("evidenceId")) in allowed:
             found.setdefault(str(item.get("evidenceId")), item)
@@ -195,7 +195,7 @@ def _research(base: dict[str, Any], ledger: dict[str, Any]) -> list[dict[str, An
     return research
 
 
-async def prepare(model, requirements: list[str], evidence: list, sources: list, base: dict) -> dict:
+async def prepare(model: Any, requirements: list[str], evidence: list[Any], sources: list[Any], base: dict[str, Any]) -> dict[str, Any]:
     """`evidence` is the interview's evidence rows in its order, `sources` its company sources, `base` the
     rule-based result. Returns the same keys: questions, starAnswers, research."""
     light = light_model(model) or model
@@ -208,7 +208,7 @@ async def prepare(model, requirements: list[str], evidence: list, sources: list,
 
     sources_text = "\n\n".join(corpus.texts.values())[:_SOURCES_LIMIT]
 
-    async def check(draft: dict) -> list[dict]:
+    async def check(draft: dict[str, Any]) -> list[dict[str, Any]]:
         found = [finding("P0", "number", f"{name}: 근거에 없는 숫자 {', '.join(extra)}")
                  for eid, name, text, _ in _fields(draft, allowed)
                  if (extra := unsupported_numbers(text, corpus.texts[eid]))]
@@ -234,7 +234,7 @@ async def prepare(model, requirements: list[str], evidence: list, sources: list,
              "evidence": [{"id": str(e.id), "title": e.title} for e in evidence],
              "ledger": ledger_text(notes)}
 
-    async def redo(found: list[dict]) -> dict:
+    async def redo(found: list[dict[str, Any]]) -> dict[str, Any]:
         try:
             fix = [item["detail"] for item in found]
             return await single_call(model, WRITER_SYSTEM, {**brief, "fix": fix})

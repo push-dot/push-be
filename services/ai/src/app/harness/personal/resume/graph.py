@@ -4,7 +4,7 @@ from collections.abc import Hashable, Mapping
 from functools import (
     partial,
 )
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from langgraph.graph import (
     END,
@@ -61,6 +61,9 @@ from app.harness.status import (
     with_status,
 )
 
+if TYPE_CHECKING:
+    from app.db import DB
+
 
 def _capped(state: Mapping[str, Any], phase: str) -> bool:
     failures = int(state.get("validation_failures") or 0)
@@ -93,7 +96,7 @@ def _quality_pending(state: Mapping[str, Any]) -> bool:
     )
 
 
-def build_resume_graph(checkpointer, *, model=None, db=None):
+def build_resume_graph(checkpointer: Any, *, model: Any = None, db: DB | None = None) -> Any:
     run = ResumeRun(db=db, model=model)
 
     def after_validate(state: ResumeGraphState) -> str:
@@ -110,7 +113,7 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
             return "g_validate_cap"
         return "g2x"
 
-    def fan_out(state: ResumeGraphState):
+    def fan_out(state: ResumeGraphState) -> list[Send]:
         payload = dict(state)
         return [
             Send("parse_resume", payload),

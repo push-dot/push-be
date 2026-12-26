@@ -203,13 +203,13 @@ _GATES: dict[str, dict[str, Any]] = {
 }
 
 
-def _ask_of(state: Mapping[str, Any]) -> dict:
+def _ask_of(state: Mapping[str, Any]) -> dict[str, Any]:
     analysis: Any = state.get("analysis") if isinstance(state.get("analysis"), dict) else {}
     ask = analysis.get("ask")
     return ask if isinstance(ask, dict) else {}
 
 
-def _gate_options(state: Mapping[str, Any], phase: str) -> list[dict]:
+def _gate_options(state: Mapping[str, Any], phase: str) -> list[dict[str, Any]]:
     if phase == "ask":
         options = [str(item).strip() for item in _ask_of(state).get("options") or [] if str(item).strip()]
         return [{"id": f"o{index}", "label": label} for index, label in enumerate(options[:3], 1)]
@@ -250,7 +250,7 @@ def _choice_id(state: Mapping[str, Any], phase: str, *, cycle: int | None = None
     return str(uuid5(NAMESPACE_URL, seed))
 
 
-def _review_sections() -> list[dict]:
+def _review_sections() -> list[dict[str, Any]]:
     return [
         {
             "id": "template",
@@ -266,7 +266,7 @@ def _review_sections() -> list[dict]:
     ]
 
 
-def _answered_ask(current: dict, answer: dict) -> dict:
+def _answered_ask(current: dict[str, Any], answer: dict[str, Any]) -> dict[str, Any]:
     """The answer goes back to the explore loop as steering, and analyze runs again from its notes."""
     labels = {item["id"]: item["label"] for item in _gate_options(current, "ask")}
     picked = labels.get(str(answer.get("option_id") or "")) or str(answer.get("text") or "").strip()
@@ -286,7 +286,7 @@ def _choice(
     auto: bool,
     cycle: int | None = None,
     detail: str | None = None,
-) -> dict:
+) -> dict[str, Any]:
     gate = _GATES[phase]
     options = _gate_options(state, phase)
     if phase != "analyze":
@@ -343,7 +343,7 @@ def _choice(
     return event
 
 
-def _emit_auto(event: dict) -> None:
+def _emit_auto(event: dict[str, Any]) -> None:
     """A gate the server answered itself draws no surface: the Bot says what it picked instead."""
     emit(event)
     line = auto_pick_line(event)
@@ -376,13 +376,13 @@ def _targets(state: Mapping[str, Any]) -> list[str]:
 _ASK_VERDICT = {"remove": "cut", "condense": "lighten"}
 
 
-def _strategy_items(output: dict) -> list[dict]:
+def _strategy_items(output: dict[str, Any]) -> list[dict[str, Any]]:
     """Strategy sections with ids, so a reviewer's objection points at one."""
     sections = output.get("sections") if isinstance(output, dict) else None
     return [{"id": f"s{index}", **item} for index, item in enumerate(sections or [], 1) if isinstance(item, dict)]
 
 
-def strategy_asks(output: dict, said: list[str]) -> list[Any]:
+def strategy_asks(output: dict[str, Any], said: list[str]) -> list[Any]:
     """Sections the plan removes or condenses that the user named in their own words: the only ask."""
     heard = [squash(text).casefold() for text in said]
     items = []
@@ -406,7 +406,7 @@ def _strategy_ask(state: Mapping[str, Any]) -> list[Any]:
 _AUTO_PICK = {"feedback": "keep"}
 
 
-def _auto_answer(gate_id: str, state: dict | None = None) -> dict:
+def _auto_answer(gate_id: str, state: dict[str, Any] | None = None) -> dict[str, Any]:
     state = state or {}
     if gate_id in _AUTO_PICK:
         return {"option_id": _AUTO_PICK[gate_id]}

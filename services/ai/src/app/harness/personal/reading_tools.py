@@ -5,6 +5,7 @@ import asyncio
 import hashlib
 import logging
 import re
+from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -89,7 +90,7 @@ async def _recall_result(ctx: ToolContext, args: RecallResultArgs) -> dict[str, 
     return found
 
 
-async def _read_page(ctx: ToolContext, args: PageArgs) -> dict:
+async def _read_page(ctx: ToolContext, args: PageArgs) -> dict[str, Any]:
     """A URL the user gave is followed wherever it leads, a short link included. A page read on
     an approval or a site grant stays on that host: a redirect elsewhere is a new decision for the
     model."""
@@ -133,7 +134,7 @@ brief.text는 brief.source에서 읽은 원문이다. brief.question에 답하�
 관련 내용이 없으면 빈 배열."""
 
 
-async def _open_source(ctx: ToolContext, url: str) -> tuple[dict | None, dict | None]:
+async def _open_source(ctx: ToolContext, url: str) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
     """(source, unread): a URL read_page would open without a card is read here; any other comes back
     as NEEDS_READ_PAGE, so the model calls read_page and the user sees the usual card."""
     try:
@@ -151,7 +152,7 @@ async def _open_source(ctx: ToolContext, url: str) -> tuple[dict | None, dict | 
     return {"source": url, "text": str(page.get("text") or "")[:_SOURCE_CAP]}, None
 
 
-async def _open_document(ctx: ToolContext, document_id: UUID) -> tuple[dict | None, dict | None]:
+async def _open_document(ctx: ToolContext, document_id: UUID) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
     lines = await _document_lines(ctx, document_id)
     if lines is None:
         found = await read_source_text(ctx.db, ctx.user_id, document_id)
@@ -166,7 +167,7 @@ async def _open_document(ctx: ToolContext, document_id: UUID) -> tuple[dict | No
     return {"source": f"document:{document_id}", "text": "\n".join(lines)[:_SOURCE_CAP]}, None
 
 
-async def _timed_open(opening, label: dict) -> tuple[dict | None, dict | None]:
+async def _timed_open(opening: Awaitable[tuple[dict[str, Any] | None, dict[str, Any] | None]], label: dict[str, Any]) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
     try:
         async with asyncio.timeout(_SOURCE_SECONDS):
             return await opening
@@ -177,7 +178,7 @@ async def _timed_open(opening, label: dict) -> tuple[dict | None, dict | None]:
         return None, {**label, "error": "TOOL_FAILED"}
 
 
-async def _read_sources(ctx: ToolContext, args: SourcesArgs) -> dict:
+async def _read_sources(ctx: ToolContext, args: SourcesArgs) -> dict[str, Any]:
     """Mechanical first: every source is opened at once. Then one light reader per source, all at once;
     code keeps a finding only when its quote is in that source. Raw text never reaches the main model,
     unless there is no light tier."""
@@ -195,7 +196,7 @@ async def _read_sources(ctx: ToolContext, args: SourcesArgs) -> dict:
     if not sources:
         return {"findings": [], "late": [], "unread": unread}
 
-    def reader(item: dict):
+    def reader(item: dict[str, Any]) -> Callable[[], Awaitable[dict[str, Any]]]:
         return lambda: single_call(light, _READER, {"question": args.question, **item})
 
     tasks = [Task(f"source_{index}", reader(item), seconds=_READ_SECONDS) for index, item in enumerate(sources)]

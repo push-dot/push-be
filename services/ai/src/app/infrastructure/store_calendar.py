@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 from uuid import UUID
 
 from app.domain.entities import CalendarEvent, InterviewSession
-from app.domain.pagination import Cursor, Page, new_page
+from app.domain.pagination import Cursor, Page, PageRequest, new_page
 from app.infrastructure.store_common import Conds, Store
 from app.jsonutil import dump
 
@@ -15,7 +16,7 @@ _EVENT_COLS = ("id, user_id, revision, application_id, type, title, starts_at, e
                "time_zone, source, external_id, notes, created_at, updated_at")
 
 
-def _interview(row) -> InterviewSession:
+def _interview(row: Any) -> InterviewSession:
     v = dict(row)
     v["evidence_ids"] = v.get("evidence_ids") or []
     v["company_sources"] = v.get("company_sources") or []
@@ -36,7 +37,7 @@ class InterviewStore(Store):
             id_, user_id))
 
     async def list(self, user_id: UUID, application_id: UUID | None,
-                   from_: datetime | None, to: datetime | None, page) -> Page:
+                   from_: datetime | None, to: datetime | None, page: PageRequest) -> Page[InterviewSession]:
         c = Conds()
         c.add("user_id = {}", user_id)
         if application_id:
@@ -69,7 +70,7 @@ class InterviewStore(Store):
             e.ends_at, e.time_zone, e.source, e.external_id, e.notes, e.created_at,
             e.updated_at)
 
-    async def update_calendar_event(self, id_: UUID, title: str, starts_at, ends_at) -> None:
+    async def update_calendar_event(self, id_: UUID, title: str, starts_at: datetime, ends_at: datetime) -> None:
         await self.q().execute(
             "UPDATE calendar_events SET title = coalesce(nullif($2,''), title), "
             "starts_at = $3, ends_at = $4, revision = revision + 1, updated_at = now() "

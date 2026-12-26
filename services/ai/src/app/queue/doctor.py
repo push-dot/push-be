@@ -3,20 +3,26 @@
 No exception text, URL, key or DSN goes into the answer: a failure logs its class name.
 """
 
+from __future__ import annotations
+
 import asyncio
 import logging
 import os
+from typing import TYPE_CHECKING, Any
 
 import httpx
 
 from app.infrastructure import files
+
+if TYPE_CHECKING:
+    from app.queue.dispatcher import Dispatcher
 
 logger = logging.getLogger(__name__)
 
 TIMEOUT_S = 3
 
 
-async def check_db(dispatcher) -> str:
+async def check_db(dispatcher: Dispatcher) -> str:
     db = await dispatcher.open_db()
     try:
         await db.conn.fetchval("SELECT 1")
@@ -25,7 +31,7 @@ async def check_db(dispatcher) -> str:
     return "ok"
 
 
-async def check_queue(dispatcher) -> str:
+async def check_queue(dispatcher: Dispatcher) -> str:
     await dispatcher.queue.redis.ping()
     return "ok"
 
@@ -63,7 +69,7 @@ async def check_model(client: httpx.AsyncClient) -> str:
     return "ok" if res.status_code == 200 else "fail"
 
 
-async def run_doctor(dispatcher, client) -> dict:
+async def run_doctor(dispatcher: Dispatcher, client: httpx.AsyncClient | None) -> dict[str, Any]:
     if client is None:
         async with httpx.AsyncClient(timeout=TIMEOUT_S) as owned:
             return await run_doctor(dispatcher, owned)

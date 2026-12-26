@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from functools import partial
-from typing import Annotated, Any, Final
+from typing import TYPE_CHECKING, Annotated, Any, Final
 
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
@@ -22,12 +23,19 @@ from app.harness.tool_events import _open_calls
 from app.harness.tools import to_structured_tool
 from app.harness.turn import _CAP
 
+if TYPE_CHECKING:
+    from langchain_core.runnables import RunnableConfig
+
+    from app.db import DB
+    from app.harness.core_client import CoreClient
+    from app.harness.tools import HarnessSpec
+
 # Worst case is one agent and one tools step per counted call, plus the over-cap flush and final answer.
 RECURSION_LIMIT: Final = 2 * _CAP + 4
 
 
 class HarnessState(TypedDict, total=False):
-    messages: Annotated[list, add_messages]
+    messages: Annotated[list[Any], add_messages]
     user_id: str
     company_id: str | None
     conversation_id: str
@@ -57,13 +65,13 @@ class HarnessState(TypedDict, total=False):
     # The job's last retry: answer with what it has, no tools.
     final_attempt: bool
     # What the turn attached; start_document reads it, so the tools node needs it too.
-    context: dict | None
+    context: dict[str, Any] | None
 
 
 class PersonalState(HarnessState, ThreadMemory, total=False):
-    resume: dict | None
+    resume: dict[str, Any] | None
     intent: str | None
-    quick_start: dict | None
+    quick_start: dict[str, Any] | None
     quick_start_done: bool
     # A website/app code build or an explicit Code-session request: the agent's open_code_session,
     # never the resume flow's steer or a document quick start.
@@ -108,7 +116,7 @@ def after_personal_agent(state: PersonalState) -> str:
     return "plan_card" if ended == "end" and state.get("plan_write") else ended
 
 
-def build_harness_graph(spec, checkpointer, *, model, db, core):
+def build_harness_graph(spec: HarnessSpec, checkpointer: Any, *, model: Any, db: DB | None, core: CoreClient | None) -> Any:
     tools_by_name = {tool.name: tool for tool in spec.tools}
     deps = GraphDeps(
         spec=spec,
@@ -125,7 +133,7 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
     agent = partial(agent_node.agent, deps)
 
     # A function with the annotation, not a partial: LangGraph gives a node the keys of its state hint.
-    async def tools(state: HarnessState) -> Command:
+    async def tools(state: HarnessState) -> Command[Any]:
         return await tools_node.tools(deps, state)
 
     if spec.build_graph is not None:
@@ -139,7 +147,7 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
         subgraph = build_resume_graph(None, model=None, db=db)
 
         # The flow is named in this function: LangGraph finds the subgraph of a node there.
-        async def resume_flow(state: PersonalState, config):
+        async def resume_flow(state: PersonalState, config: RunnableConfig) -> dict[str, Any] | Command[Any]:
             return await resume_nodes.resume_flow(deps, subgraph, state, config)
 
     graph = StateGraph(PersonalState if use_resume else HarnessState)
@@ -167,7 +175,7 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
     return graph.compile(checkpointer=checkpointer)
 
 
-async def astream_harness(graph, payload, config):
+async def astream_harness(graph: Any, payload: Any, config: Any) -> AsyncIterator[Any]:
     async for namespace, mode, chunk in graph.astream(
             payload, config, stream_mode=["custom", "values"], subgraphs=True):
         if mode == "custom" and isinstance(chunk, dict):

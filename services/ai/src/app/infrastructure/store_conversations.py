@@ -2,10 +2,11 @@ from __future__ import annotations
 
 from builtins import list as List
 from datetime import datetime
+from typing import Any
 from uuid import UUID
 
 from app.domain.entities import Conversation, Message
-from app.domain.pagination import Cursor, Page, new_page
+from app.domain.pagination import Cursor, Page, PageRequest, new_page
 from app.infrastructure.store_common import Conds, Store, list_page, to_model
 from app.jsonutil import dump
 
@@ -14,13 +15,13 @@ _CONV_COLS = ("id, user_id, revision, application_id, title, pinned, archived, "
 _MSG_COLS = ("id, user_id, conversation_id, role, text, attachments, operation_id, created_at")
 
 
-def _msg(row) -> Message:
+def _msg(row: Any) -> Message:
     m = dict(row)
     m["attachments"] = m.get("attachments") or []
     return Message(**m)
 
 
-def _markdown_face(attachment: dict) -> bool:
+def _markdown_face(attachment: dict[str, Any]) -> bool:
     labels = (
         attachment.get("title"),
         attachment.get("name"),
@@ -33,7 +34,7 @@ def _markdown_face(attachment: dict) -> bool:
     return isinstance(mime, str) and mime.lower() == "text/markdown"
 
 
-def _artifact_item(attachment):
+def _artifact_item(attachment: Any) -> dict[str, Any] | None:
     if not isinstance(attachment, dict):
         return None
     if _markdown_face(attachment):
@@ -64,7 +65,7 @@ class ConversationStore(Store):
             "AND m.company_id = conversations.company_id)))",
             id_, user_id))
 
-    async def list(self, user_id: UUID, application_id: UUID | None, page) -> Page:
+    async def list(self, user_id: UUID, application_id: UUID | None, page: PageRequest) -> Page[Conversation]:
         c = Conds()
         c.add("user_id = {}", user_id)
         c.add("archived = {}", False)
@@ -123,7 +124,7 @@ class ConversationStore(Store):
             "AND operation_id IS NULL",
             message_id)
 
-    async def list_messages(self, user_id: UUID, conversation_id: UUID, page) -> Page:
+    async def list_messages(self, user_id: UUID, conversation_id: UUID, page: PageRequest) -> Page[Message]:
         c = Conds()
         c.add("conversation_id = {}", conversation_id)
         c.add(
@@ -155,7 +156,7 @@ class ConversationStore(Store):
             "DELETE FROM conversation_shares WHERE conversation_id = $1",
             conversation_id)
 
-    async def share_by_hash(self, token_hash: str, now: datetime):
+    async def share_by_hash(self, token_hash: str, now: datetime) -> Any:
         return await self.q().fetchrow(
             "SELECT s.conversation_id, s.shared_at, c.title "
             "FROM conversation_shares s "
@@ -166,7 +167,7 @@ class ConversationStore(Store):
             "WHERE m.company_id = c.company_id AND m.user_id = c.user_id))",
             token_hash, now)
 
-    async def list_share_messages(self, conversation_id: UUID, shared_at: datetime):
+    async def list_share_messages(self, conversation_id: UUID, shared_at: datetime) -> Any:
         return await self.q().fetch(
             "SELECT role, text, created_at, id FROM ("
             "SELECT role, text, created_at, id FROM messages "
@@ -175,7 +176,7 @@ class ConversationStore(Store):
             ") recent ORDER BY created_at ASC, id ASC",
             conversation_id, shared_at)
 
-    async def list_artifacts(self, conversation_id: UUID) -> List[dict]:
+    async def list_artifacts(self, conversation_id: UUID) -> List[dict[str, Any]]:
         rows = await self.q().fetch(
             "SELECT id, attachments FROM messages "
             "WHERE conversation_id = $1 "

@@ -34,7 +34,7 @@ if TYPE_CHECKING:
     from app.harness.graph import HarnessState
 
 
-def _callable(deps: GraphDeps, state: Mapping[str, Any], name: str):
+def _callable(deps: GraphDeps, state: Mapping[str, Any], name: str) -> Any:
     """The tool a call may run: the bundle the server bound for this intent, nothing else."""
     if name not in tool_bundle(state, deps.tools_by_name):
         return None
@@ -84,7 +84,7 @@ async def _run_reads(
         started[call_id] = _utc_now()
         emit(_tool_event(tool.name, "run", summary, tier, started_at=started[call_id]))
 
-    async def one(item, line):
+    async def one(item: Any, line: Any) -> Any:
         tool, args, call_id = item
         summary, tier = line
         result, ok, retried = await call_retrying(

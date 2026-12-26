@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import json as jsonlib
 import time
+from typing import Any
 from urllib.parse import unquote, urlsplit
 from uuid import NAMESPACE_URL, uuid5
 
@@ -58,10 +59,10 @@ class CoreClient:
         *,
         user_id: str,
         company_id: str | None = None,
-        json: dict | None = None,
+        json: dict[str, Any] | None = None,
         idempotency_key: str | None = None,
         approval_id: str | None = None,
-    ) -> dict:
+    ) -> dict[str, Any]:
         _assert_plain_path(path)
         ts = str(int(time.time()))
         body = b"" if json is None else jsonlib.dumps(json, separators=(",", ":")).encode()

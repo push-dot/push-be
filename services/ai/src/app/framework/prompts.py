@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Any
+
 from app.framework.flag import use_langchain
 
 CONTINUE = "끊긴 지점부터 이어서 작성해."
@@ -16,7 +18,7 @@ _ROLE = {
 
 
 def legacy_messages(system: str, user: str,
-                    assistant_prefix: str = "") -> list[dict]:
+                    assistant_prefix: str = "") -> list[dict[str, str]]:
     messages = ([{"role": "system", "content": system}] if system else []) + [
         {"role": "user", "content": user}]
     if assistant_prefix:
@@ -27,8 +29,8 @@ def legacy_messages(system: str, user: str,
     return messages
 
 
-def _from_prompt(prompt_cls, system: str, user: str,
-                 assistant_prefix: str) -> list[dict]:
+def _from_prompt(prompt_cls: Any, system: str, user: str,
+                 assistant_prefix: str) -> list[dict[str, str]]:
     spec = []
     variables = {}
     if system:
@@ -50,7 +52,7 @@ def _from_prompt(prompt_cls, system: str, user: str,
 
 
 def render_messages(system: str, user: str, assistant_prefix: str = "",
-                    prompt_cls=None) -> list[dict]:
+                    prompt_cls: Any = None) -> list[dict[str, str]]:
     """Prompt variables only. Caller text is never pasted into the template."""
     if use_langchain():
         cls = prompt_cls

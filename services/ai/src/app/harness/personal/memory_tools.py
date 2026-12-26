@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 from typing import Any
+from uuid import UUID
 
 from app.framework.untrusted import as_data
 from app.harness.approval import approval_id_for
@@ -27,12 +28,12 @@ from app.harness.turn import turn_model
 from app.infrastructure.store_chat_jobs import user_message_id
 
 
-def _memory_scope(ctx: ToolContext):
+def _memory_scope(ctx: ToolContext) -> UUID | None:
     from app.harness.personal.memories import memory_bot_id
     return memory_bot_id({"kind": ctx.bot_kind, "id": ctx.bot_id})
 
 
-async def _remember(ctx: ToolContext, args: RememberArgs) -> dict:
+async def _remember(ctx: ToolContext, args: RememberArgs) -> dict[str, Any]:
     from app.harness.personal.memories import remember
     result = await remember(
         ctx.db, ctx.user_id, args.text,
@@ -61,7 +62,7 @@ async def _remember(ctx: ToolContext, args: RememberArgs) -> dict:
     return result
 
 
-async def _recall_memories(ctx: ToolContext, args: RecallMemoriesArgs) -> dict:
+async def _recall_memories(ctx: ToolContext, args: RecallMemoriesArgs) -> dict[str, Any]:
     from app.audit import AuditActor, record_audit_event
     from app.harness.personal.memories import recall
 
@@ -99,7 +100,7 @@ async def _recall_memories(ctx: ToolContext, args: RecallMemoriesArgs) -> dict:
     return result
 
 
-async def _forget_memory(ctx: ToolContext, args: ForgetMemoryArgs) -> dict:
+async def _forget_memory(ctx: ToolContext, args: ForgetMemoryArgs) -> dict[str, Any]:
     from app.harness.personal.memories import forget
     return await forget(
         ctx.db, ctx.user_id, args.memory_id, bot_id=_memory_scope(ctx),
@@ -109,7 +110,7 @@ async def _forget_memory(ctx: ToolContext, args: ForgetMemoryArgs) -> dict:
     )
 
 
-async def _read_memory_topic(ctx: ToolContext, args: ReadMemoryTopicArgs) -> dict:
+async def _read_memory_topic(ctx: ToolContext, args: ReadMemoryTopicArgs) -> dict[str, Any]:
     from app.harness.personal.memory_topics import read_topic
     topic = await read_topic(ctx.db, ctx.user_id, args.slug, _memory_scope(ctx))
     if topic is None:
@@ -117,14 +118,14 @@ async def _read_memory_topic(ctx: ToolContext, args: ReadMemoryTopicArgs) -> dic
     return {**topic, "body": as_data(topic["body"], "memory_topic")}
 
 
-async def _write_memory_topic(ctx: ToolContext, args: WriteMemoryTopicArgs) -> dict:
+async def _write_memory_topic(ctx: ToolContext, args: WriteMemoryTopicArgs) -> dict[str, Any]:
     from app.harness.personal.memory_topics import upsert_topic
     return await upsert_topic(
         ctx.db, ctx.user_id, args.slug, args.title, args.body, bot_id=_memory_scope(ctx),
         conversation_id=ctx.conversation_id, tool="write_memory_topic")
 
 
-async def _list_recent_outcomes(ctx: ToolContext, args: RecentOutcomesArgs) -> dict:
+async def _list_recent_outcomes(ctx: ToolContext, args: RecentOutcomesArgs) -> dict[str, Any]:
     from app.harness.personal.memory_topics import recent_outcomes
     return {"items": await recent_outcomes(ctx.db, ctx.user_id, args.limit)}
 

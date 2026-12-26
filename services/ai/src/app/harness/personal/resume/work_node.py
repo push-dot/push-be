@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import time
+from typing import Any
 
 from app.harness.evidence_loop.budget import (
     budget_for,
@@ -82,7 +83,7 @@ from app.harness.turn import (
 )
 
 
-def _todo(steps: tuple[str, ...]) -> dict:
+def _todo(steps: tuple[str, ...]) -> dict[str, Any]:
     return {
         "type": "todo",
         "items": [
@@ -95,9 +96,9 @@ def _todo(steps: tuple[str, ...]) -> dict:
 _THINK_PHASES = {"analyze", "strategy", "craft", "review", "blueprints"}
 
 
-async def work_node(run: ResumeRun, phase: str, state: ResumeGraphState) -> dict:
+async def work_node(run: ResumeRun, phase: str, state: ResumeGraphState) -> dict[str, Any]:
     current = {**current_of(state), "phase": phase}
-    stamped: dict = {}
+    stamped: dict[str, Any] = {}
     if phase in {"publish", "present"}:
         stamped = await resolve_uploaded_source(run.db, current)
         if stamped:
@@ -113,7 +114,7 @@ async def work_node(run: ResumeRun, phase: str, state: ResumeGraphState) -> dict
         output = {"message": _PHASE_DONE["present"]}
     else:
         output = await _output(chat, phase, current, _context(run.db, current))
-    findings: list[dict] = []
+    findings: list[dict[str, Any]] = []
     if phase in {"craft", "publish"} and chat is not None:
         output, findings = await verified_craft(run, chat, current, output, phase)
     if phase == "strategy" and chat is not None:

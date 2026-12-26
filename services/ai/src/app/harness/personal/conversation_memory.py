@@ -10,7 +10,7 @@ import asyncio
 import logging
 import os
 from datetime import datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 from uuid import UUID, uuid4
 
 from app.clock import utcnow
@@ -23,6 +23,10 @@ from app.harness.status import current_run
 from app.infrastructure.store_chat_jobs import assistant_message_id, user_message_id
 from app.rag.fusion import reciprocal_rank_fusion
 from app.rag.store import vector_literal
+
+if TYPE_CHECKING:
+    from app.db import DB
+    from app.embedding.port import EmbeddingPort
 
 logger = logging.getLogger(__name__)
 
@@ -100,7 +104,7 @@ _MISSED = (
     "ORDER BY random() LIMIT $4"
 )
 
-_shared: dict = {}
+_shared: dict[str, Any] = {}
 # A save of this process failed, so there is something to look for. Without one the database is left asleep:
 # each read keeps it awake, and that costs money (app/queue/config.py).
 _unsaved = False
@@ -131,7 +135,7 @@ def shared_embedder() -> Any:
     return _shared["embedder"]
 
 
-def _uid(value) -> UUID | None:
+def _uid(value: object) -> UUID | None:
     try:
         return UUID(str(value))
     except (TypeError, ValueError):
@@ -146,7 +150,7 @@ def turn_text(user_text: str, reply: str) -> str:
     return f"사용자: {asked}\nBot: {answered}"[:TEXT_MAX]
 
 
-async def consented(db, user_id) -> bool:
+async def consented(db: DB | None, user_id: UUID | str | None) -> bool:
     uid = _uid(user_id)
     if db is None or uid is None:
         return False
@@ -154,7 +158,7 @@ async def consented(db, user_id) -> bool:
 
 
 async def remember_turn(
-    db, embedder, user_id, conversation_id, message_id, user_text, reply,
+    db: DB | None, embedder: EmbeddingPort, user_id: UUID | str | None, conversation_id: UUID | str | None, message_id: UUID | str | None, user_text: str, reply: str,
     *, finished_at: datetime | None = None,
 ) -> bool:
     """`finished_at`: a later save of a missed turn. Consent and no clear must be older than the turn."""
@@ -170,7 +174,7 @@ async def remember_turn(
         [vector] = await embedder.embed([text])
     finally:
         saving.reset(token)
-    args = [uid, cid, mid, uuid4(), text, vector_literal(vector), embedder.model]
+    args = cast("list[object]", [uid, cid, mid, uuid4(), text, vector_literal(vector), embedder.model])
     lock = " FOR SHARE"
     if finished_at is not None:
         # Checked by the insert itself: a clear while the text was embedded still counts.
@@ -249,7 +253,7 @@ def _budget(texts: list[str]) -> list[str]:
 
 
 async def recall(
-    db, embedder, user_id, conversation_id, query: str, *, project: bool = False,
+    db: DB | None, embedder: EmbeddingPort, user_id: UUID | str | None, conversation_id: UUID | str | None, query: str, *, project: bool = False,
     allowed: bool = False,
 ) -> list[str]:
     """`allowed`: the switch was already read as on for this turn. The searches check it again."""
@@ -264,7 +268,7 @@ async def recall(
     mode = "project" if project else None
     args = (uid, cid, embedder.model, mode)
 
-    async def work():
+    async def work() -> tuple[list[Any], list[Any]]:
         q = db.q()
         dense = await q.fetch(_DENSE.format(on=switch_on()), *args, vector_literal(vector), CANDIDATES)
         await q.execute("SET LOCAL pg_trgm.word_similarity_threshold = 0.3")
@@ -279,7 +283,7 @@ async def recall(
     return _budget([texts[key] for key, _score in ranked[:RECALL_LIMIT]])
 
 
-async def recall_lines(db, state: dict) -> list[str]:
+async def recall_lines(db: DB | None, state: dict[str, Any]) -> list[str]:
     messages = state.get("messages") or []
     query = next(
         (

@@ -1,6 +1,14 @@
+from __future__ import annotations
+
 import logging
+from collections.abc import Awaitable, Iterable
 from datetime import UTC, datetime, timedelta, timezone
-from uuid import uuid4
+from typing import TYPE_CHECKING, Any
+from uuid import UUID, uuid4
+
+if TYPE_CHECKING:
+    from app.domain.entities import AiUsage
+    from app.infrastructure.store_ai import AiUsageStore
 
 logger = logging.getLogger(__name__)
 
@@ -105,7 +113,7 @@ def lock_busy(err: BaseException) -> bool:
     return getattr(err, "sqlstate", None) == "55P03"
 
 
-async def unless_busy(close) -> bool:
+async def unless_busy(close: Awaitable[object]) -> bool:
     """Await a settle or release; False when the owner row stayed locked, leaving the reservation to reconcile."""
     try:
         await close
@@ -117,7 +125,7 @@ async def unless_busy(close) -> bool:
     return True
 
 
-async def lock_owner(conn, user_id, company_id) -> None:
+async def lock_owner(conn: Any, user_id: UUID, company_id: UUID | None) -> None:
     # The owner row lock core-api takes for every ledger write and charged enqueue (billing/credits.ts lockOwner).
     await conn.execute("SELECT set_config('lock_timeout', $1, true)", LOCK_TIMEOUT)
     if company_id is None:
@@ -126,14 +134,14 @@ async def lock_owner(conn, user_id, company_id) -> None:
         await conn.execute("SELECT id FROM companies WHERE id = $1 FOR NO KEY UPDATE", company_id)
 
 
-async def available_micro(conn, user_id, company_id, *, unused_holds: bool = False) -> int:
+async def available_micro(conn: Any, user_id: UUID, company_id: UUID | None, *, unused_holds: bool = False) -> int:
     """unused_holds: count an open hold only past the usage its job already settled (a write-off's shortfall)."""
     if company_id is None:
         return int(await conn.fetchval(_UNCOMMITTED_USER if unused_holds else _AVAILABLE_USER, user_id))
     return int(await conn.fetchval(_UNCOMMITTED_COMPANY if unused_holds else _AVAILABLE_COMPANY, company_id))
 
 
-async def raise_hold(conn, job_id, usage_id, total: int, now, *, least: int | None = None) -> str | None:
+async def raise_hold(conn: Any, job_id: UUID, usage_id: UUID | str | None, total: int, now: datetime, *, least: int | None = None) -> str | None:
     """Grow a chat turn's hold to `total` (what the turn used plus the most its open calls can cost) plus what the job
     spent outside the turn. usage_id is the turn's own ai_usage row: it has the total of the turn's ended calls, and
     `total` already has them. When the balance does not reach `total` but does reach `least`, the hold takes all that is
@@ -169,7 +177,7 @@ async def raise_hold(conn, job_id, usage_id, total: int, now, *, least: int | No
     return None
 
 
-async def _close(conn, job_id, now, status: str) -> tuple[int, int] | None:
+async def _close(conn: Any, job_id: UUID | str, now: datetime, status: str) -> tuple[int, int] | None:
     """Close the job's open reservation as SETTLED or RELEASED; returns (held, used), None when none was open.
 
     The job's usage stays charged either way. Usage past the reservation and the owner's available balance is
@@ -241,7 +249,7 @@ async def _close(conn, job_id, now, status: str) -> tuple[int, int] | None:
         return amount, used
 
 
-async def charge_late(conn, store, usage, job_id, turn_row=None, generation=None) -> bool | None:
+async def charge_late(conn: Any, store: AiUsageStore, usage: AiUsage, job_id: UUID | str | None, turn_row: UUID | str | None = None, generation: int | None = None) -> bool | None:
     """Charge a request whose cost was known only after its job closed: once, never past the balance, and not for a
     blank answer. turn_row and generation name the try that made the request: once the job waits to run again, or
     the row has another generation, that try was lost and costs nothing.
@@ -265,13 +273,13 @@ async def charge_late(conn, store, usage, job_id, turn_row=None, generation=None
     return None
 
 
-async def settle_job(conn, job_id, now) -> int:
+async def settle_job(conn: Any, job_id: UUID | str, now: datetime) -> int:
     """Settle the reservation at actual usage; returns credits handed back."""
     closed = await _close(conn, job_id, now, "SETTLED")
     return 0 if closed is None else max(closed[0] - closed[1], 0)
 
 
-async def release_job(conn, job_id, now) -> None:
+async def release_job(conn: Any, job_id: UUID | str, now: datetime) -> None:
     """Release the hold of a job that failed, died or was cancelled; usage it already ran stays
     charged.
 
@@ -281,7 +289,7 @@ async def release_job(conn, job_id, now) -> None:
     await _close(conn, job_id, now, "RELEASED")
 
 
-async def close_each(conn, rows, now) -> int:
+async def close_each(conn: Any, rows: Iterable[Any], now: datetime) -> int:
     """Settle (DONE) or release each row's reservation (job_id, user_id, company_id, status); returns how many closed.
 
     After one owner's row stays locked, that owner's other rows wait for the next pass instead of each waiting out

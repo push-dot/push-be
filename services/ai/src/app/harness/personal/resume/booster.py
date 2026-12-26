@@ -5,7 +5,7 @@ from langgraph.types import interrupt
 _MAX_CYCLES = 5
 
 
-def boost_cycle(state: dict) -> dict:
+def boost_cycle(state: dict[str, Any]) -> dict[str, Any]:
     scores = [float(score) for score in state.get("scores") or []]
     acked = int(state.get("acked") or 0)
     previous = scores[0] if scores else 0.0

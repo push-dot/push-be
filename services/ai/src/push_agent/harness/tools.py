@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import os
-from typing import Literal
+from collections.abc import Awaitable, Callable
+from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import urlencode
 from uuid import UUID
 
@@ -16,6 +17,9 @@ from app.harness.core_client import CoreError, idempotency_key
 from app.harness.policy import ALWAYS_ASK_TOOLS, Tier
 from app.harness.tools import OptionalId, ToolContext, ToolSpec
 from app.infrastructure.store_common import SENT_BY_APPLY
+
+if TYPE_CHECKING:
+    from app.db import DB
 
 # Listing may filter on APPLIED; a stage change may not (core EMPLOYER_STAGES).
 ListStage = Literal["APPLIED", "SCREENING", "INTERVIEW", "OFFER", "REJECTED"]
@@ -99,7 +103,7 @@ class FitArgs(BaseModel):
     content: str = ""
 
 
-def _approval(name, tier, ctx: ToolContext) -> str | None:
+def _approval(name: str, tier: Tier, ctx: ToolContext) -> str | None:
     """The card core checks: every company write that reaches people outside it is asked
     (runtime.py company access mode), and core refuses it without the approved card."""
     if name in ALWAYS_ASK_TOOLS or tier is Tier.RISKY_WRITE:
@@ -108,10 +112,10 @@ def _approval(name, tier, ctx: ToolContext) -> str | None:
 
 
 def _http(
-    name, tier, model, summary, method, path_of,
-    *, write=False, body_of=None, wrap=None, display=None,
-):
-    async def run(ctx: ToolContext, args):
+    name: str, tier: Tier, model: type[BaseModel], summary: str, method: str, path_of: Callable[[Any], str],
+    *, write: bool = False, body_of: Callable[[Any], dict[str, Any]] | None = None, wrap: str | None = None, display: Callable[[Any, Any], Awaitable[list[Any]]] | None = None,
+) -> ToolSpec:
+    async def run(ctx: ToolContext, args: Any) -> Any:
         data = await ctx.core.call(
             method,
             path_of(args),
@@ -128,8 +132,8 @@ def _http(
     return ToolSpec(name, tier, model, run, lambda _args: summary, display=display)
 
 
-def _patch_posting(name, tier, model, summary, body_of, *, draft_only=False):
-    async def run(ctx: ToolContext, args):
+def _patch_posting(name: str, tier: Tier, model: type[BaseModel], summary: str, body_of: Callable[[Any], dict[str, Any]], *, draft_only: bool = False) -> ToolSpec:
+    async def run(ctx: ToolContext, args: Any) -> Any:
         path = f"/api/v1/postings/{args.posting_id}"
         current = await ctx.core.call("GET", path, user_id=ctx.user_id, company_id=ctx.company_id)
         if draft_only and current.get("status") != "DRAFT":
@@ -147,9 +151,9 @@ def _patch_posting(name, tier, model, summary, body_of, *, draft_only=False):
     return ToolSpec(name, tier, model, run, lambda _args: summary)
 
 
-def _close_posting():
+def _close_posting() -> ToolSpec:
     """core closes a posting only at the revision the caller read (expectedRevision)."""
-    async def run(ctx: ToolContext, args):
+    async def run(ctx: ToolContext, args: Any) -> Any:
         path = f"/api/v1/postings/{args.posting_id}"
         current = await ctx.core.call("GET", path, user_id=ctx.user_id, company_id=ctx.company_id)
         try:
@@ -175,7 +179,7 @@ def _close_posting():
     return ToolSpec("close_posting", Tier.RISKY_WRITE, PostingId, run, lambda _args: "공고를 마감해요")
 
 
-def _arg(args, name: str):
+def _arg(args: object, name: str) -> Any:
     if isinstance(args, dict):
         return args[name]
     return getattr(args, name)
@@ -193,7 +197,7 @@ _STAGE_DISPLAY_SQL = (
 )
 
 
-async def _stage_rows(args, db) -> list[dict]:
+async def _stage_rows(args: object, db: DB | None) -> list[dict[str, Any]]:
     """Name and stages for the approval card. Scoped to the conversation's company. No colour."""
     conversation_id = approval_conversation_id.get()
     if not conversation_id or db is None:
@@ -215,12 +219,12 @@ async def _stage_rows(args, db) -> list[dict]:
     }]
 
 
-def _kept(args, drop: set[str]) -> dict:
+def _kept(args: BaseModel, drop: set[str]) -> dict[str, Any]:
     body = args.model_dump(mode="json", exclude=drop, by_alias=True)
     return {key: value for key, value in body.items() if value not in ("", None, [])}
 
 
-async def _fit(ctx: ToolContext, args: FitArgs) -> dict:
+async def _fit(ctx: ToolContext, args: FitArgs) -> dict[str, Any]:
     from app.domain.employer_chat import current_employer_plan
     from app.harness.binding import current_ai_gate
     from app.infrastructure.posting_fit_cache import company_posting
@@ -304,18 +308,18 @@ class ApplicationArgs(BaseModel):
     application_id: UUID
 
 
-def _enter(name: str, **flow):
+def _enter(name: str, **flow: Any) -> Any:
     from app.harness.turn import enter_flow
 
     return enter_flow(f"{name}_flow", flow={"name": name, "step": "start", **flow})
 
 
-async def _start_posting(_ctx: ToolContext, args: StartPostingArgs):
+async def _start_posting(_ctx: ToolContext, args: StartPostingArgs) -> Any:
     ref = str(args.reference_posting_id) if args.reference_posting_id else None
     return _enter("posting", reference_posting_id=ref)
 
 
-async def _review_applicant(_ctx: ToolContext, args: ApplicationArgs):
+async def _review_applicant(_ctx: ToolContext, args: ApplicationArgs) -> Any:
     return _enter("review", application_id=str(args.application_id))
 
 
@@ -324,11 +328,11 @@ class AttachmentReviewArgs(BaseModel):
     posting_id: UUID
 
 
-async def _review_attachment(_ctx: ToolContext, args: AttachmentReviewArgs):
+async def _review_attachment(_ctx: ToolContext, args: AttachmentReviewArgs) -> Any:
     return _enter("review", attachment_id=str(args.attachment_id), posting_id=str(args.posting_id))
 
 
-async def _list_attachments(ctx: ToolContext, _args: EmptyArgs):
+async def _list_attachments(ctx: ToolContext, _args: EmptyArgs) -> dict[str, Any]:
     from push_agent.infrastructure.store_employer import EmployerStore
 
     rows = await EmployerStore(ctx.db).attachments(ctx.conversation_id, ctx.company_id)
@@ -344,12 +348,12 @@ class FindTalentArgs(BaseModel):
     query: str = ""
 
 
-async def _find_talent(_ctx: ToolContext, args: FindTalentArgs):
+async def _find_talent(_ctx: ToolContext, args: FindTalentArgs) -> Any:
     posting = str(args.posting_id) if args.posting_id else None
     return _enter("sourcing", posting_id=posting, query=args.query)
 
 
-async def _prepare_interview(_ctx: ToolContext, args: ApplicationArgs):
+async def _prepare_interview(_ctx: ToolContext, args: ApplicationArgs) -> Any:
     return _enter("interview", application_id=str(args.application_id))
 
 

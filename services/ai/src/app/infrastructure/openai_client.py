@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import json
-from typing import Any
+from collections.abc import AsyncIterator
+from typing import TYPE_CHECKING, Any
 
 import httpx
 
@@ -10,9 +11,12 @@ from app.domain.plan_levers import openrouter_route
 from app.framework.models import reported_cost
 from app.framework.provider_failure import ProviderHttpError
 
+if TYPE_CHECKING:
+    from app.config import Config
+
 
 def completion_body(
-        model: str, messages: list, reasoning: str = "", *, vision: bool = False) -> dict:
+        model: str, messages: list[dict[str, Any]], reasoning: str = "", *, vision: bool = False) -> dict[str, Any]:
     route = openrouter_route(model, vision=True) if vision else openrouter_route(model)
     body = {"model": model, "messages": messages, **route}
     if reasoning:
@@ -20,8 +24,8 @@ def completion_body(
     return body
 
 
-def stream_body(model: str, messages: list, reasoning: str, max_tokens: int = 8192,
-                *, vision: bool = False) -> dict:
+def stream_body(model: str, messages: list[dict[str, Any]], reasoning: str, max_tokens: int = 8192,
+                *, vision: bool = False) -> dict[str, Any]:
     body = completion_body(model, messages, reasoning, vision=vision)
     body["stream"] = True
     body["stream_options"] = {"include_usage": True}
@@ -51,7 +55,7 @@ async def probe_managed_completion(
     return response.status_code == 200
 
 
-def _usage(raw: dict, model: str) -> dict:
+def _usage(raw: dict[str, Any], model: str) -> dict[str, Any]:
     details = raw.get("prompt_tokens_details") or {}
     return {
         "input_tokens": raw.get("prompt_tokens", 0), "output_tokens": raw.get("completion_tokens", 0),
@@ -60,14 +64,14 @@ def _usage(raw: dict, model: str) -> dict:
     }
 
 
-def _request_id(resp) -> str | None:
+def _request_id(resp: httpx.Response) -> str | None:
     headers = getattr(resp, "headers", None)
     if headers is None:
         return None
     return headers.get("x-request-id") or headers.get("x-openrouter-request-id")
 
 
-def _json(resp) -> dict:
+def _json(resp: httpx.Response) -> dict[str, Any]:
     """{} for a body that is not a JSON object, such as a proxy's error page: the status still counts."""
     try:
         body = resp.json()
@@ -77,14 +81,14 @@ def _json(resp) -> dict:
 
 
 class OpenAIClient:
-    def __init__(self, base_url: str = "https://openrouter.ai/api/v1", config=None):
+    def __init__(self, base_url: str = "https://openrouter.ai/api/v1", config: Config | None = None):
         self._client = httpx.AsyncClient(timeout=60)
         self.base_url = base_url
         self.config = config
 
     async def chat(self, api_key: str, model: str, system: str,
                    user: str, reasoning: str = "",
-                   extra_headers: dict | None = None,
+                   extra_headers: dict[str, str] | None = None,
                    vision: bool = False) -> ent.AICompletion:
         messages = ([{"role": "system", "content": system}] if system else []) + [
             {"role": "user", "content": user}]
@@ -111,10 +115,10 @@ class OpenAIClient:
             usage=_usage(body.get("usage") or {}, model))
 
     async def chat_stream(self, api_key: str, model: str, system: str,
-                          user: str, usage: dict, reasoning: str = "",
-                          extra_headers: dict | None = None,
+                          user: str, usage: dict[str, Any], reasoning: str = "",
+                          extra_headers: dict[str, str] | None = None,
                           assistant_prefix: str = "",
-                          vision: bool = False):
+                          vision: bool = False) -> AsyncIterator[str]:
         messages = ([{"role": "system", "content": system}] if system else []) + [
             {"role": "user", "content": user}]
         if assistant_prefix:
@@ -151,5 +155,5 @@ class OpenAIClient:
                     if delta:
                         yield delta
 
-    async def aclose(self):
+    async def aclose(self) -> None:
         await self._client.aclose()

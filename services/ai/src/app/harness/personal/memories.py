@@ -5,6 +5,7 @@ import hmac
 import os
 import re
 import unicodedata
+from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
 from app.framework.log_event import MEMORY_SAVED, log_event
@@ -12,6 +13,9 @@ from app.framework.tokens import estimate_tokens
 from app.harness.card_rows import memory_hash
 from app.harness.compaction_plan import SUMMARY_MAX
 from app.harness.personal.memory_consent import is_on, switch_on
+
+if TYPE_CHECKING:
+    from app.db import DB
 
 # What every personal turn reads, newest change first. The app shows up to 200
 # (core GET /me/memories).
@@ -24,7 +28,7 @@ LIMITS = {"fact": 300, "topic_title": 120, "topic_body": 20_000}
 TEXT_MAX = LIMITS["fact"]
 
 
-def too_long(kind: str, text: str) -> dict | None:
+def too_long(kind: str, text: str) -> dict[str, Any] | None:
     limit = LIMITS[kind]
     if len(text) <= limit:
         return None
@@ -167,7 +171,7 @@ def tombstone_hash(uid: UUID, text: str) -> str | None:
     return hmac.new(secret.encode(), f"memory:{uid}:{_key(text)}".encode(), hashlib.sha256).hexdigest()
 
 
-def memory_bot_id(bot) -> UUID | None:
+def memory_bot_id(bot: object) -> UUID | None:
     """The scope a turn writes/reads: a company Bot's own memories, else public.
 
     The Push Bot is the user-level assistant, so its memories are public (bot_id NULL).
@@ -177,14 +181,14 @@ def memory_bot_id(bot) -> UUID | None:
     return _uid(bot.get("id"))
 
 
-def _uid(user_id) -> UUID | None:
+def _uid(user_id: object) -> UUID | None:
     try:
         return UUID(str(user_id))
     except (TypeError, ValueError):
         return None
 
 
-async def memory_lines(db, user_id, bot_id=None) -> list[str]:
+async def memory_lines(db: DB | None, user_id: object, bot_id: object = None) -> list[str]:
     """Automatic prompt memory: public facts plus the current Bot's own facts.
 
     Another company Bot's rows never enter here (D-02). Pass the effective bot id from
@@ -208,20 +212,20 @@ async def memory_lines(db, user_id, bot_id=None) -> list[str]:
     return kept
 
 
-def _kind_of(row) -> str | None:
+def _kind_of(row: Any) -> str | None:
     try:
         return row["kind"]
     except (KeyError, IndexError):
         return None
 
 
-async def _blocked_tombstone(q, uid: UUID, bot_id: UUID | None, fact: str) -> bool:
+async def _blocked_tombstone(q: Any, uid: UUID, bot_id: UUID | None, fact: str) -> bool:
     kept = tombstone_hash(uid, fact)
     return kept is not None and bool(await q.fetchval(_TOMBSTONE, uid, bot_id, kept))
 
 
 async def _save(
-    db,
+    db: DB,
     uid: UUID,
     bot_id: UUID | None,
     fact: str,
@@ -284,21 +288,21 @@ async def _save(
 
 
 async def remember(
-    db,
-    user_id,
+    db: DB | None,
+    user_id: object,
     text: str,
     *,
-    bot_id=None,
+    bot_id: object = None,
     kind: str = "fact",
     pinned: bool = False,
     origin: str = "bot",
-    source_job_id=None,
-    source_conversation_id=None,
-    source_message_id=None,
+    source_job_id: object = None,
+    source_conversation_id: object = None,
+    source_message_id: object = None,
     source_exposure: str | None = None,
     model: str | None = None,
     user_request: bool = True,
-) -> dict:
+) -> dict[str, Any]:
     """Store one user-stated fact in the caller's Bot scope.
 
     Returns a status the tool can show: added, refreshed, off, blocked_tombstone,
@@ -363,7 +367,7 @@ async def remember(
     return {"saved": True, "status": status, "memory_id": str(memory_id), "text": fact}
 
 
-def _row(row) -> dict:
+def _row(row: Any) -> dict[str, Any]:
     return {
         "id": str(row["id"]),
         "text": str(row["text"]),
@@ -375,16 +379,16 @@ def _row(row) -> dict:
 
 
 async def recall(
-    db,
-    user_id,
+    db: DB | None,
+    user_id: object,
     *,
-    bot_id=None,
+    bot_id: object = None,
     scope: str = "current",
-    target_bot_id=None,
+    target_bot_id: object = None,
     query: str = "",
-    memory_id=None,
+    memory_id: object = None,
     limit: int = 20,
-) -> list[dict]:
+) -> list[dict[str, Any]]:
     """Read memories for the recall tool. ``scope=current`` never sees another Bot.
 
     ``all_bots`` and ``bot`` are the explicit cross-Bot paths; the caller audits them.
@@ -394,7 +398,7 @@ async def recall(
         return []
     bid = _uid(bot_id)
     target = _uid(target_bot_id)
-    params: list = [uid]
+    params: list[Any] = [uid]
     where = ["user_id = $1", "archived_at IS NULL", switch_on()]
     if scope == "current":
         if bid is None:
@@ -426,8 +430,8 @@ async def recall(
 
 
 async def forget(
-    db, user_id, memory_id, *, bot_id=None, user_request: bool = True, card_id: str | None = None,
-) -> dict:
+    db: DB | None, user_id: object, memory_id: object, *, bot_id: object = None, user_request: bool = True, card_id: str | None = None,
+) -> dict[str, Any]:
     """Delete one memory by id inside the current Bot scope and leave its keyed hash.
 
     ``user_request`` False leaves a protected memory (rule, preference, decision) in place.
@@ -439,9 +443,9 @@ async def forget(
     if db is None or uid is None or mid is None:
         return {"forgotten": False}
     bot_clause = "" if bid is None else " OR bot_id = $3"
-    params: list = [mid, uid] if bid is None else [mid, uid, bid]
+    params: list[Any] = [mid, uid] if bid is None else [mid, uid, bid]
 
-    async def work():
+    async def work() -> str | None:
         kind = await db.q().fetchval(_FORGET_KIND.format(bot=bot_clause), *params)
         if not user_request and kind in PROTECTED_KINDS:
             return "protected"

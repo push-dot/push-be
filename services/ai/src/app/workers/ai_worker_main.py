@@ -1,22 +1,33 @@
 """The queue worker both services run: each passes the streams it reads and the job types it handles."""
 
+from __future__ import annotations
+
 import asyncio
 import contextlib
 import os
 import socket
+from collections.abc import Awaitable, Callable, Coroutine
+from typing import TYPE_CHECKING, Any
+from uuid import UUID
+
+if TYPE_CHECKING:
+    from fastapi import FastAPI
+
+    from app.domain.services.conversation import ConversationService
+    from app.queue.worker import JobContext, Worker
 
 
-async def build_chat(svc) -> None:
+async def build_chat(svc: ConversationService) -> None:
     from app.harness.jobs import run_queue_turn
     from app.workers.handlers.chat import configure_harness
 
-    async def cancelled(job_id):
+    async def cancelled(job_id: UUID | str) -> bool:
         return await svc.jobs.worker_status(job_id) == "CANCELLED"
 
     configure_harness(lambda ctx: run_queue_turn(svc, ctx, cancelled))
 
 
-async def serve_api(app, worker) -> None:
+async def serve_api(app: FastAPI, worker: Worker) -> None:
     import uvicorn
 
     # Resources are opened in run() via ensure_ready and closed after the worker drains.
@@ -36,7 +47,7 @@ async def serve_api(app, worker) -> None:
         worker.stop()
 
 
-async def run(app, *, queues, handlers, group, consumer, fair_queue=None, beside=None) -> None:
+async def run(app: FastAPI, *, queues: list[str], handlers: Callable[..., dict[str, Callable[[JobContext], Awaitable[Any]]]], group: str, consumer: str, fair_queue: str | None = None, beside: Callable[[Any], Coroutine[Any, Any, Any]] | None = None) -> None:
     """`handlers(deps, query)` maps this service's job types to their handlers. `group` and `consumer`
     are the defaults QUEUE_GROUP and QUEUE_CONSUMER override. `beside(db)` runs for as long as the worker."""
     import logging
@@ -67,11 +78,11 @@ async def run(app, *, queues, handlers, group, consumer, fair_queue=None, beside
     )
     pool = app.state.db.pool
 
-    async def settle(_db, job_id):
+    async def settle(_db: object, job_id: UUID | str) -> None:
         async with pool.acquire() as conn:
             await settle_job(conn, job_id, utcnow())
 
-    async def release(_db, job_id):
+    async def release(_db: object, job_id: UUID | str) -> None:
         async with pool.acquire() as conn:
             await release_job(conn, job_id, utcnow())
 

@@ -1,14 +1,18 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Awaitable, Callable
 from datetime import datetime
-from typing import Any
-from uuid import uuid4
+from typing import TYPE_CHECKING, Any
+from uuid import UUID, uuid4
 
 from app.clock import utcnow
 from app.framework.provider_failure import RATE_LIMIT, UPSTREAM, category_of
 from app.harness.personal.memories import LIMITS, TEXT_MAX, _uid
 from app.harness.personal.memory_consent import switch_on
+
+if TYPE_CHECKING:
+    from app.db import DB
 
 MAX_FAILURES = 3
 MAX_OPERATIONS = 50
@@ -45,11 +49,11 @@ class TidyRejected(TidyError):
     """The operation tried to touch a pinned/rule memory."""
 
 
-def _iso(value) -> str:
+def _iso(value: object) -> str:
     return value.isoformat() if isinstance(value, datetime) else str(value)
 
 
-async def tidy_brief(db, user_id, *, memory_limit: int = 200, event_limit: int = 100) -> dict:
+async def tidy_brief(db: DB, user_id: object, *, memory_limit: int = 200, event_limit: int = 100) -> dict[str, Any]:
     """Only user_memories and user_memory_events. Never conversation text (O-45)."""
     uid = _uid(user_id)
     if db is None or uid is None:
@@ -91,13 +95,13 @@ async def tidy_brief(db, user_id, *, memory_limit: int = 200, event_limit: int =
     }
 
 
-def parse_operations(raw, memories: list[dict]) -> list[dict]:
+def parse_operations(raw: object, memories: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Validate the model's proposal against the brief. Any doubt rejects the whole batch."""
     operations = raw.get("operations") if isinstance(raw, dict) else raw
     if not isinstance(operations, list) or len(operations) > MAX_OPERATIONS:
         raise TidyOutputError("operations must be a list")
     by_id = {str(m["id"]): m for m in memories}
-    normalized: list[dict] = []
+    normalized: list[dict[str, Any]] = []
     for item in operations:
         if not isinstance(item, dict):
             raise TidyOutputError("operation must be an object")
@@ -157,7 +161,7 @@ def parse_operations(raw, memories: list[dict]) -> list[dict]:
     return normalized
 
 
-async def _archive_one(q, user_id, memory_id, text: str) -> None:
+async def _archive_one(q: Any, user_id: UUID | str | None, memory_id: UUID | str | None, text: str) -> None:
     await q.execute(
         "UPDATE user_memories SET archived_at = now(), updated_at = now() "
         "WHERE id = $1 AND user_id = $2",
@@ -173,7 +177,7 @@ async def _archive_one(q, user_id, memory_id, text: str) -> None:
     )
 
 
-async def apply_operations(db, user_id, operations: list[dict], *, expected: dict[str, str]) -> int:
+async def apply_operations(db: DB, user_id: object, operations: list[dict[str, Any]], *, expected: dict[str, str]) -> int:
     """Lock every target, abort on any concurrent change, then apply all operations (O-48)."""
     uid = _uid(user_id)
     if uid is None:
@@ -254,7 +258,7 @@ async def apply_operations(db, user_id, operations: list[dict], *, expected: dic
     return await db.do(work)
 
 
-async def _mark_success(db, user_id, now: datetime) -> None:
+async def _mark_success(db: DB, user_id: UUID | str | None, now: datetime) -> None:
     await db.q().execute(
         "INSERT INTO memory_tidy_state (user_id, last_run_at, failure_count, updated_at) "
         "VALUES ($1, $2, 0, $2) "
@@ -265,7 +269,7 @@ async def _mark_success(db, user_id, now: datetime) -> None:
     )
 
 
-async def _record_failure(db, user_id, now: datetime, reason: str) -> dict:
+async def _record_failure(db: DB, user_id: UUID | str | None, now: datetime, reason: str) -> dict[str, Any]:
     row = await db.q().fetchrow(
         "INSERT INTO memory_tidy_state "
         "(user_id, last_run_at, failure_count, last_error, updated_at) "
@@ -299,7 +303,7 @@ async def _record_failure(db, user_id, now: datetime, reason: str) -> dict:
     return {"status": "disabled", "failures": failures}
 
 
-async def run_for_user(db, user_id, *, propose, now: datetime | None = None) -> dict:
+async def run_for_user(db: DB, user_id: object, *, propose: Callable[[dict[str, Any]], Awaitable[Any]], now: datetime | None = None) -> dict[str, Any]:
     uid = _uid(user_id)
     if db is None or uid is None:
         return {"status": "skipped"}
@@ -336,7 +340,7 @@ async def run_for_user(db, user_id, *, propose, now: datetime | None = None) -> 
     return {"status": "ok", "applied": applied}
 
 
-async def run_due(db, *, propose_factory, now: datetime | None = None, limit: int = 20) -> dict:
+async def run_due(db: DB, *, propose_factory: Callable[[Any], Callable[[dict[str, Any]], Awaitable[Any]]], now: datetime | None = None, limit: int = 20) -> dict[str, Any]:
     """One nightly pass for users whose last run is over 20 hours old. Skips a user who switched memory off, took
     back the AI transfer agreement or asked to leave."""
     now = now or utcnow()
@@ -363,7 +367,7 @@ async def run_due(db, *, propose_factory, now: datetime | None = None, limit: in
     return {"users": len(rows or []), "results": counts}
 
 
-def managed_propose_factory(gate):
+def managed_propose_factory(gate: Any) -> Callable[[Any], Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]] | None:
     """Build a per-user light-model proposer, or None when no managed model is configured."""
     from app.domain import entities as ent
     from app.domain.managed_ai import with_managed_default
@@ -374,11 +378,11 @@ def managed_propose_factory(gate):
     if gate is None or raw is None:
         return None
 
-    def factory(user_id):
+    def factory(user_id: object) -> Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]:
         model = GateModel(gate, str(user_id), ent.AiOptions(**raw), None, {})
         light = light_model(model) or model
 
-        async def propose(brief: dict) -> dict:
+        async def propose(brief: dict[str, Any]) -> dict[str, Any]:
             return await single_call(light, TIDY_SYSTEM, brief)
 
         return propose

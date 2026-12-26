@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Awaitable, Callable
 from types import SimpleNamespace
-from typing import cast
+from typing import TYPE_CHECKING, Any, cast
 from uuid import UUID
 
 from app.clock import utcnow
@@ -12,6 +13,9 @@ from app.domain.errors import internal, invalid_transition, not_found, validatio
 from app.domain.services.evidence import request_ingest
 from app.infrastructure.store_ai import AiUsageStore
 from app.infrastructure.store_operations import OperationStore
+
+if TYPE_CHECKING:
+    from app.domain.services.evidence import EvidenceService
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +41,7 @@ async def _end_browser_handover(user_id: UUID) -> None:
 
 
 class OperationService:
-    def __init__(self, db: DB, evidence_svc, end_handover=None):
+    def __init__(self, db: DB, evidence_svc: EvidenceService, end_handover: Callable[[UUID], Awaitable[None]] | None = None):
         self.db = db
         self.ops = OperationStore(db)
         self.locks = AiUsageStore(db)
@@ -52,12 +56,12 @@ class OperationService:
         except Exception as err:
             raise internal() from err
 
-    async def submit_input(self, user_id: UUID, id_: UUID, fields: dict,
+    async def submit_input(self, user_id: UUID, id_: UUID, fields: dict[str, Any],
                            source_id: UUID | None) -> ent.Operation:
         out = None
         created = None
 
-        async def work():
+        async def work() -> None:
             nonlocal out, created
             # Parallel submits (or a cancel) would otherwise both see NEEDS_INPUT and race.
             await self.locks.lock_user(user_id)
@@ -97,7 +101,7 @@ class OperationService:
         out = None
         changed = False
 
-        async def work():
+        async def work() -> None:
             nonlocal out, changed
             await self.locks.lock_user(user_id)
             try:

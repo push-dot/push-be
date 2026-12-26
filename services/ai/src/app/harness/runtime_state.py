@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import logging
 from datetime import datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 from langchain_core.messages import (
@@ -24,6 +24,9 @@ from app.harness.source_text import (
 )
 from app.infrastructure.store_chat_jobs import assistant_message_id, user_message_id
 from app.ingest.web_page import fetch_page_text
+
+if TYPE_CHECKING:
+    from app.db import DB
 
 
 def _column(row: Any, key: str) -> Any:
@@ -57,7 +60,7 @@ def bot_context(row: Any) -> dict[str, Any] | None:
     }
 
 
-def _stable_ids(job_id) -> tuple:
+def _stable_ids(job_id: UUID | str | None) -> tuple[UUID, UUID, UUID]:
     if job_id:
         jid = job_id if isinstance(job_id, UUID) else UUID(str(job_id))
         base = "push:chat:" + str(jid)
@@ -81,7 +84,7 @@ def _user_message(payload: dict[str, Any], conversation: Any, now: datetime) -> 
         created_at=now)
 
 
-def _saved_resume(raw) -> dict:
+def _saved_resume(raw: object) -> dict[str, Any]:
     if isinstance(raw, str):
         try:
             raw = json.loads(raw)
@@ -90,7 +93,7 @@ def _saved_resume(raw) -> dict:
     return raw if isinstance(raw, dict) else {}
 
 
-def _resume_state(payload: dict, conversation: dict) -> dict:
+def _resume_state(payload: dict[str, Any], conversation: dict[str, Any]) -> dict[str, Any]:
     saved = _saved_resume(conversation.get("resume_state"))
     mode = resolve_access_mode(payload.get("access_mode"), None)
     return {
@@ -119,7 +122,7 @@ def _resume_state(payload: dict, conversation: dict) -> dict:
     }
 
 
-def _user_message_id(job_id) -> str | None:
+def _user_message_id(job_id: UUID | str | None) -> str | None:
     """The persisted user message id; a retried job replaces its HumanMessage instead of adding one."""
     if not job_id:
         return None
@@ -129,7 +132,7 @@ def _user_message_id(job_id) -> str | None:
         return None
 
 
-def _state(payload: dict, conversation: dict) -> dict:
+def _state(payload: dict[str, Any], conversation: dict[str, Any]) -> dict[str, Any]:
     text = payload.get("text") or ""
     mode = resolve_access_mode(payload.get("access_mode"), None)
     company_id = conversation.get("company_id")
@@ -166,7 +169,7 @@ _RESUME_KEYS = (
 )
 
 
-async def _evidence_text(db, user_id, ids: list[str]) -> str:
+async def _evidence_text(db: DB, user_id: UUID | str | None, ids: list[str]) -> str:
     """Attached source text for a plain chat turn, capped per document and in total."""
     parts: list[str] = []
     total = 0
@@ -196,5 +199,5 @@ async def _evidence_text(db, user_id, ids: list[str]) -> str:
     return "\n\n".join(parts)
 
 
-async def _turn_inputs(payload: dict, db=None, posting_id: object = None) -> dict:
+async def _turn_inputs(payload: dict[str, Any], db: DB | None = None, posting_id: object = None) -> dict[str, Any]:
     return await turn_material(db, payload, posting_id, fetch=fetch_page_text)

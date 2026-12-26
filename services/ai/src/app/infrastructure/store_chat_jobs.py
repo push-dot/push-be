@@ -20,7 +20,7 @@ NUDGE_PENDING_AGE_S = 60
 
 
 
-def _affected(tag) -> int:
+def _affected(tag: object) -> int:
     if not tag:
         return 0
     try:
@@ -29,7 +29,7 @@ def _affected(tag) -> int:
         return 0
 
 
-def _dump(v):
+def _dump(v: object) -> Any:
     from app.jsonutil import to_jsonable
     return to_jsonable(v)
 
@@ -63,7 +63,7 @@ class ChatJobStore:
         self.db = db
         self.audience = audience
 
-    async def claim(self) -> dict | None:
+    async def claim(self) -> dict[str, Any] | None:
         owns = (_PERSONAL_ONLY if self.audience == "personal"
                 else _COMPANY_ONLY if self.audience == "company" else "")
         row = await self.db.pool.fetchrow(
@@ -98,7 +98,7 @@ class ChatJobStore:
             job_id, status, _dump_error(error), utcnow())
 
     async def requeue(self, job_id: UUID, delay_s: float) -> None:
-        async def work():
+        async def work() -> None:
             tag = await self.db.q().execute(
                 "UPDATE chat_jobs SET status='PENDING', "
                 "run_at=now() + make_interval(secs => $2), updated_at=$3, "
@@ -138,7 +138,7 @@ class ChatJobStore:
             "SELECT count(*) FROM r", now, age)
         return int(val or 0)
 
-    async def emit(self, job_id: UUID, type_: str, payload: dict) -> None:
+    async def emit(self, job_id: UUID | str, type_: str, payload: dict[str, Any]) -> None:
         token = bound_claim(job_id)
         if token:
             tag = await self.db.q().execute(
@@ -164,13 +164,13 @@ class ChatJobStore:
         return await self.db.q().fetchval(
             "SELECT status FROM chat_jobs WHERE id=$1", job_id)
 
-    async def events_since(self, job_id: UUID, after_id: int) -> list[dict]:
+    async def events_since(self, job_id: UUID, after_id: int) -> list[dict[str, Any]]:
         rows = await self.db.q().fetch(
             "SELECT id, type, payload FROM chat_events "
             "WHERE job_id=$1 AND id>$2 ORDER BY id", job_id, after_id)
         return [dict(r) for r in rows]
 
-    async def claim_with_token(self, job_id: UUID, claim: str) -> dict | None:
+    async def claim_with_token(self, job_id: UUID, claim: str) -> dict[str, Any] | None:
         row = await self.db.pool.fetchrow(
             "UPDATE chat_jobs SET status='RUNNING', attempt=attempt+1, "
             "updated_at=$2, checkpoint = jsonb_set("
@@ -180,13 +180,13 @@ class ChatJobStore:
             job_id, utcnow(), claim)
         return dict(row) if row else None
 
-    async def get(self, job_id: UUID) -> dict | None:
+    async def get(self, job_id: UUID) -> dict[str, Any] | None:
         row = await self.db.q().fetchrow(
             "SELECT id, user_id, conversation_id, payload, attempt, status, "
             "checkpoint FROM chat_jobs WHERE id=$1", job_id)
         return dict(row) if row else None
 
-    async def save_checkpoint(self, job_id: UUID, checkpoint: dict) -> None:
+    async def save_checkpoint(self, job_id: UUID, checkpoint: dict[str, Any]) -> None:
         body = dict(checkpoint)
         token = bound_claim(job_id)
         if token:
@@ -211,7 +211,7 @@ class ChatJobStore:
             "ORDER BY created_at LIMIT $1", limit, min_age_s)
         return [r["id"] for r in rows]
 
-    async def worker_claim(self, job_id, now) -> dict | None:
+    async def worker_claim(self, job_id: UUID | str, now: datetime) -> dict[str, Any] | None:
         row = await self.db.q().fetchrow(
             "UPDATE ai_jobs SET status='RUNNING', heartbeat_at=$2, updated_at=$2, "
             "started_at=COALESCE(started_at, $2) "
@@ -222,7 +222,7 @@ class ChatJobStore:
             job_id, now)
         return dict(row) if row else None
 
-    async def worker_next_conversation_job(self, conversation_id, exclude_id, now) -> dict | None:
+    async def worker_next_conversation_job(self, conversation_id: UUID, exclude_id: UUID | str, now: datetime) -> dict[str, Any] | None:
         row = await self.db.q().fetchrow(
             "UPDATE ai_jobs SET run_after = LEAST(run_after, $3) "
             "WHERE id = ("
@@ -233,7 +233,7 @@ class ChatJobStore:
             conversation_id, exclude_id, now)
         return dict(row) if row else None
 
-    async def worker_finish(self, job_id, result, now) -> None:
+    async def worker_finish(self, job_id: UUID | str, result: object, now: datetime) -> None:
         await self.db.q().execute(
             "UPDATE ai_jobs SET status='DONE', result=$2, updated_at=$3 "
             "WHERE id=$1 AND status='RUNNING'",
@@ -254,7 +254,7 @@ class ChatJobStore:
             if row is not None:
                 await insert_completion(conn, dict(row), result, now)
 
-    async def worker_fail(self, job_id, error, now) -> dict | None:
+    async def worker_fail(self, job_id: UUID | str, error: object, now: datetime) -> dict[str, Any] | None:
         # RUNNING only: a job finished, cancelled or requeued meanwhile must stay that way.
         row = await self.db.q().fetchrow(
             emptying_usage_rows(
@@ -265,18 +265,18 @@ class ChatJobStore:
             job_id, _dump_error(error), now)
         return dict(row) if row else None
 
-    async def worker_fail_final(self, job_id, error, now) -> None:
+    async def worker_fail_final(self, job_id: UUID | str, error: object, now: datetime) -> None:
         await self.db.q().execute(
             "UPDATE ai_jobs SET status='FAILED', error=$2, updated_at=$3 "
             "WHERE id=$1 AND status='RUNNING'",
             job_id, _dump_error(error), now)
 
-    async def _requeue(self, update: str, job_id, *args) -> None:
+    async def _requeue(self, update: str, job_id: UUID | str, *args: object) -> None:
         """`update` puts the RUNNING job $1 back to QUEUED and returns its id."""
         await self.db.q().execute(
             emptying_usage_rows(update), job_id, *args)
 
-    async def worker_release(self, job_id, now) -> None:
+    async def worker_release(self, job_id: UUID | str, now: datetime) -> None:
         await self._requeue(
             "UPDATE ai_jobs SET status='QUEUED', heartbeat_at=NULL, updated_at=$2 "
             "WHERE id=$1 AND status='RUNNING' RETURNING id", job_id, now)
@@ -288,26 +288,26 @@ class ChatJobStore:
             "WHERE id=$1 AND status='RUNNING' RETURNING id",
             job_id, run_after, now)
 
-    async def worker_forward(self, job_id, queue, now) -> None:
+    async def worker_forward(self, job_id: UUID | str, queue: str, now: datetime) -> None:
         """Hand a claimed job to another stream; the row follows so retries and rehydration use it."""
         await self._requeue(
             "UPDATE ai_jobs SET status='QUEUED', queue=$2, heartbeat_at=NULL, updated_at=$3 "
             "WHERE id=$1 AND status='RUNNING' RETURNING id",
             job_id, queue, now)
 
-    async def worker_touch(self, job_id, now) -> bool:
+    async def worker_touch(self, job_id: UUID | str, now: datetime) -> bool:
         tag = await self.db.q().execute(
             "UPDATE ai_jobs SET heartbeat_at=$2, updated_at=$2 WHERE id=$1 AND status='RUNNING'",
             job_id, now)
         return _affected(tag) != 0
 
-    async def worker_cancel(self, job_id, now) -> None:
+    async def worker_cancel(self, job_id: UUID | str, now: datetime) -> None:
         await self.db.q().execute(
             "UPDATE ai_jobs SET status='CANCELLED', updated_at=$2 "
             "WHERE id=$1 AND status IN ('QUEUED','RETRY','RUNNING')",
             job_id, now)
 
-    async def worker_status(self, job_id) -> str | None:
+    async def worker_status(self, job_id: UUID | str) -> str | None:
         return await self.db.q().fetchval("SELECT status FROM ai_jobs WHERE id=$1", job_id)
 
 
@@ -315,16 +315,16 @@ class QueueJobs:
     def __init__(self, store: ChatJobStore):
         self.store = store
 
-    async def claim(self, job_id, now):
+    async def claim(self, job_id: UUID | str, now: datetime) -> dict[str, Any] | None:
         return await self.store.worker_claim(job_id, now)
 
-    async def status(self, job_id):
+    async def status(self, job_id: UUID | str) -> str | None:
         return await self.store.worker_status(job_id)
 
-    async def next_conversation_job(self, conversation_id, exclude_id, now):
+    async def next_conversation_job(self, conversation_id: UUID, exclude_id: UUID | str, now: datetime) -> dict[str, Any] | None:
         return await self.store.worker_next_conversation_job(conversation_id, exclude_id, now)
 
-    async def finish(self, job_id, result, now):
+    async def finish(self, job_id: UUID | str, result: object, now: datetime) -> None:
         await self.store.worker_finish(job_id, result, now)
 
     async def finish_background(
@@ -332,26 +332,26 @@ class QueueJobs:
     ) -> None:
         await self.store.worker_finish_background(job, result, now)
 
-    async def fail(self, job_id, error, now):
+    async def fail(self, job_id: UUID | str, error: object, now: datetime) -> dict[str, Any] | None:
         return await self.store.worker_fail(job_id, error, now)
 
-    async def fail_final(self, job_id, error, now):
+    async def fail_final(self, job_id: UUID | str, error: object, now: datetime) -> None:
         await self.store.worker_fail_final(job_id, error, now)
 
-    async def release_claim(self, job_id, now):
+    async def release_claim(self, job_id: UUID | str, now: datetime) -> None:
         await self.store.worker_release(job_id, now)
 
     async def hold(self, job_id: UUID, run_after: datetime, now: datetime) -> None:
         await self.store.worker_hold(job_id, run_after, now)
 
-    async def forward(self, job_id, queue, now):
+    async def forward(self, job_id: UUID | str, queue: str, now: datetime) -> None:
         await self.store.worker_forward(job_id, queue, now)
 
-    async def touch(self, job_id, now):
+    async def touch(self, job_id: UUID | str, now: datetime) -> bool:
         return await self.store.worker_touch(job_id, now)
 
-    async def emit(self, job_id, kind, payload):
+    async def emit(self, job_id: UUID | str, kind: str, payload: dict[str, Any]) -> None:
         await self.store.emit(job_id, kind, payload)
 
-    async def cancel(self, job_id, now):
+    async def cancel(self, job_id: UUID | str, now: datetime) -> None:
         await self.store.worker_cancel(job_id, now)

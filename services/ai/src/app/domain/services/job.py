@@ -63,7 +63,7 @@ def _word_hit(word: str, evidence: ent.CareerEvidence) -> bool:
     return needle in (evidence.source_text or "").casefold()
 
 
-def part_scores(requirements, keywords, evidence_list) -> dict:
+def part_scores(requirements: list[str], keywords: list[str], evidence_list: list[ent.CareerEvidence]) -> dict[str, int]:
     tech = 0
     if keywords:
         hits = sum(
@@ -194,7 +194,7 @@ class JobService:
         await self.ai.check(user_id, ai)
         op = None
 
-        async def work():
+        async def work() -> None:
             nonlocal op
             try:
                 j = await self.jobs.get(user_id, job_id)

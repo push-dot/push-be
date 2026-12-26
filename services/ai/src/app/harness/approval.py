@@ -7,13 +7,17 @@ import logging
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import quote, unquote, urlsplit, urlunsplit
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 from app.clock import utcnow
 from app.harness.card_rows import MissingItem, card_read, card_rows, memory_hash
 from app.ingest.web_text import find_urls
+
+if TYPE_CHECKING:
+    from app.db import DB
+    from app.harness.tools import ToolSpec
 
 # Set only while a tool display hook runs, so the hook can scope rows to this conversation.
 approval_conversation_id: contextvars.ContextVar[str | None] = contextvars.ContextVar(
@@ -36,7 +40,7 @@ class CardSpec:
     posting: the title names the posting the card applies to.
     """
 
-    options: tuple[dict, ...] = (
+    options: tuple[dict[str, Any], ...] = (
         {"id": "approve", "label": "실행"},
         {"id": "reject", "label": "닫기"},
     )
@@ -167,7 +171,7 @@ _SUPPLIED = (
 )
 
 
-async def user_supplied(db, conversation_id, user_id, url: str) -> bool:
+async def user_supplied(db: DB, conversation_id: UUID | str | None, user_id: UUID | str | None, url: str) -> bool:
     """True when the user gave this URL (_SUPPLIED). Then the user already chose the page and
     nothing asks. The whole URL must match, never only the host."""
     wanted = normalize_url(url)
@@ -233,7 +237,7 @@ def _posting_filter(url: str, wanted: str) -> tuple[str, list[str], str]:
     return rf"^(www\.)?{re.escape(site_host(url))}(:[0-9]+)?$", sorted(forms), parts.scheme
 
 
-async def site_page(db, conversation_id, url: str) -> SitePage:
+async def site_page(db: DB, conversation_id: UUID | str | None, url: str) -> SitePage:
     """Push names a page it knows: a posting it has, by the whole URL, or any page of the site of
     the company this bot works for. Anything else is other."""
     wanted = normalize_url(url)
@@ -254,7 +258,7 @@ def _covers(row: Mapping[str, str], wanted: str | None) -> bool:
     return wanted == known or (row["kind"] == "company" and wanted.startswith(known + "/"))
 
 
-async def site_granted(db, conversation_id, url: str) -> bool:
+async def site_granted(db: DB, conversation_id: UUID | str | None, url: str) -> bool:
     """False in a conversation without a bot: there every page the user did not give asks."""
     return bool(
         await db.q().fetchval(
@@ -266,7 +270,7 @@ async def site_granted(db, conversation_id, url: str) -> bool:
     )
 
 
-async def remember_site(db, conversation_id, url: str) -> None:
+async def remember_site(db: DB, conversation_id: UUID | str | None, url: str) -> None:
     """Written for an answered 항상 허용 just before the tool runs, with what the page is known
     to be now. A job that dies first remembers nothing."""
     # No DNS name is longer, and the column would refuse it and fail the turn.
@@ -286,13 +290,13 @@ def tool_action_event(
     approval_id: str,
     summary: str,
     tool_name: str,
-    args: dict,
-    display=None,
+    args: dict[str, Any],
+    display: list[dict[str, Any]] | None = None,
     *,
     title: str | None = None,
-    options: tuple[dict, ...] | None = None,
+    options: tuple[dict[str, Any], ...] | None = None,
     screenshot: bytes | None = None,
-) -> dict:
+) -> dict[str, Any]:
     card = card_of(tool_name)
     event = {
         "type": "approval",
@@ -317,7 +321,7 @@ def tool_action_event(
     return event
 
 
-async def _apply_title(db, payload: dict, fallback: str) -> str:
+async def _apply_title(db: DB, payload: dict[str, Any], fallback: str) -> str:
     """ "{company} · {title}에 지원해요", the generic summary when the posting is not found."""
     try:
         posting_id = UUID(str(payload.get("posting_id")))
@@ -372,16 +376,16 @@ async def _card_wording(
 
 
 async def create_tool_approval(
-    db,
+    db: DB,
     *,
-    user_id,
-    conversation_id,
-    job_id,
-    tool,
-    args,
-    tool_call_id,
+    user_id: UUID | str | None,
+    conversation_id: UUID | str | None,
+    job_id: UUID | str | None,
+    tool: ToolSpec,
+    args: Any,
+    tool_call_id: str,
     allow_always: bool = True,
-) -> tuple[dict, bool]:
+) -> tuple[dict[str, Any], bool]:
     approval_id = approval_id_for(str(job_id), str(tool_call_id))
     if isinstance(args, dict):
         payload = args

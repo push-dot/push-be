@@ -11,6 +11,7 @@ push-catalog.v1.json (1.0); all text is plain text and no theme is sent.
 
 from __future__ import annotations
 
+from typing import Any
 from uuid import uuid4
 
 from app.domain import a2ui_limits
@@ -24,7 +25,7 @@ CARD_KINDS = frozenset({"approval", "choice", "plan", "paper", "todo", "diff", "
 _KEYED = frozenset({"plan", "paper", "todo"})
 
 
-def mint_sid(kind: str, payload: dict, scope: str) -> str | None:
+def mint_sid(kind: str, payload: dict[str, Any], scope: str) -> str | None:
     """The surface id a new row stores as `sid`. A card is its approval id and stores none.
 
     plan, paper and todo are replaced in place within one job; scope is the job id, so a later
@@ -41,7 +42,7 @@ def version_of(header: str | None) -> str:
     return V1 if (header or "").strip() == V1 else V091
 
 
-def _neutral(kind: str, payload: dict, resolution: dict | None):
+def _neutral(kind: str, payload: dict[str, Any], resolution: dict[str, Any] | None) -> tuple[str, list[dict[str, Any]], dict[str, Any]] | None:
     build = _BUILDERS.get(kind)
     sid = (
         str(payload.get("id") or "")
@@ -55,7 +56,7 @@ def _neutral(kind: str, payload: dict, resolution: dict | None):
     return None if built is None else (sid, *a2ui_limits.drawn(kind, built, payload.get("lang")))
 
 
-def _component(version: str, component: dict) -> dict:
+def _component(version: str, component: dict[str, Any]) -> dict[str, Any]:
     out = {}
     for key, value in component.items():
         if isinstance(value, Bind):
@@ -71,7 +72,7 @@ def _component(version: str, component: dict) -> dict:
     return out
 
 
-def _serialise(version: str, sid: str, components: list[dict], data: dict) -> dict:
+def _serialise(version: str, sid: str, components: list[dict[str, Any]], data: dict[str, Any]) -> dict[str, Any]:
     wire = [_component(version, component) for component in components]
     return {
         "surfaceId": sid,
@@ -84,21 +85,21 @@ def _serialise(version: str, sid: str, components: list[dict], data: dict) -> di
 
 
 def to_a2ui(
-    kind: str, payload: dict, resolution: dict | None = None, version: str = V091
-) -> dict | None:
+    kind: str, payload: dict[str, Any], resolution: dict[str, Any] | None = None, version: str = V091
+) -> dict[str, Any] | None:
     """{surfaceId, messages} for a card row, None for a row no client draws (an auto-picked
     choice, a row without a surface id). `resolution` is the approvals row's answer."""
     neutral = _neutral(kind, payload, resolution)
     return None if neutral is None else _serialise(version, *neutral)
 
 
-def surfaces(kind: str, payload: dict) -> dict | None:
+def surfaces(kind: str, payload: dict[str, Any]) -> dict[str, Any] | None:
     """Every version's projection of a new row, by version: what a live row stores under a2ui."""
     neutral = _neutral(kind, payload, None)
     return None if neutral is None else {v: _serialise(v, *neutral) for v in VERSIONS}
 
 
-def frame(kind: str, projection: dict) -> dict:
+def frame(kind: str, projection: dict[str, Any]) -> dict[str, Any]:
     """The wire frame of a projected row, as the gateway's frameOf sends it (without seq and at)."""
     return {
         "type": "a2ui",
@@ -108,7 +109,7 @@ def frame(kind: str, projection: dict) -> dict:
     }
 
 
-def auto_pick_line(event: dict) -> str | None:
+def auto_pick_line(event: dict[str, Any]) -> str | None:
     """The Bot line for a gate the server answered itself: the recommended option, or for a
     submit gate the selected ids of its sections. The present gate says nothing (nothing picked)."""
     if event.get("gate") == "present":

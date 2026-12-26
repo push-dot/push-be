@@ -6,7 +6,7 @@ quote so code can check it against the source."""
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
-from typing import Literal
+from typing import Any, Literal
 from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field
@@ -52,7 +52,7 @@ COMPANY_SYSTEM = """너는 지원할 회사를 조사하는 하위 에이전트�
 - 확인한 사실은 finding으로 남긴다. path에는 출처 주소(검색이면 search:초점)를, quote에는 원문을 그대로 옮긴다.
 - 다 찾았으면 JSON 하나로 답한다: {"name": 회사 이름, "summary": 세 문장 이내, "sources": [출처 주소]}."""
 
-def _verified_items(items, corpus: Corpus, keep: tuple[str, ...]) -> tuple[list[dict], list[dict]]:
+def _verified_items(items: Any, corpus: Corpus, keep: tuple[str, ...]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Items whose quote is in the source, and the findings they make."""
     kept, findings = [], []
     for item in items or []:
@@ -68,7 +68,7 @@ def _verified_items(items, corpus: Corpus, keep: tuple[str, ...]) -> tuple[list[
     return kept, findings
 
 
-async def posting_agent(model, pages: dict[str, str], emit: Emit) -> dict:
+async def posting_agent(model: Any, pages: dict[str, str], emit: Emit) -> dict[str, Any]:
     if not pages:
         return {"findings": []}
     corpus = Corpus({url: str(text) for url, text in pages.items()})
@@ -91,7 +91,7 @@ async def posting_agent(model, pages: dict[str, str], emit: Emit) -> dict:
     return {"jobs": jobs, "findings": findings}
 
 
-async def resume_agent(model, documents: list[dict], emit: Emit) -> dict:
+async def resume_agent(model: Any, documents: list[dict[str, Any]], emit: Emit) -> dict[str, Any]:
     if not documents:
         return {"findings": []}
     corpus = Corpus({f"attachment:{item.get('id')}": str(item.get("text") or "") for item in documents})
@@ -123,13 +123,13 @@ class OpenArgs(BaseModel):
     url: str = Field(description="A URL from the posting or from search results.")
 
 
-async def company_agent(model, search: Callable[[str, str], Awaitable[str]], posting: str, emit: Emit,
-                        budget: SubBudget | None = None) -> dict:
+async def company_agent(model: Any, search: Callable[[str, str], Awaitable[str]], posting: str, emit: Emit,
+                        budget: SubBudget | None = None) -> dict[str, Any]:
     """Searches only for a company the posting names, and opens only URLs the posting or a search showed."""
     if not posting.strip():
         return {"findings": []}
     corpus = Corpus()
-    findings: list[dict] = []
+    findings: list[dict[str, Any]] = []
 
     def seen() -> set[str]:
         # Only the posting and search results name pages to open: a page cannot lead to the next one.
@@ -139,7 +139,7 @@ async def company_agent(model, search: Callable[[str, str], Awaitable[str]], pos
                 urls += find_urls(text)
         return set(urls)
 
-    async def run_search(args: SearchArgs) -> dict:
+    async def run_search(args: SearchArgs) -> dict[str, Any]:
         company = squash(args.company).replace(" ", "").lower()
         if len(company) < 2:
             return {"error": "NO_COMPANY"}
@@ -151,7 +151,7 @@ async def company_agent(model, search: Callable[[str, str], Awaitable[str]], pos
         corpus.texts[f"search:{args.focus}"] = text
         return {"text": text[:_PAGE_LIMIT], "sources": find_urls(text)}
 
-    async def run_open(args: OpenArgs) -> dict:
+    async def run_open(args: OpenArgs) -> dict[str, Any]:
         url = args.url.strip()
         host = site_host(url)
         if url not in seen() or not host:
@@ -183,7 +183,7 @@ async def company_agent(model, search: Callable[[str, str], Awaitable[str]], pos
     }
 
 
-async def fact_check_agent(model, markdown: str, sources: str, emit: Emit) -> list[dict]:
+async def fact_check_agent(model: Any, markdown: str, sources: str, emit: Emit) -> list[dict[str, Any]]:
     """Sentences of the draft that claim more than the sources say. It never rewrites anything."""
     return await fact_check(model, markdown, sources, emit, noun="서류")
 
@@ -192,10 +192,10 @@ async def fact_check_agent(model, markdown: str, sources: str, emit: Emit) -> li
 _PAYLOAD = {"posting": "jobs", "resume": "resume", "company": "company"}
 
 
-async def stage_one(model, *, pages: dict[str, str], documents: list[dict],
+async def stage_one(model: Any, *, pages: dict[str, str], documents: list[dict[str, Any]],
                     search: Callable[[str, str], Awaitable[str]] | None, emit: Emit,
-                    save: Callable[[str, dict], Awaitable[None]] | None = None,
-                    only: list[str] | None = None) -> dict:
+                    save: Callable[[str, dict[str, Any]], Awaitable[None]] | None = None,
+                    only: list[str] | None = None) -> dict[str, Any]:
     """The three readers at once, or the ones named in `only`; a late or failed one is left out, not
     waited for. `save(entry, body)` stores each reader's non-empty result that finished in time."""
     posting_text = "\n\n".join(str(text) for text in pages.values())
@@ -207,7 +207,7 @@ async def stage_one(model, *, pages: dict[str, str], documents: list[dict],
     ]
     tasks = [task for task in tasks if only is None or task.name in only]
 
-    async def keep(entry: str, out: dict) -> None:
+    async def keep(entry: str, out: dict[str, Any]) -> None:
         body = out.get(_PAYLOAD[entry.removeprefix("01_agent_").removesuffix(".json")])
         if body and save is not None:
             await save(entry, body)
@@ -224,5 +224,5 @@ async def stage_one(model, *, pages: dict[str, str], documents: list[dict],
     }
 
 
-async def _empty() -> dict:
+async def _empty() -> dict[str, Any]:
     return {"findings": []}
