@@ -5,6 +5,7 @@
  * command that needs it.
  */
 
+import { CODE_MACHINES_OFF_MESSAGE } from "./plan.ts";
 import type { KeyCompany } from "./models.ts";
 import { ignored } from "./ignored.ts";
 
@@ -224,7 +225,7 @@ export async function* linesOf(stream: ReadableStream<Uint8Array> | null): Async
 
 export function containerSandbox(
   container: ContainerLike, instance: Instance = DEFAULT_INSTANCE, nowMs: () => number = Date.now, egress?: EgressFactory, idleMs: number = DEFAULT_IDLE_MS,
-  gate?: EgressBinding, own?: OwnKeyFactory,
+  gate?: EgressBinding, own?: OwnKeyFactory, off: () => boolean = () => false,
 ): Sandbox {
   const run = async (argv: Array<string>, options: ExecOptions = {}): Promise<SandboxProcess> => {
     const proc = await container.exec(argv, {
@@ -277,6 +278,7 @@ export function containerSandbox(
       const begun = nowMs();
       const cold = !container.running;
       if (cold) {
+        if (off()) {throw new SandboxError("CODE_MACHINES_OFF", CODE_MACHINES_OFF_MESSAGE);}
         const image = container.images[AGENT_IMAGE];
         if (!image) {throw new SandboxError("SANDBOX_UNAVAILABLE", "the agent image is not deployed");}
         // Before start(), so Cloudflare writes its CA into the container. The empty key refuses requests until a run sets its own.

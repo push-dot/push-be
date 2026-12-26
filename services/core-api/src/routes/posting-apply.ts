@@ -16,6 +16,7 @@ import {
   withPublicStatus,
 } from "./recruiting-shared.ts";
 import { langOf } from "../reply-lang.ts";
+import { fileNotChecked } from "../upload-rules.ts";
 
 async function requireOpenPosting(ctx: Ctx, idRaw: string): Promise<string> {
   const id = requireUuid(idRaw, "id");
@@ -157,8 +158,7 @@ const refuseUncheckedFiles = (files: Array<Row>, language: string): void => {
       ? "We deleted the original file because it contained a resident registration number. Please upload a file with the number hidden."
       : "주민등록번호가 있어서 원본 파일을 지웠어요. 번호를 가린 파일을 다시 올려 주세요.", details);
   }
-  throw new HttpError(409, "FILE_NOT_CHECKED", language === "en"
-    ? "We are still checking this file. Please try again in a moment." : "파일을 확인하고 있어요. 잠시 뒤에 다시 해 주세요.", details);
+  throw fileNotChecked(language, details.sourceId);
 };
 
 /** An application that was withdrawn is final: applying again stores nothing. */
@@ -196,8 +196,8 @@ export async function applyPosting(ctx: Ctx, idRaw: string): Promise<Response> {
        ORDER BY d.id, v.number DESC, v.created_at DESC, v.id DESC`,
       [ctx.user.id, JSON.stringify(documentIds)]) : null,
     sourceIds.length ? query(ctx.deps.query,
-      "SELECT id, original_removed, (text_quality = 'UNKNOWN' AND origin = 'UPLOAD' AND created_at > $3::timestamptz - interval '2 minutes') AS unchecked FROM sources WHERE user_id = $1 AND id IN (SELECT jsonb_array_elements_text($2::jsonb)::uuid)",
-      [ctx.user.id, JSON.stringify(sourceIds), ctx.now.toISOString()]) : null,
+      "SELECT id, original_removed, (text_quality = 'UNKNOWN' AND origin = 'UPLOAD') AS unchecked FROM sources WHERE user_id = $1 AND id IN (SELECT jsonb_array_elements_text($2::jsonb)::uuid)",
+      [ctx.user.id, JSON.stringify(sourceIds)]) : null,
     existingApplication(ctx, id),
   ]);
   const owned = new Map((docs?.rows ?? []).map((row) => [String(row.id), row]));

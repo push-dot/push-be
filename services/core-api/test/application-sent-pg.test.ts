@@ -110,7 +110,7 @@ const world = async () => {
   const key = `sources/${me.id}/${source}`;
   stored.set(key, new TextEncoder().encode("%PDF sent"));
   await pg!.query(
-    "INSERT INTO sources (id, user_id, file_name, mime_type, size, sha256, path, object_key, created_at) VALUES ($1, $2, '포트폴리오.pdf', 'application/pdf', 9, $3, $4, $4, '2026-11-01T00:00:00Z')",
+    "INSERT INTO sources (id, user_id, file_name, mime_type, size, sha256, path, object_key, text_quality, created_at) VALUES ($1, $2, '포트폴리오.pdf', 'application/pdf', 9, $3, $4, $4, 'READABLE', '2026-11-01T00:00:00Z')",
     [source, me.id, source, key]);
   return { company, boss, posting, me, document, source };
 };

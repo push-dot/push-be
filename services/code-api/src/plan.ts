@@ -15,3 +15,9 @@ export const codeOff = (env: { APP_ENV?: string; CODE_ENABLED?: string }): boole
   (env.APP_ENV || "production") !== "development" && env.CODE_ENABLED !== "true";
 
 export const CODE_OFF_MESSAGE = "Code is not available yet";
+
+/** "closed": a machine starts only before CODE_MACHINES_UNTIL. A missing or unreadable time is closed. */
+export const machinesOff = (env: { CODE_MACHINES?: string; CODE_MACHINES_UNTIL?: string }, nowMs: number): boolean =>
+  env.CODE_MACHINES === "closed" && !(Date.parse(env.CODE_MACHINES_UNTIL ?? "") > nowMs);
+
+export const CODE_MACHINES_OFF_MESSAGE = "Code machines are off on this server";

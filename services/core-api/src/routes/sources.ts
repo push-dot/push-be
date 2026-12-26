@@ -8,9 +8,10 @@ import type { Query, QueryResult } from "../db.ts";
 import { pageOf, ts } from "../page.ts";
 import { encodeCursor, parseUtc } from "../time.ts";
 import type { Ctx } from "../types.ts";
-import { checkPdf } from "../pdf-check.ts";
+import { checkUploadedDocument, checkWholeDocument } from "../pdf-check.ts";
+import { langOf } from "../reply-lang.ts";
 import { checkedFileName, fileNameHeader, isMultipart, mimeBody, rawMimeType, readCapped, tooLarge } from "../upload-body.ts";
-import { DEVICE_TEXT_MAX_CHARS, DOCUMENT_MAX_BYTES, FORM_OVERHEAD_BYTES, assertStorageRoom, claimsPdfOrWord, declaredTooLarge, isPdf, isReadableText, normalizeText, sniffDocument } from "../upload-rules.ts";
+import { DEVICE_TEXT_MAX_CHARS, DOCUMENT_MAX_BYTES, FORM_OVERHEAD_BYTES, assertStorageRoom, claimsPdfOrWord, declaredTooLarge, documentKind, fileNotChecked, isPdf, isReadableText, maskedTextName, normalizeText, sniffDocument, unreadable } from "../upload-rules.ts";
 import { readForm, readObject, textOf } from "./recruiting-shared.ts";
 import { ignored } from "../ignored.ts";
 
@@ -70,7 +71,7 @@ const readRaw = async (request: Request): Promise<SourceUpload> => {
   return { kind, fileName, mime: rawMimeType(request), bytes: await readCapped(request, DOCUMENT_MAX_BYTES) };
 };
 
-/** The stored text file itself holds no registration number. A PDF or DOCX keeps its bytes; only the text read from it is masked. */
+/** The stored text file itself holds no registration number. */
 const maskedText = (bytes: Uint8Array<ArrayBuffer> | null): Uint8Array<ArrayBuffer> | null => {
   if (bytes === null) {return null;}
   const text = new TextDecoder().decode(bytes);
@@ -81,8 +82,11 @@ const maskedText = (bytes: Uint8Array<ArrayBuffer> | null): Uint8Array<ArrayBuff
 /** What a source row holds. text and pageCount: of a scan the phone read. */
 type NewSource = { fileName: string; mime: string; payload: Uint8Array<ArrayBuffer>; quality: string; text: string | null; pageCount: number | null; removed: string | null };
 
-const unreadable = (field: string): HttpError =>
-  new HttpError(422, "UNREADABLE_SOURCE", "the source has no readable text", { field, textQuality: "UNREADABLE" });
+/** What is kept of a file with a registration number: its masked text alone. */
+const asMaskedText = (fileName: string, text: string): NewSource => ({
+  fileName: maskedTextName(fileName), mime: "text/plain", payload: new TextEncoder().encode(text),
+  quality: "READABLE", text: null, pageCount: null, removed: "RESIDENT_NUMBER",
+});
 
 const fromFile = async (ctx: Ctx, upload: SourceUpload): Promise<NewSource> => {
   const mime = sniffDocument(upload.bytes, upload.mime);
@@ -90,8 +94,12 @@ const fromFile = async (ctx: Ctx, upload: SourceUpload): Promise<NewSource> => {
   const payload = mime === "text/plain" || mime === "text/markdown" ? maskedText(normalizeText(upload.bytes)) : upload.bytes;
   if (payload === null) {throw fieldError("file", "unsupported file type " + upload.mime);}
   if (mime.startsWith("text/") && claimsPdfOrWord(upload.fileName, upload.mime)) {throw unreadable("file");}
-  if (mime === "application/pdf" && !(await checkPdf(ctx, payload)).readable) {throw unreadable("file");}
-  return { fileName: maskResidentNumbers(upload.fileName), mime, payload, quality: "UNKNOWN", text: null, pageCount: null, removed: null };
+  const fileName = maskResidentNumbers(upload.fileName);
+  const stored = { fileName, mime, payload, text: null, pageCount: null, removed: null };
+  const kind = documentKind(mime);
+  if (!kind) {return { ...stored, quality: isReadableText(new TextDecoder().decode(payload)) ? "READABLE" : "UNREADABLE" };}
+  const found = await checkUploadedDocument(ctx, kind, payload);
+  return found.text !== null && found.residentNumber ? asMaskedText(fileName, found.text) : { ...stored, quality: "READABLE" };
 };
 
 /** The phone masked its text already; here it is masked again and the text inside the PDF is checked. With a number only the masked text is kept. */
@@ -99,20 +107,15 @@ const fromDevice = async (ctx: Ctx, upload: DeviceUpload): Promise<NewSource> =>
   const text = maskResidentNumbers(upload.text);
   if (!isReadableText(text)) {throw unreadable("text");}
   const fileName = maskResidentNumbers(upload.fileName);
-  if (upload.bytes !== null && text === upload.text && !(await checkPdf(ctx, upload.bytes)).residentNumber) {
+  if (upload.bytes !== null && text === upload.text && !(await checkWholeDocument(ctx, "pdf", upload.bytes)).residentNumber) {
     return { fileName, mime: "application/pdf", payload: upload.bytes, quality: "READABLE", text, pageCount: upload.pageCount, removed: null };
   }
-  return {
-    fileName: fileName.replace(/\.[^.]{1,5}$/, "") + ".txt", mime: "text/plain", payload: new TextEncoder().encode(text),
-    quality: "READABLE", text: null, pageCount: null, removed: "RESIDENT_NUMBER",
-  };
+  return asMaskedText(fileName, text);
 };
 
-const insertSource = (q: Query, stored: Array<unknown>, docKind: string | null, { quality, text, pageCount, removed }: NewSource) => (quality === "UNKNOWN" ? query(q,
-  "INSERT INTO sources (id, user_id, file_name, mime_type, size, sha256, path, status, created_at, object_key, doc_kind) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)",
-  [...stored, docKind]) : query(q,
+const insertSource = (q: Query, stored: Array<unknown>, docKind: string | null, { quality, text, pageCount, removed }: NewSource) => query(q,
   "INSERT INTO sources (id, user_id, file_name, mime_type, size, sha256, path, status, created_at, object_key, doc_kind, text_quality, ocr_text, page_count, original_removed) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)",
-  [...stored, docKind, quality, text, pageCount, removed]));
+  [...stored, docKind, quality, text, pageCount, removed]);
 
 /**
  * The row of a new file and its ingest job, written together. When they cannot be, the object is queued for deletion,
@@ -131,7 +134,7 @@ const saveSource = async (ctx: Ctx, id: string, stored: Array<unknown>, objectKe
       return await save((q) => insertSource(q, stored, docKind, source));
     } catch (error) {
       // Without its columns the text of a scan would be lost. A new transaction: the failed one takes no statement.
-      if (!isUndefinedColumn(error) || source.quality !== "UNKNOWN") {throw error;}
+      if (!isUndefinedColumn(error) || source.text !== null || source.removed !== null) {throw error;}
       return await save((q) => query(q,
         "INSERT INTO sources (id, user_id, file_name, mime_type, size, sha256, path, status, created_at, object_key) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
         stored));
@@ -254,7 +257,7 @@ const renameSource = async (ctx: Ctx, idRaw: string): Promise<Response> => {
   const fileName = textOf(typeof body.fileName === "string" ? body.fileName.trim() : body.fileName, "fileName", 1, 200);
   const row = await one(ctx.deps.query,
     `UPDATE sources SET file_name = $3 WHERE id = $1::uuid AND user_id = $2 RETURNING ${LIBRARY_COLS}`,
-    [id, ctx.user.id, fileName]);
+    [id, ctx.user.id, maskResidentNumbers(fileName)]);
   if (!row) {throw notFound();}
   return data(200, sourceItem(row), ctx.rid);
 };
@@ -262,8 +265,11 @@ const renameSource = async (ctx: Ctx, idRaw: string): Promise<Response> => {
 const getSourceContent = async (ctx: Ctx, idRaw: string): Promise<Response> => {
   const id = requireUuid(idRaw, "id");
   const row = await one(ctx.deps.query,
-    "SELECT file_name, object_key FROM sources WHERE id = $1 AND user_id = $2", [id, ctx.user.id]);
+    "SELECT file_name, object_key, mime_type, (to_jsonb(sources)->>'text_quality' = 'UNKNOWN' AND origin = 'UPLOAD') AS unchecked FROM sources WHERE id = $1 AND user_id = $2", [id, ctx.user.id]);
   if (!row) {throw notFound();}
+  if (row.unchecked === true && documentKind(String(row.mime_type))) {
+    throw fileNotChecked(langOf(ctx.request.headers.get("accept-language"), ctx.user.locale), id);
+  }
   const key = objectKeyOf(row.object_key);
   const body = key ? await readFile(ctx.env.FILES, key) : null;
   if (!body) {throw notFound();}
