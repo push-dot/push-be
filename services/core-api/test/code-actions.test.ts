@@ -50,6 +50,9 @@ interface World {
   merge?: Response;
   issue?: Response;
   comment?: Response;
+  /** What the issue or comment list holds. */
+  listed?: Array<Json>;
+  listStatus?: number;
 }
 
 const userTokenRow = async (): Promise<Row> => {
@@ -100,6 +103,9 @@ const fetcher = (world: World, fetched: Array<Fetched>) => async (input: Request
   if (url.endsWith("/issues") && method === "POST") {return world.issue ?? Response.json({ number: 13, html_url: "https://github.com/ada/app/issues/13" }, { status: 201 });}
   if (url.endsWith("/comments") && method === "POST") {
     return world.comment ?? Response.json({ id: 456, html_url: "https://github.com/ada/app/pull/7#issuecomment-456" }, { status: 201 });
+  }
+  if (method === "GET" && /\/issues(\/\d+\/comments)?\?/.test(url)) {
+    return world.listStatus ? Response.json({ message: "down" }, { status: world.listStatus }) : Response.json(world.listed ?? []);
   }
   return new Response("not found", { status: 404 });
 };
@@ -273,4 +279,35 @@ test("another user's session, a session without a repository, or no installation
 test("checksOf counts check runs and commit statuses", () => {
   assert.deepEqual(checksOf([], []), { state: "none", passed: 0, failed: 0, pending: 0 });
   assert.deepEqual(checksOf([{ status: "completed", conclusion: "skipped" }], [{ state: "error" }]), { state: "failure", passed: 1, failed: 1, pending: 0 });
+});
+
+const posts = (fetched: Array<Fetched>) => fetched.filter((item) => item.method === "POST" && /\/(issues|comments)$/.test(item.url)).length;
+const FIRST_TRY = "2026-12-15T23:00:00.000Z";
+const mine = (over: JsonObject = {}): JsonObject => ({
+  number: 9, id: 77, html_url: "https://github.com/ada/app/issues/9", title: "Flaky", body: "Twice.",
+  created_at: "2026-12-15T22:59:30Z", performed_via_github_app: { id: 123 }, ...over,
+});
+
+test("a repeated issue or comment takes what an earlier try posted and posts nothing", async () => {
+  const issue = await call("issue", { title: "Flaky", body: "Twice.", since: FIRST_TRY }, { listed: [mine()] });
+  assert.deepEqual([issue.res.status, issue.json.data?.number, posts(issue.fetched)], [201, 9, 0]);
+  assert.ok(issue.fetched.some((item) => item.url.includes("/issues?state=all&sort=created&direction=desc&since=2026-12-15T22:59:00.000Z")));
+  const said = await call("comment", { kind: "issue", number: 3, body: "Twice.", since: FIRST_TRY }, { listed: [mine()] });
+  assert.deepEqual([said.res.status, said.json.data?.commentId, posts(said.fetched)], [201, 77, 0]);
+});
+
+test("another app's post, another text or an older one is not the earlier try: the post goes out", async () => {
+  const others = [
+    mine({ performed_via_github_app: { id: 999 } }), mine({ performed_via_github_app: null }), mine({ title: "Flaky " }),
+    mine({ body: "Once." }), mine({ created_at: "2026-12-15T22:58:00Z" }), mine({ pull_request: {} }),
+  ];
+  const answer = await call("issue", { title: "Flaky", body: "Twice.", since: FIRST_TRY }, { listed: others });
+  assert.deepEqual([answer.res.status, answer.json.data?.number, posts(answer.fetched)], [201, 13, 1]);
+});
+
+test("a failed look for an earlier post answers as a GitHub failure and posts nothing", async () => {
+  for (const [op, body] of [["issue", { title: "Flaky", body: "Twice." }], ["comment", { kind: "issue", number: 3, body: "Twice." }]] as const) {
+    const answer = await call(op, { ...body, since: FIRST_TRY }, { listStatus: 500 });
+    assert.deepEqual([answer.res.status, answer.json.error?.code, posts(answer.fetched)], [502, "GITHUB_CALL_FAILED", 0]);
+  }
 });

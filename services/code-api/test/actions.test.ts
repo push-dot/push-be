@@ -310,3 +310,44 @@ test("a pending merge whose pull request cannot be read keeps the state it was p
   assert.equal(listed.status, 200);
   assert.match(JSON.stringify(listed.json.data?.[0]?.merge), /"mergeable":"clean"/);
 });
+
+const stoppedBeforeDone = async (draft: ActionDraft) => {
+  const api = await setup();
+  const [action] = (await api.propose([draft])).map(created);
+  const write = api.store.updateAction.bind(api.store);
+  let armed = true;
+  api.store.updateAction = async (next, from) => {
+    if (armed && next.status === "DONE") {armed = false; throw new Error("stopped");}
+    return write(next, from);
+  };
+  return { api, approve: () => api.call("POST", `${api.base}/${action?.id}/approve`, "{}", { key: "a-1" }), sent: () => api.core.calls.map((item) => item.body.since ?? null) };
+};
+
+test("an issue or comment approved again after a stop asks core to look from the first try", async () => {
+  const drafts: Array<ActionDraft> = [
+    { type: "issue", title: "Flaky test", body: "Seen twice.", target: null },
+    { type: "comment", title: null, body: "Ready.", target: null },
+  ];
+  for (const draft of drafts) {
+    const { api, approve, sent } = await stoppedBeforeDone(draft);
+    assert.equal((await approve()).status, 500);
+    assert.equal((await approve()).status, 200);
+    assert.deepEqual(sent(), [null, NOW.toISOString()], draft.type);
+    await api.clean();
+  }
+});
+
+test("a refused first try keeps no time, a refused repeat keeps the first one", async () => {
+  const draft: ActionDraft = { type: "issue", title: "Flaky test", body: "Seen twice.", target: null };
+  const { api, approve, sent } = await stoppedBeforeDone(draft);
+  const refusal = { status: 403, code: "GITHUB_PERMISSION_REQUIRED", message: "no" };
+  api.core.errors.issue = refusal;
+  assert.equal((await approve()).status, 403);
+  delete api.core.errors.issue;
+  assert.equal((await approve()).status, 500);
+  api.core.errors.issue = refusal;
+  assert.equal((await approve()).status, 403);
+  delete api.core.errors.issue;
+  assert.equal((await approve()).status, 200);
+  assert.deepEqual(sent(), [null, null, NOW.toISOString(), NOW.toISOString()]);
+});
