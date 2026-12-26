@@ -11,6 +11,7 @@ from app.domain import entities as ent
 from app.domain.errors import DomainError, provider_error
 from app.domain.services import ai as ai_service
 from app.domain.services.ai import AIGate
+from app.queue.completion import BACKGROUND_TYPES
 from tests.queue_redis import GroupCheckedRedis as FakeRedis
 from tests.stubs import FakeDB, StubAiUsageStore, StubChatCompleter, StubUserStore
 from tests.test_ai import _user
@@ -125,3 +126,24 @@ async def test_a_job_fails_and_gives_its_hold_back_when_its_error_event_cannot_b
     await box.process(message)
     assert db.jobs[FIRST]["status"] == "FAILED"
     assert released == [FIRST]
+
+
+async def test_a_finished_background_job_saves_what_was_made():
+    saved = []
+
+    class Background(MemoryJobs):
+        async def finish_background(self, job, result, now):
+            saved.append(result)
+            await self.finish(job["id"], result, now)
+
+    async def made(ctx):
+        return {"text": "made"}
+
+    redis, db = FakeRedis(decode_responses=True), Background()
+    kind = sorted(BACKGROUND_TYPES)[0]
+    db.jobs[FIRST] = {**queued(FIRST, "q:document"), "type": kind}
+    await StreamQueue(redis).add("q:document", FIRST)
+    box = worker(redis, db, {kind: made})
+    [message] = await box.queue.read("ai", "worker-a", ["q:document"], 1, 0)
+    await box.process(message)
+    assert saved == [{"text": "made"}]
