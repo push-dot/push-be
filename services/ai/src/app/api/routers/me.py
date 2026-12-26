@@ -18,7 +18,7 @@ _PROFILE_SQL = (
 
 
 @router.get("/me/profile/pdf")
-async def export_my_profile(request: Request):
+async def export_my_profile(request: Request) -> Response:
     from app.infrastructure.doc_render import profile_lines, render_pdf
     from app.infrastructure.images import image_bytes
 

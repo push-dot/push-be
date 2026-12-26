@@ -1,13 +1,15 @@
+from __future__ import annotations
+
 import hmac
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Coroutine
 from datetime import datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from fastapi.routing import APIRoute
 
 from app.queue.config import QUEUE_GROUPS
@@ -23,6 +25,10 @@ from app.queue.notices import (
     parse_notice,
     preview,
 )
+
+if TYPE_CHECKING:
+
+    from app.queue.dispatcher import Dispatcher
 
 logger = logging.getLogger(__name__)
 
@@ -46,10 +52,10 @@ def _logged_route(dispatcher: Any) -> type[APIRoute]:
             logger.exception("admin access log write failed")
 
     class AdminRoute(APIRoute):
-        def get_route_handler(self):
+        def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
             original = super().get_route_handler()
 
-            async def handler(request: Request):
+            async def handler(request: Request) -> Response:
                 try:
                     response = await original(request)
                 except Exception as err:
@@ -131,22 +137,22 @@ async def _patch_conflict(dispatcher: Any, key: str, now: datetime) -> None:
 
 def _ops_routes(router: APIRouter, dispatcher: Any) -> None:
     @router.get("/doctor")
-    async def doctor():
+    async def doctor() -> JSONResponse:
         return _ok(await run_doctor(dispatcher, dispatcher.client))
 
     @router.post("/alerts/test")
-    async def alerts_test():
+    async def alerts_test() -> JSONResponse:
         if dispatcher.alerts is None:
             return _ok({"discord": False, "mail": False})
         return _ok(await dispatcher.alerts.send_test(dispatcher.now()))
 
     @router.get("/queue/stats")
-    async def stats():
+    async def stats() -> JSONResponse:
         now = dispatcher.now()
         streams = {name: await dispatcher.queue.stream_stats(name, group, now)
                    for name, group in QUEUE_GROUPS.items()}
 
-        async def read(db):
+        async def read(db: Any) -> tuple[Any, Any]:
             return await db.type_stats(now), await db.neon_stats()
 
         types, neon = await _with_db(dispatcher, read)
@@ -155,12 +161,12 @@ def _ops_routes(router: APIRouter, dispatcher: Any) -> None:
 
 def _job_routes(router: APIRouter, dispatcher: Any) -> None:
     @router.get("/jobs")
-    async def jobs(status: str = "DEAD", limit: int = 50):
+    async def jobs(status: str = "DEAD", limit: int = 50) -> JSONResponse:
         return _ok(await _with_db(
             dispatcher, lambda db: db.dead_jobs(status, min(max(limit, 1), 200))))
 
     @router.post("/jobs/{id}/retry")
-    async def retry(id: str, request: Request):
+    async def retry(id: str, request: Request) -> JSONResponse:
         request.state.admin_detail = {"jobId": id}
         target = _job_id(id)
         try:
@@ -177,7 +183,7 @@ def _job_routes(router: APIRouter, dispatcher: Any) -> None:
         return _ok({"id": id, "status": "QUEUED"})
 
     @router.post("/jobs/{id}/cancel")
-    async def cancel(id: str, request: Request):
+    async def cancel(id: str, request: Request) -> JSONResponse:
         request.state.admin_detail = {"jobId": id}
         target = _job_id(id)
         done = await _with_db(dispatcher, lambda db: db.cancel(target, dispatcher.now()))
@@ -188,7 +194,7 @@ def _job_routes(router: APIRouter, dispatcher: Any) -> None:
 
 def _notice_routes(router: APIRouter, dispatcher: Any) -> None:
     @router.post("/notices")
-    async def notices(request: Request):
+    async def notices(request: Request) -> JSONResponse:
         now = dispatcher.now()
         try:
             parsed = parse_notice(await request.json(), now)
@@ -222,7 +228,7 @@ def _notice_routes(router: APIRouter, dispatcher: Any) -> None:
         return _ok(sent, 201)
 
     @router.patch("/notices/{key}")
-    async def patch_notice(key: str, request: Request):
+    async def patch_notice(key: str, request: Request) -> JSONResponse:
         now = dispatcher.now()
         try:
             changes = await request.json()
@@ -257,7 +263,7 @@ def _notice_routes(router: APIRouter, dispatcher: Any) -> None:
                    "effectiveOn": notice.target["effectiveOn"], "revision": updated})
 
     @router.post("/notices/{key}/withdraw")
-    async def withdraw_notice(key: str, request: Request):
+    async def withdraw_notice(key: str, request: Request) -> JSONResponse:
         row = await _with_db(dispatcher, lambda db: db.withdraw_notice(key, dispatcher.now()))
         if row is None:
             raise HTTPException(status_code=404)
@@ -268,17 +274,17 @@ def _notice_routes(router: APIRouter, dispatcher: Any) -> None:
 
 def _queue_routes(router: APIRouter, dispatcher: Any) -> None:
     @router.post("/queues/{name}/pause")
-    async def pause(name: str):
+    async def pause(name: str) -> JSONResponse:
         await dispatcher.queue.pause(_known(name))
         return _ok({"queue": name, "paused": True})
 
     @router.post("/queues/{name}/resume")
-    async def resume(name: str):
+    async def resume(name: str) -> JSONResponse:
         await dispatcher.queue.resume(_known(name))
         return _ok({"queue": name, "paused": False})
 
 
-def admin_router(dispatcher) -> APIRouter:
+def admin_router(dispatcher: Dispatcher) -> APIRouter:
     router = APIRouter(
         prefix="/admin",
         dependencies=[Depends(_bearer_auth(dispatcher))],

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Request
+from fastapi.responses import JSONResponse
 
 from app.api import schemas as s
 from app.api.deps import ai_options, bind_json, current_user, data, deps, param_id
@@ -12,7 +13,7 @@ router = APIRouter()
 
 
 @router.post("/applications/{id}/resume-run", status_code=202)
-async def resume_run(id: str, request: Request):
+async def resume_run(id: str, request: Request) -> JSONResponse:
     d = deps(request)
     req = await bind_json(request, s.ResumeRunReq)
     op = await d.resume_workflow.run(
