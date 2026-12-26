@@ -79,3 +79,32 @@ test("applying while the posting is deleted: 201 or a clear refusal", skip, asyn
     assert.ok(count <= 1, line);
   });
 });
+
+test("a repeat whose first try fails before the repeat has read it is told to try again", skip, async () => {
+  const key = randomUUID();
+  const made = await prepare(() => [key, key])();
+  const gate = { reach: (): void => {}, release: (): void => {} };
+  const reached = new Promise<void>((resolve) => { gate.reach = resolve; });
+  const released = new Promise<void>((resolve) => { gate.release = resolve; });
+  const queryAs = db!.queryAs(made.user, false, true);
+  const send = (query: typeof queryAs) => db!.call(made.user, "POST", `/postings/${made.posting}/apply`, {}, { query, transaction: (work) => db!.pg.transaction!((q) => work((sql, params) => (sql.includes("WITH job AS") ? query(sql, params) : q(sql, params)))) },
+    { headers: { "idempotency-key": key }, realKeys: true });
+
+  const first = send(async (sql, params) => {
+    if (!sql.includes("WITH job AS")) {return queryAs(sql, params);}
+    gate.reach();
+    await released;
+    throw new Error("the first try fails");
+  });
+  const second = reached.then(() => send(async (sql, params) => {
+    if (sql.startsWith("SELECT id, request_hash")) {
+      gate.release();
+      await first;
+    }
+    return queryAs(sql, params);
+  }));
+
+  assert.equal((await first).status, 500);
+  const repeat = await second;
+  assert.deepEqual([repeat.status, repeat.error?.code], [409, "IDEMPOTENCY_CONFLICT"]);
+});

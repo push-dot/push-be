@@ -259,7 +259,8 @@ export const enqueueJob = async (db: Query, input: EnqueueInput, transaction?: T
     if (isLockTimeout(error)) {throw new HttpError(429, "QUEUE_BUSY", "billing is busy", { retryAfterSec: 5, ahead: 0, reason: "BILLING_LOCKED" });}
     if (!isUnique(error) || !input.idempotencyKey) {throw error;}
     const raced = await one(db, EXISTING, [input.userId, input.idempotencyKey]);
-    if (!raced) {throw error;}
+    // The earlier send's job went again in between, with its chat.
+    if (!raced) {throw new HttpError(409, "IDEMPOTENCY_CONFLICT", "idempotency key conflict");}
     return { ...queued(raced), existed: true };
   }
 };
