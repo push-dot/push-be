@@ -84,8 +84,7 @@ const fake = (seen: Seen, f: Fake): Query => async (sql, params = []) => {
 const boom = (): never => { throw new Error("db down"); };
 const dataSeen = (seen: Seen): Seen => seen.filter(([sql]) => !isShared(sql) && !isAuthOnly(sql) && !isDevUser(sql) && !sql.includes("rate_limits"));
 
-// One shared read grants a lease of 4 and caches auth, so later requests take the ctx.user branch.
-// AUTH_CACHE_TTL=0 skips the auth cache, so later requests take the revalidate branch.
+// One shared read grants a lease of 4, so later requests take the revalidate branch.
 const warm = async (user: string, e: FrontEnv, companyId: string | null = null): Promise<void> => {
   const res = await handle(get("/auth/me", user), e, deps(async () => [{ ...userRow(user, companyId), hits: 1, granted: 4 }]));
   assert.equal(res.status, 200);
@@ -148,7 +147,7 @@ test("employer audience needs a verified company and scopes by company id", asyn
   assert.equal(missing.status, 401);
 });
 
-test("a cached session lists only the caller's personal conversations with filters and paging", async () => {
+test("on a lease, a session lists only the caller's personal conversations with filters and paging", async () => {
   resetLimits();
   const e = env();
   await warm(USER_B, e);
@@ -159,8 +158,8 @@ test("a cached session lists only the caller's personal conversations with filte
     data: () => [convRow(CONV_A, "2026-10-09T00:00:00Z"), convRow(CONV_SHARED, "2026-10-08T00:00:00Z")],
   })));
   assert.equal(res.status, 200);
-  // ctx.user skips the shared auth read entirely
-  assert.equal(seen.some(([sql]) => isShared(sql) || isAuthOnly(sql)), false);
+  // on a lease the token is read once and not counted again
+  assert.deepEqual([seen.filter(([sql]) => isShared(sql)).length, seen.filter(([sql]) => isAuthOnly(sql)).length], [0, 1]);
   const [[sql, params]] = dataSeen(seen);
   assert.match(sql, /WHERE user_id = \$1::uuid AND company_id IS NULL AND c\.bot_id IS NULL AND c\.archived = false/);
   assert.match(sql, / AND c\.application_id = \$2::uuid/);
@@ -176,7 +175,7 @@ test("a cached session lists only the caller's personal conversations with filte
   assert.deepEqual(member(body, "page"), { hasMore: true, nextCursor: encodeCursor("2026-10-09T00:00:00Z", CONV_A) });
 });
 
-test("a cached session list maps a database failure to 500", async () => {
+test("on a lease, a session list maps a database failure to 500", async () => {
   resetLimits();
   const e = env();
   await warm(USER_A, e);
@@ -185,9 +184,9 @@ test("a cached session list maps a database failure to 500", async () => {
   assert.equal(await errorCode(res), "INTERNAL");
 });
 
-test("a lease without cached auth revalidates the token and still scopes to that user", async () => {
+test("a lease revalidates the token and still scopes to that user", async () => {
   resetLimits();
-  const e = env({ AUTH_CACHE_TTL: "0" });
+  const e = env();
   await warm(USER_A, e);
   const seen: Seen = [];
   const res = await handle(get("/conversations", USER_A), e, deps(fake(seen, { user: userRow(USER_A), data: () => [] })));
@@ -328,7 +327,7 @@ test("user B cannot read user A's personal conversation", async () => {
 
 test("a company member reads a shared conversation without the user filter", async () => {
   resetLimits();
-  const e = env({ AUTH_CACHE_TTL: "0" });
+  const e = env();
   await warm(USER_B, e, COMPANY);
   const seen: Seen = [];
   const res = await handle(get(`/conversations/${CONV_SHARED}/messages`, USER_B), e,
@@ -339,13 +338,13 @@ test("a company member reads a shared conversation without the user filter", asy
   assert.deepEqual(params, [CONV_SHARED, USER_B, COMPANY, null, null, 51]);
 });
 
-test("a cached session message read maps a database failure to 500", async () => {
+test("on a lease, a session message read maps a database failure to 500", async () => {
   resetLimits();
   const e = env();
   await warm(USER_A, e);
   const res = await handle(get(`/conversations/${CONV_A}/messages`, USER_A), e, deps(async (sql) => {
     if (sql.includes("FROM conversations")) {throw new Error("db down");}
-    return [];
+    return isAuthOnly(sql) ? [userRow(USER_A)] : [];
   }));
   assert.equal(res.status, 500);
   assert.equal(await errorCode(res), "INTERNAL");
@@ -474,7 +473,7 @@ test("stream active validates the id and requires a token", async () => {
   assert.equal(anon.status, 401);
 });
 
-test("a cached session streams the active job from the after cursor", async () => {
+test("on a lease, a session streams the active job from the after cursor", async () => {
   resetLimits();
   const e = env();
   await warm(USER_A, e);
@@ -499,7 +498,7 @@ test("the last-event-id header resumes when no after query is given; junk restar
   assert.deepEqual(reads, [[JOB, 7], [JOB, 0]]);
 });
 
-test("a cached session gets 404 for another user's conversation and 204 with no job", async () => {
+test("on a lease, a session gets 404 for another user's conversation and 204 with no job", async () => {
   resetLimits();
   const e = env();
   await warm(USER_B, e);
@@ -514,7 +513,7 @@ test("a cached session gets 404 for another user's conversation and 204 with no 
   assert.match(idle.headers.get("x-request-id") || "", /^req_/);
 });
 
-test("a cached session db failure is 500 without a second auth attempt", async () => {
+test("on a lease, a database failure is 500 without a second auth attempt", async () => {
   resetLimits();
   const e = env();
   await warm(USER_A, e);
@@ -522,7 +521,7 @@ test("a cached session db failure is 500 without a second auth attempt", async (
   const res = await handle(active(CONV_A, USER_A), e, deps(fake(seen, { user: userRow(USER_A), data: boom })));
   // conversation lookup passes, job lookup throws
   assert.equal(res.status, 500);
-  assert.equal(seen.some(([sql]) => isShared(sql) || isAuthOnly(sql)), false);
+  assert.deepEqual([seen.filter(([sql]) => isShared(sql)).length, seen.filter(([sql]) => isAuthOnly(sql)).length], [0, 1]);
 });
 
 test("dev token streams for the seeded user and hides other users' conversations", async () => {

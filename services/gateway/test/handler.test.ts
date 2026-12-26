@@ -3,7 +3,6 @@ import { test } from "node:test";
 
 import { handle, releaseExpired, resetLimits } from '../src/handler.ts';
 import type { Deps, FrontEnv, Query } from '../src/handler.ts';
-import { createIsolateCache } from "../src/middleware/cache.ts";
 import { allow, allowShared } from "../src/middleware/ratelimit.ts";
 import type { Row } from '../src/types.ts';
 import { ownerOf } from "../src/routes/owner.ts";
@@ -555,7 +554,7 @@ test("a rejected python proxy still returns a response", async () => {
   assert.equal(await empty.text(), "");
 });
 
-test("auth cache skips Neon until logout or the TTL", async () => {
+test("a lease takes no second count, and a logout hands it back", async () => {
   resetLimits();
   const seen: Array<string> = [];
   let revoked = false;
@@ -580,7 +579,8 @@ test("auth cache skips Neon until logout or the TTL", async () => {
     headers: { authorization: "Bearer secret-token" },
   }), env(), d);
   assert.equal(second.status, 200);
-  assert.equal(seen.length, 1);
+  assert.equal(seen.length, 2);
+  assert.equal(seen.filter((sql) => sql.includes("rate_limits")).length, 1);
 
   const api = { async fetch() { return new Response(null, { status: 204 }); } };
   const logout = await handle(new Request("https://push-be.example/api/v1/auth/logout", {
@@ -593,11 +593,11 @@ test("auth cache skips Neon until logout or the TTL", async () => {
     headers: { authorization: "Bearer secret-token" },
   }), env(), d);
   assert.equal(after.status, 401);
-  assert.equal(seen.length, 3);
+  assert.equal(seen.length, 4);
   assert.ok(seen.some((sql) => sql.includes("GREATEST(0, hits")));
 });
 
-test("auth cache expires and the next request syncs Neon", async () => {
+test("a lease expires and the next request syncs Neon", async () => {
   resetLimits();
   let now = NOW;
   let calls = 0;
@@ -636,6 +636,9 @@ test("many isolates each serving a few requests stay near the cap", async () => 
       return [{ hits: counter }];
     }
     if (!sql.includes("access_tokens")) {return [];}
+    if (!sql.includes("rate_limits")) {
+      return [{ id: USER, display_name: "Ada", locale: "ko", created_at: "2026-01-02T03:04:05Z", expires_at: "2099-01-01T00:00:00Z" }];
+    }
     assert.match(sql, /\$7::int > 0 OR rate_limits\.hits < \$4/);
     assert.match(sql, /LEAST\(\$6::int/);
     assert.match(sql, /EXTRACT\(EPOCH FROM expires_at\)/);
@@ -689,6 +692,9 @@ function leasedQuery(counter: { hits: number }, cap: number): Query {
       return [{ hits: counter.hits }];
     }
     if (!sql.includes("access_tokens")) {return [];}
+    if (!sql.includes("rate_limits")) {
+      return [{ id: USER, display_name: "Ada", locale: "ko", created_at: "2026-01-02T03:04:05Z", expires_at: "2099-01-01T00:00:00Z" }];
+    }
     const batch = Number(params[5]);
     const release = Number(params[6]);
     const after = Math.max(0, counter.hits - release);
@@ -1393,45 +1399,32 @@ const endingSignIn = (livesMs: number): Query => async (sql) => (sql.includes("a
   ? [{ id: USER, display_name: "Ada", locale: "ko", created_at: "2026-01-02T03:04:05Z", expires_at: new Date(NOW.getTime() + livesMs).toISOString(), hits: 4, granted: 4 }]
   : []);
 
-// With AUTH_CACHE_TTL=0 nothing is cached, so the second request reads the token again.
-for (const [when, cacheTtl] of [["while it is still cached", "5"], ["when the token is read again", "0"]] as const) {
-  test(`a sign-in that expired is a 401 ${when}`, async () => {
-    resetLimits();
-    let now = NOW;
-    const d = deps(endingSignIn(2000), { now: () => now });
-    const settings = { ...env(), AUTH_CACHE_TTL: cacheTtl };
-    assert.equal((await handle(me(), settings, d)).status, 200);
-    now = new Date(NOW.getTime() + 3000);
-    const after = await handle(me(), settings, d);
-    assert.equal(after.status, 401);
-    assert.equal((await readJson<{ error: { code: string } }>(after)).error.code, "TOKEN_EXPIRED");
-  });
-}
+test("a sign-in that expired is a 401 when the token is read again", async () => {
+  resetLimits();
+  let now = NOW;
+  const d = deps(endingSignIn(2000), { now: () => now });
+  assert.equal((await handle(me(), env(), d)).status, 200);
+  now = new Date(NOW.getTime() + 3000);
+  const after = await handle(me(), env(), d);
+  assert.equal(after.status, 401);
+  assert.equal((await readJson<{ error: { code: string } }>(after)).error.code, "TOKEN_EXPIRED");
+});
 
 test("a database error while the token is read again is a 500, not a signed-in answer", async () => {
   resetLimits();
-  const settings = { ...env(), AUTH_CACHE_TTL: "0" };
   let down = false;
   const ok = endingSignIn(3_600_000);
   const d = deps(async (sql, params) => {
     if (down) {throw new Error("db down");}
     return ok(sql, params);
   });
-  assert.equal((await handle(me(), settings, d)).status, 200);
+  assert.equal((await handle(me(), env(), d)).status, 200);
   down = true;
-  const failed = await handle(me(), settings, d);
+  const failed = await handle(me(), env(), d);
   assert.equal(failed.status, 500);
   const body = await failed.text();
   assert.match(body, /INTERNAL/);
   assert.doesNotMatch(body, /Ada|db down/);
-});
-
-test("a full sign-in cache drops the oldest entry", () => {
-  const cache = createIsolateCache();
-  const user = { id: USER, displayName: "Ada", locale: "ko", createdAt: "", accountType: "PERSONAL", companyId: null, companyRole: null, email: "", provider: "", plan: "FREE", expiresAtMs: 0 } as const;
-  for (let i = 0; i <= 1024; i += 1) {cache.putAuth(`hash-${i}`, user, 0, 1000);}
-  assert.equal(cache.getAuth("hash-0", 1), undefined);
-  assert.equal(cache.getAuth("hash-1024", 1)?.id, USER);
 });
 
 test("when the shared counter cannot be read this isolate still stops at the limit", async () => {

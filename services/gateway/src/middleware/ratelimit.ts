@@ -3,7 +3,6 @@
  * ratelimit-leases.ts, so a grant, a spend, and a waitUntil return see the same numbers.
  */
 
-import { createIsolateCache } from "./cache.ts";
 import type { Deps } from "../types.ts";
 import { remoteHits, leases, streams, MAX_LEASE, LEASE_TTL_MS, armRelease } from "./ratelimit-leases.ts";
 import type { Lease } from "./ratelimit-leases.ts";
@@ -12,7 +11,6 @@ import type { Row } from "./ratelimit-sql.ts";
 import { ignored } from "../ignored.ts";
 
 const hits = new Map<string, Array<number>>();
-export const isolate = createIsolateCache();
 
 // Reads stop this far under the shared cap so a burst of GETs leaves room
 // for Python writes on the same `user:{id}:{minute}` row.
@@ -26,7 +24,6 @@ export function resetLimits(): void {
   remoteHits.clear();
   leases.clear();
   streams.clear();
-  isolate.reset();
 }
 export function allow(key: string, limit: number, windowMs: number, nowMs: number): boolean {
   const list = hits.get(key) ?? [];
