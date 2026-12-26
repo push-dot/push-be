@@ -292,3 +292,37 @@ test("a purchase notice beside the account's deletion: in every order the period
   }
   assert.deepEqual(wrong, []);
 });
+
+// Everything the two notices leave: the ledger rows, the plan, the subscription and what was recorded for a person.
+const left = async (made: Named) => ({
+  credits: await credits(made.user),
+  balance: Number((await rows("SELECT balance_after FROM billing_ledger WHERE user_id = $1 ORDER BY seq DESC LIMIT 1", [made.user.id]))[0]?.balance_after ?? 0),
+  plan: (await account(made.user))[0],
+  subscription: (await stored(made.it))?.[3],
+  records: (await records(made.it)).map((line) => line.split("reason=")[1]),
+});
+
+const booked = { credits: [PRO], balance: PRO, plan: "PRO", subscription: "ACTIVE", records: [] };
+// A refund leaves the credits of a period already booked; a period refunded before its booking is never booked.
+const refunded = { ...booked, plan: "FREE", subscription: "CANCELED" };
+const neverBooked = { ...refunded, credits: [], balance: 0 };
+
+const noticed = (made: Named, type: string) => (type === "REFUND" ? { ...made.it, revoked: Date.now() } : made.it);
+
+for (const [name, first, second, states] of [
+  ["a second notice", "SUBSCRIBED", "SUBSCRIBED", [booked]],
+  ["its refund", "SUBSCRIBED", "REFUND", [refunded, neverBooked]],
+  ["its purchase", "REFUND", "SUBSCRIBED", [refunded, neverBooked]],
+] as const) {
+  test(`a ${first} notice beside ${name}: every order ends as one of the two in turn`, { skip: SKIP }, async (t) => {
+    for (const { at, statement, held, free, errors, made } of await everyOrder(db!.pg, namedSale,
+      (made: Named, side: Side) => notify(first, noticed(made, first), undefined, {}, side),
+      (made: Named, side: Side) => notify(second, noticed(made, second), undefined, {}, side))) {
+      const state = await left(made);
+      const line = `${first} held before ${at} "${statement}": held ${held}, ${second} ${free}, ${JSON.stringify(state)}; ${errors.join(" | ")}`;
+      t.diagnostic(line);
+      assert.deepEqual([held, free], [200, 200], line);
+      assert.ok((states as ReadonlyArray<object>).some((allowed) => JSON.stringify(allowed) === JSON.stringify(state)), line);
+    }
+  });
+}
