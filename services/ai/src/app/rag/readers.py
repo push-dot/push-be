@@ -4,19 +4,22 @@ import json
 import logging
 import re
 import zipfile
+from decimal import Decimal
 from typing import Any, Final
 from urllib.parse import unquote
 from uuid import UUID
 from xml.etree import ElementTree
 
-from app.domain.sensitive_numbers import mask_sensitive
+from app.domain.sensitive_numbers import SENSITIVE_KINDS, mask_sensitive
 from app.infrastructure.files import stored_bytes
+from app.ingest.inside import read_inside
 from app.ingest.pdf_check import pdf_holds_files
 from app.ingest.pdf_text import read_pdf_raw
 from app.ingest.text_quality import assess_text_quality
 
 DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 _W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+_BODY: Final = "word/document.xml"
 # Uncompressed cap: a 20 MB upload can otherwise inflate to gigabytes (zip bomb).
 MAX_DOCX_XML: Final = 10 << 20
 
@@ -26,7 +29,7 @@ class DocxTooLarge(ValueError):
 
 
 # Parts of a DOCX that hold no text of the person.
-_NO_TEXT_PART: Final = re.compile(r"word/(styles|settings|websettings|fonttable|numbering|theme/|fonts/)")
+_NO_TEXT_PART: Final = re.compile(r"(word|xl|ppt)/(styles|settings|websettings|fonttable|numbering|theme/|fonts/)")
 _RUN_TAGS: Final = frozenset({"t", "delText", "instrText"})
 # Attributes that hold text: a simple field code and the description of a picture or a text box.
 _TEXT_ATTRIBUTES: Final = frozenset({"instr", "descr", "title"})
@@ -62,22 +65,34 @@ def docx_text(data: bytes) -> str:
 
 
 # Parts that are files of their own. Printer settings are the printer's, not a file of the person.
-_HELD_PART: Final = re.compile(r"^word/(embeddings|activex)/|\.(bin|xlsx|docx|pptx|pdf)$", re.IGNORECASE)
+_HELD_PART: Final = re.compile(r"^(word|xl|ppt)/(embeddings|activex)/|\.(bin|xlsx|docx|pptx|pdf)$", re.IGNORECASE)
 _PRINTER_PART: Final = re.compile(r"(^|/)printersettings\d*\.bin$", re.IGNORECASE)
 
 
+def held_parts(archive: zipfile.ZipFile) -> list[zipfile.ZipInfo]:
+    """The files inside a document."""
+    return [info for info in archive.infolist() if _HELD_PART.search(info.filename)
+            and not _PRINTER_PART.search(info.filename) and not info.is_dir()]
+
+
 def docx_holds_files(data: bytes) -> bool:
-    """A file inside the document, which nobody reads."""
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
-        return any(_HELD_PART.search(name) and not _PRINTER_PART.search(name) and not name.endswith("/")
-                   for name in archive.namelist())
+        return bool(held_parts(archive))
+
+
+def _plain_number(value: str) -> str:
+    """A cell stores a long number as 9.00101123457E12: its plain digits, where they make 13 to 16."""
+    if not re.fullmatch(r"\s*\d(\.\d+)?[Ee]\+?1[2-5]\s*", value):
+        return value
+    number = Decimal(value.strip())
+    return str(int(number)) if number == number.to_integral_value() else value
 
 
 def _holds_text(name: str) -> bool:
     lower = name.lower()
     if lower.endswith(".rels"):
         return True
-    return (lower.startswith(("word/", "docprops/", "customxml/")) and lower.endswith(".xml")
+    return (lower.startswith(("word/", "xl/", "ppt/", "docprops/", "customxml/")) and lower.endswith(".xml")
             and not _NO_TEXT_PART.match(lower))
 
 
@@ -91,18 +106,18 @@ def _whole_part_text(name: str, root: ElementTree.Element) -> list[str] | None:
 
 
 def docx_hidden_and_other_text(data: bytes) -> tuple[str, str]:
-    """What docx_text leaves in the file, as (the text a page shows, everything else). Every XML part below word/,
-    docProps/ and customXml/ that can hold text of the person and every link target is read, and the size cap holds
+    """What docx_text leaves in the file, as (the text a page shows, everything else). Every XML part below word/ (or
+    xl/ and ppt/ of a workbook or slides), docProps/ and customXml/ that can hold text of the person and every link target is read, and the size cap holds
     for all of them together."""
     shown: list[str] = []
     other: list[str] = []
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
-        body = archive.getinfo("word/document.xml")
-        rest = sorted((i for i in archive.infolist() if i.filename != body.filename and _holds_text(i.filename)),
-                      key=lambda i: i.filename)
-        if sum(info.file_size for info in (body, *rest)) > MAX_DOCX_XML:
+        # The body first; a workbook and slides have none.
+        parts = sorted((i for i in archive.infolist() if i.filename == _BODY or _holds_text(i.filename)),
+                       key=lambda i: (i.filename != _BODY, i.filename))
+        if sum(info.file_size for info in parts) > MAX_DOCX_XML:
             raise DocxTooLarge("docx text is too large")
-        for info in (body, *rest):
+        for info in parts:
             root = _part_root(archive, info)
             whole = _whole_part_text(info.filename, root)
             if whole is not None:
@@ -110,19 +125,22 @@ def docx_hidden_and_other_text(data: bytes) -> tuple[str, str]:
                 continue
             for node in root.iter():
                 tag = _local(node.tag)
-                if tag == "p":
+                # A paragraph, and in a workbook a string with its formatted pieces.
+                if tag in ("p", "si", "is", "text"):
                     # Text boxes, drawings and formulas name their paragraphs and runs the same way.
                     runs = [n for n in node.iter() if _local(n.tag) in _RUN_TAGS and n.text]
                     visible = "".join(n.text or "" for n in runs if _local(n.tag) == "t")
-                    if info.filename != body.filename or node.tag != _W + "p":
+                    if info.filename != _BODY or node.tag != _W + "p":
                         shown.append(visible)
                     if any(_local(n.tag) == "delText" for n in runs):
                         # As it read before the change, so a number with one deleted digit is whole.
                         other.append("".join(n.text or "" for n in runs if _local(n.tag) != "instrText"))
                     other.append("".join(n.text or "" for n in runs if _local(n.tag) == "instrText"))
+                    other.append(node.text or "")
                 elif tag not in _RUN_TAGS and tag not in _MEASURES and node.text and node.text.strip():
-                    other.append(node.text)
-                other.extend(value for key, value in node.attrib.items() if _local(key) in _TEXT_ATTRIBUTES)
+                    other.append(_plain_number(node.text) if tag == "v" else node.text)
+                other.extend(value for key, value in node.attrib.items()
+                             if _local(key) in _TEXT_ATTRIBUTES or (tag, key) == ("sheet", "name"))
     return "\n".join(line for line in shown if line).strip(), "\n".join(line for line in other if line).strip()
 
 
@@ -143,24 +161,27 @@ async def read_source(query: Any, source_id: UUID) -> dict[str, Any] | None:
                 "text_quality": assess_text_quality(str(ocr_text))}
     mime = row["mime_type"]
     data = await stored_bytes(row)
-    holds_files = False
+    has_files = False
     try:
         if mime == "application/pdf":
             raw = await read_pdf_raw(data)
-            holds_files = await pdf_holds_files(data)
+            has_files = await pdf_holds_files(data)
         elif mime == DOCX:
             raw = await asyncio.to_thread(docx_text, data)
-            holds_files = await asyncio.to_thread(docx_holds_files, data)
+            has_files = await asyncio.to_thread(docx_holds_files, data)
         else:
             raw = data.decode("utf-8", errors="replace")
     except Exception as exc:
         logging.getLogger(__name__).warning(
             "source not readable for search: %s", type(exc).__name__)
         raw = ""
+    unread, inside = await read_inside(data) if has_files else (False, "")
     text, kinds = mask_sensitive(raw)
+    inner, inner_kinds = mask_sensitive(inside)
+    kinds = [kind for kind in SENSITIVE_KINDS if kind in kinds or kind in inner_kinds]
     return {"user_id": row["user_id"], "text": text,
-            "text_quality": assess_text_quality(text), "resident_number": text != raw, "kinds": kinds,
-            "holds_files": holds_files}
+            "text_quality": assess_text_quality(text), "resident_number": text != raw or inner != inside,
+            "kinds": kinds, "holds_files": unread}
 
 
 async def read_posting(query: Any, posting_id: UUID) -> dict[str, Any] | None:

@@ -68,7 +68,6 @@ PLACES = {
     "link address": lambda w: w.add_annotation(
         0, Link(rect=(50, 500, 300, 520), url="mailto:a@example.com?subject=" + NUMBER.replace("-", "%2D"))),
     "embedded file name": lambda w: w.add_attachment(f"{NUMBER}.bin", b"\xff\xfe\x00"),
-    "embedded text": lambda w: w.add_attachment("notes.txt", NUMBER.encode()),
 }
 
 

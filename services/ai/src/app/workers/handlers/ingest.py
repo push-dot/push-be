@@ -14,6 +14,7 @@ from app.framework.profile_draft_llm import parse_profile_draft_llm
 from app.harness.consent import TRANSFER_CODES
 from app.infrastructure.files import stored_bytes
 from app.infrastructure.store_evidence import AttachmentStore, SourceStore
+from app.ingest.inside import read_inside
 from app.ingest.pdf_check import pdf_holds_files
 from app.ingest.pdf_text import read_pdf_raw
 from app.ingest.text_quality import UNREADABLE, assess_text_quality
@@ -274,7 +275,8 @@ def make_ingest(query: Callable[[], Any], store: RagNodeStore, ingestor: Ingesto
             except Exception:
                 return {"checked": False}
             masked = mask_sensitive_numbers(raw)
-            if masked != raw or (masked.strip() and await pdf_holds_files(content)):
+            unread, inside = await read_inside(content) if await pdf_holds_files(content) else (False, "")
+            if masked != raw or mask_sensitive_numbers(inside) != inside or (masked.strip() and unread):
                 await _attachments(query).drop_original(attachment_id, masked)
             return {"checked": True}
         if payload.get("evidenceId"):

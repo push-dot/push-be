@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
+from app.ingest.inside import read_inside
 from app.ingest.pdf_check import looked_at, not_read
 from app.rag.readers import DocxTooLarge, docx_hidden_and_other_text, docx_holds_files, docx_text
 
@@ -19,10 +20,11 @@ def _read(data: bytes) -> tuple[str, str, bool]:
 
 async def check_docx(data: bytes) -> dict[str, Any]:
     try:
-        text, shown, holds_files = await asyncio.to_thread(_read, data)
+        text, shown, has_files = await asyncio.to_thread(_read, data)
     except DocxTooLarge:
         return not_read("TOO_LONG")
     except Exception:  # A broken archive or XML raises many kinds; none of them may pass the file on.
         return not_read("LOCKED_OR_DAMAGED")
     # File properties alone do not make a file readable: a DOCX of pictures has them too.
-    return looked_at(text, False, shown, holds_files)
+    unread, inside = await read_inside(data) if has_files else (False, "")
+    return looked_at(text, False, shown, unread, inside)
