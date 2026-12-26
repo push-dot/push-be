@@ -307,3 +307,23 @@ for (const [name, fixture] of [["comment", comment], ["offer message", offerMess
     assert.equal(await call.told(), 1);
   });
 }
+
+test("a key whose run wrote its row and then failed answers 409 on the retry, and keeps that answer", skip, async () => {
+  const call = await comment();
+  const key = randomUUID();
+  const real = db!.queryAs(call.user, false, true);
+  const failed = await db!.call(call.user, "POST", call.path, call.body(), {
+    query: async (sql, params) => {
+      if (sql.includes("notifications")) {throw new Error("the database went away");}
+      return real(sql, params);
+    },
+  }, { realKeys: true, headers: { "idempotency-key": key } });
+  assert.equal(failed.status, 500);
+  assert.equal(await call.count(), 1, "the row is written");
+  for (const attempt of ["retried", "replayed"]) {
+    const again = await send(call, key);
+    assert.deepEqual([again.status, again.error?.code], [409, "IDEMPOTENCY_CONFLICT"], `${attempt}: ${JSON.stringify(again.body)}`);
+    assert.match(JSON.stringify(again.body), /its answer was not kept/, attempt);
+  }
+  assert.equal(await call.count(), 1);
+});

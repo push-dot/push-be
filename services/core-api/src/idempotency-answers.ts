@@ -1,4 +1,4 @@
-import { isUnique, one, query } from "./db.ts";
+import { isUnique, takenBy, one, query } from "./db.ts";
 import { HttpError, errorOf, errorResponse, parseUuid, uuid5Url } from "./http.ts";
 import type { Ctx } from "./types.ts";
 import { errorForLog } from "./error-log.ts";
@@ -139,8 +139,8 @@ export async function idempotent(ctx: Ctx, path: string, route: (ctx: Ctx, path:
   try {
     response = await route(live, path);
   } catch (error) {
-    // The run whose pending key this one took over had already written the row.
-    if (tookOver && isUnique(error)) {
+    // An earlier run of this key, taken over or failed and released, had already written the row.
+    if ((tookOver && isUnique(error)) || takenBy(error, live.rowId ?? "")) {
       const refusal = notKept(ctx.rid);
       await keepAnswer(ctx, id, refusal.status, new Uint8Array(await refusal.clone().arrayBuffer()), [...refusal.headers.entries()]);
       return refusal;
