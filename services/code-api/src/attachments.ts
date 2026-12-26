@@ -7,7 +7,8 @@
 
 import { attachmentKey } from "./blobs.ts";
 import type { BlobBucket } from "./blobs.ts";
-import { maskSensitive, maskSensitiveNumbers, removalReason } from "../../../packages/contracts/src/sensitive-numbers.ts";
+import { maskSensitive, maskSensitiveNumbers } from "../../../packages/contracts/src/sensitive-numbers.ts";
+import { removalReason } from "../../../packages/contracts/src/sensitive-kinds.ts";
 import type { SensitiveKind } from "../../../packages/contracts/src/sensitive-numbers.ts";
 import { notReadMessage, scannedPageMessage } from "../../../packages/contracts/src/upload-messages.ts";
 import type { PdfCheck } from "./core-runs.ts";

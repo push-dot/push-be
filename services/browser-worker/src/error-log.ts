@@ -4,6 +4,8 @@
  * core-api, gateway, code-api and browser-worker have the same file; a test in core-api compares them.
  */
 
+import { maskSensitiveNumbers } from "../../../packages/contracts/src/sensitive-numbers.ts";
+
 export type ErrorDetail = { type: string; code: string; at: Array<string> };
 
 const NAME = /^[A-Za-z_$][\w$]{0,63}$/;
@@ -55,4 +57,44 @@ export const errorDetail = (error: unknown): ErrorDetail => ({
 export const errorForLog = (error: unknown): string => {
   const { type, code, at } = errorDetail(error);
   return [type, code, at.length > 0 ? `at ${at.join(" < ")}` : ""].filter(Boolean).join(" ");
+};
+
+// A trace or commit id in hex: its digit runs can read as a card or a registration number.
+const HEX_ID = /(?<![0-9a-z])(?=[0-9]*[a-f])[0-9a-f]{16,}(?![0-9a-z])/g;
+
+/** A log or report line with its sensitive numbers hidden and its ids as they were. */
+export const maskForLog = (text: string): string => {
+  const masked = maskSensitiveNumbers(text);
+  if (masked === text || masked.length !== text.length) {return masked;}
+  let out = masked;
+  for (const { 0: id, index } of text.matchAll(HEX_ID)) {out = out.slice(0, index) + id + out.slice(index + id.length);}
+  return out;
+};
+
+/** A JSON text with every string of it masked. */
+export const maskedJson = (json: string): string =>
+  JSON.stringify(JSON.parse(json, (_key, value: unknown) => (typeof value === "string" ? maskForLog(value) : value)));
+
+/** What a console call writes: an error only as its places, anything else that is no text as JSON. */
+const shown = (value: unknown): string => {
+  if (typeof value === "string") {return maskForLog(value);}
+  if (value instanceof Error) {return errorForLog(value);}
+  try {
+    return maskedJson(JSON.stringify(value) ?? "null");
+  } catch {
+    return "[not shown]";
+  }
+};
+
+type Lines = Pick<Console, "log" | "info" | "warn" | "error">;
+const masking = new WeakSet<Lines>();
+
+/** Where every log line of a Worker is made: each service calls this once, when it starts. */
+export const maskLogs = (target: Lines = console): void => {
+  if (masking.has(target)) {return;}
+  masking.add(target);
+  for (const level of ["log", "info", "warn", "error"] as const) {
+    const write = target[level].bind(target);
+    target[level] = (...args: Array<unknown>): void => { write(...args.map((arg) => shown(arg))); };
+  }
 };

@@ -15,7 +15,7 @@ from langgraph.errors import GraphBubbleUp
 from pydantic import BaseModel, BeforeValidator
 
 from app.domain.errors import DomainError
-from app.domain.sensitive_numbers import mask_sensitive_numbers_in
+from app.domain.sensitive_values import mask_sensitive_numbers_in
 from app.framework.log_event import TOOL_RETRIED, log_event
 from app.harness.core_client import CoreError
 from app.harness.policy import Exposure, Tier

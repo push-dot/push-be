@@ -1,4 +1,5 @@
-import { maskSensitiveNumbers, removalReason } from "../../../../packages/contracts/src/sensitive-numbers.ts";
+import { maskSensitiveNumbers } from "../../../../packages/contracts/src/sensitive-numbers.ts";
+import { removalReason } from "../../../../packages/contracts/src/sensitive-kinds.ts";
 import { isUnique, one, query } from "../db.ts";
 import type { Query } from "../db.ts";
 import { attachmentObjectKey, objectKeyOf, readFile, requireFilesBucket } from "../files.ts";

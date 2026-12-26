@@ -9,11 +9,10 @@ becomes one "*", everything between them stays.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
 from math import inf
-from typing import Any
 from urllib.parse import unquote_to_bytes
 
 SENSITIVE_KINDS = ("RESIDENT_NUMBER", "PASSPORT", "DRIVER_LICENCE", "CARD", "CARD_CODE", "ACCOUNT", "HEALTH_INSURANCE")
@@ -44,13 +43,9 @@ def _fold_table() -> dict[int, str]:
     table = {code: chr(code - 0xFEE0) for code in range(0xFF01, 0xFF5F)}
     table |= {code: str((code - 0x1D7CE) % 10) for code in range(0x1D7CE, 0x1D800)}
     table |= {base + digit: str(digit) for base in (0x660, 0x6F0) for digit in range(10)}
-    for sign, codes in (
-        ("-", (*range(0x2010, 0x2016), 0x2212, 0x30FC, 0xFE58, 0xFE63, 0xFF70)),
-        (".", (0xB7, 0x30FB, 0x2024)),
-        ("/", (0x2215,)),
-        ("~", (0x223C, 0x301C)),
-        (" ", (0x09, 0xA0, 0x1680, *range(0x2000, 0x200B), 0x202F, 0x205F, 0x3000)),
-    ):
+    spaces = (0x09, 0xA0, 0x1680, *range(0x2000, 0x200B), 0x202F, 0x205F, 0x3000)
+    for sign, codes in (("-", (*range(0x2010, 0x2016), 0x2212, 0x30FC, 0xFE58, 0xFE63, 0xFF70)), (".", (0xB7, 0x30FB, 0x2024)),
+                        ("/", (0x2215,)), ("~", (0x223C, 0x301C)), (" ", spaces)):
         table |= dict.fromkeys(codes, sign)
     return table
 
@@ -90,8 +85,7 @@ _LICENCE_WORD = _rule(r"면허|licen[cs]e", re.IGNORECASE)
 _CARD_WORD = _rule(r"카드|card", re.IGNORECASE)
 _ACCOUNT_WORD = _rule(r"계좌|account|은행|뱅크|bank", re.IGNORECASE)
 _HEALTH_WORD = _rule(r"건강 ?보험")
-_SHORT_BANK = _rule(
-    r"(?:국민|신한|하나|우리|기업|농협|수협|신협|새마을|우체국|씨티|케이|토스|카카오|부산|대구|광주|전북|경남|제주|산업)[ :|\n]{0,3}\Z")
+_SHORT_BANK = _rule(r"(?:국민|신한|하나|우리|기업|농협|수협|신협|새마을|우체국|씨티|케이|토스|카카오|부산|대구|광주|전북|경남|제주|산업)[ :|\n]{0,3}\Z")
 # How far before a number its word may stand.
 _CONTEXT = 12
 
@@ -160,6 +154,28 @@ def _luhn(digits: str) -> bool:
 _RESIDENT = _rule(rf"{_HEAD}(\d{{6}}|\d\d[ -]\d\d[ -]\d\d|\d(?:[ \n\r|-]{{1,3}}\d){{5}}){_SEP}\d(?:{_SEP}\d){{6}}{_TAIL}")
 _BACK_HALF = _rule(r"뒷 ?자리[^\d\n]{0,8}(?<!\d)([1-8]\d{6})(?!\d)")
 _ONE_BY_ONE = _rule(r"\d \d \d")
+# Digits with any mix of blanks, line ends and signs between them. Possessive, so a search stays linear.
+_LOOSE = _rule(r"(?<!\d)\d(?:[ \n\r|._~/-]{0,8}\d)*+")
+_LOOSE_SIGNS = _rule(r"[ \n\r|._~/-]+")
+_WRITTEN_DATE = _rule(r"(?:19|20)\d\d[ -]{1,3}(?:0?[1-9]|1[0-2])[ -]{1,3}(?:0?[1-9]|[12]\d|3[01])(?!\d)")
+_LOOSE_PHONE = _rule(r"0(?:1[016789]|2|[3-6][1-5]|70|80|50\d)\d{7,8}")
+
+
+def _loose(text: str, least: int) -> Iterator[tuple[re.Match[str], list[int]]]:
+    """Each run of at least `least` digits, with the places of its first 14: they stand within its first 130 characters."""
+    for match in _LOOSE.finditer(text):
+        if match.end() - match.start() >= least:
+            places = _digits_at(text, match.start(), min(match.end(), match.start() + 130))[:14]
+            if len(places) >= least:
+                yield match, places
+
+
+def _behind(text: str, words: re.Pattern[str], count: int) -> Iterator[tuple[re.Match[str], list[int], float]]:
+    """A run of exactly `count` digits behind the word of its kind."""
+    for match, places in _loose(text, count) if words.search(text) else ():
+        near = _nearest(words, _before(text, match.start()))
+        if len(places) == count and near <= _CONTEXT:
+            yield match, places, near
 
 
 def _residents(text: str, now: datetime) -> list[_Found]:
@@ -168,15 +184,20 @@ def _residents(text: str, now: datetime) -> list[_Found]:
         start, end = match.span()
         digits = _only_digits(match[0])
         # Digits typed one by one that go on to either side are a longer number.
-        if _ONE_BY_ONE.match(match[0]) and (
-            _rule(r"\d \Z").search(text[max(0, start - 2):start]) or _rule(r" \d").match(text, end)
-        ):
+        if _ONE_BY_ONE.match(match[0]) and (_rule(r"\d \Z").search(text[max(0, start - 2):start]) or _rule(r" \d").match(text, end)):
             continue
         near = _nearest(_RESIDENT_WORD, _before(text, start))
-        plain = (_is_birthday(digits, digits[6], now) and not _is_company(digits)
-                 and not (len(match[0]) == 13 and _is_clock(digits, now)))
+        plain = _is_birthday(digits, digits[6], now) and not _is_company(digits) and not (len(match[0]) == 13 and _is_clock(digits, now))
         if near <= _CONTEXT or plain:
             found.append(_Found("RESIDENT_NUMBER", start, end, _digits_at(text, start, end)[-6:], near))
+    for match, places in _loose(text, 13):
+        start, end = match.start(), places[12] + 1
+        digits = "".join(text[place] for place in places[:13])
+        near = _nearest(_RESIDENT_WORD, _before(text, start))
+        # Without its word the run has to be these 13 digits and no more: a column of a table goes on.
+        plain = len(places) == 13 and _is_birthday(digits, digits[6], now) and not _is_company(digits) and not _is_clock(digits, now)
+        if near <= _CONTEXT or plain:
+            found.append(_Found("RESIDENT_NUMBER", start, end, places[7:13], near))
     for match in _BACK_HALF.finditer(text):
         start, end = match.span(1)
         lead = text[max(0, start - 40):start]
@@ -208,6 +229,9 @@ def _passports(text: str) -> list[_Found]:
         near = _nearest(_PASSPORT_WORD, _before(text, match.start()))
         if near <= _CONTEXT:
             found.append(_passport(text, match, near))
+    for match, places, near in _behind(text, _PASSPORT_WORD, 9):
+        if not _WRITTEN_DATE.match(match[0]):
+            found.append(_Found("PASSPORT", *match.span(), places[1:], near))
     return found
 
 
@@ -223,8 +247,7 @@ def _not_a_number(written: str) -> bool:
 
 
 _LICENCE = _rule(rf"{_HEAD}(?:1[1-9]|2[0-8]){_GAP}\d\d{_GAP}\d{{6}}{_GAP}\d\d{_TAIL}")
-_LICENCE_REGION = _rule(
-    r"(?:서울|부산|대구|인천|광주|대전|울산|경기|강원|충북|충남|전북|전남|경북|경남|제주)[ -]{0,3}"
+_LICENCE_REGION = _rule(r"(?:서울|부산|대구|인천|광주|대전|울산|경기|강원|충북|충남|전북|전남|경북|경남|제주)[ -]{0,3}"
     rf"(\d\d{_GAP}\d{{6}}{_GAP}\d\d){_TAIL}")
 _LICENCE_BARE = _rule(rf"{_HEAD}\d{{12}}{_TAIL}")
 
@@ -244,8 +267,7 @@ def _licences(text: str) -> list[_Found]:
     return found
 
 
-_CARD = _rule(
-    rf"{_HEAD}(?<!\+)(?:\d{{14,16}}|\d{{4}}{_GAP}\d{{4}}{_GAP}\d{{4}}{_GAP}\d{{4}}"
+_CARD = _rule(rf"{_HEAD}(?<!\+)(?:\d{{14,16}}|\d{{4}}{_GAP}\d{{4}}{_GAP}\d{{4}}{_GAP}\d{{4}}"
     rf"|\d{{4}}{_GAP}\d{{6}}{_GAP}\d{{4,5}}|\d(?:[ \n\r|-]\d){{15}}){_TAIL}")
 # A card issued here: 16 digits from 9 in four groups of four count with a wrong check digit too.
 _LOCAL_CARD = _rule(r"9\d{3}(?:[ -]\d{4}){3}")
@@ -266,23 +288,21 @@ def _cards(text: str, now: datetime) -> list[_Found]:
 
 # Only a colon, a particle or "번호" may stand between these words and their value.
 _LINK_WORD = r"(?:번호)?[ \n\r|:=]{0,4}(?:[는은이가][ ]{0,2})?"
-_CODES = (
-    _rule(rf"(?:cvc2?|cvv2?){_LINK_WORD}(\d{{3,4}}){_TAIL}", re.IGNORECASE),
-    _rule(
-        rf"(?:유효 ?기간|valid ?thru|good ?thru|expiry){_LINK_WORD}"
-        rf"((?:0[1-9]|1[0-2])(?:[ ]{{0,2}}-[ ]{{0,2}}(?:20)?\d\d|\d\d)){_TAIL}", re.IGNORECASE),
-)
+_CODES = (_rule(rf"(?:cvc2?|cvv2?){_LINK_WORD}(\d{{3,4}}){_TAIL}", re.IGNORECASE),
+          _rule(rf"(?:유효 ?기간|valid ?thru|good ?thru|expiry){_LINK_WORD}"
+                rf"((?:0[1-9]|1[0-2])(?:[ ]{{0,2}}-[ ]{{0,2}}(?:20)?\d\d|\d\d)){_TAIL}", re.IGNORECASE))
 
 
 def _card_codes(text: str) -> list[_Found]:
-    return [_Found("CARD_CODE", *match.span(1), _digits_at(text, *match.span(1)), 0)
-            for rule in _CODES for match in rule.finditer(text)]
+    return [_Found("CARD_CODE", *match.span(1), _digits_at(text, *match.span(1)), 0) for rule in _CODES for match in rule.finditer(text)]
 
 
 _ACCOUNT = _rule(rf"{_HEAD}\d{{1,16}}(?:(?:-[ ]?\n?| )\d{{1,16}}){{0,7}}{_TAIL}")
 _PHONE = _rule(r"(?:01[016789]-?\d{3,4}-?\d{4}|0(?:2|[3-6][1-5]|70|80|50\d)-\d{3,4}-\d{4})")
 _COMPANY_NUMBER = _rule(r"\d{3}-\d\d-\d{5}")
 _WON = _rule(r" ?원")
+# Beside a word for an account a line end parts the groups of one number too.
+_ACCOUNT_LINES = _rule(rf"{_HEAD}\d{{1,16}}(?:(?:-[ ]?\n?| ?\r?\n ?| )\d{{1,16}}){{0,7}}{_TAIL}")
 
 
 def _is_company_number(written: str) -> bool:
@@ -294,22 +314,28 @@ def _is_company_number(written: str) -> bool:
     return (10 - (total + digits[8] * 5 // 10) % 10) % 10 == digits[9]
 
 
-def _accounts(text: str) -> list[_Found]:
+def _accounts(text: str, hidden: set[int]) -> list[_Found]:
     found = []
-    for match in _ACCOUNT.finditer(text):
+    crossing = _ACCOUNT_LINES.finditer(text) if "\n" in text and _ACCOUNT_WORD.search(text) else ()
+    lines = (match for match in crossing
+             if len(match[0]) >= 10 and "\n" in match[0] and _nearest(_ACCOUNT_WORD, _before(text, match.start())) <= _CONTEXT)
+    for match in (*_ACCOUNT.finditer(text), *lines):
         start, end = match.span()
-        written = match[0].replace(" ", "").replace("\n", "")
+        if end - start < 10:
+            continue
+        written = match[0].replace(" ", "").replace("\r", "").replace("\n", "")
         if (not 10 <= len(_only_digits(written)) <= 16 or _PHONE.fullmatch(written) or _not_a_number(match[0])
                 or _is_company_number(written)
-                or _WON.match(text, end) or (start and text[start - 1] == "+")):
+                # An amount is written whole; a number with 원 behind it and parted into groups is no amount.
+                or (written == match[0] and "-" not in written and _WON.match(text, end)) or (start and text[start - 1] == "+")):
             continue
         lead = _before(text, start)
         near = _nearest(_ACCOUNT_WORD, lead)
         if near > _CONTEXT and "-" in written and _SHORT_BANK.search(lead):
             near = 0
-        # A word after the number counts only when no other word before it says what the number is.
+        # A word after the number: not where another word before it and that word's own rule name the number.
         others = (_RESIDENT_WORD, _PASSPORT_WORD, _LICENCE_WORD, _CARD_WORD, _HEALTH_WORD)
-        if near > _CONTEXT and not any(_nearest(words, lead) <= _CONTEXT for words in others):
+        if near > _CONTEXT and not (any(_nearest(words, lead) <= _CONTEXT for words in others) and hidden.intersection(range(start, end))):
             word = _ACCOUNT_WORD.search(text[end:end + _CONTEXT + 8].split("\n")[0])
             if word and word.start() <= _CONTEXT:
                 near = word.start()
@@ -327,12 +353,15 @@ def _insurances(text: str) -> list[_Found]:
         near = _nearest(_HEALTH_WORD, _before(text, match.start()))
         if near <= _CONTEXT and not _not_a_number(match[0]):
             found.append(_Found("HEALTH_INSURANCE", *match.span(), _digits_at(text, *match.span()), near))
+    for match, places, near in _behind(text, _HEALTH_WORD, 11):
+        if not _LOOSE_PHONE.fullmatch(_LOOSE_SIGNS.sub("", match[0])) and not _not_a_number(_LOOSE_SIGNS.sub("-", match[0])):
+            found.append(_Found("HEALTH_INSURANCE", *match.span(), places, near))
     return found
 
 
 def _search(text: str, now: datetime) -> list[_Found]:
-    return [*_residents(text, now), *_passports(text), *_licences(text), *_cards(text, now), *_card_codes(text),
-            *_accounts(text), *_insurances(text)]
+    found = [*_residents(text, now), *_passports(text), *_licences(text), *_cards(text, now), *_card_codes(text), *_insurances(text)]
+    return [*found, *_accounts(text, {place for find in found for place in find.hide})]
 
 
 def _order(find: _Found) -> int:
@@ -428,8 +457,7 @@ def _cuts(folded: _Folded, finds: Iterable[_Found]) -> list[tuple[int, int, int]
             for find in finds for place in find.hide]
 
 
-# A link ends at white space, a quote, a bracket, a bar or a comma.
-_LINK = re.compile(r"""https?://[^\s"'<>()\[\]{}|`,]+""")
+_LINK = re.compile(r"""https?://[^\s"'<>()\[\]{}|`,]+""")  # ends at white space, a quote, a bracket, a bar or a comma
 # An id a program made. Its digit groups can read as a card or a registration number.
 _UUID = _rule(r"(?<![0-9a-f])[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?![0-9a-f])", re.IGNORECASE)
 _ANY_DIGIT = re.compile(r"\d")
@@ -468,21 +496,5 @@ def mask_sensitive(text: str, now: datetime | None = None) -> tuple[str, list[st
     return "".join(parts), [kind for kind in SENSITIVE_KINDS if kind in kinds]
 
 
-def removal_reason(kinds: list[str]) -> str:
-    """What is stored as the reason an original is gone."""
-    return "RESIDENT_NUMBER" if all(kind == "RESIDENT_NUMBER" for kind in kinds) else "SENSITIVE_NUMBER"
-
-
 def mask_sensitive_numbers(text: str, now: datetime | None = None) -> str:
     return mask_sensitive(text, now)[0]
-
-
-def mask_sensitive_numbers_in(value: Any, now: datetime | None = None) -> Any:
-    """The same for every string inside a JSON value; anything else comes back as it is."""
-    if isinstance(value, str):
-        return mask_sensitive_numbers(value, now)
-    if isinstance(value, dict):
-        return {key: mask_sensitive_numbers_in(item, now) for key, item in value.items()}
-    if isinstance(value, list):
-        return [mask_sensitive_numbers_in(item, now) for item in value]
-    return value

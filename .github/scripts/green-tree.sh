@@ -12,7 +12,7 @@ set -u
 : "${GITHUB_API_URL:=https://api.github.com}"
 
 # The job names of ci.yml that must have succeeded on develop.
-required='["test-ai (3.12)","test-ai (3.15)","lint-ai","lint-ts","test-gateway","test-db","test-browser","test-core","test-code-api","test-sms-api","test-vps","test-vps-logs","bundle-core","bundle-gateway","bundle-code-api","path-test-staging"]'
+required='["test-ai (3.12)","test-ai (3.15)","lint-ai","lint-ts","test-gateway","test-db","test-browser","test-core","test-code-api","test-sms-api","test-vps","test-vps-logs","test-reader","bundle-core","bundle-gateway","bundle-code-api","path-test-staging"]'
 
 answer() {
   echo "green-tree: $2" >&2

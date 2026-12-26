@@ -1,0 +1,23 @@
+[project]
+name = "picture-reader"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+    "rapidocr==3.10.1",
+    "onnxruntime==1.32.0",
+    "opencv-python-headless>=4.13",
+    "numpy>=2.4",
+    "pillow>=12",
+]
+
+[dependency-groups]
+dev = ["pytest>=9.2.0"]
+
+[tool.uv]
+# rapidocr asks for opencv-python, which needs a display library; the headless build is the same code.
+override-dependencies = ["opencv-python ; sys_platform == 'never'"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# The rule for numbers is the file of the AI service, not a copy.
+pythonpath = ["src", "proof", "../ai/src/app/domain"]
