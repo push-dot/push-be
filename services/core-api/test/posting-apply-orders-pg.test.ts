@@ -108,3 +108,12 @@ test("a repeat whose first try fails before the repeat has read it is told to tr
   const repeat = await second;
   assert.deepEqual([repeat.status, repeat.error?.code], [409, "IDEMPOTENCY_CONFLICT"]);
 });
+
+test("an application that was stored is answered 201 while the AI provider is blocked", skip, async () => {
+  const made = await prepare(twoKeys)();
+  const queryAs = db!.queryAs(made.user, false, true);
+  const res = await db!.call(made.user, "POST", `/postings/${made.posting}/apply`, {}, {
+    query: async (sql, params) => (sql.includes("FROM provider_blocks") ? { rows: [{ cause: "CREDIT" }], rowCount: 1 } : queryAs(sql, params)),
+  }, { headers: { "idempotency-key": made.keys[0] }, realKeys: true });
+  assert.deepEqual([res.status, await applications(made)], [201, 1]);
+});
