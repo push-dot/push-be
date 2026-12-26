@@ -26,7 +26,7 @@ MAX_WAITING = 5
 # Request bodies held at once, so that waiting ones do not take the memory of the model.
 MAX_HELD = 220 * 1024 * 1024
 RETRY_AFTER_SEC = 10
-READ_SECONDS = 20.0
+READ_SECONDS = 30.0
 
 
 def read_picture(reader: Reader, data: bytes) -> dict[str, Any]:
