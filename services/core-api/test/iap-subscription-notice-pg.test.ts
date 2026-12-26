@@ -9,6 +9,8 @@ import { resetLimits } from "../src/ratelimit.ts";
 import { appleChain, b64std, jws } from "../test-support/apple-chain.ts";
 import { botsPg } from "../test-support/bots-pg.ts";
 import type { BotsPg, Person } from "../test-support/bots-pg.ts";
+import { everyOrder } from "../test-support/orders.ts";
+import type { Side } from "../test-support/orders.ts";
 
 const URL_ = process.env.BILLING_PG_URL;
 const SKIP = URL_ ? false : "set BILLING_PG_URL to a migrated Postgres";
@@ -55,12 +57,12 @@ const verify = async (user: Person, it: Sale): Promise<string | number> => {
   return res.error?.code ?? res.status;
 };
 
-const notify = async (type: string, it: Sale, subtype?: string, extraEnv: Partial<CoreEnv> = {}): Promise<number> => {
+const notify = async (type: string, it: Sale, subtype?: string, extraEnv: Partial<CoreEnv> = {}, on?: Side): Promise<number> => {
   resetLimits();
   const signedPayload = await jws({ notificationType: type, subtype, data: { bundleId: BUNDLE, signedTransactionInfo: await transaction(it) } },
     chain.privateKey, { x5c: chain.x5c });
   const res = await handle(new Request("https://core.example/api/v1/billing/webhook/app-store", { method: "POST", body: JSON.stringify({ signedPayload }) }),
-    { ...env, ...extraEnv }, { query: async (sql, params = []) => sql.includes("rate_limits") ? { rows: [{ hits: 1 }], rowCount: 1 } : db!.pg.query(sql, params), transaction: (work) => db!.pg.transaction!(work) });
+    { ...env, ...extraEnv }, { query: async (sql, params = []) => sql.includes("rate_limits") ? { rows: [{ hits: 1 }], rowCount: 1 } : (on?.wrap(db!.pg.query) ?? db!.pg.query)(sql, params), transaction: on?.deps.transaction ?? ((work) => db!.pg.transaction!(work)) });
   await res.text();
   return res.status;
 };
@@ -270,4 +272,23 @@ test("a notice for a subscription of a purged account is taken and gives nothing
   await purge(user);
   await ok("DID_RENEW", renewal(it));
   assert.deepEqual(await records(it), []);
+});
+
+const namedSale = async () => {
+  const user = await person();
+  return { user, it: sale(user.id) };
+};
+type Named = Awaited<ReturnType<typeof namedSale>>;
+
+test("a purchase notice beside the account's deletion: in every order the period is booked or recorded, never both", { skip: SKIP }, async (t) => {
+  const wrong: Array<string> = [];
+  for (const { at, statement, held, free, errors, made } of await everyOrder(db!.pg, namedSale,
+    (of: Named, side: Side) => notify("SUBSCRIBED", of.it, undefined, {}, side),
+    async (of: Named) => (await db!.call(of.user, "DELETE", "/me")).status)) {
+    const [booked, recorded] = [(await credits(made.user)).length, (await records(made.it)).length];
+    const line = `notice held before ${at} "${statement}": notice ${held}, deletion ${free}, ${booked} credit rows, ${recorded} records; ${errors.join(" | ")}`;
+    t.diagnostic(line);
+    if (held !== 200 || free !== 204 || booked + recorded !== 1) {wrong.push(line);}
+  }
+  assert.deepEqual(wrong, []);
 });
