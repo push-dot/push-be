@@ -314,7 +314,7 @@ def _is_company_number(written: str) -> bool:
     return (10 - (total + digits[8] * 5 // 10) % 10) % 10 == digits[9]
 
 
-def _accounts(text: str) -> list[_Found]:
+def _accounts(text: str, hidden: set[int]) -> list[_Found]:
     found = []
     crossing = _ACCOUNT_LINES.finditer(text) if "\n" in text and _ACCOUNT_WORD.search(text) else ()
     lines = (match for match in crossing
@@ -333,9 +333,9 @@ def _accounts(text: str) -> list[_Found]:
         near = _nearest(_ACCOUNT_WORD, lead)
         if near > _CONTEXT and "-" in written and _SHORT_BANK.search(lead):
             near = 0
-        # A word after the number counts only when no other word before it says what the number is.
+        # A word after the number: not where another word before it and that word's own rule name the number.
         others = (_RESIDENT_WORD, _PASSPORT_WORD, _LICENCE_WORD, _CARD_WORD, _HEALTH_WORD)
-        if near > _CONTEXT and not any(_nearest(words, lead) <= _CONTEXT for words in others):
+        if near > _CONTEXT and not (any(_nearest(words, lead) <= _CONTEXT for words in others) and hidden.intersection(range(start, end))):
             word = _ACCOUNT_WORD.search(text[end:end + _CONTEXT + 8].split("\n")[0])
             if word and word.start() <= _CONTEXT:
                 near = word.start()
@@ -360,7 +360,8 @@ def _insurances(text: str) -> list[_Found]:
 
 
 def _search(text: str, now: datetime) -> list[_Found]:
-    return [*_residents(text, now), *_passports(text), *_licences(text), *_cards(text, now), *_card_codes(text), *_accounts(text), *_insurances(text)]
+    found = [*_residents(text, now), *_passports(text), *_licences(text), *_cards(text, now), *_card_codes(text), *_insurances(text)]
+    return [*found, *_accounts(text, {place for find in found for place in find.hide})]
 
 
 def _order(find: _Found) -> int:
@@ -456,8 +457,7 @@ def _cuts(folded: _Folded, finds: Iterable[_Found]) -> list[tuple[int, int, int]
             for find in finds for place in find.hide]
 
 
-# A link ends at white space, a quote, a bracket, a bar or a comma.
-_LINK = re.compile(r"""https?://[^\s"'<>()\[\]{}|`,]+""")
+_LINK = re.compile(r"""https?://[^\s"'<>()\[\]{}|`,]+""")  # ends at white space, a quote, a bracket, a bar or a comma
 # An id a program made. Its digit groups can read as a card or a registration number.
 _UUID = _rule(r"(?<![0-9a-f])[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?![0-9a-f])", re.IGNORECASE)
 _ANY_DIGIT = re.compile(r"\d")

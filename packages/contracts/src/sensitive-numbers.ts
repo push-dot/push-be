@@ -292,7 +292,7 @@ const isCompanyNumber = (written: string): boolean => {
   return (10 - total % 10) % 10 === digits[9];
 };
 
-const accounts = (text: string): Array<Found> => {
+const accounts = (text: string, hidden: ReadonlySet<number>): Array<Found> => {
   const found: Array<Found> = [];
   const crossing = text.includes("\n") && says(WORDS.ACCOUNT, text) ? Array.from(text.matchAll(ACCOUNT_LINES)) : [];
   const lines = crossing.filter((match) => match[0].length >= 10 && match[0].includes("\n") && nearest(WORDS.ACCOUNT, before(text, match.index)) <= CONTEXT);
@@ -308,8 +308,8 @@ const accounts = (text: string): Array<Found> => {
     const lead = before(text, start);
     let near = nearest(WORDS.ACCOUNT, lead);
     if (near > CONTEXT && written.includes("-") && SHORT_BANK.test(lead)) {near = 0;}
-    // A word after the number counts only when no other word before it says what the number is.
-    if (near > CONTEXT && ![WORDS.RESIDENT, WORDS.PASSPORT, WORDS.LICENCE, WORDS.CARD, WORDS.HEALTH].some((words) => nearest(words, lead) <= CONTEXT)) {
+    // A word after the number: not where another word before it and that word's own rule name the number.
+    if (near > CONTEXT && !([WORDS.RESIDENT, WORDS.PASSPORT, WORDS.LICENCE, WORDS.CARD, WORDS.HEALTH].some((words) => nearest(words, lead) <= CONTEXT) && digitsAt(text, start, end).some((place) => hidden.has(place)))) {
       const after = text.slice(end, end + CONTEXT + 8).split("\n")[0] ?? "";
       const word = after.search(new RegExp(WORDS.ACCOUNT.source, "i"));
       if (word >= 0 && word <= CONTEXT) {near = word;}
@@ -334,9 +334,10 @@ const insurances = (text: string): Array<Found> => {
   return found;
 };
 
-const search = (text: string, now: Date): Array<Found> => [
-  ...residents(text, now), ...passports(text), ...licences(text), ...cards(text, now), ...cardCodes(text), ...accounts(text), ...insurances(text),
-];
+const search = (text: string, now: Date): Array<Found> => {
+  const found = [...residents(text, now), ...passports(text), ...licences(text), ...cards(text, now), ...cardCodes(text), ...insurances(text)];
+  return [...found, ...accounts(text, new Set(found.flatMap((find) => find.hide)))];
+};
 
 /** Of the finds on the same digits, the one that hides most gives the mask and the one whose word is nearest the kind. */
 const settle = (found: Array<Found>): Array<Found> => {
@@ -438,7 +439,6 @@ const LINK = /https?:\/\/[^\s"'<>()[\]{}|`,]+/g;
 const UUID = /(?<![0-9a-f])[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?![0-9a-f])/gi;
 
 type Cut = { from: number; to: number; stars: number };
-
 const cutsOf = (folded: Folded, finds: Array<Found>, cuts: Array<Cut>): void => {
   for (const place of finds.flatMap((find) => find.hide)) {
     const from = folded.at[place] ?? 0;
