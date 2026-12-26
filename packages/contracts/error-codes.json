@@ -111,7 +111,7 @@
   "PUBLISH_NOT_PENDING": {"status":[409],"ko":"지금은 공개를 처리할 수 없어요. 상태를 새로 고쳐 주세요.","en":"Publishing can't be processed right now. Refresh the status."},
   "PUBLISH_UNAVAILABLE": {"status":[503],"ko":"지금은 공개할 수 없어요. 조금 뒤에 다시 해 주세요.","en":"Publishing is unavailable right now. Try again later."},
   "QUEUE_BUSY": {"status":[429],"retry":true,"ko":"기다리는 작업이 많아요. 잠시 뒤에 다시 해 주세요.","en":"The queue is busy. Please try again in a moment."},
-  "RATE_LIMITED": {"status":[429],"retry":true,"ko":"요청이 많아요. 잠시 뒤에 다시 해 주세요.","en":"Too many requests. Please try again in a moment."},
+  "RATE_LIMITED": {"status":[429],"retry":true,"ko":"요청이 많아요. 잠시 뒤에 다시 해 주세요.","en":"Too many requests. Please try again in a moment.","reasons":{"INVITE_COMPANY":{"ko":"초대 메일을 많이 보냈어요. {time}부터 다시 보낼 수 있어요.","en":"You've sent many invitations. You can send more from {time}."},"MAIL_ADDRESS":{"ko":"이 주소로 메일을 많이 보냈어요. {time}부터 다시 보낼 수 있어요.","en":"Many emails went to this address. You can send again from {time}."},"MAIL_ACCOUNT":{"ko":"인증 메일을 많이 요청했어요. {time}부터 다시 받을 수 있어요.","en":"You've asked for many codes. You can ask again from {time}."}}},
   "READ_ONLY": {"status":[403],"ko":"읽기만 되는 상태라 바꿀 수 없어요. 권한을 확인해 주세요.","en":"This is read-only right now. Check your permissions."},
   "REAUTH_REQUIRED": {"status":[403],"ko":"다시 로그인해야 할 수 있어요. 로그인한 뒤 다시 해 주세요.","en":"Sign in again to do this."},
   "REFRESH_EXPIRED": {"status":[401],"ko":"로그인이 만료됐어요. 다시 로그인해 주세요.","en":"Your sign-in expired. Please sign in again."},

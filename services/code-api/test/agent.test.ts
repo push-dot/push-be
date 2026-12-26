@@ -1056,7 +1056,7 @@ test("through the session runtime: a run leaves a pending publish; approve pushe
   assert.equal((await store.getPublish(id))?.publishedAs, "app");
   assert.equal((await store.getSession(id))?.prUrl, "https://github.com/ada/app/pull/7");
   assert.equal(sandbox.execs.filter((exec) => exec.argv[1] === "push").length, 1);
-  assert.deepEqual(await store.pendingPurges(10), [key]);
+  assert.deepEqual(await store.pendingPurges(10, "9999"), [key]);
   const retried = await approve(rt, id, "key-1");
   assert.equal(retried.status, 200);
   assert.equal(sandbox.execs.filter((exec) => exec.argv[1] === "push").length, 1);

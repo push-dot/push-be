@@ -9,6 +9,7 @@ import type { KeyCtx } from "../src/openrouter-keys.ts";
 import { endRun, freeLostRun, settleDueRuns } from "../src/run-settle.ts";
 import { botsPg } from "../test-support/bots-pg.ts";
 import type { BotsPg, Person } from "../test-support/bots-pg.ts";
+import { turnForRunJobs } from "../test-support/run-jobs.ts";
 
 const URL_ = process.env.BILLING_PG_URL;
 const SKIP = { skip: URL_ ? false : "set BILLING_PG_URL to a migrated Postgres" };
@@ -17,8 +18,14 @@ const TOKENS = { input: 1000, output: 500, cacheRead: 0, cacheWrite: 0 };
 
 let db: BotsPg | undefined;
 const companies: Array<string> = [];
-before(async () => { if (URL_) {db = await botsPg(URL_);} });
+let endTurn: (() => Promise<void>) | undefined;
+before(async () => {
+  if (!URL_) {return;}
+  db = await botsPg(URL_);
+  endTurn = await turnForRunJobs(db.pg);
+});
 after(async () => {
+  await endTurn?.();
   if (!db) {return;}
   await db.pg.query("DELETE FROM billing_ledger WHERE company_id = ANY($1::uuid[])", [companies]);
   await db.pg.query("DELETE FROM companies WHERE id = ANY($1::uuid[])", [companies]);

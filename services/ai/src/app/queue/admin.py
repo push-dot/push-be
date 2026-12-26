@@ -281,6 +281,17 @@ class AdminJobs:
             "AND created_at < $1::timestamptz - interval '10 minutes'", now, error)
         return int(tag.split()[-1])
 
+    async def expire_syncs(self, now: datetime) -> int:
+        """A Google sync whose request died stays RUNNING. One that ends after all overwrites this."""
+        error = json.dumps(
+            {"code": "PROVIDER_ERROR", "message": "google sync did not finish", "retryable": True})
+        tag = await self.conn.execute(
+            "UPDATE operations SET status = 'FAILED', error = $2::jsonb, updated_at = $1::timestamptz "
+            "WHERE type = 'GOOGLE_SYNC' AND status = 'RUNNING' "
+            "AND updated_at < $1::timestamptz - interval '15 minutes'", now, error)
+        return int(tag.split()[-1])
+
+
     async def purge_finished(self, now: datetime) -> int:
         stop_at = time.monotonic() + PURGE_SECONDS
         deleted, part = 0, PURGE_PART

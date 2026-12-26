@@ -1,9 +1,12 @@
 import { requireAgentConsent } from "../agent-consent.ts";
 import { carriedSend, enqueueResumeJob } from "../ai-jobs.ts";
 import { VAULT_KINDS } from "../vault/guards.ts";
-import { one, query } from "../db.ts";
+import { isLockTimeout, one, query } from "../db.ts";
+import type { Query } from "../db.ts";
 import { HttpError, data, requireUuid, uuid5Url } from "../http.ts";
+import { boundTransaction, lockOwner } from "../billing/credits.ts";
 import { assertPlanAllows } from "../jobs/config.ts";
+import { billingBusy, kickAfterCommit } from "../jobs/enqueue.ts";
 import { CODE_OFF_MESSAGE } from "../../../code-api/src/plan.ts";
 import { openCodeSession } from "./code-session.ts";
 import type { JsonObject } from "../json.ts";
@@ -45,13 +48,38 @@ const selectedOptions = (body: JsonObject, allowed: Array<string>) => {
 // A refused forget_memory card drops the hash at once; the AI sweep that would do it runs hourly.
 const DROP_REFUSED_HASH = "tool_args = CASE WHEN tool_name = 'forget_memory' AND jsonb_typeof(tool_args) = 'object' THEN tool_args - 'memory_hash' ELSE tool_args END";
 
+/**
+ * The answer and what it starts are one commit. Locks go owner, chat, card: a send with a credit hold takes the
+ * owner first, and deleting the chat takes the chat before its cards. The dispatcher and the worker are woken after
+ * the commit.
+ */
+const inOneCommit = async <T>(ctx: Ctx, conversationId: string, companyId: string | null, work: (scoped: Ctx, wakes: Array<() => Promise<void>>) => Promise<T>): Promise<T> => {
+  const run = ctx.deps.transaction ?? (<R>(inside: (q: Query) => Promise<R>) => inside(ctx.deps.query));
+  const wakes: Array<() => Promise<void>> = [];
+  let result: T;
+  try {
+    result = await kickAfterCommit(() => run(async (tx) => {
+      await boundTransaction(tx, "3s");
+      await lockOwner(tx, companyId ? "EMPLOYER" : "PERSONAL", companyId ?? ctx.user.id);
+      await one(tx, "SELECT id FROM conversations WHERE id = $1 FOR KEY SHARE", [conversationId]);
+      return work({ ...ctx, deps: { ...ctx.deps, query: tx, transaction: (inner) => inner(tx) } }, wakes);
+    }));
+  } catch (error) {
+    if (isLockTimeout(error)) {throw billingBusy();}
+    throw error;
+  }
+  for (const wake of wakes) {await wake();}
+  return result;
+};
+
 export const resolveApproval = async (ctx: Ctx, idRaw: string, approvalRaw: string): Promise<Response> => {
   const conversationId = requireUuid(idRaw, "id");
   const approvalId = requireUuid(approvalRaw, "approvalId");
   const body = await readObject(ctx.request);
   forbidExtra(body, ["optionId", "optionIds"]);
   const row = await one(ctx.deps.query,
-    `SELECT id, status, kind, options, job_id, expires_at, tool_args FROM approvals WHERE id = $1 AND conversation_id = $2 AND ((user_id = $3 AND NOT EXISTS (SELECT 1 FROM conversations owned WHERE owned.id = approvals.conversation_id AND owned.company_id IS NOT NULL)) OR EXISTS (
+    `SELECT id, status, kind, options, job_id, expires_at, tool_args, option_id, decided_by,
+       (SELECT company_id FROM conversations owned WHERE owned.id = approvals.conversation_id) AS company_id FROM approvals WHERE id = $1 AND conversation_id = $2 AND ((user_id = $3 AND NOT EXISTS (SELECT 1 FROM conversations owned WHERE owned.id = approvals.conversation_id AND owned.company_id IS NOT NULL)) OR EXISTS (
        SELECT 1 FROM company_members m JOIN conversations owned ON owned.company_id = m.company_id
        WHERE owned.id = approvals.conversation_id AND m.user_id = $3))`,
     [approvalId, conversationId, ctx.user.id]);
@@ -72,7 +100,10 @@ export const resolveApproval = async (ctx: Ctx, idRaw: string, approvalRaw: stri
     await query(ctx.deps.query, "UPDATE approvals SET status = 'EXPIRED', updated_at = now() WHERE id = $1 AND status = 'PENDING'", [approvalId]);
     throw new HttpError(410, "APPROVAL_EXPIRED", "approval expired");
   }
-  if (row.status !== "PENDING") {throw new HttpError(409, "APPROVAL_ALREADY_RESOLVED", "approval already resolved");}
+  // A stop between the card and its Code session leaves the card answered. The same person's same answer opens it
+  // again: code-api keeps one session per card.
+  const reopens = optionId === "start_code" && row.status === "APPROVED" && row.option_id === "start_code" && String(row.decided_by) === ctx.user.id;
+  if (row.status !== "PENDING" && !reopens) {throw new HttpError(409, "APPROVAL_ALREADY_RESOLVED", "approval already resolved");}
   // Checked before the card is spent so a FREE user can still answer it later.
   if (optionId === "start_code") {
     if (!codeEnabled(ctx)) {throw new HttpError(403, "CODE_UNAVAILABLE", CODE_OFF_MESSAGE);}
@@ -90,13 +121,17 @@ export const resolveApproval = async (ctx: Ctx, idRaw: string, approvalRaw: stri
     await allowChat(ctx, isJsonObject(ai) ? ai : null);
   }
   const status = kind === "TOOL_ACTION" && optionId === "reject" ? "REJECTED" : "APPROVED";
-  const updated = await one(ctx.deps.query,
-    `UPDATE approvals SET status = $1, option_id = $2, decided_at = now(), decided_by = $4, updated_at = now(), revision = revision + 1${status === "REJECTED" ? `, ${DROP_REFUSED_HASH}` : ""} WHERE id = $3 AND status = 'PENDING' RETURNING id`,
-    [status, optionId, approvalId, ctx.user.id]);
-  if (!updated) {throw new HttpError(409, "APPROVAL_ALREADY_RESOLVED", "approval already resolved");}
+  const spend = async (scoped: Ctx): Promise<void> => {
+    const updated = await one(scoped.deps.query,
+      `UPDATE approvals SET status = $1, option_id = $2, decided_at = now(), decided_by = $4, updated_at = now(), revision = revision + 1${status === "REJECTED" ? `, ${DROP_REFUSED_HASH}` : ""} WHERE id = $3 AND status = 'PENDING' RETURNING id`,
+      [status, optionId, approvalId, ctx.user.id]);
+    if (!updated) {throw new HttpError(409, "APPROVAL_ALREADY_RESOLVED", "approval already resolved");}
+  };
+  const companyId = (row.company_id === null || row.company_id === undefined) ? null : String(row.company_id);
   const result = { id: approvalId, status, optionId, ...(picked.optionIds ? { optionIds: picked.optionIds } : undefined) };
   // The Code session is the continuation. The bot job is not resumed.
   if (optionId === "start_code") {
+    if (!reopens) {await spend(ctx);}
     try {
       const codeSession = await openCodeSession(ctx, conversationId, approvalId);
       return data(200, { ...result, codeSession }, ctx.rid);
@@ -113,45 +148,41 @@ export const resolveApproval = async (ctx: Ctx, idRaw: string, approvalRaw: stri
     const raw: unknown = typeof row.tool_args === "string" ? JSON.parse(row.tool_args) : row.tool_args;
     const args = isJsonObject(raw) ? raw : {};
     const evidenceId = typeof args.evidenceId === "string" ? args.evidenceId : "";
-    if (evidenceId && optionId === "add") {
-      await query(ctx.deps.query,
-        "UPDATE career_evidence SET verification_status = 'USER_PROVIDED', updated_at = now() WHERE id = $1 AND user_id = $2",
-        [evidenceId, ctx.user.id]);
-      try {
-        const jobId = await enqueueResumeJob(ctx, {
+    const jobId = await inOneCommit(ctx, conversationId, companyId, async (scoped, wakes) => {
+      await spend(scoped);
+      if (evidenceId && optionId === "add") {
+        await query(scoped.deps.query,
+          "UPDATE career_evidence SET verification_status = 'USER_PROVIDED', updated_at = now() WHERE id = $1 AND user_id = $2",
+          [evidenceId, ctx.user.id]);
+        return enqueueResumeJob(scoped, {
           conversationId, userId: ctx.user.id,
           payload: { resume: { approvalId, optionId: "add" } },
           idempotencyKey: `approval:${approvalId}`,
-        });
-        return data(202, { ...result, jobId }, ctx.rid);
-      } catch (error) {
-        await query(ctx.deps.query,
-          "UPDATE approvals SET status = 'PENDING', option_id = NULL, decided_at = NULL, decided_by = NULL, updated_at = now() WHERE id = $1 AND status = $2",
-          [approvalId, status]);
-        throw error;
+        }, wakes);
       }
-    } else if (evidenceId && optionId === "skip") {
-      await query(ctx.deps.query,
-        "DELETE FROM career_evidence WHERE id = $1 AND user_id = $2 AND verification_status = 'PENDING'",
-        [evidenceId, ctx.user.id]);
-    }
-    return data(200, result, ctx.rid);
+      if (evidenceId && optionId === "skip") {
+        await query(scoped.deps.query,
+          "DELETE FROM career_evidence WHERE id = $1 AND user_id = $2 AND verification_status = 'PENDING'",
+          [evidenceId, ctx.user.id]);
+      }
+      return null;
+    });
+    return jobId === null ? data(200, result, ctx.rid) : data(202, { ...result, jobId }, ctx.rid);
   }
   const resumes = startsCheck || RESUMABLE.has(kind) || (row.job_id !== null && row.job_id !== undefined);
-  if (!resumes) {return data(200, result, ctx.rid);}
+  if (!resumes) {
+    await spend(ctx);
+    return data(200, result, ctx.rid);
+  }
   const resume: JsonObject = { approvalId, optionId };
   if (picked.optionIds) {resume.optionIds = picked.optionIds;}
-  try {
-    const jobId = await enqueueResumeJob(ctx, {
+  const jobId = await inOneCommit(ctx, conversationId, companyId, async (scoped, wakes) => {
+    await spend(scoped);
+    return enqueueResumeJob(scoped, {
       conversationId, userId: ctx.user.id, payload: { resume }, idempotencyKey: `approval:${approvalId}`,
-    });
-    return data(202, { ...result, jobId }, ctx.rid);
-  } catch (error) {
-    await query(ctx.deps.query,
-      "UPDATE approvals SET status = 'PENDING', option_id = NULL, decided_at = NULL, decided_by = NULL, updated_at = now() WHERE id = $1 AND status = $2",
-      [approvalId, status]);
-    throw error;
-  }
+    }, wakes);
+  });
+  return data(202, { ...result, jobId }, ctx.rid);
 };
 
 const APPROVAL_PATH = /^\/api\/v1\/(?:conversations|bots)\/[^/]+\/approvals\/([^/]+)$/;

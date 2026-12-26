@@ -2,14 +2,14 @@ import { github } from "./outside.ts";
 import { HttpError } from "./http.ts";
 import { asJsonObject } from "./json.ts";
 import { seal } from "./sealed-box.ts";
-import type { Ctx } from "./types.ts";
+import type { Ctx, JobCtx } from "./types.ts";
 
 /** One Secret name for both paths: the workflow reads only this name. */
 export const RUN_SECRET = "PUSH_USER_ANTHROPIC_KEY";
 
 const API = "https://api.github.com";
 
-const request = (ctx: Ctx, token: string, url: string, init: RequestInit = {}): Promise<Response> =>
+const request = (ctx: JobCtx, token: string, url: string, init: RequestInit = {}): Promise<Response> =>
   github(ctx)(url, {
     ...init,
     headers: {
@@ -58,7 +58,7 @@ export const putRunSecret = async (ctx: Ctx, token: string, repo: string, value:
 };
 
 /** Deletes RUN_SECRET. A missing Secret counts as deleted; two failed attempts return false for the caller to record. */
-export const deleteRunSecret = async (ctx: Ctx, token: string, repo: string): Promise<boolean> => {
+export const deleteRunSecret = async (ctx: JobCtx, token: string, repo: string): Promise<boolean> => {
   const url = `${API}/repos/${repo}/actions/secrets/${RUN_SECRET}`;
   for (let attempt = 0; attempt < 2; attempt++) {
     const res = await request(ctx, token, url, { method: "DELETE" });

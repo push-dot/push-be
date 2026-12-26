@@ -4,11 +4,12 @@ import hashlib
 import io
 import logging
 from typing import TYPE_CHECKING, Any
-from uuid import UUID, uuid4
+from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 from app.harness.personal.resume.drafts import draft_text
 from app.harness.source_text import read_source_text
 from app.harness.sources import note, stamp_created_by
+from app.harness.status import job_of
 from app.infrastructure import files
 from app.infrastructure.doc_render import tiptap_to_lines
 
@@ -21,8 +22,14 @@ _SOURCE_SQL = (
     "INSERT INTO sources (id, user_id, file_name, mime_type, size, sha256, path, status, "
     "created_at, page_count, origin, created_by_bot_id, object_key) "
     "VALUES ($1,$2,$3,$4,$5,$6,$7,'STORED',now(),$8,'AI',"
-    "(SELECT bot_id FROM conversations WHERE id = $9),$10)"
+    "(SELECT bot_id FROM conversations WHERE id = $9),$10) ON CONFLICT (id) DO NOTHING"
 )
+
+
+def _saved_id(state: dict[str, Any], step: str) -> UUID | None:
+    """The row one save of one job writes, so a run after a stop finds it. Each step of a job has its own."""
+    job = job_of(state)
+    return uuid5(NAMESPACE_URL, f"{job}:{step}:{state.get('draft_version')}") if job else None
 
 
 async def load_document_markdown(db: DB | None, state: dict[str, Any]) -> str:
@@ -233,7 +240,15 @@ async def _insert_source(db: DB | None, state: dict[str, Any], file_name: str, p
         user_id = UUID(str(state.get("user_id") or ""))
     except (TypeError, ValueError):
         return False
-    source_id = uuid4()
+    mine = _saved_id(state, f"resume-source:{file_name}")
+    source_id = mine or uuid4()
+    try:
+        if mine and await db.q().fetchrow("SELECT 1 FROM sources WHERE id = $1 AND user_id = $2", source_id, user_id):
+            note("file", str(source_id), file_name)
+            return True
+    except Exception:
+        logging.getLogger(__name__).warning("source lookup failed", exc_info=True)
+        return False
     # The PDF goes to R2 and the row keeps only its key; without R2 config put_object raises.
     key = files.source_key(user_id, source_id)
     try:
@@ -296,6 +311,14 @@ async def _draft_document(document_svc: DocumentService, user_id: UUID, known: o
     return doc
 
 
+async def _holds(document_svc: DocumentService, user_id: UUID, doc: Any, content: dict[str, Any]) -> bool:
+    """Whether the latest version already is this content."""
+    if not doc.latest_version_id:
+        return False
+    version = await document_svc.get_version(user_id, doc.id, doc.latest_version_id)
+    return bool(version.content == content)
+
+
 async def save_profile_document(state: dict[str, Any], title: str | None = None) -> str:
     from app.harness.binding import bound_services
     from app.infrastructure.resume_workspace import md_to_doc
@@ -320,8 +343,14 @@ async def save_profile_document(state: dict[str, Any], title: str | None = None)
     doc = await _draft_document(document_svc, user_id, known)
     try:
         if doc is None:
-            doc = await document_svc.create(
-                user_id, None, label, "HUB_PROFILE", template, "ko")
+            mine = _saved_id(state, f"resume-document:{title or ''}")
+            doc = await _draft_document(document_svc, user_id, mine) if mine else None
+            if doc is not None and await _holds(document_svc, user_id, doc, content):
+                state["profile_unsaved"] = False
+                return str(doc.id)
+            if doc is None:
+                doc = await document_svc.create(
+                    user_id, None, label, "HUB_PROFILE", template, "ko", mine)
             await stamp_created_by(getattr(svc, "db", None), doc.id, state.get("conversation_id"))
         await document_svc.create_version(
             user_id, doc.id, doc.revision, content, blocks, "resume flow")

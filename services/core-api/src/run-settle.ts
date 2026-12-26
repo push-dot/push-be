@@ -25,12 +25,14 @@ const FINAL_AFTER_MS = 5 * 60_000;
 /** Long enough for a first look at the spend, which only sizes the hold. */
 const LOOK_AFTER_MS = 8000;
 /** A Code run is capped at 30 minutes. A reservation older than this belongs to a run whose runner died. */
-const STALE_MS = 45 * 60_000;
+export const STALE_MS = 45 * 60_000;
 /** A cost still missing this long after the end counts as missing. */
 const MISSING_AFTER_MS = 10 * 60_000;
 /** A dead run told no token count, so there is no estimate either: wait longer for its cost. */
 const UNKNOWN_AFTER_MS = 24 * 60 * 60_000;
 const JOB_BATCH = 50;
+/** The end of a run deletes its key at once. One still there after this long was missed. */
+const KEY_LEFT_MS = 60 * 60_000;
 
 const KST_OFFSET_MS = 9 * 60 * 60 * 1000;
 /** Lost Code runs that are free per KST day and account. Further ones are charged like any run. */
@@ -235,9 +237,21 @@ export const settleLeftRuns = async (ctx: KeyCtx, userId: string): Promise<void>
   await settleRows(ctx, "code_run", (await dueOf(ctx, "code_run", userId)).rows);
 };
 
-/** Hourly: every ended run whose charge is still open, and Code runs whose runner never reported back. */
+const dropLeftKeys = async (ctx: KeyCtx, kind: RunKind): Promise<void> => {
+  const { rows } = await query(ctx.deps.query,
+    `SELECT run_id, managed_key_hash FROM ${TABLES[kind]}
+      WHERE status <> 'RESERVED' AND managed_key_hash <> '' AND NOT key_revoked AND updated_at < $1 ORDER BY updated_at LIMIT ${JOB_BATCH}`,
+    [new Date(nowOf(ctx).getTime() - KEY_LEFT_MS).toISOString()]);
+  const done = await Promise.allSettled(rows.map((row) => dropRunKey(ctx, kind, String(row.run_id), String(row.managed_key_hash))));
+  for (const one_ of done) {
+    if (one_.status === "rejected") {console.error(`run key not deleted: ${errorForLog(one_.reason)}`);}
+  }
+};
+
+/** Hourly: every ended run whose charge is still open, and Code runs whose runner never reported back. Then keys left behind. */
 export const settleDueRuns = async (ctx: KeyCtx): Promise<void> => {
   for (const kind of ["code_run", "project_run"] as const) {
     await settleRows(ctx, kind, (await dueOf(ctx, kind, null)).rows);
+    await dropLeftKeys(ctx, kind);
   }
 };

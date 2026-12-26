@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { handle as handleCode } from "../../code-api/src/handler.ts";
 import { verifyCodeRequest } from "../../code-api/src/hmac.ts";
+import { MemoryNonceStore } from "../../code-api/src/nonce.ts";
+import { localHost, SessionRuntime } from "../../code-api/src/session.ts";
+import { MemoryStore } from "../../code-api/src/store.ts";
+import { MockRunner } from "../../code-api/test/mock-runner.ts";
 import { handle } from "../src/handler.ts";
 import type { CoreEnv, Deps } from "../src/handler.ts";
 import { resetLimits } from "../src/ratelimit.ts";
@@ -23,6 +28,8 @@ const rows = (list: Array<Row>) => ({ rows: list, rowCount: list.length });
 function fake(plan: string) {
   const state = {
     status: "PENDING",
+    optionId: null as string | null,
+    decidedBy: null as string | null,
     jobs: 0,
   };
   const query: Deps["query"] = async (sql, params = []) => {
@@ -38,6 +45,7 @@ function fake(plan: string) {
     if (sql.startsWith("SELECT id, status, kind, options, job_id, expires_at")) {
       return rows(params[2] === USER ? [{
         id: APPROVAL, status: state.status, kind: "TOOL_ACTION", options: OPTIONS, job_id: "job-1", expires_at: "2026-12-13T00:00:00Z",
+        option_id: state.optionId, decided_by: state.decidedBy,
       }] : []);
     }
     if (sql.startsWith("UPDATE approvals SET status = 'PENDING'")) {
@@ -47,6 +55,8 @@ function fake(plan: string) {
     if (sql.startsWith("UPDATE approvals SET status = $1")) {
       if (state.status !== "PENDING") {return rows([]);}
       state.status = String(params[0]);
+      state.optionId = String(params[1]);
+      state.decidedBy = String(params[3]);
       return rows([{ id: APPROVAL }]);
     }
     if (sql.includes("INSERT INTO chat_jobs")) {
@@ -58,10 +68,10 @@ function fake(plan: string) {
   return { query, state };
 }
 
-const request = (): Request => new Request(`https://core.example/api/v1/conversations/${CONV}/approvals/${APPROVAL}`, {
+const request = (optionId = "start_code"): Request => new Request(`https://core.example/api/v1/conversations/${CONV}/approvals/${APPROVAL}`, {
   method: "POST",
   headers: { authorization: "Bearer t", "content-type": "application/json", "idempotency-key": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee" },
-  body: JSON.stringify({ optionId: "start_code" }),
+  body: JSON.stringify({ optionId }),
 });
 
 test("start_code opens a signed code session and does not resume the bot", async () => {
@@ -146,4 +156,49 @@ test("on production Code is off for every plan until CODE_ENABLED, and the card 
     assert.match(await res.text(), /CODE_UNAVAILABLE/);
     assert.equal(called, 0);
   }
+});
+
+/** code-api itself, behind the CODE binding, so the sessions it keeps can be counted. */
+const realCodeApi = () => {
+  const store = new MemoryStore();
+  const runtime = new SessionRuntime(store, new MockRunner(), () => NOW, { secret: SECRET, fetchImpl: fetch, nowMs: () => NOW.getTime(), origin: "" });
+  const env: CoreEnv = {
+    APP_ENV: "production", CODE_ENABLED: "true", OPENROUTER_PROVISIONING_KEY: "made-up", CODE_HMAC_SECRET: SECRET,
+    CODE: {
+      fetch: async (input) => handleCode(input, { CODE_HMAC_SECRET: SECRET, CODE_ENABLED: "true" }, {
+        termsOf: async () => "1.4", transferOf: async () => ({ agreed: true, needs: null }), keyStateOf: async () => null,
+        store, host: localHost(runtime), now: () => NOW, nowMs: () => NOW.getTime(), nonces: new MemoryNonceStore(),
+      }),
+    },
+  };
+  return { env, sessions: async () => (await store.listSessions(USER, 10)).length };
+};
+
+test("the same start_code answer on an answered card opens its session again, not a second one", async () => {
+  resetLimits();
+  const db = fake("PRO");
+  const api = realCodeApi();
+  const deps: Deps = { query: db.query, now: () => NOW };
+  const answered = async (): Promise<string> => {
+    const res = await handle(request(), api.env, deps);
+    assert.equal(res.status, 200);
+    const body: { data: { codeSession: { id: string } } } = await res.json();
+    return body.data.codeSession.id;
+  };
+  assert.equal(await answered(), await answered());
+  assert.equal(await api.sessions(), 1);
+  const other = await handle(request("reject"), api.env, deps);
+  assert.equal(other.status, 409);
+  assert.match(await other.text(), /APPROVAL_ALREADY_RESOLVED/);
+});
+
+test("a card a stop left answered with no session opens one, for the person who answered", async () => {
+  resetLimits();
+  const db = fake("PRO");
+  const api = realCodeApi();
+  Object.assign(db.state, { status: "APPROVED", optionId: "start_code", decidedBy: "99999999-9999-4999-8999-999999999999" });
+  assert.equal((await handle(request(), api.env, { query: db.query, now: () => NOW })).status, 409);
+  db.state.decidedBy = USER;
+  assert.equal((await handle(request(), api.env, { query: db.query, now: () => NOW })).status, 200);
+  assert.equal(await api.sessions(), 1);
 });

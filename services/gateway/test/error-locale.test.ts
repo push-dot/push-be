@@ -62,6 +62,30 @@ test("a reason with its own sentence is told in both languages, whoever wrote th
   assert.match(await said("en", { reason: "BALANCE" }), /next credit date/);
 });
 
+const limitSentence = async (lang: "ko" | "en", details: { reason: string; retryAt?: string }): Promise<string> => {
+  const response = await localizeError(errorResponse(429, "RATE_LIMITED", "m", "rid", { retryAfterSec: 60, ...details }), lang);
+  const read: { error: { userMessage: string } } = await response.json();
+  return read.error.userMessage;
+};
+
+test("a mail limit says in Korean time when it opens again", async (t) => {
+  // 23:00 on 26 December in Korea.
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-26T14:00:00Z") });
+  const sameDay = "2026-12-26T14:19:00.001Z";
+  const nextDay = "2026-12-27T06:20:00Z";
+
+  assert.equal(await limitSentence("ko", { reason: "INVITE_COMPANY", retryAt: sameDay }), "초대 메일을 많이 보냈어요. 오후 11:20부터 다시 보낼 수 있어요.");
+  assert.equal(await limitSentence("en", { reason: "INVITE_COMPANY", retryAt: sameDay }), "You've sent many invitations. You can send more from 11:20 PM (KST).");
+  assert.equal(await limitSentence("ko", { reason: "MAIL_ADDRESS", retryAt: nextDay }), "이 주소로 메일을 많이 보냈어요. 내일 오후 3:20부터 다시 보낼 수 있어요.");
+  assert.equal(await limitSentence("en", { reason: "MAIL_ADDRESS", retryAt: nextDay }), "Many emails went to this address. You can send again from tomorrow at 3:20 PM (KST).");
+  assert.equal(await limitSentence("ko", { reason: "MAIL_ACCOUNT", retryAt: "2026-12-26T15:00:00Z" }), "인증 메일을 많이 요청했어요. 내일 오전 12:00부터 다시 받을 수 있어요.");
+  assert.equal(await limitSentence("en", { reason: "MAIL_ACCOUNT", retryAt: sameDay }), "You've asked for many codes. You can ask again from 11:20 PM (KST).");
+  for (const lang of ["ko", "en"] as const) {
+    assert.equal(await limitSentence(lang, { reason: "MAIL_ACCOUNT" }), CODES.RATE_LIMITED[lang]);
+    assert.equal(await limitSentence(lang, { reason: "MAIL_ACCOUNT", retryAt: "soon" }), CODES.RATE_LIMITED[lang]);
+  }
+});
+
 test("localizeError gives the Notion reconnect message in both languages", async () => {
   const original = errorResponse(409, "NOTION_RECONNECT_REQUIRED", "notion connection was revoked or expired", "rid");
   const korean = await readJson<{ error: { userMessage: string } }>(original.clone());

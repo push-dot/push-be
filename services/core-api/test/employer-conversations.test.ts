@@ -324,15 +324,15 @@ test("an ULTRA pdf upload queues one ingest job with the attachment id", async (
   assert.deepEqual(deletes, []);
 });
 
-test("a failed ingest queue leaves neither the attachment row nor the object", async (t) => {
-  const logged = t.mock.method(console, "error", () => undefined);
+// That the row goes with the rollback is shown on Postgres (stored-with-job-pg.test.ts).
+test("a failed ingest queue deletes the object", async (t) => {
+  t.mock.method(console, "error", () => undefined);
   resetLimits();
   const bucket = new MemoryBucket();
   const bytes = new TextEncoder().encode("%PDF-1.7 attached");
   const form = new FormData();
   form.append("file", new File([bytes], "cv.pdf", { type: "application/pdf" }));
   let attachmentId = "";
-  const deletes: Array<Array<unknown>> = [];
   const res = await handle(post("/api/v1/conversations/" + CONV + "/attachments", form), env({ FILES: bucket }), deps(async (sql, next) => {
     if (sql.includes("access_tokens")) {return { rows: [authRow], rowCount: 1 };}
     if (sql.includes("rate_limits")) {return { rows: [{ hits: 1 }], rowCount: 1 };}
@@ -347,20 +347,13 @@ test("a failed ingest queue leaves neither the attachment row nor the object", a
       return { rows: [], rowCount: 1 };
     }
     if (sql.includes("INSERT INTO ai_jobs")) {throw new Error("queue down");}
-    if (sql.includes("DELETE FROM conversation_attachments")) {
-      deletes.push(next ?? []);
-      // The clean-up fails too: the object still goes, and the row is named in the log.
-      throw new Error("db down");
-    }
     return { rows: [], rowCount: 0 };
   }));
   assert.equal(res.status, 500);
   const key = `attachments/${CONV}/${attachmentId}`;
   assert.notEqual(attachmentId, "");
-  assert.deepEqual(deletes, [[attachmentId]]);
   assert.deepEqual(bucket.deleted, [key]);
   assert.equal(bucket.objects.has(key), false);
-  assert.ok(logged.mock.calls.some((call) => String(call.arguments[0]).startsWith("attachment row of a failed upload not removed: Error")));
 });
 
 test("a message intent is stored on the chat job payload", async () => {

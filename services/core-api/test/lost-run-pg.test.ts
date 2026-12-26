@@ -12,6 +12,7 @@ import type { KeyCtx } from "../src/openrouter-keys.ts";
 import { settleDueRuns, settleLeftRuns } from "../src/run-settle.ts";
 import { botsPg } from "../test-support/bots-pg.ts";
 import type { BotsPg, Person } from "../test-support/bots-pg.ts";
+import { turnForRunJobs } from "../test-support/run-jobs.ts";
 
 const URL_ = process.env.BILLING_PG_URL;
 const SKIP = { skip: URL_ ? false : "set BILLING_PG_URL to a migrated Postgres" };
@@ -24,8 +25,16 @@ const SPENT = 0.01;
 const later = (minutes: number): Date => new Date(Date.now() + minutes * 60_000);
 
 let db: BotsPg | undefined;
-before(async () => { if (URL_) {db = await botsPg(URL_);} });
-after(async () => { await db?.close(); });
+let endTurn: (() => Promise<void>) | undefined;
+before(async () => {
+  if (!URL_) {return;}
+  db = await botsPg(URL_);
+  endTurn = await turnForRunJobs(db.pg);
+});
+after(async () => {
+  await endTurn?.();
+  await db?.close();
+});
 
 /** OpenRouter's key routes, and the methods they were called with. */
 const openRouter = () => {

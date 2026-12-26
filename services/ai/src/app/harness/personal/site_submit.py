@@ -9,6 +9,7 @@ from datetime import timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
+from app.browser.action_record import earlier_submit, record_intent
 from app.browser.action_rules import _CLASSIFY, _forbidden, _label_text, sanitize_form
 from app.browser.gateway import BrowserGateway
 from app.browser.site_session import SiteSession
@@ -115,6 +116,14 @@ def _not_submitted(status: str, **extra: Any) -> dict[str, Any]:
 
 async def site_submit(ctx: ToolContext, args: SiteSubmitArgs) -> dict[str, Any]:
     """Click a submit-like element after the user approved this exact page, label and fields."""
+    approval_id = approval_id_for(str(ctx.job_id), str(ctx.tool_call_id))
+    unavailable = {"status": "refused", "reason": "AUDIT_UNAVAILABLE", "submitted": False, "note": _NOT_SUBMITTED}
+    try:
+        earlier = await earlier_submit(ctx, approval_id)
+    except Exception:
+        return unavailable
+    if earlier is not None:
+        return earlier
     session = site_page.BROWSER.session_of(ctx.user_id)
     if session is None:
         return _not_submitted("no_session")
@@ -142,6 +151,10 @@ async def site_submit(ctx: ToolContext, args: SiteSubmitArgs) -> dict[str, Any]:
         return _not_submitted("changed", filled=_filled_fields(session))
     if _submitted_fields(session, args) != _filled_fields(session):
         return _not_submitted("changed", filled=_filled_fields(session))
+    try:
+        await record_intent(ctx, action="submit", session=session, element_label=label, approval_id=approval_id)
+    except Exception:
+        return unavailable
     try:
         await locator.click(timeout=10000)
     except Exception:

@@ -7,6 +7,7 @@ import { InvalidGrant, tokenRequest } from "../google-oauth.ts";
 import { HttpError } from "../http.ts";
 import { asJsonObject } from "../json.ts";
 import { storeImportedSource } from "../imported-sources.ts";
+import { kickAfterCommit } from "../jobs/enqueue.ts";
 import { enqueueIngest } from "../jobs/ingest.ts";
 import { ts } from "../page.ts";
 import { formatJsonTimestamp } from "../time.ts";
@@ -177,11 +178,11 @@ export const importOneDriveFile = async (ctx: Ctx, fileId: string): Promise<Impo
         `UPDATE google_drive_files SET name = $3, mime_type = $4, status = 'READY', updated_at = $5
          WHERE user_id = $1 AND file_id = $2`,
         [ctx.user.id, fileId, name, mimeType, ts(ctx.now)]);
+      await enqueueIngest({ ...ctx, deps: { ...ctx.deps, query: q } }, { sourceId }, true);
       return sourceId;
     };
-    const sourceId = await (ctx.deps.transaction ?? ((run: typeof work) => run(ctx.deps.query)))(work);
+    const sourceId = await kickAfterCommit(() => (ctx.deps.transaction ?? ((run: typeof work) => run(ctx.deps.query)))(work));
     if (sourceId === null) {return null;}
-    await enqueueIngest(ctx, { sourceId });
     const actor = auditActorFromRequest(ctx.request, ctx.user.id);
     await recordAuditEvent(ctx.deps.query, {
       eventCode: "drive.imported",

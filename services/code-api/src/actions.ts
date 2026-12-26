@@ -63,6 +63,8 @@ export interface Action {
   idempotencyKey: string | null;
   createdAt: string;
   decidedAt: string | null;
+  /** When an issue or comment was first sent to GitHub. Not shown to the app. */
+  triedAt?: string | null;
 }
 
 /** What the agent asked for, as the `push-action` tool wrote it. Checked by the session runtime. */
@@ -126,7 +128,8 @@ interface Done {
 
 export interface CoreActions {
   pullState(sessionId: string, number: number): Promise<PullState>;
-  run(action: Action): Promise<Done>;
+  /** `since`: an earlier try may have posted this, at that time or later. */
+  run(action: Action, since?: string | null): Promise<Done>;
 }
 
 const MERGEABLE: ReadonlyArray<Mergeable> = ["clean", "blocked", "dirty", "unstable", "behind", "draft", "unknown"];
@@ -163,13 +166,13 @@ export function coreActions(tools: ToolEnv, userId: string): CoreActions {
       const answer = await post(`${BASE}/${sessionId}/pull-state`, { number });
       return { number, url: typeof answer.url === "string" ? answer.url : "", mergeable: mergeableOf(answer.mergeable), checks: checksOf(answer.checks) };
     },
-    async run(action) {
+    async run(action, since) {
       const path = `${BASE}/${action.sessionId}/${action.type}`;
       const number = action.target.number ?? 0;
       const body: JsonObject = action.type === "merge" ? { number, title: action.title, body: action.body }
         : action.type === "issue" ? { title: action.title ?? "", body: action.body }
           : { kind: action.target.kind, number, body: action.body ?? "" };
-      const answer = await post(path, body);
+      const answer = await post(path, since ? { ...body, since } : body);
       const url = typeof answer.url === "string" ? answer.url : "";
       if (!url.startsWith("https://github.com/")) {throw new HttpError(502, "GITHUB_CALL_FAILED", "GitHub did not confirm the action");}
       return {

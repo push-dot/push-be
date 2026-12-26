@@ -103,7 +103,7 @@ class DocumentService:
 
     async def create(self, user_id: UUID, application_id: UUID | None,
                      title: str, kind: str, template: str,
-                     language: str) -> ent.Document:
+                     language: str, document_id: UUID | None = None) -> ent.Document:
         if application_id is not None:
             try:
                 await self.applications.get(user_id, application_id)
@@ -115,7 +115,7 @@ class DocumentService:
         template = ent.stored_document_template(template)
         now = utcnow()
         d = ent.Document(
-            id=uuid4(), user_id=user_id, revision=1, application_id=application_id,
+            id=document_id or uuid4(), user_id=user_id, revision=1, application_id=application_id,
             title=title, kind=kind, template=template, language=language,
             status=ent.DOC_DRAFT, created_at=now, updated_at=now)
         try:
@@ -241,7 +241,17 @@ class DocumentService:
     async def generate(self, user_id: UUID, doc_id: UUID, expected: int,
                        evidence_ids: List[UUID], analysis_id: UUID | None,
                        ai: ent.AiOptions | None,
-                       language: str | None) -> ent.Operation:
+                       language: str | None,
+                       operation_id: UUID | None = None) -> ent.Operation:
+        """With operation_id, a call that already saved answers its operation and asks for the ingest again."""
+        if operation_id is not None:
+            try:
+                saved = await self.ops.get(user_id, operation_id)
+            except NotFoundError:
+                saved = None
+            if saved is not None:
+                await request_ingest(self.core, user_id, {"documentId": str(doc_id)})
+                return saved
         await self.ai.check(user_id, ai)
         op = None
 
@@ -293,7 +303,7 @@ class DocumentService:
                 raise map_revision_err(err) from err
             d.revision = expected + 1
             op = ent.Operation(
-                id=uuid4(), user_id=user_id, type=ent.OP_DOCUMENT_GENERATE,
+                id=operation_id or uuid4(), user_id=user_id, type=ent.OP_DOCUMENT_GENERATE,
                 application_id=d.application_id, status=ent.OP_SUCCEEDED,
                 result=ent.OperationResult(
                     kind=ent.OP_DOCUMENT_GENERATE,

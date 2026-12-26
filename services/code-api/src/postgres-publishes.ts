@@ -57,9 +57,9 @@ export function publishQueries(q: Sql["query"]): PublishQueries {
     },
     async updateAction(next, from): Promise<boolean> {
       const rows = await q(
-        `UPDATE code.code_actions SET status = $2, result = $3::jsonb, acted_as = $4, error = $5::jsonb, idempotency_key = $6, decided_at = $7
+        `UPDATE code.code_actions SET status = $2, result = $3::jsonb, acted_as = $4, error = $5::jsonb, idempotency_key = $6, decided_at = $7, tried_at = $9
           WHERE id = $1 AND status = ANY($8::text[]) RETURNING id`,
-        [next.id, next.status, jsonOrNull(next.result), next.actedAs, jsonOrNull(next.error), next.idempotencyKey, next.decidedAt, from],
+        [next.id, next.status, jsonOrNull(next.result), next.actedAs, jsonOrNull(next.error), next.idempotencyKey, next.decidedAt, from, next.triedAt ?? null],
       );
       return rows.length > 0;
     },

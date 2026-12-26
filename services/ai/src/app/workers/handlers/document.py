@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any, cast
-from uuid import UUID
+from uuid import NAMESPACE_URL, UUID, uuid5
 
 from pydantic import ValidationError
 
@@ -26,7 +26,9 @@ def make_document(documents: DocumentService) -> Callable[[JobContext], Awaitabl
             op = await documents.generate(
                 UUID(str(ctx.job["user_id"])), UUID(payload["documentId"]),
                 req.expected_revision, req.evidence_ids, req.analysis_id,
-                ai_options(req.ai), req.language)
+                ai_options(req.ai), req.language,
+                # The job id names the operation, so a run after a stop finds what the first one saved.
+                operation_id=uuid5(NAMESPACE_URL, f"document-generate:{ctx.job['id']}"))
         except ValidationError as err:
             raise JobFailed({"code": "VALIDATION_ERROR", "message": str(err.errors()[0]["msg"])}) from err
         except DomainError as err:

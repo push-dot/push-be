@@ -114,17 +114,25 @@ export async function approveAction(deps: PublishDeps, sessionId: string, userId
   if (!action) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
   if (action.status === "DONE" && key && action.idempotencyKey === key) {return data(200, presentAction(action), rid);}
   if (action.status !== "PENDING") {throw new HttpError(409, "ACTION_NOT_PENDING", "this action was already decided");}
+  // Stored before the call: a stop between GitHub and the store leaves the time the next approve looks from.
+  const since = action.type === "merge" ? null : action.triedAt ?? null;
+  const tried: Action = action.type === "merge" ? action : { ...action, triedAt: since ?? deps.now().toISOString() };
+  if (tried !== action) {await deps.store.updateAction(tried, ["PENDING"]);}
   let done;
   try {
-    done = await coreActions(deps.tools, userId).run(action);
+    done = await coreActions(deps.tools, userId).run(action, since);
   } catch (error) {
-    if (error instanceof HttpError && (error.status < 500 || error.code === "NOT_CONFIGURED")) {throw error;}
+    if (error instanceof HttpError && (error.status < 500 || error.code === "NOT_CONFIGURED")) {
+      // This try posted nothing, so the action keeps only the time of an earlier one.
+      if (tried !== action) {await deps.store.updateAction({ ...action, triedAt: since }, ["PENDING"]);}
+      throw error;
+    }
     const failure = { code: "GITHUB_CALL_FAILED", message: error instanceof HttpError ? error.message.slice(0, 500) : "the GitHub call failed" };
-    await deps.store.updateAction({ ...action, status: "FAILED", error: failure, idempotencyKey: key || null, decidedAt: deps.now().toISOString() }, ["PENDING"]);
+    await deps.store.updateAction({ ...tried, status: "FAILED", error: failure, idempotencyKey: key || null, decidedAt: deps.now().toISOString() }, ["PENDING"]);
     throw new HttpError(502, "GITHUB_CALL_FAILED", failure.message);
   }
   const next: Action = {
-    ...action, status: "DONE", result: done.result, actedAs: done.as, error: null, idempotencyKey: key || null, decidedAt: deps.now().toISOString(),
+    ...tried, status: "DONE", result: done.result, actedAs: done.as, error: null, idempotencyKey: key || null, decidedAt: deps.now().toISOString(),
   };
   await deps.store.updateAction(next, ["PENDING"]);
   return data(200, presentAction(next), rid);
