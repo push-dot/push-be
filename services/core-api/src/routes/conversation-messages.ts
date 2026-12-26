@@ -133,7 +133,6 @@ export const enqueueChatMessage = async (
   rawPayload: JsonObject,
   rawText: string,
   attachments: Array<JsonObject> = [],
-  liveOwner = false,
   steps = stepTimer(),
 ): Promise<Response> => {
   // A password typed into the chat never reaches the message row, the job payload or the AI (보안 입력: 채팅 값 삭제).
@@ -166,7 +165,8 @@ export const enqueueChatMessage = async (
     payload,
     idempotencyKey: headerKey || undefined,
     conversationId,
-    liveOwner,
+    // No job once a deletion of the account committed after this request signed in.
+    liveOwner: Boolean(ctx.deps.transaction),
     reads,
   }, ctx.deps.transaction));
   if (existed) {

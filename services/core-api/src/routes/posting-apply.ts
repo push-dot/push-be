@@ -1,6 +1,6 @@
 import { isLockTimeout, isUndefinedColumn, isUnique, namesUndefinedColumn, one, query, withCalendar } from "../db.ts";
 import type { Query } from "../db.ts";
-import { boundTransaction, lockOwner } from "../billing/credits.ts";
+import { boundTransaction } from "../billing/credits.ts";
 import { applyConsentOf } from "../apply-consent.ts";
 import { missingContact } from "./contact.ts";
 import { enqueueIngestAfterSave } from "../jobs/ingest.ts";
@@ -228,7 +228,11 @@ export async function applyPosting(ctx: Ctx, idRaw: string): Promise<Response> {
     try {
       return await inTransaction(async (q) => {
         await boundTransaction(q, "3s");
-        await lockOwner(q, "PERSONAL", ctx.user.id);
+        // Locks the row as lockOwner does. A deletion that committed after this request signed in shows here.
+        const owner = await one(q, "SELECT deletion_requested_at FROM users WHERE id = $1 FOR NO KEY UPDATE", [ctx.user.id]);
+        if (owner?.deletion_requested_at) {
+          throw new HttpError(401, "UNAUTHENTICATED", "sign in again");
+        }
         return one(q, sql, applyParams);
       });
     } catch (error) {

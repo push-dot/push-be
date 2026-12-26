@@ -30,8 +30,9 @@ export type EnqueueInput = {
   whileBlocked?: true;
 };
 
-// FOR SHARE: a deletion request in flight either commits first and this finds no row, or waits until the job exists.
-const LIVE_OWNER = "SELECT id FROM users WHERE id = $1 AND deletion_requested_at IS NULL FOR SHARE";
+// A deletion request in flight either commits first and this finds no row, or waits until the job exists. Not FOR SHARE:
+// the hold locks the same row next, and two sends would deadlock on raising a shared lock.
+const LIVE_OWNER = "SELECT id FROM users WHERE id = $1 AND deletion_requested_at IS NULL FOR NO KEY UPDATE";
 
 // Under the company row lock a removal has committed, or cancels the job written here once it commits.
 const STILL_MEMBER = "SELECT 1 AS member FROM company_members WHERE company_id = $1 AND user_id = $2";
@@ -237,10 +238,11 @@ export const enqueueJob = async (db: Query, input: EnqueueInput, transaction?: T
     const row = !hold && !input.liveOwner ? await one(db, openSql, params) : await inTransaction(async (tx) => {
       await boundTransaction(tx, "3s");
       if (input.liveOwner && !(await one(tx, LIVE_OWNER, [input.userId]))) {
-        throw new HttpError(403, "ACCOUNT_DELETING", "the account is being deleted");
+        throw new HttpError(401, "UNAUTHENTICATED", "sign in again");
       }
       if (!hold) {return one(tx, openSql, params);}
-      await lockOwner(tx, audience, input.companyId ?? input.userId);
+      // For a person's own job LIVE_OWNER already holds the lock.
+      if (!input.liveOwner || audience === "EMPLOYER") {await lockOwner(tx, audience, input.companyId ?? input.userId);}
       if (input.companyId && input.conversationId && !(await one(tx, STILL_MEMBER, [input.companyId, input.userId]))) {
         throw new HttpError(404, "NOT_FOUND", "resource not found");
       }

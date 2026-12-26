@@ -14,7 +14,7 @@ import { endBillingKeys, stopTossRenewal } from "./toss-billing.ts";
 import { textOf, asRecord } from "./auth-oauth.ts";
 import { USER_BY_ID, USER_BY_ID_BASE, clearDeletion, issue, issueIfStill, userBy, userFrom } from "./auth-session.ts";
 import { BY_PROVIDER, IDENTITY_USER, accountLabel, completePersonalSocial, emailTaken } from "./social-sign-in.ts";
-import { CANCEL_JOBS_IN_COMPANY } from "./company-shared.ts";
+import { CANCEL_JOBS_IN_COMPANY, CANCEL_OWN_JOBS } from "./company-shared.ts";
 
 const REAUTH_MS = 10 * 60 * 1000;
 
@@ -205,6 +205,7 @@ export async function markForDeletion(ctx: Ctx): Promise<void> {
       await stopTossRenewal(q, leaving, ctx.now);
       await query(q, CANCEL_JOBS_IN_COMPANY, [leaving, ctx.user.id, ctx.now.toISOString()]);
     }
+    await query(q, CANCEL_OWN_JOBS, [ctx.user.id, ctx.now.toISOString()]);
     await revokeAll({ ...ctx, deps: { ...ctx.deps, query: q } }, ctx.user.id, "account_deleted");
     await query(q, "DELETE FROM user_devices WHERE user_id = $1", [ctx.user.id]);
     // What the user typed into a secure card goes with the account request, not with the later purge.
