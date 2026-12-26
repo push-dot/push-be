@@ -31,6 +31,8 @@ export interface CoreEnv {
   PAYMENTS_ENABLED?: string;
   /** "on": pictures are taken (uploads/images and the sign-in photo). Anything else refuses them. */
   PICTURE_UPLOADS?: string;
+  /** "on": a picture is read before it is stored (picture-check.ts). Test server only. */
+  PICTURE_READER?: string;
   DEV_AUTH_TOKEN?: string;
   DEV_USER_ID?: string;
   MANAGED_AI?: string;

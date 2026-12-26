@@ -22,6 +22,7 @@ from app.api.errors import error_body, request_id_of
 from app.embedding.check import CHECKS
 from app.ingest.docx_check import check_docx
 from app.ingest.pdf_check import check_pdf
+from app.ingest.picture_reader import picture_reader_on, read_pictures
 from app.jobs import schedule_chat_job
 
 logger = logging.getLogger(__name__)
@@ -141,6 +142,23 @@ async def check_uploaded_docx(request: Request) -> JSONResponse:
             status_code=404,
             content=error_body("NOT_FOUND", "resource not found", request_id_of(request)))
     return data(200, await check_docx(await request.body()))
+
+
+@router.post("/internal/image/check")
+async def check_uploaded_image(request: Request) -> JSONResponse:
+    """The body is one picture that others will see. Nothing is stored and nothing leaves the server."""
+    if request.headers.get("x-push-internal") != "1":
+        return JSONResponse(
+            status_code=404,
+            content=error_body("NOT_FOUND", "resource not found", request_id_of(request)))
+    reads = await read_pictures([await request.body()]) if picture_reader_on() else None
+    if reads is None:
+        return JSONResponse(
+            status_code=503,
+            content=error_body("UPSTREAM_ERROR", "the picture was not checked", request_id_of(request)))
+    read = reads[0]
+    state = "UNREADABLE" if not read.ok else "NUMBER" if read.holds_number else "CLEAN"
+    return data(200, {"state": state, "kinds": list(read.kinds)})
 
 
 @router.post("/internal/events/classify")
