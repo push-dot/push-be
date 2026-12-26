@@ -14,6 +14,9 @@ const AUTH_CACHE_MAX_ENTRIES = 1024;
 export const hasStepBefore = (user: UserRow, env: CoreEnv, now: Date): boolean =>
   !termsValid(user.termsVersion ?? null, env, now) || (user.accountType === "EMPLOYER" && !user.companyId);
 
+// A GET of one of these says which plan the person has, so it never takes the kept copy: a purchase shows at once.
+export const FRESH_PATHS: ReadonlySet<string> = new Set(["/api/v1/billing", "/api/v1/me/code-limits", "/api/v1/me/code-keys", "/api/v1/me/bot-access"]);
+
 export class AuthCache {
   private readonly entries = new Map<string, { user: UserRow; until: number }>();
 

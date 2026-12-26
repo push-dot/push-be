@@ -89,3 +89,21 @@ def test_standing_options_need_a_watching_user_and_a_safe_tool():
     assert not standing_options("create_post", tier=Tier.RISKY_WRITE)
     assert not standing_options("create_google_event", tier=Tier.RISKY_WRITE)
     assert not standing_options("read_page", tier=Tier.EXTERNAL_READ, external=True)
+
+
+@pytest.mark.parametrize(("why", "mode", "tier", "more"), [
+    ("an own-data write asks unless cards are off", AccessMode.AUTO, Tier.SAFE_WRITE,
+     {"tool": "update_application_stage"}),
+    ("a check never writes on its own", AccessMode.BYPASS, Tier.SAFE_WRITE, {"origin": "check"}),
+    ("a write after outside text waits", AccessMode.BYPASS, Tier.SAFE_WRITE, {"exposure": "RUN"}),
+    ("an address outside text could have built asks", AccessMode.BYPASS, Tier.EXTERNAL_READ,
+     {"dictated": True, "granted": True}),
+    ("a risky write of a quick start asks", AccessMode.BYPASS, Tier.RISKY_WRITE, {"quick_start": True}),
+])
+def test_a_card_is_asked_for(why, mode, tier, more):
+    assert decide(mode, tier, **more) is Decision.ASK, why
+
+
+def test_no_standing_approval_is_offered_for_a_tool_that_leaves_push():
+    for tool in ("apply_to_posting", "submit_form", "send_offer"):
+        assert not standing_options(tool, Tier.READ), tool

@@ -173,15 +173,16 @@ export function rememberBag(ctx: TokenCtx, env: FrontEnv) {
   return { hash: ctx.hash, ttlMs: authTtlMs(env) };
 }
 
-export async function requireUser(request: Request, env: FrontEnv, deps: Deps, rid: string, limits: { user: number; windowMs: number }, now: () => Date): Promise<User | Response> {
+export async function requireUser(request: Request, env: FrontEnv, deps: Deps, rid: string, limits: { user: number; windowMs: number }, now: () => Date, doubts?: (kept: User) => boolean): Promise<User | Response> {
   const remember = (result: User | Response): User | Response => {
     if (!(result instanceof Response)) {rememberLocale(request, result.locale);}
     return result;
   };
   const ctx = await tokenContext(request, env, deps, rid, limits, now);
   if (ctx instanceof Response) {return ctx;}
-  if (ctx.user) {return remember(ctx.user);}
-  if (ctx.revalidate) {return remember(await revalidateAuth(ctx, env, deps, rid));}
+  // A kept user the caller will not answer from is read once more. The request has already been counted.
+  if (ctx.user && !doubts?.(ctx.user)) {return remember(ctx.user);}
+  if (ctx.user || ctx.revalidate) {return remember(await revalidateAuth(ctx, env, deps, rid));}
   if (ctx.dev) {
     try {
       const resolved = await resolveDevUser(env, deps);

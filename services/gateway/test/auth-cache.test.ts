@@ -13,28 +13,26 @@ const ENV: FrontEnv = {
   CORE: { async fetch() { throw new Error("core should not be called"); } },
 };
 
-/** The company each of two reads of /auth/me answers, when the user joins one between them. */
-const companySeen = async (employer: boolean, before: string | null): Promise<Array<string | null>> => {
+/** How often the user is read for two requests, on a route that takes the kept user. */
+const userReads = async (employer: boolean, company: string | null): Promise<number> => {
   resetLimits();
-  let company = before;
-  const query: Query = async (sql) => (sql.includes("access_tokens")
-    ? [{ id: "12345678-1234-5678-1234-567812345678", display_name: "Ada", locale: "ko", created_at: "2026-01-02T03:04:05Z",
-      expires_at: "2099-01-01T00:00:00Z", is_employer: employer, company_id: company, hits: 4, granted: 4 }]
-    : []);
-  const me = async (): Promise<string | null> => {
-    const res = await handle(new Request("https://push-be.example/api/v1/auth/me", { headers: { authorization: "Bearer token" } }),
+  let reads = 0;
+  const query: Query = async (sql) => {
+    if (!sql.includes("access_tokens")) {return [];}
+    reads += 1;
+    return [{ id: "12345678-1234-5678-1234-567812345678", display_name: "Ada", locale: "ko", created_at: "2026-01-02T03:04:05Z",
+      expires_at: "2099-01-01T00:00:00Z", is_employer: employer, company_id: company, hits: 4, granted: 4 }];
+  };
+  for (const _ of [1, 2]) {
+    const res = await handle(new Request("https://push-be.example/api/v1/ai/models", { headers: { authorization: "Bearer token" } }),
       ENV, { query: complete(query), sleep: async () => {}, now: () => NOW });
     assert.equal(res.status, 200);
-    const body: { data: { companyId: string | null } } = JSON.parse(await res.text());
-    return body.data.companyId;
-  };
-  const first = await me();
-  company = "after";
-  return [first, await me()];
+  }
+  return reads;
 };
 
 test("an employer without a company is read again each time, and everybody else is kept", async () => {
-  assert.deepEqual(await companySeen(true, null), [null, "after"]);
-  assert.deepEqual(await companySeen(true, "before"), ["before", "before"]);
-  assert.deepEqual(await companySeen(false, null), [null, null]);
+  assert.equal(await userReads(true, null), 2);
+  assert.equal(await userReads(true, "c1"), 1);
+  assert.equal(await userReads(false, null), 1);
 });
