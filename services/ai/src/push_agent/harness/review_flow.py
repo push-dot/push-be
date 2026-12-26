@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from typing import Any
 
 from app.domain.plan_levers import levers_for
 from app.domain.resident_number import mask_resident_numbers
@@ -39,7 +40,7 @@ from push_agent.harness.schemas import Flag, Match
 from push_agent.infrastructure.store_employer import posting_text
 
 
-async def rv_read(run: FlowRun, state):
+async def rv_read(run: FlowRun, state: Any) -> dict[str, Any]:
     flow = flow_of(state)
     if flow.get("attachment_id"):
         return await _read_attachment(run, state, flow)
@@ -66,7 +67,7 @@ async def rv_read(run: FlowRun, state):
     )
 
 
-async def _baseline(run: FlowRun, state, category, tenure) -> dict:
+async def _baseline(run: FlowRun, state: dict[str, Any], category: str | None, tenure: Any) -> dict[str, Any]:
     # Pure DB and code: loaded while reading, not behind a model call.
     levers = levers_for("EMPLOYER", run.plan_of(state) or "", None)
     samples = []
@@ -77,7 +78,7 @@ async def _baseline(run: FlowRun, state, category, tenure) -> dict:
     return baseline_stats(samples, category, tenure, None, levers.tenure, levers.score_band)
 
 
-async def _read_attachment(run: FlowRun, state, flow):
+async def _read_attachment(run: FlowRun, state: dict[str, Any], flow: dict[str, Any]) -> dict[str, Any]:
     # Ultra only. The PDF stays in this conversation: it is never indexed into RAG or
     # turned into reference samples, and it goes away when the conversation is deleted.
     if not plan_allows(run.plan_of(state), "ULTRA"):
@@ -114,13 +115,13 @@ async def _read_attachment(run: FlowRun, state, flow):
     )
 
 
-async def rv_match(run: FlowRun, state):
+async def rv_match(run: FlowRun, state: Any) -> dict[str, Any]:
     """Stage one: the requirement match (main model) and a light claim reader run together."""
     flow = flow_of(state)
     documents = flow["documents"]
     generate = run.generate_for(state)
 
-    async def match() -> dict:
+    async def match() -> dict[str, Any]:
         found = await generate(
             Matches,
             node_prompt("rv_match"),
@@ -161,7 +162,7 @@ async def rv_match(run: FlowRun, state):
     )
 
 
-async def _fact_checked(run: FlowRun, state, flags: list[Flag], documents: str) -> tuple[list[Flag], list[str]]:
+async def _fact_checked(run: FlowRun, state: dict[str, Any], flags: list[Flag], documents: str) -> tuple[list[Flag], list[str]]:
     """SUPPORTED flags say the documents back something up: a light checker compares them with the
     documents, and a mismatched flag is dropped, never rewritten. CHECK flags are questions, not claims."""
     light = _light(run, state)
@@ -188,7 +189,7 @@ async def _fact_checked(run: FlowRun, state, flags: list[Flag], documents: str) 
         *(f"서류와 맞지 않을 수 있는 문장: {said}" for said in loose)]
 
 
-async def rv_verify(run: FlowRun, state):
+async def rv_verify(run: FlowRun, state: Any) -> dict[str, Any]:
     flow = flow_of(state)
     stats = flow.get("baseline") or await _baseline(run, state, flow.get("category"), flow.get("tenure"))
     flags = await nodes.verify_claims(
@@ -237,7 +238,7 @@ async def rv_verify(run: FlowRun, state):
                        reply_job=job_of(state))
 
 
-async def rv_next(run: FlowRun, state):
+async def rv_next(run: FlowRun, state: Any) -> dict[str, Any]:
     pro = plan_allows(run.plan_of(state), "PRO")
     if flow_of(state).get("attachment_name"):
         # Interview kits need a Push application; external PDFs end at the report.

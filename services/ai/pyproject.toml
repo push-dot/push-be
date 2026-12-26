@@ -107,9 +107,9 @@ warn_unreachable = true
 # Most third-party packages here ship no stubs.
 ignore_missing_imports = true
 
-# Everything listed has all its hints, app.harness apart.
+# Everything has all its hints, app.harness apart.
 [[tool.mypy.overrides]]
-module = ["app.*", "push_bot.*"]
+module = ["app.*", "push_bot.*", "push_agent.*"]
 disallow_untyped_defs = true
 disallow_incomplete_defs = true
 disallow_any_generics = true

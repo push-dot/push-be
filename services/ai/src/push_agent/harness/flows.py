@@ -16,8 +16,9 @@ approval cards whose answers resume the same thread.
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from functools import partial
-from typing import cast
+from typing import TYPE_CHECKING, Any, cast
 
 from langgraph.graph import END, START, StateGraph
 
@@ -38,13 +39,16 @@ from push_agent.harness.review_flow import rv_match, rv_next, rv_read, rv_verify
 from push_agent.harness.sourcing_flow import sc_draft_offers, sc_pick, sc_search, sc_send
 from push_agent.infrastructure.store_employer import EmployerStore
 
+if TYPE_CHECKING:
+    from app.db import DB
+
 FLOWS = ("posting", "review", "interview", "sourcing")
 
 
 def build_flows(
-    *, db, generate_for, research_text, plan_of, store=None, read_pdf=None, call_tool=None,
-    model_for=None, claim_gate=None,
-):
+    *, db: DB | None, generate_for: Callable[..., Any], research_text: Callable[..., Awaitable[str]], plan_of: Callable[..., str], store: Any = None, read_pdf: Callable[..., Awaitable[Any]] | None = None, call_tool: Callable[..., Awaitable[Any]] | None = None,
+    model_for: Callable[..., Any] | None = None, claim_gate: Callable[..., Awaitable[bool]] | None = None,
+) -> tuple[Any, dict[str, Any]]:
     """``call_tool(state, name, args)`` runs an employer tool through core (sourcing flow).
     ``model_for(state)`` returns the turn's chat model for subagents and reviewers, or None.
     ``generate_for(state)`` returns a node ``generate``; ``research_text(state, name)`` runs
@@ -61,11 +65,11 @@ def build_flows(
         claim_gate=claim_gate)
 
     class EmployerState(HarnessState, ThreadMemory, total=False):
-        flow: dict | None
-        start_flow: dict | None
+        flow: dict[str, Any] | None
+        start_flow: dict[str, Any] | None
 
     # ---- posting -----------------------------------------------------------------
-    def after_posting(state) -> str:
+    def after_posting(state: dict[str, Any]) -> str:
         flow = flow_of(state)
         if flow.get("status") in ("done", "cancelled"):
             return END
@@ -89,7 +93,7 @@ def build_flows(
     )
 
     # ---- review ------------------------------------------------------------------
-    def after_review(state) -> str:
+    def after_review(state: dict[str, Any]) -> str:
         flow = flow_of(state)
         if flow.get("status") in ("done", "cancelled") or flow.get("name") != "review":
             return END
@@ -120,7 +124,7 @@ def build_flows(
     interview.add_edge("iv_start", END)
 
     # ---- sourcing ----------------------------------------------------------------
-    def after_sourcing(state) -> str:
+    def after_sourcing(state: dict[str, Any]) -> str:
         flow = flow_of(state)
         if flow.get("status") in ("done", "cancelled"):
             return END
