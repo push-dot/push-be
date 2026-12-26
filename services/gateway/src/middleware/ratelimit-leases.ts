@@ -1,5 +1,6 @@
 import type { Deps } from "../types.ts";
 import { ignored } from "../ignored.ts";
+import { errorForLog } from "../error-log.ts";
 
 // Buckets this isolate has seen filled. Further requests are rejected
 // here and do not write Neon.
@@ -60,7 +61,8 @@ export async function openSharedStream(
   const holder = crypto.randomUUID();
   try {
     if (!await slots.acquire(scope, holder, MAX_STREAMS, STREAM_TTL_MS)) {return null;}
-  } catch {
+  } catch (error) {
+    console.warn(`stream slot not taken: ${errorForLog(error)}`);
     return "unavailable";
   }
   let released = false;

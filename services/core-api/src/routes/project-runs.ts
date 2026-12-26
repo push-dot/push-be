@@ -53,7 +53,7 @@ export const createRun = async (ctx: Ctx, idRaw: string): Promise<Response> => {
   if (bp.state !== "SELECTED" && bp.state !== "IN_PROGRESS") {throw transition("blueprint must be selected before creating a run");}
   const now = ts(ctx.now);
   const run = {
-    id: crypto.randomUUID(), revision: 1, project_id: projectId, application_id: bp.application_id, provider,
+    id: ctx.rowId ?? crypto.randomUUID(), revision: 1, project_id: projectId, application_id: bp.application_id, provider,
     working_directory: dir, executable, arguments: [], prompt,
     payload_hash: await hashJson({ provider, workingDirectory: dir, executable, arguments: [], prompt }),
     state: "APPROVAL_REQUIRED", launch_status: "NOT_CLAIMED", created_at: now, updated_at: now,

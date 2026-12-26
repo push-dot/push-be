@@ -90,8 +90,12 @@ async def _asked(db, *replies):
         ],
         db,
     )
-    events = await _run(graph, _input(user, conv, await own_job.job(db, user, conv)))
+    job = await own_job.job(db, user, conv)
+    events = await _run(graph, _input(user, conv, job))
     [card] = [event for event in events if event["type"] == "approval"]
+    # The worker keeps the event of a card it sent; without it the card counts as not sent.
+    await db.q().execute(
+        "INSERT INTO chat_events (job_id, type, payload) VALUES ($1, 'approval', $2)", job, card)
     return user, graph, model, card
 
 

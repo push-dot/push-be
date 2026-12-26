@@ -16,6 +16,7 @@ from app.harness import rejection
 from app.harness.approval import (
     APPROVE_ALWAYS,
     APPROVING,
+    card_unsent,
     create_tool_approval,
     remember_site,
     site_granted,
@@ -309,7 +310,7 @@ async def _ask_user(deps: GraphDeps, state: HarnessState, one: One, hold: Hold) 
                 "error": "NOT_FOUND",
                 "message": "그 항목이 이미 없어서 묻지 않았어요. 사용자에게 없다고 알려 주세요.",
             })
-        if created:
+        if created or await card_unsent(deps.db, event["id"]):
             asked = deps.labels.get(tool.name)
             emit(_tool_event(
                 tool.name, "wait", summary, tier, label=waiting_text("confirm", asked)))

@@ -91,7 +91,7 @@ const createDocument = async (ctx: Ctx): Promise<Response> => {
   if (!TEMPLATES.has(template)) {throw fieldError("template", TEMPLATE_MESSAGE);}
   const now = ts(ctx.now);
   const row = {
-    id: crypto.randomUUID(), revision: 1, application_id: applicationId, title, kind,
+    id: ctx.rowId ?? crypto.randomUUID(), revision: 1, application_id: applicationId, title, kind,
     template: TEMPLATE_ALIASES.get(template) ?? template, language: String(values.language), status: "DRAFT",
     latest_version_id: null, finalized_version_id: null, created_at: now, updated_at: now,
   };

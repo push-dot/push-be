@@ -154,7 +154,7 @@ const createInterview = async (ctx: Ctx): Promise<Response> => {
   const notes = String(values.notes ?? "");
   const now = ts(ctx.now);
   const row = {
-    id: crypto.randomUUID(), revision: 1, application_id: applicationId, title, scheduled_at: scheduledAt,
+    id: ctx.rowId ?? crypto.randomUUID(), revision: 1, application_id: applicationId, title, scheduled_at: scheduledAt,
     duration_minutes: duration, event_id: crypto.randomUUID(), evidence_ids: evidenceIds, company_sources: sources,
     notes, reflection: "", created_at: now, updated_at: now,
   };

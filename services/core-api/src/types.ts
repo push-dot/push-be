@@ -230,6 +230,8 @@ export interface Ctx {
   env: CoreEnv;
   deps: Deps;
   rid: string;
+  /** The id of the main row this request makes, the same when its key runs again. */
+  rowId?: string;
   /** x-trace-id from the caller, or rid when the caller sent none. */
   traceId?: string;
   url: URL;

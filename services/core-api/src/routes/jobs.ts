@@ -107,7 +107,7 @@ export async function createJob(ctx: Ctx): Promise<Response> {
   }
   const requirements = Array.isArray(body.requirements) ? body.requirements : [];
   const preferred = Array.isArray(body.preferred) ? body.preferred : [];
-  const id = crypto.randomUUID();
+  const id = ctx.rowId ?? crypto.randomUUID();
   const now = ctx.now.toISOString();
   await query(ctx.deps.query,
     "INSERT INTO jobs (id, user_id, revision, company, title, source_kind, source_url, source_text, requirements, preferred, keywords, risks, deadline, language, archived, created_at, updated_at) VALUES ($1,$2,1,$3,$4,$5,$6,$7,$8::jsonb,$9::jsonb,'[]'::jsonb,'[]'::jsonb,$10,$11,false,$12,$12)",

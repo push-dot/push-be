@@ -215,6 +215,23 @@ test("usedOwnKey asks for one own-key run of the session", async () => {
   assert.deepEqual(queries[0]?.params, ["s"]);
 });
 
+test("a publish row takes its bundle key off the purge queue in the same statement", async () => {
+  const queries: Array<{ text: string; params: Array<unknown> }> = [];
+  const sql: Sql = {
+    async query(text, params = []) {
+      queries.push({ text, params });
+      return [];
+    },
+    async transaction() { return []; },
+  };
+  await postgresStore(sql).putPublish({
+    id: "p", sessionId: "s", runId: "r", status: "PENDING", repo: "a/b", branch: "b", baseBranch: "main", commitSha: "c", title: "t", summary: "",
+    files: [], diff: "", diffTruncated: false, objectKey: "k", prUrl: null, publishedAs: null, error: null, idempotencyKey: null, createdAt: AT, publishedAt: null,
+  });
+  assert.match(queries[0]?.text ?? "", /^WITH kept AS \(DELETE FROM code\.code_attachment_purges WHERE object_key = \$14\)\s+INSERT INTO code\.code_publishes/);
+  assert.equal(queries[0]?.params[13], "k");
+});
+
 test("an upload's row takes its key off the purge queue in the same statement, and the sweep reads only older keys", async () => {
   const queries: Array<string> = [];
   const sql: Sql = {
