@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { handle } from "../src/handler.ts";
+import { HttpError } from "../src/http.ts";
+import { answerPictureMask } from "../src/picture-check.ts";
 import { resetLimits } from "../src/ratelimit.ts";
 import { fillProviderProfile } from "../src/routes/provider-profile.ts";
 import { MemoryBucket } from "../test-support/memory-bucket.ts";
@@ -97,4 +99,16 @@ test("a provider photo is kept only when clean, and the sign-in goes on either w
   assert.deepEqual(await signIn("on", "clean"), { asked: 1, stored: 1, named: true });
   for (const [answer] of REFUSED) {assert.deepEqual(await signIn("on", answer), { asked: 1, stored: 0, named: true }, answer);}
   assert.deepEqual(await signIn(undefined, "number"), { asked: 0, stored: 1, named: true });
+});
+
+test("the internal route hands code-api what the AI service answers, and no answer is a 503", async () => {
+  const found = { state: "MASKED", kinds: ["CARD"], image: "iVBORw0=" };
+  for (const [res, status] of [[() => Response.json({ data: found }), 200], [answers.busy, 503]] as const) {
+    const asked: Array<string> = [];
+    const request = new Request("https://core.example/api/v1/internal/picture-mask", { method: "POST", body: JSON.stringify({ picture: btoa("x") }) });
+    const base = ctxFor({ query: recorder().query, now: () => new Date(), fetch: async (input) => { asked.push(String(input)); return res(); } },
+      { APP_ENV: "production", AI_ORIGIN: "https://ai.test" });
+    const out = await answerPictureMask({ ...base, request }).then((answer) => answer.status, (error: unknown) => (error instanceof HttpError ? error.status : 0));
+    assert.deepEqual([out, asked], [status, ["https://ai.test/internal/image/mask"]]);
+  }
 });

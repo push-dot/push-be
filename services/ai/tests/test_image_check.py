@@ -5,6 +5,7 @@ import json
 import os
 import socket
 import time
+import zipfile
 from pathlib import Path
 
 import httpx
@@ -13,6 +14,9 @@ from fastapi import FastAPI
 from PIL import Image, ImageDraw, ImageFont
 
 from app.api.routers import internal
+from app.ingest.docx_check import check_docx
+from app.ingest.pdf_check import check_pdf
+from app.ingest.picture_paint import masked_picture
 from app.ingest.picture_reader import PictureRead
 
 
@@ -96,6 +100,19 @@ async def test_the_real_reader_through_the_route(monkeypatch):
         number = (await _ask(body=_picture("주민등록번호 900101-1234567"))).json()
         assert clean["data"]["state"] == "CLEAN", json.dumps(clean)
         assert number["data"] == {"state": "NUMBER", "kinds": ["RESIDENT_NUMBER"]}, json.dumps(number)
+
+        picture = Image.open(io.BytesIO(_picture("주민등록번호 900101-1234567")))
+        scan, word = io.BytesIO(), io.BytesIO()
+        picture.save(scan, "PDF")
+        with zipfile.ZipFile(word, "w") as archive:
+            archive.writestr("word/document.xml",
+                             '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                             "<w:body><w:p><w:r><w:t>백엔드 개발자로 오래 일했어요</w:t></w:r></w:p></w:body></w:document>")
+            archive.writestr("word/media/image1.png", _picture("주민등록번호 900101-1234567"))
+        for found in (await check_pdf(scan.getvalue()), await check_docx(word.getvalue())):
+            assert found["kinds"] == ["RESIDENT_NUMBER"] and "1234567" not in found["text"], json.dumps(found)
+        painted = await masked_picture(_picture("주민등록번호 900101-1234567"))
+        assert painted is not None and painted["state"] == "MASKED", json.dumps(painted)
     finally:
         server.kill()
         await server.wait()

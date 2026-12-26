@@ -83,7 +83,8 @@ class _Inside:
         shown, other = docx_hidden_and_other_text(content)
         body = docx_text(content) if "word/document.xml" in names else ""
         text = f"{body}\n{shown}\n{other}".strip()
-        self.unread = self.unread or docx_holds_files(content)
+        # Nobody reads the pictures of a file inside.
+        self.unread = self.unread or docx_holds_files(content) or any("/media/" in name for name in names)
         return text or None
 
 

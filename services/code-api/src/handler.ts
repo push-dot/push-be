@@ -9,7 +9,7 @@ import { ACTION_STATUSES, coreActions, presentAction } from "./actions.ts";
 import type { Action } from "./actions.ts";
 import { attachmentIds, presentAttachment, storeUpload, usableAttachments } from "./attachments.ts";
 import type { BlobBucket } from "./blobs.ts";
-import { checkPdf } from "./core-runs.ts";
+import { checkPdf, checkPicture } from "./core-runs.ts";
 import { CODE_ATTACHMENTS_PATH, readJson, verifyCodeRequest } from "./hmac.ts";
 import type { VerifiedCodeCall } from "./hmac.ts";
 import { errorForLog } from "./error-log.ts";
@@ -48,6 +48,8 @@ export interface CodeDeps {
   tools?: ToolEnv;
   /** R2 bucket for attachment bytes. Needed for uploads. */
   bucket?: BlobBucket;
+  /** An attached picture is read before it is kept (PICTURE_READER "on", test server only). */
+  readsPictures?: boolean;
 }
 
 /** GPT models go to a company that only the current AI transfer notice names. */
@@ -265,7 +267,10 @@ async function route(request: Request, url: URL, path: string, verified: Verifie
     const stored = await storeUpload(store, deps.bucket, verified.userId, verified.bodyBytes, request.headers.get("content-type") || "", now(), (pdf) => {
       if (!deps.tools) {throw new HttpError(503, "NOT_CONFIGURED", "PDF checks need the CORE binding");}
       return checkPdf(deps.tools, verified.userId, pdf);
-    }, request.headers.get("accept-language"));
+    }, request.headers.get("accept-language"), deps.readsPictures ? (picture) => {
+      if (!deps.tools) {throw new HttpError(503, "NOT_CONFIGURED", "picture checks need the CORE binding");}
+      return checkPicture(deps.tools, verified.userId, picture);
+    } : undefined);
     return data(201, { ...presentAttachment(stored), originalRemovedReason: stored.originalRemovedReason, maskedKinds: stored.maskedKinds }, rid);
   }
   if (path === "/api/v1/code/sessions" && request.method === "GET") {

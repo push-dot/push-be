@@ -210,8 +210,8 @@ def inspect_pdf(data: bytes) -> dict[str, Any]:
     try:
         parts: list[str] = []
         size = 0
-        scanned = False
-        for page in pdf:
+        scans: list[int] = []
+        for index, page in enumerate(pdf):
             textpage = page.get_textpage()
             text = textpage.get_text_range()
             textpage.close()
@@ -219,7 +219,8 @@ def inspect_pdf(data: bytes) -> dict[str, Any]:
             size += len(text)
             if size > MAX_TEXT_CHARS:
                 return {"tooLong": True}
-            scanned = scanned or _is_scan(page, text)
+            if _is_scan(page, text):
+                scans.append(index)
             page.close()
         other: list[str] = []
         for text in other_text(data):
@@ -228,7 +229,7 @@ def inspect_pdf(data: bytes) -> dict[str, Any]:
                 size += len(text)
                 if size > MAX_TEXT_CHARS:
                     return {"tooLong": True}
-        return {"text": "\n".join(parts), "other": "\n".join(other), "scannedPage": scanned,
+        return {"text": "\n".join(parts), "other": "\n".join(other), "scannedPage": bool(scans), "scans": scans,
                 "holdsFiles": has_attached_file(data)}
     finally:
         pdf.close()
@@ -260,8 +261,10 @@ async def check_pdf(data: bytes) -> dict[str, Any]:
     """readable, scannedPage, residentNumber, holdsFiles (a file inside was not read) and, only with a number or such
     a file, the masked text. notRead says why a PDF was not read whole: LOCKED_OR_DAMAGED or TOO_LONG."""
     # Imported here: the child runs this file as a script and has no app package.
+    from app.ingest.document_pictures import with_pictures
     from app.ingest.inside import read_inside
     from app.ingest.pdf_text import TooSlow, run_child
+    from app.ingest.picture_reader import picture_reader_on
 
     try:
         found = json.loads(await run_child(__file__, data))
@@ -274,7 +277,10 @@ async def check_pdf(data: bytes) -> dict[str, Any]:
     # Text on no page counts for the number, not for whether the file can be read.
     text = "\n".join(filter(None, (found["text"], found["other"])))
     unread, inside = await read_inside(data) if found["holdsFiles"] else (False, "")
-    return looked_at(text, found["scannedPage"], found["text"], unread, inside)
+    answer = looked_at(text, found["scannedPage"], found["text"], unread, inside)
+    if picture_reader_on():
+        return await with_pictures("pdf", data, answer, text, found["text"], found["scans"], inside)
+    return answer
 
 
 async def pdf_holds_files(data: bytes) -> bool:

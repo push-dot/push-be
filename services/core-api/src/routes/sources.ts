@@ -107,7 +107,7 @@ const fromFile = async (ctx: Ctx, upload: SourceUpload): Promise<NewSource> => {
   const kind = documentKind(mime);
   if (!kind) {return { ...stored, quality: isReadableText(new TextDecoder().decode(payload)) ? "READABLE" : "UNREADABLE" };}
   const found = await checkUploadedDocument(ctx, kind, payload);
-  return found.text !== null && (found.residentNumber || found.holdsFiles) ? asMaskedText(fileName, found.text, found.kinds) : { ...stored, quality: "READABLE" };
+  return found.text !== null && (found.residentNumber || found.holdsFiles) ? asMaskedText(fileName, found.text, found.kinds) : { ...stored, quality: "READABLE", text: found.scanText };
 };
 
 /** The phone masked its text already; here it is masked again and the text inside the PDF is checked. With a number only the masked text is kept. */

@@ -5,6 +5,7 @@ import { repeatableSignIn } from "./routes/sign-in-repeat.ts";
 import { runTossRenewals } from "./routes/toss-billing.ts";
 import { withApprovalAnswerKey } from "./routes/conversation-approvals.ts";
 import { PDF_CHECK, answerPdfCheck } from "./pdf-check.ts";
+import { PICTURE_MASK, answerPictureMask } from "./picture-check.ts";
 import { CODE_ACTIONS, dispatchCodeActions } from "./routes/code-actions.ts";
 import { CODE_SESSIONS, dispatchCodeEvidence } from "./routes/code-evidence.ts";
 import { CODE_NOTIFICATION, dispatchCodeNotification } from "./routes/code-notifications.ts";
@@ -99,6 +100,11 @@ async function route(request: Request, env: CoreEnv, deps: Deps, rid: string): P
       const runner = await actAs(request, env, deps.query);
       if (!runner) {return errorResponse(401, "UNAUTHENTICATED", "unauthenticated", rid);}
       return await answerPdfCheck(base(request, env, deps, rid, url, now, await userForActAs(deps.query, runner)));
+    }
+    if (request.method === "POST" && path === PICTURE_MASK) {
+      const runner = await actAs(request, env, deps.query);
+      if (!runner) {return errorResponse(401, "UNAUTHENTICATED", "unauthenticated", rid);}
+      return await answerPictureMask(base(request, env, deps, rid, url, now, await userForActAs(deps.query, runner)));
     }
     if (path === CODE_NOTIFICATION) {
       const runner = await actAs(request, env, deps.query);
