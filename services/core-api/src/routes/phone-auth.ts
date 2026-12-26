@@ -231,6 +231,15 @@ const checkReviewCode = async (ctx: Ctx, phone: string, code: string): Promise<v
   if (!(await isReviewLogin(ctx.env, phone, code))) {throw new HttpError(400, "PHONE_CODE_INVALID", "code is invalid");}
 };
 
+const SAME_LOGIN = `SELECT u.id FROM users u WHERE NOT u.is_employer AND ((u.provider = $1 AND u.provider_subject = $2)
+  OR EXISTS (SELECT 1 FROM user_identities i WHERE i.user_id = u.id AND i.provider = $1 AND i.provider_subject = $2)) LIMIT 1`;
+
+// The account of this login, which another request made a moment ago.
+const madeMeanwhile = async (ctx: Ctx, social: Social): Promise<Response | null> => {
+  const found = await one(ctx.deps.query, SAME_LOGIN, [social.provider, social.subject]);
+  return found ? session(ctx, String(found.id), false) : null;
+};
+
 /** A new personal social login gets its account at once; the phone is asked for later, when the user applies. */
 export const createSocialAccount = async (ctx: Ctx, social: Social): Promise<Response> => {
   const userId = crypto.randomUUID();
@@ -238,13 +247,18 @@ export const createSocialAccount = async (ctx: Ctx, social: Social): Promise<Res
     await insertSocial(ctx, userId, social, null, social.email);
     await noteSignup(ctx, userId, social.email);
   } catch (error) {
+    if (!isUnique(error)) {throw error;}
+    const same = await madeMeanwhile(ctx, social);
+    if (same) {return same;}
+    if (!social.email) {throw error;}
     // The email already belongs to another account: keep the login, drop the email.
-    if (!isUnique(error) || !social.email) {throw error;}
     try {
       await insertSocial(ctx, userId, social, null, null);
       await noteSignup(ctx, userId, null);
     } catch (error_) {
       if (!isUnique(error_)) {throw error_;}
+      const again = await madeMeanwhile(ctx, social);
+      if (again) {return again;}
       throw taken(social.provider);
     }
   }

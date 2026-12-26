@@ -24,7 +24,7 @@ const phones: Array<string> = [];
 before(async () => { if (URL_) {pg = await livePg(URL_, 20);} });
 after(async () => {
   if (!pg) {return;}
-  await pg.query("DELETE FROM users WHERE lower(email) = ANY($1::text[]) OR phone = ANY($2::text[])", [emails, phones]);
+  await pg.query("DELETE FROM users WHERE lower(email) = ANY($1::text[]) OR phone = ANY($2::text[]) OR lower(provider_subject || '@sign.test') = ANY($1::text[])", [emails, phones]);
   await pg.close();
 });
 
@@ -76,14 +76,14 @@ const resetToken = async (userId: string): Promise<string> => {
 };
 const confirm = (token: string, extra?: Extra) => call("auth/email/password-reset/confirm", { token, password: NEW }, extra);
 
-const exchangeCode = async (subject: string): Promise<{ code: string; codeVerifier: string }> => {
+const exchangeCode = async (subject: string, provider = "google", mailed = true): Promise<{ code: string; codeVerifier: string }> => {
   const code = randomUUID();
   const codeVerifier = `verifier-${randomUUID()}-${randomUUID()}`;
   const email = `${subject}@sign.test`;
   emails.push(email);
   await pg!.query(
-    "INSERT INTO exchange_codes (code, code_challenge, expires_at, provider, provider_subject, email, email_verified, display_name, account_type) VALUES ($1, $2, now() + interval '5 minutes', 'google', $3, $4, true, 'n', 'PERSONAL')",
-    [code, createHash("sha256").update(codeVerifier).digest("base64url"), subject, email]);
+    "INSERT INTO exchange_codes (code, code_challenge, expires_at, provider, provider_subject, email, email_verified, display_name, account_type) VALUES ($1, $2, now() + interval '5 minutes', $5, $3, $4, $6::boolean, 'n', 'PERSONAL')",
+    [code, createHash("sha256").update(codeVerifier).digest("base64url"), subject, mailed ? email : null, provider, mailed]);
   return { code, codeVerifier };
 };
 
@@ -117,6 +117,24 @@ test("one exchange code used twice: one session", SKIP, async (t) => {
     return faults;
   }), []);
 });
+
+for (const [provider, mailed] of [["google", true], ["apple", false]] as const) {
+  test(`two codes of one new person, ${provider}: one account, both signed in to it`, SKIP, async (t) => {
+  type Made = { subject: string; codes: Array<{ code: string; codeVerifier: string }> };
+  const prepare = async (): Promise<Made> => {
+    const subject = randomUUID();
+    return { subject, codes: [await exchangeCode(subject, provider, mailed), await exchangeCode(subject, provider, mailed)] };
+  };
+  const run = (which: number) => (made: Made, on: Side) => call("auth/exchange", made.codes[which], on.deps);
+  assert.deepEqual(await orders((line) => t.diagnostic(line), "two codes", prepare, run(0), run(1), async (made, a, b) => {
+    const faults = allowed([a, b], ["200"]);
+    const accounts = await rows("SELECT id FROM users WHERE provider_subject = $1", [made.subject]);
+    if (accounts.length !== 1) {faults.push(`${accounts.length} accounts`);}
+    if (a.data?.user?.id !== b.data?.user?.id) {faults.push("two different accounts signed in");}
+    return faults;
+  }), []);
+});
+}
 
 test("one refresh token used twice: at most one session stays", SKIP, async (t) => {
   const prepare = async () => {
