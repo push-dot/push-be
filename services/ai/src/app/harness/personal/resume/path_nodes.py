@@ -46,7 +46,7 @@ from app.harness.turn import (
 _VALIDATE_CAP = 3
 
 
-def _invalid(output: dict) -> bool:
+def _invalid(output: dict[str, Any]) -> bool:
     return output.get("valid") is False
 
 
@@ -67,13 +67,13 @@ def _failed_check(state: Mapping[str, Any], phase: str, said: str) -> dict[str, 
     return update
 
 
-async def design_node(state: ResumeGraphState) -> dict:
+async def design_node(state: ResumeGraphState) -> dict[str, Any]:
     reply = "검토를 마쳤어요. 디자인을 골라 주세요."
     emit({"token": reply})
     return {"reply": reply, "reply_job": running_job(), "phase": "review"}
 
 
-async def approach_node(state: ResumeGraphState) -> dict:
+async def approach_node(state: ResumeGraphState) -> dict[str, Any]:
     reply = "방향을 골라 주세요."
     emit({"token": reply})
     return {
@@ -84,7 +84,7 @@ async def approach_node(state: ResumeGraphState) -> dict:
     }
 
 
-async def validate_node(run: ResumeRun, state: ResumeGraphState) -> dict:
+async def validate_node(run: ResumeRun, state: ResumeGraphState) -> dict[str, Any]:
     current = current_of(state)
     chat = turn_model.get() or run.model
     if chat is None:
@@ -124,7 +124,7 @@ async def validate_node(run: ResumeRun, state: ResumeGraphState) -> dict:
     }
 
 
-async def validate_bp_node(run: ResumeRun, state: ResumeGraphState) -> dict:
+async def validate_bp_node(run: ResumeRun, state: ResumeGraphState) -> dict[str, Any]:
     current = current_of(state)
     chat = turn_model.get() or run.model
     if chat is None:

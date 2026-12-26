@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Collection
 from typing import Any
 
 _RESUME = ("resume", "이력서 읽기")
@@ -12,7 +13,7 @@ _DIGIT_FINAL = {"0": 21, "1": 8, "3": 16, "6": 1, "7": 8, "8": 8}
 _RIEUL = 8
 
 
-def todo_event(list_id: str, steps: list[tuple[str, str]], cursor: int, added=frozenset()) -> dict:
+def todo_event(list_id: str, steps: list[tuple[str, str]], cursor: int, added: Collection[str] = frozenset()) -> dict[str, Any]:
     items = []
     for index, (key, text) in enumerate(steps):
         if index < cursor:
@@ -33,8 +34,8 @@ def _github_page(url: str) -> bool:
 
 
 def analyze_steps(
-    inputs: dict, analysis: dict | None = None, *, company: bool = False
-) -> tuple[list, set]:
+    inputs: dict[str, Any], analysis: dict[str, Any] | None = None, *, company: bool = False
+) -> tuple[list[Any], set[Any]]:
     """`company` adds the 회사 조사 step before the posting; off until the graph reports it."""
     pages: Any = inputs.get("pages") if isinstance(inputs.get("pages"), dict) else {}
     github_in = bool(inputs.get("github")) or any(_github_page(str(url)) for url in pages)
@@ -76,21 +77,21 @@ def analyze_steps(
     return steps, added
 
 
-def _line(name: str, summary: str, state: str = "ok", **fields) -> dict:
+def _line(name: str, summary: str, state: str = "ok", **fields: Any) -> dict[str, Any]:
     event = {"type": "tool", "name": name, "state": state, "summary": summary, "tier": "READ"}
     event.update({key: value for key, value in fields.items() if value})
     return event
 
 
-def _dict(value) -> dict:
+def _dict(value: object) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
-def _count(value) -> int | None:
+def _count(value: object) -> int | None:
     return len(value) if isinstance(value, list) else None
 
 
-def _all_names(items) -> list[str]:
+def _all_names(items: object) -> list[str]:
     names = []
     for item in items if isinstance(items, list) else []:
         name = item.get("name") if isinstance(item, dict) else item
@@ -99,11 +100,11 @@ def _all_names(items) -> list[str]:
     return names
 
 
-def _names(items, cap: int = _EXTRA_CAP) -> list[str]:
+def _names(items: object, cap: int = _EXTRA_CAP) -> list[str]:
     return _all_names(items)[:cap]
 
 
-def _capped_names(items, cap: int) -> list[str]:
+def _capped_names(items: object, cap: int) -> list[str]:
     """The names, plus a visible marker when the cap leaves some out."""
     names = _all_names(items)
     kept = names[:cap]
@@ -112,7 +113,7 @@ def _capped_names(items, cap: int) -> list[str]:
     return kept
 
 
-def _posting(analysis: dict) -> dict:
+def _posting(analysis: dict[str, Any]) -> dict[str, Any]:
     jobs = analysis.get("jobs")
     if isinstance(jobs, list):
         jobs = next((item for item in jobs if isinstance(item, dict)), {})
@@ -143,5 +144,5 @@ def marked_text(head: str, items: list[str]) -> str:
     return "\n".join([head, *(f"• {item}" for item in items)])
 
 
-def think_event(phase: str, seconds: float) -> dict:
+def think_event(phase: str, seconds: float) -> dict[str, Any]:
     return {"type": "think", "seconds": max(1, round(seconds)), "phase": phase}

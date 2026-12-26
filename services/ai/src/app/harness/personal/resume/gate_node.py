@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import json
-from typing import cast
+from typing import Any, cast
 from uuid import (
     UUID,
     uuid4,
@@ -66,7 +66,7 @@ from app.harness.tools import (
 )
 
 
-def _chosen_project(state: dict) -> dict:
+def _chosen_project(state: dict[str, Any]) -> dict[str, Any]:
     projects = (state.get("blueprints") or {}).get("projects")
     chosen = str(state.get("chosen_project") or "")
     for index, project in enumerate(projects if isinstance(projects, list) else [], 1):
@@ -75,7 +75,7 @@ def _chosen_project(state: dict) -> dict:
     return {}
 
 
-def _restored(current: dict) -> dict:
+def _restored(current: dict[str, Any]) -> dict[str, Any]:
     """'다시 넣기' steers strategy to keep what it dropped, and strategy runs again without a second ask."""
     inputs = dict(current.get("inputs") or {})
     said = [f"다시 넣기: {item['what']}" for item in _strategy_ask(current)]
@@ -85,7 +85,7 @@ def _restored(current: dict) -> dict:
             "gate_epoch": int(current.get("gate_epoch") or 0) + 1}
 
 
-async def decided(run: ResumeRun, current: dict, event: dict) -> None:
+async def decided(run: ResumeRun, current: dict[str, Any], event: dict[str, Any]) -> None:
     """A decision the server made for the user goes to the assumption log the closing message reads."""
     line = auto_pick_line(event)
     if not line:
@@ -102,7 +102,7 @@ async def decided(run: ResumeRun, current: dict, event: dict) -> None:
     await save_notes(ctx, notes)
 
 
-async def accepted(run: ResumeRun, current: dict, gate_id: str, answer: dict) -> dict:
+async def accepted(run: ResumeRun, current: dict[str, Any], gate_id: str, answer: dict[str, Any]) -> dict[str, Any]:
     update = _apply_answer(current, gate_id, answer)
     merged = {**current, **update}
     if gate_id == "intake":
@@ -180,7 +180,7 @@ async def accepted(run: ResumeRun, current: dict, gate_id: str, answer: dict) ->
     return _advance(merged, gate_id, update)
 
 
-async def gate_node(run: ResumeRun, gate_id: str, state: ResumeGraphState) -> dict:
+async def gate_node(run: ResumeRun, gate_id: str, state: ResumeGraphState) -> dict[str, Any]:
     current = current_of(state)
     if gate_id == "analyze" and _scenario_letter(current) == "E":
         return await accepted(run, current, gate_id, {"option_id": "continue"})

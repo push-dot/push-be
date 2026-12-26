@@ -1,6 +1,7 @@
 """What the person is told at the end."""
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 from app.harness.evidence_loop.final import (
@@ -52,10 +53,10 @@ _PROFILE_STEPS = (
 )
 
 
-def _apply_fields(state: dict, follow: dict | None) -> dict:
+def _apply_fields(state: dict[str, Any], follow: dict[str, Any] | None) -> dict[str, Any]:
     actions = []
     company = _target_company(state)
-    fields: dict = {}
+    fields: dict[str, Any] = {}
     if company:
         fields["company"] = company
         label = (f"{company} 공고에서 지원하기" if apply_on_web_only()
@@ -67,11 +68,11 @@ def _apply_fields(state: dict, follow: dict | None) -> dict:
     return fields
 
 
-def _file_steps(state: dict) -> tuple[str, ...]:
+def _file_steps(state: dict[str, Any]) -> tuple[str, ...]:
     return _FILE_STEPS if _target_posting(state) else _FILE_STEPS_OPEN
 
 
-def _file_result(saved: dict, state: dict) -> dict:
+def _file_result(saved: dict[str, Any], state: dict[str, Any]) -> dict[str, Any]:
     page = saved["pageLine"]
     document_id = saved.get("documentId") or ""
     event = {
@@ -102,7 +103,7 @@ def _profile_title(name: str, headline: str) -> str:
     return " · ".join(parts) if parts else "Push 프로필"
 
 
-def _profile_result(document_id: str, name: str, headline: str, state: dict) -> dict:
+def _profile_result(document_id: str, name: str, headline: str, state: dict[str, Any]) -> dict[str, Any]:
     follow = {"id": "view", "label": "프로필 보기"} if document_id else None
     return {
         "type": "result",
@@ -118,7 +119,7 @@ def _profile_result(document_id: str, name: str, headline: str, state: dict) -> 
     }
 
 
-def _done(state: dict, source: str) -> dict:
+def _done(state: dict[str, Any], source: str) -> dict[str, Any]:
     drafts: Any = state.get("drafts") if isinstance(state.get("drafts"), dict) else {}
     analysis: Any = state.get("analysis") if isinstance(state.get("analysis"), dict) else {}
     changes = drafts.get("changes")
@@ -128,7 +129,7 @@ def _done(state: dict, source: str) -> dict:
     return done_summary(source, state.get("fit_from"), state.get("fit_to"), bullets)
 
 
-def _reply(phase: str, output: dict) -> str:
+def _reply(phase: str, output: dict[str, Any]) -> str:
     for key in ("message", "summary", "text"):
         value = output.get(key)
         if not isinstance(value, str):
@@ -162,7 +163,7 @@ def _left_out_lines(view: dict[str, object]) -> list[str]:
     return lines
 
 
-def present_message(view: dict, notes, *, extras: bool, saved: str = "") -> str:
+def present_message(view: dict[str, Any], notes: Mapping[str, Any], *, extras: bool, saved: str = "") -> str:
     """The fixed closing message: made, decided for the user, left to check, one next step.
     `saved` says where the document was saved (a file name, the Push profile); "" when it failed."""
     made: list[str] = []

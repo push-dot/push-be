@@ -116,7 +116,45 @@ disallow_any_generics = true
 
 # app.harness does not have its hints yet.
 [[tool.mypy.overrides]]
-module = ["app.harness.personal.*"]
+module = [
+    "app.harness.personal",
+    "app.harness.personal.apply_deadline",
+    "app.harness.personal.card_rows",
+    "app.harness.personal.career_tools",
+    "app.harness.personal.code_session",
+    "app.harness.personal.connections",
+    "app.harness.personal.conversation_memory",
+    "app.harness.personal.document_tools",
+    "app.harness.personal.event_classify",
+    "app.harness.personal.fill_secret",
+    "app.harness.personal.google_tools",
+    "app.harness.personal.interview_prep",
+    "app.harness.personal.linked_file_tools",
+    "app.harness.personal.mail_classify",
+    "app.harness.personal.memories",
+    "app.harness.personal.memory_consent",
+    "app.harness.personal.memory_tidy",
+    "app.harness.personal.memory_tools",
+    "app.harness.personal.memory_topics",
+    "app.harness.personal.open_questions",
+    "app.harness.personal.prompt",
+    "app.harness.personal.reading_tools",
+    "app.harness.personal.reference",
+    "app.harness.personal.site_args",
+    "app.harness.personal.site_audit",
+    "app.harness.personal.site_page",
+    "app.harness.personal.site_submit",
+    "app.harness.personal.site_tools",
+    "app.harness.personal.start_document",
+    "app.harness.personal.suggestions",
+    "app.harness.personal.tasks",
+    "app.harness.personal.terms",
+    "app.harness.personal.tool_args",
+    "app.harness.personal.tool_core",
+    "app.harness.personal.tools",
+    "app.harness.personal.upcoming",
+    "app.harness.personal.vault",
+]
 disallow_untyped_defs = false
 disallow_incomplete_defs = false
 disallow_any_generics = false

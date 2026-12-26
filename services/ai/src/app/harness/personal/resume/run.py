@@ -20,5 +20,5 @@ class ResumeRun:
     model: Any
 
 
-def current_of(state: ResumeGraphState) -> dict:
+def current_of(state: ResumeGraphState) -> dict[str, Any]:
     return ResumeState.model_validate(state).model_dump()

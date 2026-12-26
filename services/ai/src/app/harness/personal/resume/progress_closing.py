@@ -7,7 +7,7 @@ from typing import Any
 from app.harness.personal.resume.progress import _josa, _line, _to, marked_text
 
 
-def done_summary(source: str, fit_from, fit_to, bullets: list) -> dict:
+def done_summary(source: str, fit_from: float | None, fit_to: float | None, bullets: list[Any]) -> dict[str, Any]:
     lines = [str(item) for item in bullets][:3]
     if fit_from is not None and fit_to is not None and float(fit_to) > float(fit_from):
         start, end = f"{float(fit_from):.1f}", f"{float(fit_to):.1f}"
@@ -21,7 +21,7 @@ def done_summary(source: str, fit_from, fit_to, bullets: list) -> dict:
     return {"summary": f"다 됐어요! {what} 고쳤어요.", "bullets": lines}
 
 
-def _verify_item(finding: dict) -> str:
+def _verify_item(finding: dict[str, Any]) -> str:
     rule, detail = finding.get("rule"), str(finding.get("detail") or "")
     if rule == "unknown_evidence":
         return f"근거 목록에 없는 {_josa(detail, '을', '를')} 인용했어요."
@@ -32,7 +32,7 @@ def _verify_item(finding: dict) -> str:
     return detail
 
 
-def verify_items(findings: list[dict]) -> list[str]:
+def verify_items(findings: list[dict[str, Any]]) -> list[str]:
     """What the retry left, worded for the user, P0 first."""
     ordered = sorted(findings, key=lambda item: item.get("level") != "P0")
     return [text for text in map(_verify_item, ordered) if text]
@@ -75,13 +75,13 @@ _ACTION_TAG = {
 }
 
 
-def strategy_plan(output: Any) -> dict | None:
+def strategy_plan(output: Any) -> dict[str, Any] | None:
     if not isinstance(output, dict):
         return None
     sections = output.get("sections")
     if not isinstance(sections, list):
         return None
-    rows: list[dict] = []
+    rows: list[dict[str, Any]] = []
     keywords: list[str] = []
     seen: set[str] = set()
     for item in sections:
@@ -130,17 +130,17 @@ _CONDITIONAL = ("conditional", "조건부", "⚠")
 _FAILED = ("fail", "failed", "탈락", "❌")
 
 
-def titled_projects(projects) -> list[dict]:
+def titled_projects(projects: object) -> list[dict[str, Any]]:
     items = projects if isinstance(projects, list) else []
     return [p for p in items if isinstance(p, dict) and str(p.get("title") or p.get("name") or "").strip()]
 
 
-def blueprints_text(output: dict) -> str | None:
+def blueprints_text(output: dict[str, Any]) -> str | None:
     count = len(titled_projects(output.get("projects") if isinstance(output, dict) else None))
     return f"프로젝트 기획서 {count}개를 만들었어요." if count else None
 
 
-def _verdict_of(project: dict, verdicts: dict) -> str:
+def _verdict_of(project: dict[str, Any], verdicts: dict[str, Any]) -> str:
     key = str(project.get("id") or "")
     raw = str(verdicts.get(key) or "").strip().lower() if key else ""
     if any(word in raw for word in _FAILED):
@@ -148,7 +148,7 @@ def _verdict_of(project: dict, verdicts: dict) -> str:
     return "conditional" if any(word in raw for word in _CONDITIONAL) else "pass"
 
 
-def blueprints_plan(projects, checked: dict) -> tuple[list[dict], dict | None]:
+def blueprints_plan(projects: object, checked: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
     """Plans that passed the check, plus the card listing them. `checked.projects` is [{id, verdict}]."""
     found = checked.get("projects") if isinstance(checked, dict) else None
     verdicts = {
@@ -156,8 +156,8 @@ def blueprints_plan(projects, checked: dict) -> tuple[list[dict], dict | None]:
         for item in (found if isinstance(found, list) else [])
         if isinstance(item, dict)
     }
-    kept: list[dict] = []
-    rows: list[dict] = []
+    kept: list[dict[str, Any]] = []
+    rows: list[dict[str, Any]] = []
     for project in titled_projects(projects):
         verdict = _verdict_of(project, verdicts)
         if verdict == "fail":
@@ -183,7 +183,7 @@ def blueprints_plan(projects, checked: dict) -> tuple[list[dict], dict | None]:
     }
 
 
-def strategy_line(plan: dict) -> dict:
+def strategy_line(plan: dict[str, Any]) -> dict[str, Any]:
     rows = plan.get("rows") if isinstance(plan, dict) else None
     words = plan.get("keywords") if isinstance(plan, dict) else None
     count = len(rows) if isinstance(rows, list) else 0
@@ -226,7 +226,7 @@ def _body_line(line: str) -> str:
 
 def paper_event(
     target: str, version: int, markdown: str, fallback_heading: str = ""
-) -> dict | None:
+) -> dict[str, Any] | None:
     if not isinstance(markdown, str) or not markdown.strip():
         return None
     heading = ""
@@ -253,7 +253,7 @@ def paper_event(
     }
 
 
-def quality_line(auto_fixes, recommendations) -> dict:
+def quality_line(auto_fixes: object, recommendations: object) -> dict[str, Any]:
     fixes = auto_fixes if isinstance(auto_fixes, list) else []
     recs = recommendations if isinstance(recommendations, list) else []
     fixed, offered = len(fixes), len(recs)
@@ -273,7 +273,7 @@ def quality_line(auto_fixes, recommendations) -> dict:
     )
 
 
-def quality_diff(auto_fixes) -> dict | None:
+def quality_diff(auto_fixes: object) -> dict[str, Any] | None:
     hunks = []
     for fix in auto_fixes if isinstance(auto_fixes, list) else []:
         if not isinstance(fix, dict):
@@ -286,7 +286,7 @@ def quality_diff(auto_fixes) -> dict | None:
     return {"type": "diff", "documentId": "", "revisionId": "", "hunks": hunks}
 
 
-def apply_recommendations_line(labels: list[str]) -> dict | None:
+def apply_recommendations_line(labels: list[str]) -> dict[str, Any] | None:
     picked = [str(item) for item in labels if str(item).strip()]
     if not picked:
         return None
@@ -301,7 +301,7 @@ def apply_recommendations_line(labels: list[str]) -> dict | None:
     }
 
 
-def feedback_line(count: int) -> dict:
+def feedback_line(count: int) -> dict[str, Any]:
     return _line(
         "feedback",
         "피드백 정리",
@@ -310,7 +310,7 @@ def feedback_line(count: int) -> dict:
     )
 
 
-def feedback_plan(analysis: dict) -> dict | None:
+def feedback_plan(analysis: dict[str, Any]) -> dict[str, Any] | None:
     raw = analysis.get("feedback") if isinstance(analysis, dict) else None
     if not isinstance(raw, list):
         return None

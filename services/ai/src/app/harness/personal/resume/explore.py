@@ -65,7 +65,7 @@ class GithubAgentArgs(BaseModel):
     focus: str = Field(default="", description="What to look for, e.g. the posting's key skills.")
 
 
-async def _never(_ctx, _args) -> dict:
+async def _never(_ctx: object, _args: object) -> dict[str, Any]:
     return {}
 
 
@@ -75,7 +75,7 @@ GITHUB_AGENT_SPEC = ToolSpec("github_agent", Tier.READ, GithubAgentArgs, _never,
 
 
 def _line(name: str, state: str, summary: str, target: str, result: str = "",
-          extra: list[str] | None = None, warning: str = "") -> dict:
+          extra: list[str] | None = None, warning: str = "") -> dict[str, Any]:
     line: dict[str, Any] = {"type": "tool", "name": name, "state": state, "summary": summary, "tier": "READ"}
     if target:
         line["target"] = target
@@ -88,7 +88,7 @@ def _line(name: str, state: str, summary: str, target: str, result: str = "",
     return line
 
 
-def _target(name: str, args: dict) -> str:
+def _target(name: str, args: dict[str, Any]) -> str:
     if name in {"read_github", "github_agent"}:
         repo = str(args.get("repo") or "")
         what = args.get("path") or args.get("dir") or ""
@@ -103,7 +103,7 @@ def _target(name: str, args: dict) -> str:
     return ""
 
 
-def _result_line(name: str, result: dict) -> str:
+def _result_line(name: str, result: dict[str, Any]) -> str:
     if "error" in result:
         return str(result["error"])
     if name == "read_github":
@@ -120,7 +120,7 @@ def _result_line(name: str, result: dict) -> str:
     return ""
 
 
-def _source_key(name: str, args: dict, result: dict) -> str:
+def _source_key(name: str, args: dict[str, Any], result: dict[str, Any]) -> str:
     if name == "read_github" and result.get("text") is not None:
         return f"{result.get('repo') or args.get('repo')}:{result.get('path') or args.get('path')}"
     if name == "open_page":
@@ -130,14 +130,14 @@ def _source_key(name: str, args: dict, result: dict) -> str:
     return ""
 
 
-def _parse(reply) -> dict:
+def _parse(reply: Any) -> dict[str, Any]:
     if isinstance(reply, dict):
         return reply
     text = _content(reply).strip()
     return _parse_text(text) or {"text": text}
 
 
-def _elide(messages: list, rounds: list[list[int]]) -> None:
+def _elide(messages: list[Any], rounds: list[list[int]]) -> None:
     for indexes in rounds[:-_KEEP_ROUNDS]:
         for index in indexes:
             message = messages[index]
@@ -148,7 +148,7 @@ def _elide(messages: list, rounds: list[list[int]]) -> None:
 
 class _Run:
     def __init__(self, ctx: ToolContext, notes: Notes, budget: Budget, specs: dict[str, ToolSpec],
-                 agent: Callable[[str, str], Awaitable[dict]] | None):
+                 agent: Callable[[str, str], Awaitable[dict[str, Any]]] | None) -> None:
         self.ctx = ctx
         self.notes = notes
         self.budget = budget
@@ -171,7 +171,7 @@ class _Run:
                              if key.startswith("attachment:"))
         return ""
 
-    def _note(self, args: NoteArgs) -> dict:
+    def _note(self, args: NoteArgs) -> dict[str, Any]:
         if args.kind == "assumption":
             if args.claim not in self.notes["assumptions"]:
                 self.notes["assumptions"].append(args.claim)
@@ -191,7 +191,7 @@ class _Run:
                             text=self._text_for(args.kind, args.source))
         return {"id": item["id"], "verified": item["verified"]}
 
-    async def _github(self, args: GithubAgentArgs) -> dict:
+    async def _github(self, args: GithubAgentArgs) -> dict[str, Any]:
         if self.agent is None or self.agents >= self.budget.repo_agents:
             return {"error": "AGENT_LIMIT"}
         self.agents += 1
@@ -213,7 +213,7 @@ class _Run:
                 "history": found.get("history", ""), "authors": found.get("authors", []), "evidence": kept,
                 "late": list(found.get("late") or []), "failed": list(found.get("failed") or [])}
 
-    def _left_out(self, name: str, raw: dict, result: dict) -> None:
+    def _left_out(self, name: str, raw: dict[str, Any], result: dict[str, Any]) -> None:
         """GitHub reads that ran late or failed go to the closing message as github:<repo>."""
         if name not in {"github_agent", "read_github", "explore_github"}:
             return
@@ -223,7 +223,7 @@ class _Run:
         elif result.get("late"):
             self.late.append(what)
 
-    async def call(self, call: dict) -> dict:
+    async def call(self, call: dict[str, Any]) -> dict[str, Any]:
         name = str(call.get("name") or "")
         raw = call.get("args") or {}
         if name == "note":
@@ -278,7 +278,7 @@ def _over(run: _Run, rounds: int, started: float, used: int) -> float:
                (time.monotonic() - started) / b.wall_seconds)
 
 
-async def prefetch(state: dict, *, read: Callable | None = None) -> dict:
+async def prefetch(state: dict[str, Any], *, read: Callable[..., Any] | None = None) -> dict[str, Any]:
     """Attachments are read before the first model call, all at once: the model never spends a
     round on them. A slow or failed one is left out instead of holding the loop, and named in
     `failed`."""
@@ -286,7 +286,7 @@ async def prefetch(state: dict, *, read: Callable | None = None) -> dict:
     if read is None or not ids:
         return {"attachments": [], "failed": []}
 
-    async def one(attachment_id: str) -> dict:
+    async def one(attachment_id: str) -> dict[str, Any]:
         try:
             async with asyncio.timeout(_PREFETCH_SECONDS):
                 return await read(attachment_id)
@@ -305,7 +305,7 @@ async def prefetch(state: dict, *, read: Callable | None = None) -> dict:
     }
 
 
-def _parse_text(text: str) -> dict:
+def _parse_text(text: str) -> dict[str, Any]:
     text = (text or "").strip()
     if text.startswith("```"):
         text = text.strip("`").removeprefix("json").strip()
@@ -316,13 +316,13 @@ def _parse_text(text: str) -> dict:
     return parsed if isinstance(parsed, dict) else {}
 
 
-async def run_explore(model, state: dict, ctx: ToolContext, *, budget: Budget,
+async def run_explore(model: Any, state: dict[str, Any], ctx: ToolContext, *, budget: Budget,
                       used_tokens: Callable[[], int] | None = None, system: str = "",
-                      context: dict | None = None, tools: list[ToolSpec] | None = None,
-                      agent: Callable[[str, str], Awaitable[dict]] | None = None,
-                      read_attachment: Callable[[str], Awaitable[dict]] | None = None,
-                      stage: Callable[[list[dict], list[str]], Awaitable[dict]] | None = None,
-                      ) -> dict:
+                      context: dict[str, Any] | None = None, tools: list[ToolSpec] | None = None,
+                      agent: Callable[[str, str], Awaitable[dict[str, Any]]] | None = None,
+                      read_attachment: Callable[[str], Awaitable[dict[str, Any]]] | None = None,
+                      stage: Callable[[list[dict[str, Any]], list[str]], Awaitable[dict[str, Any]]] | None = None,
+                      ) -> dict[str, Any]:
     notes = await load_notes(ctx)
     for text in (state.get("inputs") or {}).get("steer") or []:
         if text not in notes["steer"]:
@@ -335,7 +335,7 @@ async def run_explore(model, state: dict, ctx: ToolContext, *, budget: Budget,
     for item_id in early["failed"]:
         emit(_line("parse_attachment", "err", "첨부 파일을 읽어요", "", "TOOL_FAILED"))
         run.failed.append(f"attachment:{item_id}")
-    staged: dict = {}
+    staged: dict[str, Any] = {}
     # Each stage-one reader runs once per flow; a rerun after a question or a steer starts from the
     # notes and the readers' saved results, and runs again only the readers that failed.
     missing = [name for name in _READERS if f"{_STAGE_KEY}:{name}" not in notes["read"]]
@@ -364,7 +364,7 @@ async def run_explore(model, state: dict, ctx: ToolContext, *, budget: Budget,
                   "read": notes["read"], "steer": notes["steer"]},
         "budget": {"rounds": budget.rounds, "tool_calls": budget.tool_calls, "repo_agents": budget.repo_agents},
     })
-    messages: list = [
+    messages: list[Any] = [
         SystemMessage(content=system + "\n\n" + EXPLORE_NOTE
                       + "\n\n결과는 JSON 객체 하나로만 답하고, 사용자에게 보여줄 한두 문장은 message 키에 넣는다."
                       + "\n\n" + DATA_RULE

@@ -7,7 +7,7 @@ from typing import Any
 _RESUME_EXT = (".pdf", ".docx", ".doc")
 
 
-def _file_label(value) -> str:
+def _file_label(value: object) -> str:
     return value.strip() if isinstance(value, str) else ""
 
 
@@ -73,7 +73,7 @@ def _role_word(text: str) -> str:
     return ""
 
 
-def _target_role(state: dict) -> str:
+def _target_role(state: dict[str, Any]) -> str:
     posting = _target_posting(state)
     if not posting:
         return ""
@@ -95,7 +95,7 @@ def _target_role(state: dict) -> str:
     return _role_word(title)
 
 
-def _original_stem(state: dict) -> str:
+def _original_stem(state: dict[str, Any]) -> str:
     inputs: Any = state.get("inputs") if isinstance(state.get("inputs"), dict) else {}
     raw = ""
     for item in inputs.get("attachments") or []:
@@ -110,7 +110,7 @@ def _original_stem(state: dict) -> str:
     return raw.rsplit(".", 1)[0] if "." in raw else raw
 
 
-def edited_pdf_name(state: dict, display_name: str) -> str:
+def edited_pdf_name(state: dict[str, Any], display_name: str) -> str:
     company = _file_part(_target_company(state))
     if company:
         parts = [_file_part(display_name), company, _file_part(_target_role(state))]
@@ -123,7 +123,7 @@ def edited_pdf_name(state: dict, display_name: str) -> str:
     return _cap_stem(f"{stem}{suffix}") + ".pdf"
 
 
-def _target_posting(state: dict) -> dict | None:
+def _target_posting(state: dict[str, Any]) -> dict[str, Any] | None:
     inputs: Any = state.get("inputs") if isinstance(state.get("inputs"), dict) else {}
     posting = inputs.get("posting")
     if isinstance(posting, dict):
@@ -139,7 +139,7 @@ def _target_posting(state: dict) -> dict | None:
     return None
 
 
-def _target_company(state: dict) -> str:
+def _target_company(state: dict[str, Any]) -> str:
     posting = _target_posting(state)
     if not posting:
         return ""

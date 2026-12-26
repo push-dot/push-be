@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from typing import Any
 
 from app.harness.personal.resume.progress import (
     _COMPANY,
@@ -17,7 +18,7 @@ from app.harness.personal.resume.progress import (
 _REQUIREMENT_CAP = 15
 
 
-def company_line(sources: list) -> dict:
+def company_line(sources: list[Any]) -> dict[str, Any]:
     urls = list(dict.fromkeys(str(item).strip() for item in sources if str(item).strip()))
     result = f"출처 {len(urls)}개" if urls else "출처를 찾지 못했어요"
     return _line("research_company", _COMPANY[1], resultLine=result, extra=urls[:_EXTRA_CAP])
@@ -26,7 +27,7 @@ def company_line(sources: list) -> dict:
 _REASON_END = re.compile(r"(이에요|예요|입니다|이다|이라서|라서)\.?$")
 
 
-def read_failed_text(reason) -> str:
+def read_failed_text(reason: object) -> str:
     """`reason` is a noun phrase ("로그인이 필요한 영역"); a sentence ending is stripped so it joins cleanly."""
     text = _REASON_END.sub("", reason.strip()).strip(" .") if isinstance(reason, str) else ""
     if not text:
@@ -34,7 +35,7 @@ def read_failed_text(reason) -> str:
     return f"“자격 요건”은 {_josa(text, '이라', '라')} 읽지 못했어요."
 
 
-def posting_line(analysis: dict, *, failed: bool = False) -> dict:
+def posting_line(analysis: dict[str, Any], *, failed: bool = False) -> dict[str, Any]:
     job = _posting(analysis)
     required = (
         job.get("required") if isinstance(job.get("required"), list) else job.get("requirements")
