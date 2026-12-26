@@ -5,6 +5,17 @@ import type { CoreEnv, Deps } from '../src/handler.ts';
 import { resetLimits } from "../src/ratelimit.ts";
 import { livePg } from "../test/parity/pg.ts";
 
+// Node's fetch cancels a request's body when a clone of it is collected (undici 6.21), and the routes clone requests.
+// The clones are kept for the life of the test process.
+const clones: Array<Request> = [];
+const original: TypedPropertyDescriptor<(this: Request) => Request> | undefined = Object.getOwnPropertyDescriptor(Request.prototype, "clone");
+Request.prototype.clone = function clone(this: Request): Request {
+  const copy = original?.value?.call(this);
+  if (!copy) {throw new Error("this Request has no clone");}
+  clones.push(copy);
+  return copy;
+};
+
 const NOW = "2026-11-12T00:00:00.000Z";
 const env: CoreEnv = { APP_ENV: "production", BOT_CHECKS_ENABLED: "true", COMPANY_MAIL_ENABLED: "true", PROJECT_RUNS_ENABLED: "true", REAL_POSTINGS_ENABLED: "true" };
 
