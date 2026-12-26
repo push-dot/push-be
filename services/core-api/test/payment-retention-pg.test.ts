@@ -87,3 +87,21 @@ test("a deleted company's toss order stays without the company and is swept afte
   const left = await db.query("SELECT order_id FROM toss_orders WHERE order_id = ANY($1::uuid[])", [[old.order, young.order]]);
   assert.deepEqual(left.rows.map((row) => String(row.order_id)), [young.order]);
 });
+
+test("only a ledger line without a person and without a company is swept, after 5 years", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const { user } = await seedUserRow();
+  const { company } = await seedCompanyOrder();
+  const line = async (who: string | null, firm: string | null, years: number): Promise<string> => {
+    const id = crypto.randomUUID();
+    await db!.query(
+      "INSERT INTO billing_ledger (id, user_id, company_id, type, amount_micro_credits, balance_after, created_at) VALUES ($1::uuid, $2::uuid, $3::uuid, 'PURCHASE', 1, 1, now() - make_interval(years => $4))",
+      [id, who, firm, years]);
+    return id;
+  };
+  const gone = await line(null, null, 6);
+  const kept = [await line(null, null, 4), await line(user, null, 6), await line(null, company, 6)];
+  await sweepPaymentRecords(db.query);
+  const left = await db.query("SELECT id FROM billing_ledger WHERE id = ANY($1::uuid[])", [[gone, ...kept]]);
+  assert.deepEqual(new Set(left.rows.map((row) => String(row.id))), new Set(kept));
+});
