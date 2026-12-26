@@ -21,11 +21,6 @@ export const botAccessGate = async (
   if (!isBotApi(path) || !isBotClient(request)) {return null;}
   const user = await requireUser(request, env, deps, rid, limits, now);
   if (user instanceof Response) {return user;}
-  let rows;
-  try {
-    rows = await deps.query(ADMITTED_SQL, [user.id]);
-  } catch {
-    return errorResponse(500, "INTERNAL", "internal error", rid);
-  }
+  const rows = await deps.query(ADMITTED_SQL, [user.id]);
   return rows.length ? null : errorResponse(403, "BOT_ACCESS_REQUIRED", "push-bot access is required", rid);
 };

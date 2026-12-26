@@ -2,6 +2,7 @@ import type { Deps, FrontEnv } from "../types.ts";
 import { errorResponse, finishError, secretEquals, sha256Hex, unavailable } from "../http.ts";
 import { isolate } from "../middleware/ratelimit.ts";
 import { clearLease } from "../middleware/ratelimit-leases.ts";
+import { errorForLog } from "../error-log.ts";
 
 // Largest body a worker accepts: a 20 MiB file (core sources and attachments, python evidence uploads)
 // plus the 512 KiB of other form fields core allows (core-api upload-rules.ts FORM_OVERHEAD_BYTES).
@@ -116,8 +117,9 @@ async function relay(send: () => Promise<Response>, rid: string, init: RequestIn
   let res: Response;
   try {
     res = await send();
-  } catch {
+  } catch (error) {
     if (overCap.has(init)) {return errorResponse(413, "PAYLOAD_TOO_LARGE", "request body too large", rid);}
+    console.warn(`upstream not reached rid=${rid}: ${errorForLog(error)}`);
     return unavailable(rid);
   }
   const out = new Headers(res.headers);
@@ -131,7 +133,7 @@ async function relay(send: () => Promise<Response>, rid: string, init: RequestIn
 
 // internalSecret: set only after isInternalCall passed; core reads it as the worker's act-as credential.
 export async function proxy(request: Request, binding: FrontEnv["CORE"] | undefined, rid: string, internalSecret = ""): Promise<Response> {
-  if (!binding) {return errorResponse(500, "INTERNAL", "internal error", rid);}
+  if (!binding) {throw new Error("the CORE binding is not configured");}
   const init = forwardInit(request, rid, internalSecret);
   if (init instanceof Response) {return init;}
   return relay(() => binding.fetch(new Request(request.url, init)), rid, init);
@@ -142,7 +144,7 @@ export async function proxyPython(request: Request, env: FrontEnv, deps: Deps, r
   const origin = (target || "").trim().replace(/\/$/, "");
   const secret = (env.AI_SHARED_SECRET || "").trim();
   if (!origin) {return errorResponse(500, "NOT_CONFIGURED", "ai origin is not configured", rid);}
-  if (!secret || !origin.startsWith("https://")) {return errorResponse(500, "INTERNAL", "internal error", rid);}
+  if (!secret || !origin.startsWith("https://")) {throw new Error("the AI origin is not HTTPS or has no secret");}
   const init = forwardInit(request, rid, "");
   if (init instanceof Response) {return init;}
   const outHeaders = init.headers;
