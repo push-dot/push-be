@@ -113,7 +113,7 @@ export async function idempotent(ctx: Ctx, path: string, route: (ctx: Ctx, path:
       return errorResponse(409, "IDEMPOTENCY_CONFLICT", "idempotency key conflict", ctx.rid);
     }
     const pending = (existing.response_status === null || existing.response_status === undefined);
-    const stale = pending && ctx.now.getTime() - Date.parse(String(existing.created_at)) > PENDING_MS;
+    const stale = pending && String(existing.request_hash) === requestHash && ctx.now.getTime() - Date.parse(String(existing.created_at)) > PENDING_MS;
     if (stale) {
       await query(ctx.deps.query, "DELETE FROM idempotency_keys WHERE id = $1 AND response_status IS NULL", [String(existing.id)]);
       return idempotent(live, path, route, true, unrecorded);

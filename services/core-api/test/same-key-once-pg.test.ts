@@ -327,3 +327,17 @@ test("a key whose run wrote its row and then failed answers 409 on the retry, an
   }
   assert.equal(await call.count(), 1);
 });
+
+test("an old pending key is not taken over with another body", skip, async () => {
+  const call = await comment();
+  const key = randomUUID();
+  assert.equal((await send(call, key)).status, 201);
+  await loseAnswer(call.user, key);
+  const stored = () => db!.pg.query("SELECT id, request_hash FROM idempotency_keys WHERE user_id = $1 AND key = $2", [call.user.id, key]);
+  const before_ = (await stored()).rows;
+  const other = await send({ ...call, body: () => ({ body: "다른 댓글" }) }, key);
+  assert.deepEqual([other.status, other.error?.code], [409, "IDEMPOTENCY_CONFLICT"]);
+  assert.match(JSON.stringify(other.body), /idempotency key conflict/);
+  assert.deepEqual((await stored()).rows, before_, "the old key stays");
+  assert.equal(await call.count(), 1);
+});
