@@ -12750,6 +12750,87 @@
           }
         ]
       },
+      "SignInTokens": {
+        "properties": {
+          "accessToken": {
+            "type": "string"
+          },
+          "expiresIn": {
+            "description": "Access token lifetime in seconds (900)",
+            "type": "integer"
+          },
+          "refreshToken": {
+            "type": "string"
+          },
+          "restored": {
+            "description": "True when this sign-in canceled a requested account deletion; stays true for sign-ins in the 10 minutes after it.",
+            "type": "boolean"
+          },
+          "user": {
+            "properties": {
+              "accountType": {
+                "enum": [
+                  "PERSONAL",
+                  "EMPLOYER"
+                ],
+                "type": "string"
+              },
+              "companyId": {
+                "anyOf": [
+                  {
+                    "format": "uuid",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "companyRole": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "ADMIN",
+                      "MEMBER"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "displayName": {
+                "type": "string"
+              },
+              "id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "locale": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "displayName",
+              "locale",
+              "accountType",
+              "companyId",
+              "companyRole"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "accessToken",
+          "refreshToken",
+          "expiresIn",
+          "user",
+          "restored"
+        ],
+        "type": "object"
+      },
       "SocialProfileCareer": {
         "properties": {
           "company": {
@@ -16132,7 +16213,7 @@
                 "schema": {
                   "properties": {
                     "data": {
-                      "$ref": "#/components/schemas/AuthTokens"
+                      "$ref": "#/components/schemas/SignInTokens"
                     }
                   },
                   "required": [
@@ -16190,7 +16271,7 @@
                 "schema": {
                   "properties": {
                     "data": {
-                      "$ref": "#/components/schemas/AuthTokens"
+                      "$ref": "#/components/schemas/SignInTokens"
                     }
                   },
                   "required": [
@@ -16732,7 +16813,7 @@
                 "schema": {
                   "properties": {
                     "data": {
-                      "$ref": "#/components/schemas/AuthTokens"
+                      "$ref": "#/components/schemas/SignInTokens"
                     }
                   },
                   "required": [
@@ -16957,7 +17038,7 @@
                 "schema": {
                   "properties": {
                     "data": {
-                      "$ref": "#/components/schemas/AuthTokens"
+                      "$ref": "#/components/schemas/SignInTokens"
                     }
                   },
                   "required": [
@@ -17014,7 +17095,7 @@
                 "schema": {
                   "properties": {
                     "data": {
-                      "$ref": "#/components/schemas/AuthTokens"
+                      "$ref": "#/components/schemas/SignInTokens"
                     }
                   },
                   "required": [
@@ -17253,6 +17334,10 @@
                         "refreshToken": {
                           "type": "string"
                         },
+                        "restored": {
+                          "description": "True when this sign-in canceled a requested account deletion; stays true for sign-ins in the 10 minutes after it.",
+                          "type": "boolean"
+                        },
                         "user": {
                           "properties": {
                             "accountType": {
@@ -17314,6 +17399,7 @@
                         "refreshToken",
                         "expiresIn",
                         "created",
+                        "restored",
                         "user"
                       ],
                       "type": "object"
