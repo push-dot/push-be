@@ -208,6 +208,10 @@ export const checkPhoneCode = async (ctx: Ctx, phone: string, code: string): Pro
   }
   const taken = Number(row.attempts) < max ? await one(ctx.deps.query, TAKE_ATTEMPT, [String(row.id), max]) : null;
   if (!taken) {
+    // A newer code replaced this one while it was checked: no try was taken from either.
+    if (await one(ctx.deps.query, "SELECT 1 AS gone FROM phone_codes WHERE id = $1 AND consumed_at IS NOT NULL", [String(row.id)])) {
+      throw new HttpError(400, "PHONE_CODE_INVALID", "code is invalid");
+    }
     throw new HttpError(429, "RATE_LIMITED", "too many attempts", { reason: "TOO_MANY_ATTEMPTS", maxAttempts: max });
   }
   if (await sha256Hex(`${String(row.id)}:${code}`) !== String(row.code_hash)) {
