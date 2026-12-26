@@ -40,13 +40,13 @@ export const maskResidentNumbers = (text: string, now: Date = new Date()): strin
   });
 
 /** The same for every string inside a JSON text. The text itself comes back when it holds no such number or is no JSON. */
-export const maskResidentNumbersInJson = (raw: string): string => {
+export const maskResidentNumbersInJson = (raw: string, kept: ReadonlySet<string> = new Set()): string => {
   // Looser than the rule, because in raw JSON a line break before the number reads as a letter.
   if (!/\d{6}\D{0,3}[1-8]\d{6}/.test(raw)) {return raw;}
   let found = false;
   try {
-    const parsed: unknown = JSON.parse(raw, (_key, value: unknown) => {
-      if (typeof value !== "string") {return value;}
+    const parsed: unknown = JSON.parse(raw, (key, value: unknown) => {
+      if (typeof value !== "string" || kept.has(key)) {return value;}
       const masked = maskResidentNumbers(value);
       found ||= masked !== value;
       return masked;

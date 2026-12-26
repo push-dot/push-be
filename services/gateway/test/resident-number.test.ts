@@ -22,8 +22,20 @@ test("chat, Code, core and AI service bodies leave the gateway masked", async ()
   }
 });
 
-test("passwords, vault values, signed webhooks and signed worker calls go on as they are", async () => {
-  for (const path of ["/api/v1/auth/email/login", "/api/v1/vault/secrets", "/api/v1/webhooks/github", "/api/v1/billing/webhook", "/api/v1/billing/webhook/app-store", "/api/v1/internal/ingest"]) {
+const authBody = (value: string, typed: string) => JSON.stringify({
+  displayName: typed, bNm: typed, pNm: typed, legalName: typed, fullName: { givenName: typed }, somethingNew: typed,
+  password: value, code: value, codeVerifier: value, token: value, refreshToken: value, identityToken: value, nonce: value, pushToken: value, phone: value, email: value, bNo: value,
+});
+
+test("under auth and the vault every text is masked but the fields a sign-in or a secret needs", async () => {
+  const NUMBER = "900101-1234567";
+  assert.equal(await sent("/api/v1/auth/email/signup", authBody(NUMBER, NUMBER)), authBody(NUMBER, "900101-1******"));
+  const secret = (site: string) => JSON.stringify({ site: { name: site }, fields: { username: NUMBER, password: NUMBER, code: NUMBER, value: NUMBER }, requestId: NUMBER });
+  assert.equal(await sent("/api/v1/vault/secrets", secret(NUMBER)), secret("900101-1******"));
+});
+
+test("signed webhooks and signed worker calls go on as they are", async () => {
+  for (const path of ["/api/v1/webhooks/github", "/api/v1/billing/webhook", "/api/v1/billing/webhook/app-store", "/api/v1/internal/ingest"]) {
     assert.equal(await sent(path, BODY), BODY, path);
   }
   assert.equal(await sent("/api/v1/documents", BODY, { "x-push-body-sha256": "0" }, true), BODY);
