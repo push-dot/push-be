@@ -1,3 +1,4 @@
+import { DriverError } from "../src/driver.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
@@ -572,4 +573,29 @@ test("a submit repeated after a stop never clicks again", async () => {
     assert.equal(again.body.status, stopped ? "unknown" : "submitted");
     assert.deepEqual(driver.clicks, ["제출"]);
   }
+});
+
+test("a step that ends on an unexpected or a browser error leaves a line without its message", async (t) => {
+  const logged = t.mock.method(console, "error", () => undefined);
+  const { session, driver } = setup();
+  const opened = await open(session);
+  driver.fillFields = async () => { throw new TypeError("text of the person"); };
+  const filled = await call(session, "/session/fill", { snapshotId: opened.snapshotId, fields: { 이름: "김철수" } });
+  assert.equal(filled.body.reason, "FILL_FAILED");
+  driver.liveView = async () => { throw new DriverError("LIVE_VIEW_FAILED"); };
+  assert.equal((await call(session, "/session/live-view", {})).status, 500);
+  assert.deepEqual(logged.mock.calls.map((entry) => entry.arguments[0]), ["browser fill failed", "browser session error"]);
+  assert.doesNotMatch(JSON.stringify(logged.mock.calls.map((entry) => entry.arguments)), /text of the person|김철수/);
+});
+
+test("a click that ends on an unexpected error leaves a line", async (t) => {
+  const logged = t.mock.method(console, "error", () => undefined);
+  const { session, driver } = setup();
+  const opened = await open(session);
+  driver.clickSubmit = async () => { throw new TypeError("text of the person"); };
+  const sent = await call(session, "/session/submit", {
+    snapshotId: opened.snapshotId, formHash: await formHash(sanitizeForm(opened.snapshot.form)), label: "제출", approvalId: APPROVAL,
+  });
+  assert.equal(sent.body.reason, "CLICK_FAILED");
+  assert.deepEqual(logged.mock.calls.map((entry) => entry.arguments[0]), ["browser click failed"]);
 });
