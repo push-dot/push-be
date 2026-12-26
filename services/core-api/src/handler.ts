@@ -25,6 +25,7 @@ import { isPublic, isGuestRead, termsOpen } from "./routes/open-paths.ts";
 import { idempotent } from "./idempotency-answers.ts";
 import { dispatch } from "./dispatch.ts";
 import { resolveUser } from "./routes/auth-session.ts";
+import { takesPictures } from "./routes/images.ts";
 
 const SERVICE = "core-api";
 const GUEST_ID = "00000000-0000-0000-0000-000000000000";
@@ -185,7 +186,9 @@ async function route(request: Request, env: CoreEnv, deps: Deps, rid: string): P
     }
     const ctx = base(request, env, deps, rid, url, now, user);
     // The secret save holds the secret in its body: no body hash, no stored response. requestId dedupes it.
-    if (request.method !== "POST" || path.endsWith("/stream") || skipsIdempotency(request.method, path)) {return await dispatch(ctx, path);}
+    // A refused picture goes to its route without the idempotency record, which would read the body first.
+    const refusedPicture = path === "/api/v1/uploads/images" && !takesPictures(env);
+    if (request.method !== "POST" || path.endsWith("/stream") || skipsIdempotency(request.method, path) || refusedPicture) {return await dispatch(ctx, path);}
     return await idempotent(await withApprovalAnswerKey(ctx, path), path);
   } catch (error) {
     if (error instanceof HttpError && error.status < 500) {return errorOf(error, rid);}

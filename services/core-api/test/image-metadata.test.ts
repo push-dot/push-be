@@ -8,7 +8,7 @@ import { recorder } from "../test-support/recorder.ts";
 import { resetLimits } from "../src/ratelimit.ts";
 
 const NOW = new Date("2026-10-21T00:00:00Z");
-const ENV = { APP_ENV: "production" };
+const ENV = { APP_ENV: "production", PICTURE_UPLOADS: "on" };
 
 const segment = (marker: number, payload: Array<number>): Array<number> => {
   const length = payload.length + 2;

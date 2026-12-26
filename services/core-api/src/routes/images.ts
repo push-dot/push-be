@@ -4,7 +4,8 @@ import { imageObjectKey, objectKeyOf, readFile, requireFilesBucket } from "../fi
 import type { FilesBucket } from "../files.ts";
 import { HttpError, data, fieldError } from "../http.ts";
 import { stripImageMetadata } from "../image-metadata.ts";
-import type { Ctx } from "../types.ts";
+import type { CoreEnv, Ctx } from "../types.ts";
+import { langOf } from "../reply-lang.ts";
 import { readForm } from "./recruiting-shared.ts";
 import { tooLarge } from "../upload-body.ts";
 import { IMAGE_MAX_BYTES, assertStorageRoom, declaredTooLarge, sniffImage, storageUsage } from "../upload-rules.ts";
@@ -47,7 +48,16 @@ export const storeImage = async (q: Query, bucket: FilesBucket | undefined, user
   return insertImage(q, bucket, userId, mime, clean, at);
 };
 
+// Nothing reads pictures yet, so production takes no new one. Any value but "on" counts as off.
+export const takesPictures = (env: CoreEnv): boolean => env.PICTURE_UPLOADS === "on";
+
+const picturesOff = (ctx: Ctx): HttpError => new HttpError(422, "PICTURE_UPLOADS_OFF",
+  langOf(ctx.request.headers.get("accept-language"), ctx.user.locale) === "en"
+    ? "Photo uploads are off for now. We'll open them again soon." : "지금은 사진을 올릴 수 없어요. 곧 다시 열게요.",
+  { field: "file" });
+
 const uploadImage = async (ctx: Ctx): Promise<Response> => {
+  if (!takesPictures(ctx.env)) {throw picturesOff(ctx);}
   if (declaredTooLarge(ctx.request, IMAGE_MAX_BYTES)) {throw tooLarge();}
   const form = await readForm(ctx.request);
   const file = form.get("file");

@@ -19,7 +19,7 @@ before(async () => { if (URL_) {db = await botsPg(URL_);} });
 after(async () => { await db?.close(); });
 
 const bucket = new MemoryBucket();
-const ENV = { FILES: bucket, IMAGES: bucket, DISPATCH_ORIGIN: "http://dispatch.test", AI_ORIGIN: "http://ai.test" };
+const ENV = { FILES: bucket, IMAGES: bucket, PICTURE_UPLOADS: "on", DISPATCH_ORIGIN: "http://dispatch.test", AI_ORIGIN: "http://ai.test" };
 
 type Call = {
   user: Person;

@@ -28,6 +28,8 @@
     "APP_ENV": "production",
     // "1" opens Toss checkout, top-up and IAP verify. 사업자 정보가 약관 4조에 표시돼 있어 켬 (약관 11조7항).
     "PAYMENTS_ENABLED": "1",
+    // New pictures stay off until something can read them.
+    "PICTURE_UPLOADS": "off",
     // Secrets, set with `wrangler secret put` (never here): TOSS_SECRET_KEY, the Toss Payments secret key of the employer web payments.
     // Billing keys are encrypted at rest with TOKEN_ENCRYPTION_KEY.
     "MANAGED_AI": "1",
@@ -108,6 +110,7 @@
         // The web hosts of the test server. Sign-in may return to their /auth/callback.
         "OAUTH_REDIRECT_ORIGINS": "https://personal.staging.push.devcyjoon.tech,https://company.staging.push.devcyjoon.tech",
         "PAYMENTS_ENABLED": "1",
+        "PICTURE_UPLOADS": "on",
         // The AI service seeds this user at startup when DEV_AUTH_TOKEN is set.
         "DEV_USER_ID": "00000000-0000-4000-8000-000000000001",
         // The daily R2 orphan sweep queues for purge here. Production leaves it unset: log only until its first week is checked.

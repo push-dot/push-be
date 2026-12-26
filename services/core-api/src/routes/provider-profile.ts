@@ -1,6 +1,6 @@
 import { one, query } from "../db.ts";
 import type { Ctx } from "../types.ts";
-import { storeImage } from "./images.ts";
+import { storeImage, takesPictures } from "./images.ts";
 import { errorForLog } from "../error-log.ts";
 
 export const PLACEHOLDER_NAME = "user";
@@ -58,7 +58,7 @@ const fillPhoto = async (ctx: Ctx, userId: string, raw: string | null): Promise<
   const at = ctx.now.toISOString();
   await query(ctx.deps.query, "INSERT INTO profiles (user_id, created_at, updated_at) VALUES ($1,$2,$2) ON CONFLICT (user_id) DO NOTHING", [userId, at]);
   const row = await one(ctx.deps.query, "SELECT avatar_key FROM profiles WHERE user_id = $1", [userId]);
-  if (row?.avatar_key) {return;}
+  if (row?.avatar_key || !takesPictures(ctx.env)) {return;}
   const bytes = await fetchPhoto(ctx, url);
   if (!bytes) {return;}
   const key = await storeImage(ctx.deps.query, ctx.env.IMAGES, userId, bytes, at);

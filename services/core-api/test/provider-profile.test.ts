@@ -19,7 +19,7 @@ const setup = (avatar: string | null, res?: () => Response) => {
   const fetched: Array<string> = [];
   const db = recorder((sql): Array<Row> | null => (sql.startsWith("SELECT avatar_key") ? [{ avatar_key: avatar }] : null));
   const images = new MemoryBucket();
-  const ctx = ctxFor({ query: db.query, now: () => new Date(), fetch: photoFetch(fetched, res) }, { APP_ENV: "production", IMAGES: images });
+  const ctx = ctxFor({ query: db.query, now: () => new Date(), fetch: photoFetch(fetched, res) }, { APP_ENV: "production", PICTURE_UPLOADS: "on", IMAGES: images });
   return { ctx, calls: db.calls, fetched, images };
 };
 
@@ -95,7 +95,7 @@ test("fillProviderProfile ignores a failed or unusable photo download", async ()
 test("a name or photo that cannot be kept is named in the log, and the sign-in goes on", async (t) => {
   const logged = t.mock.method(console, "error", () => undefined);
   const db = recorder((): Array<Row> | null => { throw new Error("secret value"); });
-  const ctx = ctxFor({ query: db.query, now: () => new Date(), fetch: photoFetch([]) }, { APP_ENV: "production", IMAGES: new MemoryBucket() });
+  const ctx = ctxFor({ query: db.query, now: () => new Date(), fetch: photoFetch([]) }, { APP_ENV: "production", PICTURE_UPLOADS: "on", IMAGES: new MemoryBucket() });
   await fillProviderProfile(ctx, USER, { name: "Ada", picture: GOOGLE_PHOTO });
   const lines = logged.mock.calls.map((call) => String(call.arguments[0]));
   assert.deepEqual(lines.map((line) => line.split(":")[0]), ["sign-in name not kept", "sign-in photo not kept"]);

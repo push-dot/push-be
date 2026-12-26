@@ -100,7 +100,7 @@ for (const [name, request, insert, usage] of quotaCases) {
   test(`upload over the storage quota is refused with 413 STORAGE_QUOTA_EXCEEDED: ${name}`, async () => {
     resetLimits();
     const seen: Array<Call> = [];
-    const res = await handle(request(), { APP_ENV: "production" }, { query: queryOf(seen, usage), now: () => NOW });
+    const res = await handle(request(), { APP_ENV: "production", PICTURE_UPLOADS: "on" }, { query: queryOf(seen, usage), now: () => NOW });
     assert.equal(res.status, 413);
     const body: { error: { code: string; details: unknown } } = await res.json();
     assert.equal(body.error.code, "STORAGE_QUOTA_EXCEEDED");
@@ -124,6 +124,6 @@ test("the storage quota follows the plan: BASIC and PRO get 1 GiB, ULTRA 5 GiB",
 test("upload under quota still succeeds", async () => {
   resetLimits();
   const seen: Array<Call> = [];
-  const res = await handle(imageUpload(), { APP_ENV: "production", IMAGES: new MemoryBucket() }, { query: queryOf(seen, { plan: "FREE", used_bytes: 1000 }), now: () => NOW });
+  const res = await handle(imageUpload(), { APP_ENV: "production", PICTURE_UPLOADS: "on", IMAGES: new MemoryBucket() }, { query: queryOf(seen, { plan: "FREE", used_bytes: 1000 }), now: () => NOW });
   assert.equal(res.status, 201);
 });
