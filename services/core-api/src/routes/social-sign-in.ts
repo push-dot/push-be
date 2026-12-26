@@ -5,6 +5,7 @@ import type { Ctx } from "../types.ts";
 import { clearDeletion, issue } from "./auth-session.ts";
 import { createSocialAccount } from "./phone-auth.ts";
 import { fillProviderProfile } from "./provider-profile.ts";
+import { signedInState } from "./signed-in-state.ts";
 
 // A provider sign-in of an account, and the account type it has to match.
 
@@ -24,7 +25,7 @@ export const IDENTITY_USER = "SELECT u.id, u.is_employer FROM user_identities i 
 
 export const BY_PROVIDER = "SELECT id, is_employer FROM users WHERE provider = $1 AND provider_subject = $2";
 
-export const completePersonalSocial = async (ctx: Ctx, rec: Row): Promise<Response> => {
+export const completePersonalSocial = async (ctx: Ctx, rec: Row, profilePublic?: boolean): Promise<Response> => {
   const provider = String(rec.provider ?? "");
   const subject = String(rec.provider_subject ?? "");
   const wanted = rec.account_type === "EMPLOYER" ? "EMPLOYER" : "PERSONAL";
@@ -36,12 +37,13 @@ export const completePersonalSocial = async (ctx: Ctx, rec: Row): Promise<Respon
     const userId = String(found.id);
     await clearDeletion(ctx, userId);
     await fillProviderProfile(ctx, userId, profile);
-    return data(200, await issue(ctx, userId), ctx.rid);
+    const tokens = await issue(ctx, userId);
+    return data(200, { ...tokens, ...await signedInState(ctx, userId) }, ctx.rid);
   }
   const rawEmail = (rec.email === null || rec.email === undefined) || String(rec.email).trim() === "" ? null : String(rec.email).trim().toLowerCase();
   const verified = asBool(rec.email_verified) && (rawEmail !== null && rawEmail !== undefined);
   if (provider !== "apple" && !verified) {throw new HttpError(400, "EMAIL_NOT_VERIFIED", "email is not verified");}
-  const res = await createSocialAccount(ctx, { provider, subject, email: verified ? rawEmail : null, name: profile.name });
+  const res = await createSocialAccount(ctx, { provider, subject, email: verified ? rawEmail : null, name: profile.name }, profilePublic);
   const created = await one(ctx.deps.query, IDENTITY_USER, [provider, subject]);
   // The name went in with the account; only the photo is left.
   if (created) {await fillProviderProfile(ctx, String(created.id), { ...profile, name: "" });}

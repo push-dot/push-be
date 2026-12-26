@@ -10,6 +10,8 @@ import type { Ctx, UserRow } from "../types.ts";
 import { finishSignInStep } from "../sign-in-repeat.ts";
 import { readObject } from "./recruiting-shared.ts";
 import { accountName } from "./provider-profile.ts";
+import { profilePublicOf, withProfileChoice } from "./profile-choice.ts";
+import { signedInState } from "./signed-in-state.ts";
 import { clearDeletion, issue, resolveUser } from "./auth-session.ts";
 
 type Body = Awaited<ReturnType<typeof readObject>>;
@@ -100,7 +102,7 @@ export const bindIdentity = async (ctx: Ctx, userId: string, provider: string, s
 const session = async (ctx: Ctx, userId: string, created: boolean): Promise<Response> => {
   await clearDeletion(ctx, userId);
   const body = await issue(ctx, userId);
-  return data(200, { ...body, created }, ctx.rid);
+  return data(200, { ...body, created, ...await signedInState(ctx, userId) }, ctx.rid);
 };
 
 /** True when the account can log in some way other than its phone. */
@@ -192,9 +194,14 @@ const sendPhone = async (ctx: Ctx): Promise<Response> => {
   return data(202, await sendPhoneCode(ctx, phone), ctx.rid);
 };
 
-const insertSocial = async (ctx: Ctx, userId: string, social: Pick<Social, "provider" | "subject" | "name">, phone: string | null, email: string | null): Promise<void> => {
+const insertSocial = async (ctx: Ctx, userId: string, social: Pick<Social, "provider" | "subject" | "name">, phone: string | null, email: string | null, profilePublic?: boolean): Promise<void> => {
   const now = ctx.now.toISOString();
-  await query(ctx.deps.query, INSERT_SOCIAL, [userId, social.provider, social.subject, now, email, email ? now : null, phone, accountName(social.name)]);
+  const params: Array<unknown> = [userId, social.provider, social.subject, now, email, email ? now : null, phone, accountName(social.name)];
+  if (profilePublic === undefined) {
+    await query(ctx.deps.query, INSERT_SOCIAL, params);
+    return;
+  }
+  await query(ctx.deps.query, withProfileChoice(INSERT_SOCIAL, params.length + 1), [...params, profilePublic]);
 };
 
 /** Checks the newest open code for this phone and takes one attempt. Returns the code row id, still unconsumed. */
@@ -245,10 +252,10 @@ const madeMeanwhile = async (ctx: Ctx, social: Social): Promise<Response | null>
 };
 
 /** A new personal social login gets its account at once; the phone is asked for later, when the user applies. */
-export const createSocialAccount = async (ctx: Ctx, social: Social): Promise<Response> => {
+export const createSocialAccount = async (ctx: Ctx, social: Social, profilePublic?: boolean): Promise<Response> => {
   const userId = crypto.randomUUID();
   try {
-    await insertSocial(ctx, userId, social, null, social.email);
+    await insertSocial(ctx, userId, social, null, social.email, profilePublic);
     await noteSignup(ctx, userId, social.email);
   } catch (error) {
     if (!isUnique(error)) {throw error;}
@@ -257,7 +264,7 @@ export const createSocialAccount = async (ctx: Ctx, social: Social): Promise<Res
     if (!social.email) {throw error;}
     // The email already belongs to another account: keep the login, drop the email.
     try {
-      await insertSocial(ctx, userId, social, null, null);
+      await insertSocial(ctx, userId, social, null, null, profilePublic);
       await noteSignup(ctx, userId, null);
     } catch (error_) {
       if (!isUnique(error_)) {throw error_;}
@@ -272,11 +279,13 @@ export const createSocialAccount = async (ctx: Ctx, social: Social): Promise<Res
 
 // The personal account of a verified phone, made when there is none. ON CONFLICT: a caught violation would abort the
 // transaction this may run in.
-const accountOf = async (ctx: Ctx, phone: string): Promise<{ userId: string; created: boolean }> => {
+const accountOf = async (ctx: Ctx, phone: string, profilePublic?: boolean): Promise<{ userId: string; created: boolean }> => {
   const owner = await one(ctx.deps.query, BY_PHONE, [phone]);
   if (owner) {return { userId: String(owner.id), created: false };}
   const userId = crypto.randomUUID();
-  const made = await query(ctx.deps.query, INSERT_USER, [userId, phone, ctx.now.toISOString()])
+  const params: Array<unknown> = [userId, phone, ctx.now.toISOString()];
+  const [sql, values] = profilePublic === undefined ? [INSERT_USER, params] : [withProfileChoice(INSERT_USER, 4), [...params, profilePublic]];
+  const made = await query(ctx.deps.query, sql, values)
     .then((result) => result.rowCount !== 0)
     .catch((error: unknown) => {
       if (!isUnique(error)) {throw error;}
@@ -293,6 +302,7 @@ const verifyPhone = async (ctx: Ctx): Promise<Response> => {
   const body = await readObject(ctx.request);
   const phone = phoneOf(body);
   const code = codeOf(body);
+  const profilePublic = profilePublicOf(body);
   let codeId: string | null = null;
   if (isReviewPhone(ctx.env, phone)) {
     await checkReviewCode(ctx, phone, code);
@@ -301,14 +311,15 @@ const verifyPhone = async (ctx: Ctx): Promise<Response> => {
   }
   const { userId, created } = await finishSignInStep(ctx, async (inner) => {
     if (codeId) {await consumePhoneCode(inner, codeId);}
-    const account = await accountOf(inner, phone);
+    const account = await accountOf(inner, phone, profilePublic);
     await bindIdentity(inner, account.userId, "phone", phone);
     await clearDeletion(inner, account.userId);
     return account;
   });
   // Best effort and outside the transaction: it must not undo the account.
   if (created) {await noteSignup(ctx, userId, null);}
-  return data(200, { ...await issue(ctx, userId), created }, ctx.rid);
+  const tokens = await issue(ctx, userId);
+  return data(200, { ...tokens, created, ...await signedInState(ctx, userId) }, ctx.rid);
 };
 
 export const dispatchPhoneAuth = async (ctx: Ctx, path: string): Promise<Response | null> => {

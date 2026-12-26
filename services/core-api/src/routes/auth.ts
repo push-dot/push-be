@@ -11,6 +11,8 @@ import { noteSignup } from "../signup-risk.ts";
 import type { Ctx, UserRow } from "../types.ts";
 import { revokeAppleGrant, takeWebToken } from "./apple-auth.ts";
 import { readObject } from "./recruiting-shared.ts";
+import { profilePublicOf } from "./profile-choice.ts";
+import { signedInState } from "./signed-in-state.ts";
 import { endBillingKeys, stopTossRenewal } from "./toss-billing.ts";
 import { textOf, asRecord } from "./auth-oauth.ts";
 import { USER_BY_ID, USER_BY_ID_BASE, clearDeletion, issue, issueIfStill, repeatRotated, userBy, userFrom } from "./auth-session.ts";
@@ -85,6 +87,7 @@ export async function exchange(ctx: Ctx): Promise<Response> {
   const body = await readObject(ctx.request);
   const code = requireString(body, "code");
   const verifier = requireString(body, "codeVerifier");
+  const profilePublic = profilePublicOf(body);
   const rec = await userBy(ctx,
     `SELECT ${EXCHANGE_COLS}, picture_url FROM exchange_codes WHERE code = $1`,
     `SELECT ${EXCHANGE_COLS} FROM exchange_codes WHERE code = $1`,
@@ -105,7 +108,7 @@ export async function exchange(ctx: Ctx): Promise<Response> {
   // Off the code at once, so that a used code holds no token even when the sign-in ends here.
   const keepToken = provider === "apple" ? await takeWebToken(ctx, code) : null;
   if (provider && accountType === "PERSONAL") {
-    const res = await completePersonalSocial(ctx, rec);
+    const res = await completePersonalSocial(ctx, rec, profilePublic);
     if (keepToken) {
       const subject = String(rec.provider_subject ?? "");
       const account = await one(ctx.deps.query, IDENTITY_USER, [provider, subject]) ?? await one(ctx.deps.query, BY_PROVIDER, [provider, subject]);
@@ -115,7 +118,8 @@ export async function exchange(ctx: Ctx): Promise<Response> {
   }
   const userId = await resolveOAuthUser(ctx, rec);
   await clearDeletion(ctx, userId);
-  return data(200, await issue(ctx, userId), ctx.rid);
+  const tokens = await issue(ctx, userId);
+  return data(200, { ...tokens, ...await signedInState(ctx, userId) }, ctx.rid);
 }
 
 type RevokeReason = "reuse" | "password_reset" | "account_deleted" | "merged";
