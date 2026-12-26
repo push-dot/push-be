@@ -14,7 +14,7 @@ import { TERMS_VERSION } from "../src/terms-versions.ts";
 
 const NOW = new Date("2026-10-21T00:00:00Z");
 const EMAIL = "a@push.app";
-const PASSWORD = "secret123";
+const PASSWORD = `pw-${crypto.randomUUID()}`;
 
 type Row = DbRow;
 
