@@ -29,7 +29,7 @@ export const createExport = async (ctx: Ctx, idRaw: string): Promise<Response> =
   const now = ts(ctx.now);
   const blocks = blocksOf(version.blocks);
   const row = {
-    id: crypto.randomUUID(), document_id: id, version_id: version.id, format, template: doc.template, language: doc.language ?? "",
+    id: ctx.rowId ?? crypto.randomUUID(), document_id: id, version_id: version.id, format, template: doc.template, language: doc.language ?? "",
     content: version.content, blocks, content_hash: await hashJson(version.content), status: "READY_TO_RENDER",
     renderer_version: values.rendererVersion, result: null, created_at: now, updated_at: now,
   };

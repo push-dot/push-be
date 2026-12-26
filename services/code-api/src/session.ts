@@ -27,6 +27,7 @@ import { approve, approveAction, discard, discardAction, propose, savePublish } 
 import type { PublishDeps } from "./session-publish.ts";
 import { pushFor } from "./session-push.ts";
 import { ignored } from "./ignored.ts";
+import { sha256Hex } from "./hmac.ts";
 
 /** A run slot expires after this long, so a run that died without releasing cannot hold its caps forever. */
 const RUNNING_WINDOW_MS = 45 * 60_000;
@@ -100,7 +101,8 @@ export class SessionRuntime {
     }
     if (request.method === "POST" && url.pathname === "/message") {
       const body: unknown = await request.json().catch(() => null);
-      return this.begin(sessionId, userId, textField(body), payField(body), attachmentIds(isJsonObject(body) ? body.attachments : undefined), true, rid, request.signal);
+      const key = isJsonObject(body) && typeof body.idempotencyKey === "string" ? body.idempotencyKey : "";
+      return this.begin(sessionId, userId, textField(body), payField(body), attachmentIds(isJsonObject(body) ? body.attachments : undefined), true, rid, request.signal, key);
     }
     if (request.method === "GET" && url.pathname === "/active") {
       const header = request.headers.get("last-event-id") || "0";
@@ -156,15 +158,25 @@ export class SessionRuntime {
   }
 
   private async begin(
-    sessionId: string, userId: string, text: string, pay: Pay, attachments: Array<string>, stream: boolean, rid = "", signal?: AbortSignal,
+    sessionId: string, userId: string, text: string, pay: Pay, attachments: Array<string>, stream: boolean, rid = "", signal?: AbortSignal, key = "",
   ): Promise<Response> {
-    const startSeq = await this.withLock(sessionId, () => this.admit(sessionId, userId, text, pay, attachments));
+    const messageId = key ? await messageIdOf(userId, sessionId, key) : crypto.randomUUID();
+    const startSeq = await this.withLock(sessionId, async () => await this.seqOfSent(sessionId, userId, messageId) ?? this.admit(sessionId, userId, text, pay, attachments, messageId));
     if (!stream) {return data(202, { id: sessionId, status: "running" }, rid);}
     return sse(this.hub, this.store, this.now, sessionId, startSeq, rid, signal);
   }
 
+  /** Where the stream of a message the session already holds begins, so that a repeated key starts no run. */
+  private async seqOfSent(sessionId: string, userId: string, messageId: string): Promise<number | null> {
+    await this.owned(sessionId, userId);
+    const sent = (await this.store.listMessages(sessionId)).find((message) => message.id === messageId);
+    if (!sent) {return null;}
+    const first = (await this.store.eventsAfter(sessionId, 0)).find((event) => Date.parse(event.createdAt) >= Date.parse(sent.createdAt));
+    return first ? first.seq - 1 : this.store.maxEventSeq(sessionId);
+  }
+
   /** The model and what pays for it were checked by the handler. Null keeps what the session has. */
-  private async admit(sessionId: string, userId: string, text: string, pay: Pay, attachments: Array<string>): Promise<number> {
+  private async admit(sessionId: string, userId: string, text: string, pay: Pay, attachments: Array<string>, messageId: string): Promise<number> {
     const { model, keySource } = pay;
     const session = await this.owned(sessionId, userId);
     if (session.status === "running" || this.finished.has(sessionId)) {throw new HttpError(409, "SESSION_BUSY", "session is already running");}
@@ -199,7 +211,6 @@ export class SessionRuntime {
       try {
         if (model && model !== session.model) {await this.store.setModel(sessionId, model, at);}
         if (keySource && keySource !== session.keySource) {await this.store.setKeySource(sessionId, keySource, at);}
-        const messageId = crypto.randomUUID();
         await this.store.addMessage({ id: messageId, sessionId, role: "user", body: prompt, at });
         if (await this.store.bindAttachments(sessionId, messageId, attachments) !== attachments.length) {
           throw new HttpError(409, "ATTACHMENT_IN_USE", "an attachment was used by another message", { field: "attachments" });
@@ -317,6 +328,7 @@ export class SessionRuntime {
         await this.markCancelled(sessionId, "client");
         return;
       }
+      console.error(`code session ${sessionId} run failed: ${errorForLog(error)}`);
       await this.persist(sessionId, "error", { code: "RUN_FAILED" });
       this.ended.set(sessionId, "failed");
       await this.store.setStatus(sessionId, "failed", this.now().toISOString(), "failed");
@@ -447,6 +459,10 @@ export class SessionRuntime {
   }
 
 }
+
+const messageIdOf = async (userId: string, sessionId: string, key: string): Promise<string> =>
+  (await sha256Hex(new TextEncoder().encode(`push:code:message:${userId}:${sessionId}:${key}`)))
+    .replace(/^(.{8})(.{4})(.{4})(.{4})(.{12}).*$/, "$1-$2-$3-$4-$5");
 
 export function localHost(runtime: SessionRuntime): SessionHost {
   return { fetch: (request) => runtime.fetch(request) };

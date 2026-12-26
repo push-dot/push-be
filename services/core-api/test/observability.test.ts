@@ -101,7 +101,7 @@ test("an unhandled exception keeps the 500, logs it redacted, and reaches Sentry
     error: { code: "INTERNAL", message: "internal error", requestId: "req_core_err", details: null },
   });
   assert.equal(captured.length, 1);
-  assert.deepEqual(captured[0].tags, { request_id: "req_core_err", service: "core-api" });
+  assert.deepEqual(captured[0].tags, { request_id: "req_core_err", service: "core-api", method: "POST", path: "/api/v1/auth/exchange", status: "500" });
 
   const logged: unknown = JSON.parse(errors.at(-1) ?? "{}");
   assertBody<LogRecord>(logged);

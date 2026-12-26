@@ -41,7 +41,7 @@ export const createActionRun = async (ctx: Ctx, idRaw: string): Promise<Response
   const prompt = tasksMarkdown(String(bp.title ?? ""), bp.content);
   const payloadHash = await hashJson({ runner: "GITHUB_ACTIONS", provider, projectId, repoFullName, prompt });
   const now = ts(ctx.now);
-  const runId = crypto.randomUUID();
+  const runId = ctx.rowId ?? crypto.randomUUID();
   const done = await one(ctx.deps.query,
     `WITH ok AS (SELECT 1 FROM project_blueprints WHERE id = $3 AND user_id = $2 AND source = 'GRAPH' AND revision = $9 AND state IN ('DRAFT','SELECTED','IN_PROGRESS')),
      run AS (INSERT INTO cli_runs (id, user_id, revision, project_id, application_id, provider, working_directory, executable, arguments, prompt, payload_hash, state, launch_status, approval_id, device_id, detected_version, started_at, finished_at, failure_reason, exit_code, commit_sha, stdout_hash, stderr_hash, created_at, updated_at, runner, repo_full_name)

@@ -321,6 +321,30 @@ async def test_resume_approve_executes_once():
     assert len(db.rows) == 1
 
 
+async def test_a_card_stored_by_a_stopped_run_is_sent_when_the_run_is_tried_again():
+    class Unsent(MemApprovals):
+        unsent = False
+
+        async def fetchval(self, sql, *args):
+            if "chat_events" in sql:
+                return 1 if self.unsent else None
+            return await super().fetchval(sql, *args)
+
+    db = Unsent()
+
+    async def cards() -> list:
+        model = ScriptedChat([{"tool_calls": [_call("apply_to_posting", "c2")]}])
+        graph = build_harness_graph(_spec([]), MemorySaver(), model=model, db=db, core=object())
+        return [e for e in await _events(graph, _input("AUTO")) if e.get("type") == "approval"]
+
+    assert len(await cards()) == 1
+    db.unsent = True
+    assert len(await cards()) == 1
+    db.unsent = False
+    assert await cards() == []
+    assert len(db.rows) == 1
+
+
 async def test_resume_reject_skips():
     runs = []
     model = ScriptedChat([

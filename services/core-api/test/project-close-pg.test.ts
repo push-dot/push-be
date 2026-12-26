@@ -9,7 +9,6 @@ import type { CoreEnv } from "../src/handler.ts";
 import { closeStrandedRuns } from "../src/project-run-close.ts";
 import { botsPg } from "../test-support/bots-pg.ts";
 import type { BotsPg } from "../test-support/bots-pg.ts";
-import { turnForRunJobs } from "../test-support/run-jobs.ts";
 
 const URL_ = process.env.BILLING_PG_URL;
 const skip = URL_ ? false : "set BILLING_PG_URL to a migrated Postgres";
@@ -21,23 +20,13 @@ const ENV: CoreEnv = {
   GITHUB_APP_WEBHOOK_SECRET: "hook",
   OPENROUTER_PROVISIONING_KEY: "provisioning",
 };
-// A repository of its own: a run another file left going in the same one would keep the secret.
 const HOUR = 60 * 60_000;
 const DAY = 24 * HOUR;
 
 let db: BotsPg | undefined;
-let endTurn: (() => Promise<void>) | undefined;
-before(async () => {
-  if (!URL_) {return;}
-  db = await botsPg(URL_);
-  endTurn = await turnForRunJobs(db.pg);
-});
-after(async () => {
-  await endTurn?.();
-  await db?.close();
-});
-// The job reads every run of the database: each test starts without the runs of the one before. Other test files use the
-// same database at the same moment, so theirs stay.
+before(async () => { if (URL_) {db = await botsPg(URL_);} });
+after(async () => { await db?.close(); });
+// The job reads every run of the database: each test starts without the runs of the one before.
 const made: Array<string> = [];
 beforeEach(async () => { await db?.pg.query("DELETE FROM cli_runs WHERE id = ANY($1::uuid[])", [made]); });
 

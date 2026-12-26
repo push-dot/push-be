@@ -73,7 +73,7 @@ export const createSubmissionDraft = async (ctx: Ctx, idRaw: string): Promise<Re
   }
   const revision = Number(app.revision);
   const row = {
-    id: crypto.randomUUID(), application_id: appId, application_revision: revision, mode, adapter,
+    id: ctx.rowId ?? crypto.randomUUID(), application_id: appId, application_revision: revision, mode, adapter,
     document_version_ids: versionIds, confirmed_submitted: values.confirmedSubmitted === true,
     payload_hash: await hashJson({ applicationId: appId, applicationRevision: revision, mode, adapter, documentVersionIds: versionIds }),
     created_at: ts(ctx.now),

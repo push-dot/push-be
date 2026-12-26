@@ -14,6 +14,7 @@ import { claimedSend, CLAIM } from "./notification-briefing.ts";
 // `watch:new:<user>:<company>` holds the newest posting announced, and a run claims it only by moving it forward,
 // so each run reads and writes at most 500 small rows and every user hears once per company per run. Closes go
 // first: they look back only 2 days, so a backlog of new postings must not push them out of that window.
+// `cand` is MATERIALIZED: without planner statistics its join to users can run the aggregation once per user.
 export const DUE_WATCH = `WITH mark AS (
     INSERT INTO notification_dedupes (dedupe_key, created_at) VALUES ('watch:baseline', $1::timestamptz) ON CONFLICT (dedupe_key) DO NOTHING
   ), base AS (
@@ -39,8 +40,9 @@ export const DUE_WATCH = `WITH mark AS (
       AND p.created_at > GREATEST(b.created_at, base.at, $3::timestamptz, COALESCE(w.created_at, '-infinity'))
       AND NOT EXISTS (SELECT 1 FROM bots own WHERE own.user_id = b.user_id AND own.posting_id = p.id AND own.deleted_at IS NULL)
     GROUP BY b.user_id, src.company_id
+  ), cand AS MATERIALIZED (SELECT * FROM closes UNION ALL SELECT * FROM news
   ), batch AS (
-    SELECT c.* FROM (SELECT * FROM closes UNION ALL SELECT * FROM news) c
+    SELECT c.* FROM cand c
     JOIN users u ON u.id = c.user_id AND u.deletion_requested_at IS NULL
     LEFT JOIN user_settings s ON s.user_id = c.user_id
     WHERE COALESCE(s.notify_ai_done, true)

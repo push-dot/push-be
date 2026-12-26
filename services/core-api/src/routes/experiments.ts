@@ -61,7 +61,7 @@ const recordEvent = async (ctx: Ctx, key: string): Promise<Response> => {
   if (assignment.enrolled) {
     await query(ctx.deps.query,
       "INSERT INTO experiment_events (id, experiment_key, user_id, variant, event, created_at) VALUES ($1,$2,$3,$4,$5,$6)",
-      [crypto.randomUUID(), key, ctx.user.id, assignment.variant, event, ts(ctx.now)]);
+      [ctx.rowId ?? crypto.randomUUID(), key, ctx.user.id, assignment.variant, event, ts(ctx.now)]);
   }
   return data(201, { recorded: true }, ctx.rid);
 };

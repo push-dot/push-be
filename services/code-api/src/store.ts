@@ -231,6 +231,7 @@ export class MemoryStore implements SessionStore {
 
   putPublish(row: Publish): Promise<void> {
     this.replacePublish(row);
+    if (row.objectKey) {this.purges.delete(row.objectKey);}
     return Promise.resolve();
   }
 

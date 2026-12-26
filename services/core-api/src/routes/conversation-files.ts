@@ -1,5 +1,5 @@
 import { maskResidentNumbers } from "../../../../packages/contracts/src/resident-number.ts";
-import { one, query } from "../db.ts";
+import { isUnique, one, query } from "../db.ts";
 import type { Query } from "../db.ts";
 import { attachmentObjectKey, objectKeyOf, readFile, requireFilesBucket } from "../files.ts";
 import { HttpError, data, downloadHeaders, requireUuid } from "../http.ts";
@@ -39,7 +39,7 @@ export const postAttachment = async (ctx: Ctx, idRaw: string): Promise<Response>
   }
   const mime = "application/pdf";
   await assertCompanyStorageRoom(ctx.deps.query, String(row.company_id), content.byteLength);
-  const id = crypto.randomUUID();
+  const id = ctx.rowId ?? crypto.randomUUID();
   const bucket = requireFilesBucket(ctx.env.FILES);
   const key = attachmentObjectKey(conversationId, id);
   await bucket.put(key, content, { httpMetadata: { contentType: mime } });
@@ -52,7 +52,8 @@ export const postAttachment = async (ctx: Ctx, idRaw: string): Promise<Response>
     };
     await kickAfterCommit(() => (ctx.deps.transaction ?? ((run: typeof work) => run(ctx.deps.query)))(work));
   } catch (error) {
-    await bucket.delete(key).catch(() => ignored("the storage sweep removes an object without a row"));
+    // A key that ran again has the first run's object key.
+    if (!isUnique(error)) {await bucket.delete(key).catch(() => ignored("the storage sweep removes an object without a row"));}
     throw error;
   }
   return data(201, { id, fileName: file.name, mimeType: mime, size: content.byteLength }, ctx.rid);

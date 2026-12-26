@@ -120,7 +120,7 @@ async function reportOffer(ctx: Ctx, idRaw: string): Promise<Response> {
   const reason = (body.reason === null || body.reason === undefined) ? null : textOf(body.reason, "reason", 1, 500);
   await query(ctx.deps.query,
     "INSERT INTO offer_reports (id, reporter_id, reported_user_id, offer_id, reason, created_at) VALUES ($1,$2,$3,$4,$5,$6)",
-    [crypto.randomUUID(), ctx.user.id, reported, offer.id, reason, ctx.now.toISOString()]);
+    [ctx.rowId ?? crypto.randomUUID(), ctx.user.id, reported, offer.id, reason, ctx.now.toISOString()]);
   return noContent(ctx.rid);
 }
 
@@ -158,7 +158,7 @@ async function postOfferMessage(ctx: Ctx, idRaw: string): Promise<Response> {
   const other = String(offer.sender_id) === ctx.user.id ? String(offer.profile_user_id) : String(offer.sender_id);
   const body = await readObject(ctx.request);
   const text = textOf(body.body, "body", 1, 2000);
-  const id = crypto.randomUUID();
+  const id = ctx.rowId ?? crypto.randomUUID();
   const now = ctx.now.toISOString();
   await withNotice(ctx, async (q) => {
     await query(q,

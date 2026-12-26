@@ -133,7 +133,7 @@ export async function createEvent(ctx: Ctx): Promise<Response> {
     const app = await one(ctx.deps.query, "SELECT id FROM applications WHERE id = $1 AND user_id = $2", [applicationId, ctx.user.id]);
     if (!app) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
   }
-  const id = crypto.randomUUID();
+  const id = ctx.rowId ?? crypto.randomUUID();
   const now = ctx.now.toISOString();
   const base = [id, ctx.user.id, applicationId, type, title, starts, ends, tz, notes];
   try {

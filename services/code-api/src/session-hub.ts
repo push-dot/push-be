@@ -1,3 +1,4 @@
+import { errorForLog } from "./error-log.ts";
 import type { CodeEvent, SessionStore } from "./types.ts";
 import { ignored } from "./ignored.ts";
 
@@ -140,6 +141,7 @@ export function sse(hub: Hub, store: SessionStore, now: () => Date, sessionId: s
         const session = await store.getSession(sessionId);
         if (!session || session.status !== "running") {stop();}
       }).catch((error: unknown) => {
+        console.error(`code session ${sessionId} events not streamed: ${errorForLog(error)}`);
         if (!closed) {controller.error(error);}
         stop();
       });

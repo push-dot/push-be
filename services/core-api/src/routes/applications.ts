@@ -77,7 +77,7 @@ const createApplication = async (ctx: Ctx): Promise<Response> => {
   const job = await loadJob(ctx, jobId);
   const now = ts(ctx.now);
   const row = {
-    id: crypto.randomUUID(), revision: 1, job_id: jobId, posting_id: job.source_posting_id, source_url: job.source_url, company: job.company, title: job.title,
+    id: ctx.rowId ?? crypto.randomUUID(), revision: 1, job_id: jobId, posting_id: job.source_posting_id, source_url: job.source_url, company: job.company, title: job.title,
     stage: "DISCOVERED", notes: String(values.notes ?? ""), applied_at: null, next_action_at: null,
     imported: false, created_at: now, updated_at: now, stage_entered_at: { DISCOVERED: now },
   };
@@ -104,7 +104,7 @@ const importApplication = async (ctx: Ctx): Promise<Response> => {
   const job = await loadJob(ctx, jobId);
   const now = ts(ctx.now);
   const row = {
-    id: crypto.randomUUID(), revision: 1, job_id: jobId, posting_id: job.source_posting_id, source_url: job.source_url, company: job.company, title: job.title, stage,
+    id: ctx.rowId ?? crypto.randomUUID(), revision: 1, job_id: jobId, posting_id: job.source_posting_id, source_url: job.source_url, company: job.company, title: job.title, stage,
     notes: String(values.notes ?? ""), applied_at: appliedAt, next_action_at: null, imported: true,
     created_at: now, updated_at: now, stage_entered_at: { [stage]: now },
   };

@@ -5,6 +5,7 @@ import { interpretAuth, rememberBag, revalidateAuth, requireUser, tokenContext }
 import { rateParams } from "../middleware/ratelimit.ts";
 import { conversationRowSelect, employerOwnerPc, LIST_SQL, personalOwnerPc, queryToleratingCompany } from "../middleware/ratelimit-sql.ts";
 import { pageBody, cursorPair } from "./conversation-shared.ts";
+import { reportRecovered } from "../observability.ts";
 import type { Row } from "./conversation-shared.ts";
 
 const likePattern = (raw: string | null): string | null => {
@@ -47,17 +48,13 @@ export async function getConversation(request: Request, env: FrontEnv, deps: Dep
   if (!id) {return fieldError("id", "must be a UUID", rid);}
   const user = await requireUser(request, env, deps, rid, limits, now);
   if (user instanceof Response) {return user;}
-  try {
-    const rows = await deps.query(
-      conversationRowSelect(personalOwnerPc("$2"))
-      + "WHERE c.id = $1::uuid AND c.user_id = $2::uuid AND c.company_id IS NULL",
-      [id, user.id],
-    );
-    if (!rows[0]) {return errorResponse(404, "NOT_FOUND", "resource not found", rid);}
-    return await freshRead(jsonResponse(200, { data: conversationJson(rows[0]) }, rid), request, rid);
-  } catch {
-    return errorResponse(500, "INTERNAL", "internal error", rid);
-  }
+  const rows = await deps.query(
+    conversationRowSelect(personalOwnerPc("$2"))
+    + "WHERE c.id = $1::uuid AND c.user_id = $2::uuid AND c.company_id IS NULL",
+    [id, user.id],
+  );
+  if (!rows[0]) {return errorResponse(404, "NOT_FOUND", "resource not found", rid);}
+  return freshRead(jsonResponse(200, { data: conversationJson(rows[0]) }, rid), request, rid);
 }
 
 export async function listConversations(request: Request, env: FrontEnv, deps: Deps, url: URL, rid: string, limits: { user: number; public: number; windowMs: number }, now: () => Date): Promise<Response> {
@@ -79,33 +76,21 @@ export async function listConversations(request: Request, env: FrontEnv, deps: D
     if (!user.companyId) {
       return errorResponse(403, "BUSINESS_NOT_VERIFIED", "company is not verified", rid);
     }
-    try {
-      return await listConversationsFor(deps, user.companyId, appId, cursor, page.limit, rid, "EMPLOYER", q, archived);
-    } catch {
-      return errorResponse(500, "INTERNAL", "internal error", rid);
-    }
+    return listConversationsFor(deps, user.companyId, appId, cursor, page.limit, rid, "EMPLOYER", q, archived);
   }
   const ctx = await tokenContext(request, env, deps, rid, limits, now);
   if (ctx instanceof Response) {return ctx;}
   if (ctx.user || ctx.revalidate) {
     const user = ctx.user ?? await revalidateAuth(ctx, env, deps, rid);
     if (user instanceof Response) {return user;}
-    try {
-      return await freshRead(
-        await listConversationsFor(deps, user.id, appId, cursor, page.limit, rid, "PERSONAL", q, archived),
-        request, rid);
-    } catch {
-      return errorResponse(500, "INTERNAL", "internal error", rid);
-    }
+    return freshRead(
+      await listConversationsFor(deps, user.id, appId, cursor, page.limit, rid, "PERSONAL", q, archived),
+      request, rid);
   }
   if (ctx.dev) {
     const user = await requireUser(request, env, deps, rid, limits, now);
     if (user instanceof Response) {return user;}
-    try {
-      return await listConversationsFor(deps, user.id, appId, cursor, page.limit, rid, "PERSONAL", q, archived);
-    } catch {
-      return errorResponse(500, "INTERNAL", "internal error", rid);
-    }
+    return listConversationsFor(deps, user.id, appId, cursor, page.limit, rid, "PERSONAL", q, archived);
   }
   try {
     const rows = await queryToleratingCompany(deps.query, archived ? LIST_SQL.replace("AND c.archived = false ", "AND c.archived = true ") : LIST_SQL, [
@@ -116,14 +101,12 @@ export async function listConversations(request: Request, env: FrontEnv, deps: D
     if (user instanceof Response) {return user;}
     const text = pyJson(pageBody(jsonRows(rows[0]?.rows), page.limit, conversationJson));
     return conditional(text, request, rid, USER_CACHE_CONTROL);
-  } catch {
+  } catch (error) {
     const user = await requireUser(request, env, deps, rid, limits, now);
     if (user instanceof Response) {return user;}
-    try {
-      return await listConversationsFor(deps, user.id, appId, cursor, page.limit, rid, "PERSONAL", q, archived);
-    } catch {
-      return errorResponse(500, "INTERNAL", "internal error", rid);
-    }
+    const listed = await listConversationsFor(deps, user.id, appId, cursor, page.limit, rid, "PERSONAL", q, archived);
+    reportRecovered(error, env, request, rid, deps);
+    return listed;
   }
 }
 

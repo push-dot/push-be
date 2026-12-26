@@ -14,7 +14,8 @@ export function publishQueries(q: Sql["query"]): PublishQueries {
     },
     async putPublish(row): Promise<void> {
       await q(
-        `INSERT INTO code.code_publishes (session_id, id, run_id, status, repo_full_name, branch, base_branch, commit_sha, title, summary,
+        `WITH kept AS (DELETE FROM code.code_attachment_purges WHERE object_key = $14)
+         INSERT INTO code.code_publishes (session_id, id, run_id, status, repo_full_name, branch, base_branch, commit_sha, title, summary,
            files, diff, diff_truncated, object_key, pr_url, error, idempotency_key, created_at, published_at, published_as)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12, $13, $14, $15, $16::jsonb, $17, $18, $19, $20)
          ON CONFLICT (session_id) DO UPDATE SET id = EXCLUDED.id, run_id = EXCLUDED.run_id, status = EXCLUDED.status,

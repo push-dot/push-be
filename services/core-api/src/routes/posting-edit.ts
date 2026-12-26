@@ -93,7 +93,7 @@ export async function createPosting(ctx: Ctx): Promise<Response> {
   const company = body.company === null || body.company === undefined ? account.name : textOf(body.company, "company", 1, 200).trim();
   if (!company) {throw fieldError("company", "company must be 1-200 characters");}
   const fields = searchFields(`${title} ${company}`);
-  const id = crypto.randomUUID();
+  const id = ctx.rowId ?? crypto.randomUUID();
   const now = ctx.now.toISOString();
   const base = [id, account.id, company, title, body.jobCategory, careerMin, careerMax, location, body.employmentType, description,
     JSON.stringify(requirements), JSON.stringify(workConditions), JSON.stringify(skills), JSON.stringify(preferred), imageKey, sourceUrl, deadline,

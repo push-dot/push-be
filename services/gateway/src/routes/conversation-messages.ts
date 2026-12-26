@@ -7,6 +7,7 @@ import { MESSAGE_ROWS, MESSAGES_SQL, queryToleratingCompany } from "../middlewar
 import { SCOPED_FOUND, present, pageBody, cursorPair, rowOf } from "./conversation-shared.ts";
 import type { Row } from "./conversation-shared.ts";
 import { errorForLog } from "../error-log.ts";
+import { reportRecovered } from "../observability.ts";
 
 const SCOPED_MESSAGES_SQL = SCOPED_FOUND + ", page AS ("
   + "SELECT m.id, m.conversation_id, m.role, m.text, m.attachments, m.operation_id, m.created_at "
@@ -46,22 +47,14 @@ export async function listMessages(request: Request, env: FrontEnv, deps: Deps, 
   if (ctx.user || ctx.revalidate) {
     const user = ctx.user ?? await revalidateAuth(ctx, env, deps, rid);
     if (user instanceof Response) {return user;}
-    try {
-      return await freshRead(
-        await listMessagesFor(deps, user.id, id, cursor, page.limit, rid, user.companyId),
-        request, rid);
-    } catch {
-      return errorResponse(500, "INTERNAL", "internal error", rid);
-    }
+    return freshRead(
+      await listMessagesFor(deps, user.id, id, cursor, page.limit, rid, user.companyId),
+      request, rid);
   }
   if (ctx.dev) {
     const user = await requireUser(request, env, deps, rid, limits, now);
     if (user instanceof Response) {return user;}
-    try {
-      return await listMessagesFor(deps, user.id, id, cursor, page.limit, rid, user.companyId);
-    } catch {
-      return errorResponse(500, "INTERNAL", "internal error", rid);
-    }
+    return listMessagesFor(deps, user.id, id, cursor, page.limit, rid, user.companyId);
   }
   try {
     const rows = await queryToleratingCompany(deps.query, MESSAGES_SQL, [
@@ -77,14 +70,12 @@ export async function listMessages(request: Request, env: FrontEnv, deps: Deps, 
     const messages = jsonRows(rows[0]?.rows);
     const text = pyJson(pageBody(messages, page.limit, messageJson(await storedFiles(deps, String(conversationId), messages))));
     return conditional(text, request, rid, USER_CACHE_CONTROL);
-  } catch {
+  } catch (error) {
     const user = await requireUser(request, env, deps, rid, limits, now);
     if (user instanceof Response) {return user;}
-    try {
-      return await listMessagesFor(deps, user.id, id, cursor, page.limit, rid, user.companyId);
-    } catch {
-      return errorResponse(500, "INTERNAL", "internal error", rid);
-    }
+    const listed = await listMessagesFor(deps, user.id, id, cursor, page.limit, rid, user.companyId);
+    reportRecovered(error, env, request, rid, deps);
+    return listed;
   }
 }
 
