@@ -45,7 +45,7 @@ jobs:
           exit 1
       - name: Made-up pictures
         working-directory: services/picture-reader
-        run: PYTHONPATH=src:proof:../ai/src/app/domain .venv/bin/python proof/run.py picture-reader-proof
+        run: PYTHONPATH=src:proof:../ai/src .venv/bin/python proof/run.py picture-reader-proof
       - name: Remove the container and the image
         if: always()
         run: |

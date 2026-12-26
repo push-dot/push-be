@@ -20,4 +20,4 @@ override-dependencies = ["opencv-python ; sys_platform == 'never'"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 # The rule for numbers is the file of the AI service, not a copy.
-pythonpath = ["src", "proof", "../ai/src/app/domain"]
+pythonpath = ["src", "proof", "../ai/src"]

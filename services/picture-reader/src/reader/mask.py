@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import re
 
-import sensitive_numbers as common
+from app.domain import sensitive_numbers as common
 
 _DASH = r" .\-~‐-―−"
 _SEP = rf"[{_DASH}]*"

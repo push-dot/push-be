@@ -86,7 +86,7 @@ jobs:
           if match '^(services/ai/|infra/vps/|\.github/scripts/ssh-vps\.sh|\.github/workflows/ci\.yml)'; then vps=true; fi
           if match '^(services/sms-api/|\.github/workflows/ci\.yml)'; then sms_api=true; fi
           if match '^(docs/ai-providers\.json|services/code-api/|services/browser-worker/|package\.json|package-lock\.json|\.github/workflows/ci\.yml)'; then code=true; fi
-          if match '^(services/picture-reader/|services/ai/src/app/domain/sensitive_numbers\.py|\.github/workflows/ci\.yml)'; then reader=true; fi
+          if match '^(services/picture-reader/|services/ai/src/app/domain/sensitive_(numbers|fold)\.py|\.github/workflows/ci\.yml)'; then reader=true; fi
           deploy=false
           stage=production
           while IFS='=' read -r key value; do
