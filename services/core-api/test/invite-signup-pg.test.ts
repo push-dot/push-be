@@ -10,6 +10,8 @@ import type { CoreEnv, Deps } from "../src/handler.ts";
 import { resetLimits } from "../src/ratelimit.ts";
 import { TERMS_VERSION } from "../src/terms-versions.ts";
 import { botsPg } from "../test-support/bots-pg.ts";
+import { everyOrder } from "../test-support/orders.ts";
+import type { Side } from "../test-support/orders.ts";
 import type { BotsPg, Person } from "../test-support/bots-pg.ts";
 
 const URL_ = process.env.BILLING_PG_URL;
@@ -195,19 +197,51 @@ test("an address with an account is 409 and the invitation stays open", skip, as
   }
 });
 
+const answered = (reply: Reply): string => [reply.status, reply.error?.code, reply.data.user?.id].filter(Boolean).join(" ");
+
 test("two requests at the same moment make one account", skip, async () => {
+  const errors: Array<string> = [];
+  const extra = { capture: (error: unknown) => { errors.push(String(error)); } };
+  const seen = (replies: Array<Reply>) => `answers: ${replies.map(answered).join(" | ")}; server: ${errors.join(" | ") || "no error"}`;
+
   const plain = await invited();
   const query = together(2);
-  const both = await Promise.all([signup(plain.token, { query }), signup(plain.token, { query })]);
-  assert.deepEqual(both.map((res) => res.status).sort((a, b) => a - b), [200, 404]);
+  const both = await Promise.all([signup(plain.token, { query, extra }), signup(plain.token, { query, extra })]);
+  assert.deepEqual(both.map((res) => res.status).sort((a, b) => a - b), [200, 404], seen(both));
   assert.deepEqual(await written(plain.email), ONE);
 
   const keyed = await invited();
   const same = key();
-  const pair = await Promise.all([signup(keyed.token, { key: same }), signup(keyed.token, { key: same })]);
-  assert.deepEqual(pair.map((res) => res.status).sort((a, b) => a - b), [200, 409]);
+  const pair = await Promise.all([signup(keyed.token, { key: same, extra }), signup(keyed.token, { key: same, extra })]);
+  // The second finds the first still running, or done and then gets the same account.
+  const [won, other] = [...pair].sort((a, b) => a.status - b.status);
+  assert.ok(won.status === 200 && (other.status === 409 ? other.error?.code === "IDEMPOTENCY_CONFLICT" : other.data.user?.id === won.data.user?.id), seen(pair));
   assert.deepEqual(await written(keyed.email), ONE);
 });
+
+const keyedSignup = (which: 0 | 1) => (made: { token: string; keys: ReadonlyArray<string | undefined> }, on: Side) =>
+  signup(made.token, { key: made.keys[which], query: on.deps.query, extra: on.deps });
+
+for (const [name, keysOf] of [
+  ["the same key", () => { const same = key(); return [same, same]; }],
+  ["two keys", () => [key(), key()]],
+  ["no key", () => [undefined, undefined]],
+] as const) {
+  test(`signup with ${name}: every order of two requests makes one account and answers no server error`, skip, async (t) => {
+    const orders = await everyOrder(db!.pg, async () => ({ ...(await invited()), keys: keysOf() }), keyedSignup(0), keyedSignup(1));
+    assert.ok(orders.length > 3);
+    for (const { at, statement, held, free, waited, errors, made } of orders) {
+      const line = `held before ${at} "${statement}": held ${answered(held)}, other ${answered(free)}${waited ? " (waited)" : ""}; server: ${errors.join(" | ") || "no error"}`;
+      t.diagnostic(line);
+      const won = [held, free].filter((reply) => reply.status === 200);
+      assert.ok(won.length > 0 && new Set(won.map((reply) => reply.data.user?.id)).size === 1, line);
+      for (const reply of [held, free].filter((each) => each.status !== 200)) {
+        assert.ok(["409 IDEMPOTENCY_CONFLICT", "404 NOT_FOUND", "409 EMAIL_TAKEN"].includes(answered(reply)), line);
+      }
+      assert.deepEqual(await written(made.email), ONE, line);
+    }
+  });
+}
 
 test("a repeat with the same key gets a session of the same account for ten minutes", skip, async () => {
   const { email, token } = await invited();

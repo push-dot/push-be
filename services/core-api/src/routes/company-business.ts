@@ -1,4 +1,5 @@
 import { outside } from "../outside.ts";
+import { isMadeUpBusiness, keepsTestMail } from "../mail/test-mail.ts";
 import { isUndefinedColumn, isUnique, one, query } from "../db.ts";
 import type { JsonObject } from "../json.ts";
 import { HttpError, data } from "../http.ts";
@@ -67,6 +68,7 @@ export const readBusiness = (body: JsonObject): Business => {
 
 /** Asks the NTS that the business matches and is open. 503 NOT_CONFIGURED, 502 PROVIDER_ERROR, 422 BUSINESS_NOT_VERIFIED. */
 export const checkBusiness = async (ctx: Ctx, { bNo, startDt, pNm, bNm }: Business): Promise<void> => {
+  if (keepsTestMail(ctx.env) && isMadeUpBusiness(bNo)) {return;}
   const key = ctx.env.NTS_SERVICE_KEY;
   if (!key) {throw new HttpError(503, "NOT_CONFIGURED", "nts is not configured");}
   const validated = await postNts(

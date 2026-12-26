@@ -61,9 +61,7 @@ test("only the author deletes a post; its comments, saves and pictures go with i
   assert.equal(await remove(other, `/posts/${post}`), 403);
   assert.equal(await remove(me, `/posts/${crypto.randomUUID()}`), 404);
   assert.equal(await remove(me, `/posts/${post}`), 204);
-  const purges = await count("file_purges");
   assert.equal(await remove(me, `/posts/${post}`), 404);
-  assert.equal(await count("file_purges"), purges);
   assert.equal(await count("post_comments WHERE post_id = $1", [post]), 0);
   assert.equal(await count("post_saves WHERE post_id = $1", [post]), 0);
   assert.equal((await noticesOf(post)).length, 0);

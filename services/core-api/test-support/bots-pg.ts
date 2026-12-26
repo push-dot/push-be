@@ -122,7 +122,7 @@ export const botsPg = async (url: string) => {
     }
   };
 
-  return { pg, person, employer, posting, call, ownRuns, close };
+  return { pg, person, employer, posting, queryAs, call, ownRuns, close };
 };
 
 export type BotsPg = Awaited<ReturnType<typeof botsPg>>;

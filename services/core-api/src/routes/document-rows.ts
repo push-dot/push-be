@@ -5,7 +5,7 @@ import { blocksOf, codePointSlice, computeQuality, qualityOf, validateDocumentCo
 import type { Block, Quality } from "../document-content.ts";
 import { HttpError, fieldError } from "../http.ts";
 import type { JsonObject } from "../json.ts";
-import { enqueueIngest } from "../jobs/ingest.ts";
+import { enqueueIngestAfterSave } from "../jobs/ingest.ts";
 import { ts } from "../page.ts";
 import type { Ctx } from "../types.ts";
 
@@ -191,7 +191,7 @@ export const saveVersion = async (
     [docId, ctx.user.id, versionId, now, expected, doc.application_id ?? null, JSON.stringify(content), JSON.stringify(blocks),
       note, JSON.stringify(quality), extra?.proposalId ?? null]);
   if (!saved) {await failedUpdate(ctx, "documents", docId);}
-  await enqueueIngest(ctx, { documentId: docId });
+  await enqueueIngestAfterSave(ctx, { documentId: docId });
   const document = {
     ...doc, revision: expected + 1, latest_version_id: versionId, finalized_version_id: null,
     status: doc.status === "FINALIZED" ? "DRAFT" : doc.status, updated_at: now,

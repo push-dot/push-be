@@ -5,6 +5,7 @@ import { ts } from "../page.ts";
 import { allow, ipLimitKey } from "../ratelimit.ts";
 import { createSmsSender, smsConfigured } from "../sms/sender.ts";
 import { noteSignup } from "../signup-risk.ts";
+import { isMadeUpPhone, keepTestMail, keepsTestMail } from "../mail/test-mail.ts";
 import type { Ctx, UserRow } from "../types.ts";
 import { finishSignInStep } from "../sign-in-repeat.ts";
 import { readObject } from "./recruiting-shared.ts";
@@ -164,7 +165,11 @@ export const sendPhoneCode = async (ctx: Ctx, phone: string) => {
   await query(ctx.deps.query, INSERT_CODE, [id, phone, await sha256Hex(`${id}:${code}`), expires.toISOString(), now]);
   const sender = ctx.deps.sms ?? createSmsSender(ctx.env);
   try {
-    await sender.send(phone, code, id);
+    if (keepsTestMail(ctx.env) && isMadeUpPhone(phone)) {
+      await keepTestMail(ctx.deps.query, { to: phone, subject: "[Push] 인증번호", text: `[Push] 인증번호 ${code}` });
+    } else {
+      await sender.send(phone, code, id);
+    }
   } catch (error) {
     // A code nobody received must not hold the resend cooldown.
     await query(ctx.deps.query, DROP_CODE, [id]);

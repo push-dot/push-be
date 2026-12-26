@@ -5,8 +5,10 @@ import { test } from "node:test";
 
 import worker, { HOURLY_CRON } from "../src/index.ts";
 import { createMailer } from "../src/mail/mailer.ts";
-import { isMadeUp } from "../src/mail/test-mail.ts";
-import { recorder } from "../test-support/recorder.ts";
+import { businessCheckDigit, isMadeUp, isMadeUpBusiness, isMadeUpPhone } from "../src/mail/test-mail.ts";
+import { checkBusiness } from "../src/routes/company-business.ts";
+import { sendPhoneCode } from "../src/routes/phone-auth.ts";
+import { ctxFor, recorder } from "../test-support/recorder.ts";
 
 const mail = (to: string) => ({ to, subject: "s", text: "code 123456", html: "<p>x</p>", idempotencyKey: "k" });
 
@@ -29,6 +31,49 @@ test("made-up addresses and their look-alikes", () => {
   for (const address of ["x@push-test.invalid.com", "x@notpush-test.invalid", "push-test.invalid", "push-test.invalid@example.com", "x@example.com"]) {
     assert.equal(isMadeUp(address), false, address);
   }
+});
+
+test("made-up phone numbers and their look-alikes", () => {
+  assert.equal(isMadeUpPhone("+821000001234"), true);
+  for (const phone of ["+82100000123", "+8210000012345", "+821000011234", "821000001234"]) {
+    assert.equal(isMadeUpPhone(phone), false, phone);
+  }
+});
+
+test("made-up business numbers and their look-alikes", () => {
+  // Samsung Electronics, a published real number: it proves the check digit formula.
+  assert.equal(businessCheckDigit("1248100998"), 8);
+  const right = businessCheckDigit("000123456");
+  const wrong = (right + 1) % 10;
+  assert.equal(isMadeUpBusiness(`000123456${wrong}`), true);
+  for (const bNo of [`000123456${right}`, "1248100990", `00012345${wrong}`, `0001234567${wrong}`, "000abcdefg"]) {
+    assert.equal(isMadeUpBusiness(bNo), false, bNo);
+  }
+});
+
+test("with the setting off a made-up business number goes to the NTS", async () => {
+  const bNo = `000123456${(businessCheckDigit("000123456") + 1) % 10}`;
+  const requests: Array<{ url: string; body: unknown }> = [];
+  const fetchImpl: typeof fetch = async (url, init) => {
+    requests.push({ url: String(url), body: init?.body });
+    return new Response(JSON.stringify({ data: [url.toString().includes("/validate") ? { valid: "01" } : { b_stt_cd: "01" }] }));
+  };
+  const ctx = ctxFor({ query: recorder().query, fetch: fetchImpl }, { APP_ENV: "development", NTS_SERVICE_KEY: "k" });
+  await checkBusiness(ctx, { bNo, startDt: "20200101", pNm: "p", bNm: "b", legalName: null });
+  const base = "https://api.odcloud.kr/api/nts-businessman/v1";
+  assert.deepEqual(requests, [
+    { url: `${base}/validate?serviceKey=k`, body: JSON.stringify({ businesses: [{ b_no: bNo, start_dt: "20200101", p_nm: "p", b_nm: "b" }] }) },
+    { url: `${base}/status?serviceKey=k`, body: JSON.stringify({ b_no: [bNo] }) },
+  ]);
+});
+
+test("with the setting off a made-up phone number goes to the sender", async () => {
+  const db = recorder();
+  const sent: Array<string> = [];
+  const sms = { send: async (to: string) => { sent.push(to); } };
+  await sendPhoneCode(ctxFor({ query: db.query, sms }, { APP_ENV: "development" }), "+821000001234");
+  assert.deepEqual(sent, ["+821000001234"]);
+  assert.equal(db.calls.some((call) => call.sql.includes("test_mails")), false);
 });
 
 test("with the setting on a made-up address is kept and nothing goes to Resend", async () => {
