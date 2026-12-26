@@ -873,3 +873,18 @@ test("a diff that cannot be removed after its row was not written is named in th
   await textOf(await call(rt, "/message", "POST", USER, repo, JSON.stringify({ text: "a" })));
   assert.ok(logged.mock.calls.some((one) => String(one.arguments[0]).startsWith("diff of a failed publish not removed: Error")));
 });
+
+test("a message sent again with its key starts no second run and answers that run", async () => {
+  const store = new MemoryStore();
+  const mock = new MockRunner();
+  const rt = runtime(store, mock);
+  const id = await sessionId(store);
+  const sent = JSON.stringify({ text: "add a handler", idempotencyKey: "key-1" });
+  await textOf(await call(rt, "/message", "POST", USER, id, sent));
+  const again = await textOf(await call(rt, "/message", "POST", USER, id, sent));
+  assert.match(again, /"type":"done"/);
+  assert.equal(mock.seen.length, 1);
+  assert.equal((await store.listMessages(id)).filter((message) => message.role === "user").length, 1);
+  await textOf(await call(rt, "/message", "POST", USER, id, JSON.stringify({ text: "add a handler", idempotencyKey: "key-2" })));
+  assert.equal(mock.seen.length, 2);
+});

@@ -286,7 +286,9 @@ async function route(request: Request, url: URL, path: string, verified: Verifie
     // Another user's session is not looked into: the host answers 404.
     if (session?.ownerUserId === verified.userId) {await allowOwnKey(deps, verified.userId, next, keySource ?? session.keySource);}
     const attachments = attachmentIds(body.attachments);
-    return forward(host, id, verified.userId, "/message", "POST", JSON.stringify({ text: textOf(body), model, keySource, attachments }), undefined, request.signal);
+    if (verified.idempotencyKey.length > 200) {throw fieldError("Idempotency-Key", "must be at most 200 characters");}
+    const sent = { text: textOf(body), model, keySource, attachments, idempotencyKey: verified.idempotencyKey };
+    return forward(host, id, verified.userId, "/message", "POST", JSON.stringify(sent), undefined, request.signal);
   }
   const active = path.match(/^\/api\/v1\/code\/sessions\/([^/]+)\/stream\/active$/);
   if (active && request.method === "GET") {
