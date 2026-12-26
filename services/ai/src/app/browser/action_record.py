@@ -14,6 +14,30 @@ from app.config import site_writes_off
 from app.domain.storable import storable_text
 from app.harness.personal.fill_secret import canonical_host
 
+SUBMIT_UNKNOWN = {
+    "error": "RESULT_UNKNOWN",
+    "note": "눌렀는지 결과를 알 수 없어요. 다시 누르지 말고, 사이트 페이지를 직접 확인해 달라고 사용자에게 말해요.",
+}
+_EARLIER = (
+    "SELECT bool_or(outcome = 'attempted') AS tried, bool_or(outcome = 'submitted') AS submitted, "
+    "bool_or(outcome = 'left_site') AS left_site FROM browser_actions "
+    "WHERE user_id = $1 AND approval_id = $2 AND action = 'submit'"
+)
+
+
+async def earlier_submit(ctx: Any, approval_id: str) -> dict[str, Any] | None:
+    """What to answer when this approval was already taken to the click; None when it was not."""
+    db = getattr(ctx, "db", None)
+    if db is None:
+        return None
+    row = await db.q().fetchrow(_EARLIER, _uuid(ctx.user_id), _uuid(approval_id))
+    if row is None or not row["tried"]:
+        return None
+    for status in ("left_site", "submitted"):
+        if row[status]:
+            return {"status": status, "submitted": True}
+    return dict(SUBMIT_UNKNOWN)
+
 
 async def record_action(
     ctx: Any,

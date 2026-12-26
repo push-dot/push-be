@@ -17,7 +17,7 @@ export function idleMs(env: BrowserEnv): number {
 }
 
 export async function loadStored(state: DoState): Promise<StoredSession | null> {
-  const raw = await state.storage.get("session");
+  const raw: unknown = await state.storage.get("session");
   if (!isRecord(raw) || typeof raw.domain !== "string") {return null;}
   return {
     domain: raw.domain,

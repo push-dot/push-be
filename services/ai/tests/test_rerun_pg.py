@@ -3,17 +3,23 @@
 CI test-db sets BILLING_PG_URL; elsewhere these tests skip.
 """
 
+import contextlib
 import os
 from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
 
+from app.browser.gateway import BrowserGateway
 from app.domain.services.document import DocumentService
 from app.harness.binding import bound_services
 from app.harness.personal.resume.profile_document import save_edited_file, save_profile_document
+from app.harness.personal.site_args import SiteSubmitArgs
+from app.harness.personal.site_submit import site_submit
 from app.workers.handlers.document import make_document
 from app.workers.handlers.ingest import make_ingest
+from tests.test_browser_gateway import URL as PAGE_URL
+from tests.test_browser_gateway import FakeBrowser, session_for, wire
 
 asyncpg = pytest.importorskip("asyncpg")
 URL = os.environ.get("BILLING_PG_URL", "")
@@ -138,3 +144,51 @@ async def test_resume_saves_run_again_keep_one_document_and_file_each(db):
         assert await count(db, "SELECT count(*) FROM document_versions WHERE user_id = $1", user) == 2
     finally:
         bound_services.reset(token)
+
+
+class Stopped(BaseException):
+    """The process ends: no handler of the code under test sees it."""
+
+
+@pytest.mark.parametrize("stopped", [True, False])
+async def test_a_submit_run_again_never_clicks_again(db, monkeypatch, stopped):
+    monkeypatch.setenv("BOT_SITE_ACTIONS_ENABLED", "true")
+    user = await seed_user(db)
+    session = wire(monkeypatch, session_for())
+    gateway = BrowserGateway(FakeBrowser(session))
+    snap = await gateway.snapshot(session)
+
+    def stop():
+        if stopped:
+            raise Stopped
+
+    session._locators[2].on_click = stop
+    ctx = SimpleNamespace(user_id=str(user), conversation_id=None, job_id="job-1", db=db)
+    call = {"snapshot_id": snap["snapshot_id"], "label": "제출",
+            "expected_form_hash": snap["form_hash"], "approval_id": str(uuid4())}
+    with contextlib.suppress(Stopped):
+        await gateway.submit_form(ctx, **call)
+    # A restart has no open page.
+    again = await BrowserGateway(SimpleNamespace(session_of=lambda _: None)).submit_form(ctx, **call)
+
+    assert session._locators[2].clicks == 1
+    assert again.get("error") == ("RESULT_UNKNOWN" if stopped else None)
+    assert again.get("submitted") == (None if stopped else True)
+
+
+async def test_a_site_submit_run_again_after_a_stop_does_not_click(db, monkeypatch):
+    user = await seed_user(db)
+    session = wire(monkeypatch, session_for())
+    session._filled = {0: {"label": "이름", "value": "홍길동", "kind": "text"}}
+
+    def stop():
+        raise Stopped
+
+    session._locators[2].on_click = stop
+    ctx = SimpleNamespace(user_id=str(user), conversation_id=None, job_id="job-1", tool_call_id="call-1", db=db)
+    args = SiteSubmitArgs(i=2, label="제출", url=PAGE_URL, fields=[{"label": "이름", "value": "홍길동", "kind": "text"}])
+    with pytest.raises(Stopped):
+        await site_submit(ctx, args)
+
+    assert (await site_submit(ctx, args))["error"] == "RESULT_UNKNOWN"
+    assert session._locators[2].clicks == 1

@@ -18,7 +18,7 @@ from typing import Any
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-from app.browser.action_record import record_action, record_intent
+from app.browser.action_record import earlier_submit, record_action, record_intent
 from app.browser.action_rules import (
     _CLASSIFY,
     _MAX_FIELDS,
@@ -163,6 +163,13 @@ class BrowserGateway:
         expected_form_hash: str,
         approval_id: str,
     ) -> dict[str, Any]:
+        # Before the page is looked for: after a restart it is gone, and the click may have happened.
+        try:
+            earlier = await earlier_submit(ctx, approval_id)
+        except Exception:
+            return {"status": "refused", "reason": "AUDIT_UNAVAILABLE"}
+        if earlier is not None:
+            return earlier
         session = self.browser.session_of(ctx.user_id)
         refused = await self.guard(session, snapshot_id)
         if refused is not None:

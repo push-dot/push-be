@@ -548,3 +548,28 @@ test("time that core did not take is reported again by the alarm", async () => {
   assert.deepEqual([core.usage.length, core.usage.at(-1)?.id, core.usage.at(-1)?.ms], [2, id, 30_000]);
   assert.equal(storage.data.has("unpaid"), false);
 });
+
+test("a submit repeated after a stop never clicks again", async () => {
+  for (const stopped of [true, false]) {
+    const { session, storage, driver } = setup();
+    const opened = await open(session);
+    const body = {
+      snapshotId: opened.snapshotId,
+      formHash: await formHash(sanitizeForm(opened.snapshot.form)),
+      label: "제출",
+      approvalId: APPROVAL,
+    };
+    const put = storage.put.bind(storage);
+    if (stopped) {
+      storage.put = async (key, value) => {
+        if (JSON.stringify(value).includes("submitted")) {throw new Error("stopped");}
+        await put(key, value);
+      };
+    }
+    await call(session, "/session/submit", body).catch(() => null);
+    storage.put = put;
+    const again = await call(session, "/session/submit", body);
+    assert.equal(again.body.status, stopped ? "unknown" : "submitted");
+    assert.deepEqual(driver.clicks, ["제출"]);
+  }
+});
