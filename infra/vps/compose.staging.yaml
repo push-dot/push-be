@@ -263,6 +263,10 @@ services:
       QUEUE_CONCURRENCY: "24"
       # One pool slot per concurrent job; an explicit DB_POOL_MAX_SIZE below the concurrency would starve jobs.
       DB_POOL_MAX_SIZE: "24"
+      # Pictures are read by staging-picture-reader. Production has neither the setting nor the reader.
+      PICTURE_READER: "on"
+      PICTURE_READER_URL: http://staging-picture-reader:8080
+      READER_SHARED_SECRET: ${INTERNAL_API_SECRET:?INTERNAL_API_SECRET is required}
     volumes:
       - staging-ai-data:/data
     depends_on:
@@ -274,6 +278,7 @@ services:
         aliases: [staging-ai-worker]
       internal:
       embed-shared:
+      reader:
     expose:
       - "8080"
 
@@ -312,6 +317,10 @@ services:
       <<: *ai-env
       QUEUE_GROUP: ingest
       QUEUE_CONCURRENCY: "1"
+      # Pictures are read by staging-picture-reader. Production has neither the setting nor the reader.
+      PICTURE_READER: "on"
+      PICTURE_READER_URL: http://staging-picture-reader:8080
+      READER_SHARED_SECRET: ${INTERNAL_API_SECRET:?INTERNAL_API_SECRET is required}
     volumes:
       - staging-ai-data:/data:ro
     depends_on:
@@ -319,6 +328,7 @@ services:
     networks:
       - internal
       - embed-shared
+      - reader
 
   staging-notify-worker:
     <<: *bot-image
@@ -340,6 +350,29 @@ services:
       - staging-redis
     networks:
       - internal
+
+  # Reads the text in pictures (services/picture-reader). Its only network is the one it shares with the two that ask it.
+  staging-picture-reader:
+    <<: *hardened
+    build:
+      context: ../..
+      dockerfile: services/picture-reader/Dockerfile
+      provenance: "disabled=true"
+      sbom: false
+    image: picture-reader:staging
+    user: "10001:10001"
+    # No swap, and the last in line for the processor: reading a picture must not slow the chats.
+    mem_limit: 1200m
+    memswap_limit: 1200m
+    cpus: 0.75
+    cpu_shares: 256
+    pids_limit: 128
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    environment:
+      READER_SHARED_SECRET: ${INTERNAL_API_SECRET:?INTERNAL_API_SECRET is required}
+    networks:
+      - reader
 
   staging-redis:
     <<: *hardened
@@ -380,6 +413,9 @@ volumes:
 networks:
   internal:
     driver: bridge
+  reader:
+    driver: bridge
+    internal: true
   staging-edge:
     name: push-ai_staging-edge
     external: true
