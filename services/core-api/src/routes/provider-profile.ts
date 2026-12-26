@@ -1,6 +1,7 @@
 import { one, query } from "../db.ts";
 import type { Ctx } from "../types.ts";
 import { storeImage, takesPictures } from "./images.ts";
+import { assertCleanPicture, readsPictures } from "../picture-check.ts";
 import { errorForLog } from "../error-log.ts";
 
 export const PLACEHOLDER_NAME = "user";
@@ -61,7 +62,9 @@ const fillPhoto = async (ctx: Ctx, userId: string, raw: string | null): Promise<
   if (row?.avatar_key || !takesPictures(ctx.env)) {return;}
   const bytes = await fetchPhoto(ctx, url);
   if (!bytes) {return;}
-  const key = await storeImage(ctx.deps.query, ctx.env.IMAGES, userId, bytes, at);
+  // A refused or unchecked photo is thrown and not kept; fillProviderProfile logs it and the sign-in goes on.
+  const check = readsPictures(ctx.env) ? (mime: string, clean: Uint8Array) => assertCleanPicture(ctx, mime, clean) : undefined;
+  const key = await storeImage(ctx.deps.query, ctx.env.IMAGES, userId, bytes, at, check);
   if (!key) {return;}
   await query(ctx.deps.query, "UPDATE profiles SET avatar_key = $2, updated_at = $3 WHERE user_id = $1 AND avatar_key IS NULL", [userId, key, at]);
 };

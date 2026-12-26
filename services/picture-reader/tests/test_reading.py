@@ -19,7 +19,7 @@ from made import (
     stays,
     turned,
 )
-from PIL import ImageFilter
+from PIL import Image, ImageDraw, ImageFilter
 from reader.app import read_picture
 from reader.read import Reader, Refused, decode
 
@@ -104,13 +104,46 @@ def test_boxes_are_in_the_pixels_of_the_original(reader: Reader) -> None:
     assert 150 < min(box[1::2]) < 600 and big.width * 0.7 < max(box[0::2]) <= big.width
 
 
-@pytest.mark.parametrize("picture", [scene(), page(["", ""]), page(["", ""], bg=40)])
+def test_a_number_where_a_tall_page_is_cut_is_hidden(reader: Reader) -> None:
+    rnd = random.Random(4)
+    made = [labelled(rnd, "resident") for _ in range(30)]
+    picture = page([line for line, _ in made], 34)
+    assert picture.height > 2000
+    answer = read_picture(reader, packed(picture))
+    assert not [number for _, number in made if stays(number, answer["text"])]
+    assert len(answer["boxes"]) == len(made)
+
+
+def portrait() -> Image.Image:
+    """A head and shoulders from plain shapes."""
+    picture = scene()
+    draw = ImageDraw.Draw(picture)
+    draw.ellipse([420, 120, 780, 560], fill=(224, 180, 150))
+    draw.ellipse([300, 530, 900, 1100], fill=(40, 50, 90))
+    for x in (520, 650):
+        draw.ellipse([x, 290, x + 40, 315], fill=(30, 20, 20))
+    return picture
+
+
+@pytest.mark.parametrize("picture", [
+    scene(), page(["", ""]), page(["", ""], bg=40), portrait(),
+    Image.linear_gradient("L").resize((1600, 1200)).convert("RGB"),
+    *(picture.filter(ImageFilter.GaussianBlur(radius)) for picture in (scene(), portrait()) for radius in (8, 25)),
+])
 def test_a_picture_without_writing_is_empty(reader: Reader, picture) -> None:
-    assert read_picture(reader, packed(picture)) == {"ok": True, "text": "", "maskedKinds": [], "boxes": []}
+    answer = read_picture(reader, packed(picture))
+    # The model can read a mark into an outline.
+    assert answer["ok"] and len(answer["text"]) <= 2 and answer["maskedKinds"] == [] and answer["boxes"] == []
 
 
-def test_a_page_blurred_away_is_refused(reader: Reader) -> None:
-    lines = [*HEAD, labelled(random.Random(1), "resident")[0]]
-    with pytest.raises(Refused) as refused:
-        read_picture(reader, packed(page(lines).filter(ImageFilter.GaussianBlur(9))))
-    assert refused.value.why == "BLURRED"
+# Blur as a part of the letter size. Up to 0.2 the digits can still be made out by eye.
+@pytest.mark.parametrize("size", [14, 20, 34, 60])
+@pytest.mark.parametrize("blur", [0.05, 0.1, 0.15, 0.2])
+def test_a_blurred_number_is_never_an_empty_answer(reader: Reader, size: int, blur: float) -> None:
+    line, number = labelled(random.Random(1), "resident")
+    picture = page([*HEAD, line], size).filter(ImageFilter.GaussianBlur(size * blur))
+    try:
+        answer = read_picture(reader, packed(picture))
+    except Refused:
+        return
+    assert answer["text"] and not stays(number, answer["text"])

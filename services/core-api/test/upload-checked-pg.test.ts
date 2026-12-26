@@ -254,3 +254,13 @@ test("an upload nobody has looked at is not downloaded or sent, however old; a n
   const renamed = await send("PATCH", `/sources/${text}`, token, { bucket, body: { fileName: `me ${NUMBER}.txt` } });
   assert.equal(renamed.data.fileName, "me 900101-1******.txt");
 });
+
+test("the text of a clean scan the picture reader read is kept with the whole file", skip, async () => {
+  const [{ id, token }, bucket] = [await person(), new RecordingBucket()];
+  const body = form("%PDF-1.7 a scan", "scan.pdf", "application/pdf");
+  const res = await send("POST", "/sources", token, { bucket, body, answer: { ...CLEAN, scanText: TEXT } });
+  assert.equal(res.status, 201, res.message);
+  assert.deepEqual(bucket.puts, ["%PDF-1.7 a scan"]);
+  const [row] = await api.run("SELECT ocr_text, mime_type FROM sources WHERE user_id = $1", [id]);
+  assert.deepEqual([row?.ocr_text, row?.mime_type], [TEXT, "application/pdf"]);
+});

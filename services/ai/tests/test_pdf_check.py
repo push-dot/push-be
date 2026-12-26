@@ -23,7 +23,7 @@ PHOTO = bytes([255] * 1000 + [0] * 1000)
 WHITE = bytes([255] * 2000)
 
 
-def _file(*pages: tuple[bytes, bytes]) -> bytes:
+def _file(*pages: tuple[bytes, bytes], size: tuple[int, int] = (40, 50)) -> bytes:
     """(drawing commands, grey picture named /P) for each page."""
     objects = [b"<</Type/Catalog/Pages 2 0 R>>", b"", b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>"]
     kids = []
@@ -35,8 +35,8 @@ def _file(*pages: tuple[bytes, bytes]) -> bytes:
             b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]/Contents %d 0 R"
             b"/Resources<</Font<</F 3 0 R>>/XObject<</P %d 0 R>>>>>>" % (at + 1, at + 2),
             b"<</Length %d>>stream\n%s\nendstream" % (len(commands), commands),
-            b"<</Type/XObject/Subtype/Image/Width 40/Height 50/ColorSpace/DeviceGray/BitsPerComponent 8"
-            b"/Filter/FlateDecode/Length %d>>stream\n%s\nendstream" % (len(packed), packed),
+            b"<</Type/XObject/Subtype/Image/Width %d/Height %d/ColorSpace/DeviceGray/BitsPerComponent 8"
+            b"/Filter/FlateDecode/Length %d>>stream\n%s\nendstream" % (*size, len(packed), packed),
         ]
     objects[1] = b"<</Type/Pages/Kids[%s]/Count %d>>" % (b" ".join(kids), len(kids))
     out, starts = b"%PDF-1.7\n", []

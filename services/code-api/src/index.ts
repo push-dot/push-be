@@ -74,7 +74,7 @@ export async function handleWorker(request: Request, env: CodeEnv, ctx?: WorkerC
     // Runs need the CodeSession container. Without the binding (development only) a run fails with SANDBOX_UNAVAILABLE.
     : localHost(new SessionRuntime(store, NO_SANDBOX, now, tools, ctx?.waitUntil, env.ATTACHMENTS, capsOf(env)));
   const nonces = env.CODE_NONCES ? nonceStoreFrom(env.CODE_NONCES) : undefined;
-  return handle(request, env, { store, host, now, nowMs, planOf, termsOf, transferOf, keyStateOf, nonces, tools, bucket: env.ATTACHMENTS });
+  return handle(request, env, { store, host, now, nowMs, planOf, termsOf, transferOf, keyStateOf, nonces, tools, bucket: env.ATTACHMENTS, readsPictures: env.PICTURE_READER === "on" });
 }
 
 /** Cron: unused uploads and the R2 objects of deleted attachments. */

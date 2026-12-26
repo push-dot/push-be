@@ -701,7 +701,7 @@ test("every internal Core route the Code and browser workers call is on the act-
 
 test("Code gets the answer of the PDF check through the act-as guard", async () => {
   resetLimits();
-  const found = { readable: true, scannedPage: false, residentNumber: false, kinds: [], holdsFiles: false, text: null, notRead: null };
+  const found = { readable: true, scannedPage: false, residentNumber: false, kinds: [], holdsFiles: false, text: null, scanText: null, notRead: null };
   const res = await handle(new Request("https://core.internal/api/v1/internal/pdf-check", {
     method: "POST",
     headers: { "x-push-internal-secret": SECRET, "x-push-act-as": USER, "content-type": "application/json" },

@@ -26,7 +26,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends libglib2.0-0t64
     && useradd --uid 10001 --create-home --shell /usr/sbin/nologin app
 
 COPY services/picture-reader/src ./src
-COPY services/ai/src/app/domain/sensitive_numbers.py ./src/sensitive_numbers.py
+COPY services/ai/src/app/domain/sensitive_numbers.py services/ai/src/app/domain/sensitive_fold.py ./src/app/domain/
 # The first read fetches the models, so that none is fetched at run time. Unused ones go, the rest is checked.
 COPY services/picture-reader/models.sha256 ./
 RUN python -c "from PIL import Image, ImageDraw, ImageFont; from reader.read import Reader; \

@@ -272,7 +272,7 @@ export const routes: Array<Route> = [
   post("core", "/api/v1/uploads/images", {
     tag: "uploads",
     summary: "Upload an image",
-    description: "multipart/form-data with a `file` part, max 10 MiB. The part content type must match the sniffed bytes. image/jpg and image/pjpeg count as JPEG. image/heif counts as HEIC. 413 PAYLOAD_TOO_LARGE. While the server takes no pictures: 422 PICTURE_UPLOADS_OFF (details.field file), and nothing is stored.",
+    description: "multipart/form-data with a `file` part, max 10 MiB. The part content type must match the sniffed bytes. image/jpg and image/pjpeg count as JPEG. image/heif counts as HEIC. 413 PAYLOAD_TOO_LARGE. While the server takes no pictures: 422 PICTURE_UPLOADS_OFF (details.field file), and nothing is stored. Where pictures are read first (the test server): 422 PICTURE_HOLDS_NUMBER (details.field file, maskedKinds, which is empty for a long number of no known kind) when a number is seen, 422 PICTURE_NOT_READABLE (details.field file) when the text could not be checked, which is every HEIC file, and 503 TEMPORARILY_UNAVAILABLE when the reader did not answer; nothing is stored in any of them.",
     body: {
       required: true,
       content: {

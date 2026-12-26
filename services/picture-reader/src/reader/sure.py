@@ -6,6 +6,7 @@ from collections.abc import Callable
 import cv2
 import numpy as np
 from PIL import Image
+from reader.bands import shared
 from reader.read import Line, Refused
 
 # A line with this many digits, or this long, may hold a number.
@@ -55,20 +56,31 @@ def _careful(lines: list[Line]) -> list[Line]:
     ]
 
 
-def judge(picture: Image.Image, lines: list[Line], read_double: Callable[[], list[Line]]) -> list[Line]:
+def judge(
+    picture: Image.Image,
+    lines: list[Line],
+    read_again: Callable[[list[Line]], tuple[list[Line], float]],
+    shows_writing: Callable[[], bool],
+) -> list[Line]:
     """The lines to answer with, or `Refused`."""
     grey = _grey(picture)
     if int(grey.max()) - int(grey.min()) >= FLAT_RANGE:
-        if sharpness(grey) < MIN_SHARPNESS:
+        # A soft picture passes only where nothing in it can be writing: a gradient, a face, a landscape.
+        if sharpness(grey) < MIN_SHARPNESS and (lines or letter_edges(grey) or shows_writing()):
             raise Refused("BLURRED")
         if not lines and letter_edges(grey):
             raise Refused("NOTHING_READ")
-    careful = _careful(lines)
-    if any(line.height < MIN_HEIGHT for line in careful):
-        lines = read_double()
-        careful = _careful(lines)
-        if not careful or any(line.height < MIN_HEIGHT for line in careful):
-            raise Refused("UNSURE")
-    if any(line.score < MIN_SCORE for line in careful):
+    # Small letters and a line read badly, such as one taken for upside down, get a second read at double size.
+    doubted = [line for line in _careful(lines) if line.height < MIN_HEIGHT or line.score < MIN_SCORE]
+    if doubted:
+        new, scale = read_again(doubted)
+        careful = _careful(new)
+        for old in doubted:
+            seen = [line for line in careful if shared(old, line) >= 0.5]
+            if not seen or any(line.height * scale < MIN_HEIGHT for line in seen):
+                raise Refused("UNSURE")
+        lines = [line for line in lines if all(shared(line, other) < 0.5 for other in new)] + new
+        lines.sort(key=lambda line: (min(line.box[1::2]), min(line.box[0::2])))
+    if any(line.score < MIN_SCORE for line in _careful(lines)):
         raise Refused("UNSURE")
     return lines

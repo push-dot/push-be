@@ -3,6 +3,7 @@ import type { NotRead } from "../../../packages/contracts/src/upload-messages.ts
 import { checkedKinds } from "../../../packages/contracts/src/sensitive-kinds.ts";
 import type { SensitiveKind } from "../../../packages/contracts/src/sensitive-numbers.ts";
 import { HttpError, data } from "./http.ts";
+import { readsPictures } from "./picture-check.ts";
 import { langOf } from "./reply-lang.ts";
 import { unreadable } from "./upload-rules.ts";
 import { readObject } from "./routes/recruiting-shared.ts";
@@ -10,6 +11,8 @@ import type { Ctx } from "./types.ts";
 
 export const PDF_CHECK = "/api/v1/internal/pdf-check";
 const TIMEOUT_MS = 40_000;
+// With the picture reader the AI service also reads pages and pictures, for up to 60 s.
+const WITH_PICTURES_MS = 100_000;
 
 export interface PdfCheck {
   readable: boolean;
@@ -22,6 +25,8 @@ export interface PdfCheck {
   holdsFiles: boolean;
   /** The masked text, only with residentNumber or holdsFiles: all that may be kept then. */
   text: string | null;
+  /** All text of a file kept whole whose scanned pages the picture reader read; else null. */
+  scanText: string | null;
   /** Why the file was not read whole; the fields above then say nothing about it. */
   notRead: NotRead | null;
 }
@@ -43,7 +48,7 @@ export const checkDocument = async (ctx: Ctx, kind: DocumentKind, bytes: Uint8Ar
   const secret = (ctx.env.AI_SHARED_SECRET || "").trim();
   if (secret) {headers.set("x-push-ai-secret", secret);}
   const answer: unknown = await (ctx.deps.fetch ?? fetch)(`${origin}/internal/${kind}/check`, {
-    method: "POST", headers, body: bytes, signal: AbortSignal.timeout(TIMEOUT_MS),
+    method: "POST", headers, body: bytes, signal: AbortSignal.timeout(readsPictures(ctx.env) ? WITH_PICTURES_MS : TIMEOUT_MS),
   }).then((res) => (res.ok ? res.json() : null)).catch(() => null);
   const found = typeof answer === "object" && answer !== null && "data" in answer ? answer.data : null;
   if (typeof found !== "object" || found === null || !("readable" in found) || typeof found.readable !== "boolean"
@@ -54,7 +59,8 @@ export const checkDocument = async (ctx: Ctx, kind: DocumentKind, bytes: Uint8Ar
   const holdsFiles = "holdsFiles" in found && found.holdsFiles === true;
   if ((found.residentNumber || holdsFiles) && text === null) {throw unavailable();}
   const kinds = checkedKinds("kinds" in found ? found.kinds : undefined, found.residentNumber);
-  return { readable: found.readable, scannedPage: found.scannedPage, residentNumber: found.residentNumber, kinds, holdsFiles, text, notRead: found.notRead };
+  const scanText = "scanText" in found && typeof found.scanText === "string" ? found.scanText : null;
+  return { scanText, readable: found.readable, scannedPage: found.scannedPage, residentNumber: found.residentNumber, kinds, holdsFiles, text, notRead: found.notRead };
 };
 
 const refused = (ctx: Ctx, reason: NotRead | "SCANNED_PAGE"): HttpError => {

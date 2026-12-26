@@ -5,7 +5,7 @@ import io
 from dataclasses import dataclass
 
 import numpy as np
-from PIL import Image, ImageOps
+from PIL import Image, ImageFilter, ImageOps
 from rapidocr import LangRec, ModelType, OCRVersion, RapidOCR
 
 MAX_PIXELS = 40_000_000
@@ -23,7 +23,21 @@ _PARAMS = {
     "Global.text_score": 0.0,
     "Global.max_side_len": MAX_DOUBLE_SIDE,
     "Global.log_level": "critical",
+    # One line at a time: a batch costs memory for its widest line.
+    "Rec.rec_batch_num": 1,
+    "Cls.cls_batch_num": 1,
 }
+BOX_THRESH = 0.5
+# Lower than for reading: what only might be a line of text, in a picture too soft to trust.
+FAINT_BOX_THRESH = 0.3
+# Smallest side the detector works on; it enlarges anything lower.
+DETECTOR_SIDE = 736
+# A picture more than this many times longer than it is high gets room added.
+LONGEST = 3
+# Shrunk by, and the unsharp mask (radius, percent, times). Each finds blurred text that the others miss.
+_SHARPENED = ((1, 3, 400, 2), (1, 8, 500, 1), (1, 12, 300, 2), (2, 3, 400, 2))
+# Letters and digits in one line that make it writing. Shapes and gradients give one or two.
+WRITING = 3
 Image.MAX_IMAGE_PIXELS = MAX_PIXELS
 
 
@@ -67,7 +81,16 @@ class Reader:
 
     def lines(self, picture: Image.Image) -> list[Line]:
         """Lines from top to bottom, boxes in the pixels of `picture`."""
-        found = self._engine(np.asarray(picture)[:, :, ::-1])
+        # The detector enlarges a low picture, and a long one then takes several times the memory. White below or
+        # beside it stops that, and leaves the boxes where they are.
+        least = max(picture.size) // LONGEST
+        if min(picture.size) < min(least, DETECTOR_SIDE):
+            room = Image.new("RGB", (max(picture.width, least), max(picture.height, least)), "white")
+            room.paste(picture)
+            picture = room
+        found = self._engine(
+            np.asarray(picture)[:, :, ::-1], use_det=True, use_cls=True, use_rec=True, box_thresh=BOX_THRESH
+        )
         if found.boxes is None or found.txts is None:
             return []
         return [
@@ -76,3 +99,21 @@ class Reader:
             # The model reads marks into the outlines of shapes; without a letter or digit there is nothing.
             if any(char.isalnum() for char in text)
         ]
+
+    def shows_writing(self, picture: Image.Image) -> bool:
+        """Whether something can be made out in a soft picture: the model reads sharpened copies of it."""
+        for shrink, radius, percent, times in _SHARPENED:
+            small = picture.resize((max(1, picture.width // shrink), max(1, picture.height // shrink)), Image.Resampling.BOX)
+            small = ImageOps.autocontrast(small)
+            for _ in range(times):
+                small = small.filter(ImageFilter.UnsharpMask(radius=radius, percent=percent, threshold=0))
+            # On a canvas as large as the detector wants: enlarging a small picture would enlarge its blur.
+            fill = tuple(int(value) for value in np.median(np.asarray(small).reshape(-1, 3), axis=0))
+            canvas = Image.new("RGB", (max(DETECTOR_SIDE, small.width), max(DETECTOR_SIDE, small.height)), fill)
+            canvas.paste(small, ((canvas.width - small.width) // 2, (canvas.height - small.height) // 2))
+            found = self._engine(
+                np.asarray(canvas)[:, :, ::-1], use_det=True, use_cls=True, use_rec=True, box_thresh=FAINT_BOX_THRESH
+            )
+            if any(sum(char.isalnum() for char in text) >= WRITING for text in found.txts or ()):
+                return True
+        return False

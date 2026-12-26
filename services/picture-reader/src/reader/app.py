@@ -4,15 +4,17 @@ from __future__ import annotations
 import hmac
 import json
 import os
+import select
+import socket
 import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
-from PIL import Image
+from reader.bands import bands, read_again, read_lines
 from reader.mask import mask_picture
-from reader.read import MAX_DOUBLE_SIDE, MAX_SIDE, Line, Reader, Refused, decode
+from reader.read import MAX_DOUBLE_SIDE, MAX_SIDE, Reader, Refused, decode
 from reader.sure import judge
 
 SECRET_HEADER = "x-reader-secret"
@@ -33,16 +35,17 @@ def read_picture(reader: Reader, data: bytes) -> dict[str, Any]:
     picture = decode(data)
     shown = picture.copy()
     shown.thumbnail((MAX_SIDE, MAX_SIDE))
-    used = [shown]
-
-    def read_double() -> list[Line]:
-        scale = min(2.0, MAX_DOUBLE_SIDE / max(shown.size))
-        used.append(shown.resize((round(shown.width * scale), round(shown.height * scale)), Image.Resampling.BICUBIC))
-        return reader.lines(used[-1])
-
-    lines = judge(shown, reader.lines(shown), read_double)
+    width = picture.width
+    # The full picture is not held while the model reads.
+    del picture
+    lines = judge(
+        shown,
+        read_lines(reader, shown),
+        lambda small: read_again(reader, shown, small, MAX_DOUBLE_SIDE),
+        lambda: any(reader.shows_writing(band) for band in bands(shown)),
+    )
     masked, kinds = mask_picture([line.text for line in lines])
-    back = picture.width / used[-1].width
+    back = width / shown.width
     boxes = [
         [round(value * back) for value in line.box]
         for line, hidden in zip(lines, masked, strict=True)
@@ -168,12 +171,27 @@ def make_server(address: tuple[str, int], secret: str, pictures: Pictures) -> Th
             finally:
                 admission.leave(size)
 
+        def _gone(self) -> bool:
+            """Whether the caller has closed the connection."""
+            if not select.select([self.connection], [], [], 0)[0]:
+                return False
+            try:
+                return not self.connection.recv(1, socket.MSG_PEEK)
+            except OSError:
+                return True
+
         def _read(self, size: int) -> None:
             started = time.monotonic()
             found = parts(self.headers.get("content-type", ""), self.rfile.read(size))
             if not 0 < len(found) <= MAX_PICTURES:
                 return self._send(400, {"error": "INVALID_REQUEST"})
-            answers = [pictures.answer(data) for data in found]
+            answers = []
+            for data in found:
+                # Nobody waits for the rest: the next request should not.
+                if self._gone():
+                    self.close_connection = True
+                    return
+                answers.append(pictures.answer(data))
             why = [answer["why"] for answer in answers if not answer["ok"]]
             ms = round((time.monotonic() - started) * 1000)
             print(json.dumps({"pictures": len(answers), "ms": ms, "why": why}), flush=True)

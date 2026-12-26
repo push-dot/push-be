@@ -1,12 +1,15 @@
 /**
  * The one rule for sensitive numbers: they are masked before anything is stored. The Python twin is
  * services/ai/src/app/domain/sensitive_numbers.py; both pass sensitive-number-vectors.json.
- * This file imports nothing: the web copies it as it is.
+ * This file imports only ./sensitive-fold.ts: the web copies both as they are.
  *
  * A text is first folded (full-width and other digits to 0-9, every sign between digits to "-", invisible
  * characters left out), searched in the folded form and masked in the original: each hidden digit or letter
  * becomes one "*", everything between them stays.
  */
+
+import { AROUND, decodeLink, fold } from "./sensitive-fold.ts";
+import type { Folded, Span } from "./sensitive-fold.ts";
 
 export const SENSITIVE_KINDS = ["RESIDENT_NUMBER", "PASSPORT", "DRIVER_LICENCE", "CARD", "CARD_CODE", "ACCOUNT", "HEALTH_INSURANCE"] as const;
 export type SensitiveKind = (typeof SENSITIVE_KINDS)[number];
@@ -14,53 +17,6 @@ export type Masked = { text: string; kinds: Array<SensitiveKind> };
 
 /** Indexes are of the folded text. `near`: how far the word that names the kind stands, Infinity without one. */
 type Found = { kind: SensitiveKind; start: number; end: number; hide: Array<number>; near: number };
-/** `at[i]`..`to[i]`: where folded character i stands in the original. `coded`: it was percent-encoded there. */
-type Folded = { text: string; at: Array<number> | Int32Array; to: Array<number> | Int32Array; coded: Set<number> };
-
-const INVISIBLE = /[\u200b-\u200d\u2060\ufeff\u00ad]/u;
-const DASH = /[\u2010-\u2015\u2212\u30fc\ufe58\ufe63\uff70]/u;
-const SPACE = /[\t\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]/u;
-
-const foldChar = (char: string): string => {
-  const code = char.codePointAt(0) ?? 0;
-  if (code < 128) {return code === 9 ? " " : char;}
-  if (code >= 0xff_01 && code <= 0xff_5e) {return String.fromCharCode(code - 0xfe_e0);}
-  if (code >= 0x1_d7_ce && code <= 0x1_d7_ff) {return String((code - 0x1_d7_ce) % 10);}
-  if (code >= 0x6_60 && code <= 0x6_69) {return String(code - 0x6_60);}
-  if (code >= 0x6_f0 && code <= 0x6_f9) {return String(code - 0x6_f0);}
-  if (DASH.test(char)) {return "-";}
-  if (code === 0xb7 || code === 0x30_fb || code === 0x20_24) {return ".";}
-  if (code === 0x22_15) {return "/";}
-  if (code === 0x22_3c || code === 0x30_1c) {return "~";}
-  return SPACE.test(char) ? " " : char;
-};
-
-/** Every character that the fold changes or leaves out is one of these. */
-const FOLDABLE = /[\t\u00a0\u00ad\u00b7\u0660-\u0669\u06f0-\u06f9\u1680\u2000-\u2015\u2024\u202f\u205f\u2060\u2212\u2215\u223c\u3000\u301c\u30fb\u30fc\ufe58\ufe63\ufeff\uff01-\uff5e\uff70\ud800-\udfff]/;
-const BETWEEN = /(?<=\d {0,3})[._~/](?= {0,3}\d)/g;
-const fold = (text: string): Folded => {
-  // Most texts have none: the places stay as they are, without a list built character by character.
-  if (!FOLDABLE.test(text)) {
-    const at = new Int32Array(text.length).map((_, index) => index);
-    return { text: text.replaceAll(BETWEEN, "-"), at, to: at.map((place) => place + 1), coded: new Set() };
-  }
-  const chars: Array<string> = [];
-  const at: Array<number> = [];
-  const to: Array<number> = [];
-  let index = 0;
-  for (const char of text) {
-    const end = index + char.length;
-    if (!INVISIBLE.test(char)) {
-      const folded = foldChar(char);
-      // A character outside the folded digits may take two units; each keeps its own place.
-      for (let unit = 0; unit < folded.length; unit += 1) { chars.push(folded.charAt(unit)); at.push(index + unit); to.push(folded.length === 1 ? end : index + unit + 1); }
-    }
-    index = end;
-  }
-  const joined = chars.join("").replaceAll(BETWEEN, "-");
-  return { text: joined, at, to, coded: new Set() };
-};
-
 // Separators between the digits of one number. Bounded, so a search stays linear.
 const SEP = String.raw`(?:[ \n\r|]{0,4}-)?[ \n\r|]{0,4}`;
 const GAP = String.raw`(?:[ \n\r|]{0,4}-[ \n\r|]{0,4}|[ \n\r|]{1,4})`;
@@ -358,54 +314,20 @@ const settle = (found: Array<Found>): Array<Found> => {
   return out;
 };
 
-const percentDecoded = (raw: string): string => {
-  try {
-    return decodeURIComponent(raw);
-  } catch {
-    return "";
-  }
-};
-
-/** A link with its percent-encoding read: each decoded character remembers the three or more it stood for. */
-const WHOLE = /(?<!\d)\d{6}-\d{7}(?!\d)/g;
-const decodeLink = (text: string, folded: Folded, from: number, to: number): Folded => {
-  const starts: Array<number> = [];
-  const ends: Array<number> = [];
-  const coded = new Set<number>();
-  const chars: Array<string> = [];
-  const link = folded.text.slice(from, to);
-  const push = (char: string, start: number, end: number): void => { chars.push(char); starts.push(start); ends.push(end); };
-  let index = 0;
-  while (index < link.length) {
-    const head = /^%([0-9a-fA-F]{2})/.exec(link.slice(index, index + 3));
-    if (head) {
-      const lead = Number.parseInt(head[1] ?? "", 16);
-      const size = lead < 0x80 ? 1 : lead >= 0xf0 ? 4 : lead >= 0xe0 ? 3 : 2;
-      const raw = link.slice(index, index + 3 * size);
-      const decoded = percentDecoded(raw);
-      if (decoded.length === 1) {
-        coded.add(chars.length);
-        push(foldChar(decoded), folded.at[from + index] ?? 0, folded.to[from + index + raw.length - 1] ?? 0);
-        index += raw.length;
-        continue;
-      }
-    }
-    push(link.charAt(index), folded.at[from + index] ?? 0, folded.to[from + index] ?? 0);
-    index += 1;
-  }
-  const signs = chars.join("").replaceAll(/(?<=\d)[._~/](?=\d{7}(?!\d))/g, (sign) => (sign === "/" ? sign : "-")).split("");
-  // Beside a whole number a "/" parts the link, also between two digits, where the fold took it for a dash.
-  const edges = Array.from(signs.join("").matchAll(WHOLE), (match) => [match.index - 1, match.index + match[0].length]).flat();
-  for (const place of edges.filter((edge) => edge >= 0 && foldChar(text.charAt(starts[edge] ?? -1)) === "/")) {signs[place] = "/";}
-  return { text: signs.join(""), at: starts, to: ends, coded };
-};
-
 const IN_LINK = /(?<![^/?=&#;])\d{6}-\d{7}(?![^/?=&#;])/g;
 const PARAMETER = /[?&#;]([^=/?&#;]{1,40})=([^&#;]{1,200})/g;
 const NAMED: ReadonlyArray<[RegExp, string]> = [
   [/rrn|jumin|resident|주민/i, "주민 "], [/passport|여권/i, "여권 "], [/licen[cs]e|면허/i, "운전면허 "], [/card|카드/i, "카드 "],
   [/account|계좌/i, "계좌 "], [/insurance|건강보험/i, "건강보험 "], [/cvc|cvv/i, "cvc "],
 ];
+
+const moved = (find: Found, by: number): Found => ({ ...find, start: find.start + by, end: find.end + by, hide: find.hide.map((place) => place + by) });
+
+/** The finds of the parted text that reach such a place. Only the text around each is searched again. */
+const beside = (view: string, near: ReadonlyArray<Span>, now: Date): Array<Found> => near.flatMap(({ from, to }) => {
+  const low = Math.max(0, from - AROUND);
+  return search(view.slice(low, to + AROUND), now).map((find) => moved(find, low)).filter((find) => find.start <= to && find.end >= from);
+});
 
 /** In a link only a number that stands alone with its sign, or one its parameter names. */
 const inLink = (link: string, now: Date): Array<Found> => {
@@ -422,9 +344,7 @@ const inLink = (link: string, now: Date): Array<Found> => {
     if (!word) {continue;}
     const value = match[2] ?? "";
     const shift = match.index + match[0].length - value.length - word.length;
-    for (const find of search(word + value, now)) {
-      found.push({ ...find, start: find.start + shift, end: find.end + shift, hide: find.hide.map((place) => place + shift) });
-    }
+    found.push(...search(word + value, now).map((find) => moved(find, shift)));
   }
   return found;
 };
@@ -445,25 +365,23 @@ const cutsOf = (folded: Folded, finds: Array<Found>, cuts: Array<Cut>): void => 
   }
 };
 
+/** The text the other rules search: they do not look into a link or an id. */
+const blank = (found: string): string => "\u0001".repeat(found.length);
+const blanked = (view: string): string => view.replaceAll(LINK, blank).replaceAll(UUID, blank);
+
 export const maskSensitive = (text: string, now: Date = new Date()): Masked => {
   if (!/\p{Nd}/u.test(text)) {return { text, kinds: [] };}
   const folded = fold(text);
   const kinds = new Set<SensitiveKind>();
   const cuts: Array<Cut> = [];
-  const outside: Array<string> = [];
-  let taken = 0;
+  const read = folded.parted === folded.text ? [folded.text] : [folded.text, folded.parted];
   for (const link of folded.text.matchAll(LINK)) {
-    const end = link.index + link[0].length;
-    const decoded = decodeLink(text, folded, link.index, end);
-    const finds = settle(inLink(decoded.text, now));
+    const decoded = read.map((view) => decodeLink(folded, view, link.index, link.index + link[0].length));
+    const finds = settle(decoded.flatMap((each) => inLink(each.text, now)));
     for (const find of finds) {kinds.add(find.kind);}
-    cutsOf(decoded, finds, cuts);
-    // The other rules do not look into a link.
-    outside.push(folded.text.slice(taken, link.index), "\u0001".repeat(link[0].length));
-    taken = end;
+    cutsOf(decoded[0] ?? folded, finds, cuts);
   }
-  outside.push(folded.text.slice(taken));
-  const finds = settle(search(outside.join("").replaceAll(UUID, (id) => "\u0001".repeat(id.length)), now));
+  const finds = settle([...search(blanked(folded.text), now), ...beside(blanked(folded.parted), folded.near, now)]);
   for (const find of finds) {kinds.add(find.kind);}
   cutsOf(folded, finds, cuts);
   const parts: Array<string> = [];

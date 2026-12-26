@@ -89,6 +89,8 @@
         "APP_ENV": "development",
         // No machine starts unless CODE_MACHINES_UNTIL, set by hand, is still ahead.
         "CODE_MACHINES": "closed",
+        // Attached pictures are read by the test server's picture reader before they are kept.
+        "PICTURE_READER": "on",
         "CODE_IDLE_MS": "300000"
       }
     }

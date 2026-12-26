@@ -62,6 +62,16 @@ def page(lines: list[str], size: int = 30, fg: int = 20, bg: int = 255) -> Image
     return picture
 
 
+def full_page() -> Image.Image:
+    """A scanned A4 page of text at 200 dots an inch."""
+    picture = Image.new("RGB", (1654, 2339), "white")
+    draw = ImageDraw.Draw(picture)
+    font = ImageFont.truetype(FONT, 30)
+    for row in range(40):
+        draw.text((120, 140 + row * 52), f"{row} {TAIL[0]} 결제 시스템을 만들었어요", fill=(20, 20, 20), font=font)
+    return picture
+
+
 def turned(picture: Image.Image, angle: float) -> Image.Image:
     return picture.rotate(angle, expand=True, fillcolor=(235, 235, 235), resample=Image.Resampling.BICUBIC)
 

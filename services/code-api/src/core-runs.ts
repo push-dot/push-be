@@ -137,6 +137,29 @@ export async function checkPdf(tools: ToolEnv, userId: string, pdf: Uint8Array):
   return { readable: answer.readable, scannedPage: answer.scannedPage, maskedText, kinds, notRead: isNotRead(answer.notRead) ? answer.notRead : null };
 }
 
+export interface PictureCheck {
+  state: "CLEAN" | "MASKED" | "NUMBER" | "UNREADABLE";
+  kinds: Array<SensitiveKind>;
+  /** The painted PNG, with MASKED. */
+  image: Uint8Array | null;
+}
+
+/** What an attached picture shows, read on Push's own server. No answer is a 503, so nothing unchecked is attached. */
+export async function checkPicture(tools: ToolEnv, userId: string, picture: Uint8Array): Promise<PictureCheck> {
+  let answer: JsonObject = {};
+  try {
+    answer = await postCore(tools, userId, "/api/v1/internal/picture-mask", { picture: base64Of(picture) });
+  } catch (error) {
+    console.error(`picture check failed: ${errorForLog(error)}`);
+  }
+  const { state } = answer;
+  const image = state === "MASKED" && typeof answer.image === "string" ? Uint8Array.from(atob(answer.image), (char) => char.charCodeAt(0)) : null;
+  if ((state !== "CLEAN" && state !== "MASKED" && state !== "NUMBER" && state !== "UNREADABLE") || (state === "MASKED" && !image)) {
+    throw new HttpError(503, "TEMPORARILY_UNAVAILABLE", "the picture could not be checked right now", { retryAfterSec: 5 });
+  }
+  return { state, image, kinds: checkedKinds(answer.kinds, false) };
+}
+
 /** What a push is about: how a run ended, or an action waiting for approval. */
 export interface CodePush {
   sessionId: string;

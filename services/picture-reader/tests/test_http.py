@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 import random
+import socket
+import time
 import threading
 import urllib.error
 import urllib.request
@@ -118,3 +120,32 @@ def test_a_read_that_takes_too_long() -> None:
     assert pictures.answer(packed(page(["1"]))) == {"ok": False, "why": "UNSURE"}
     slow.go.set()
     assert pictures.answer(packed(page(["", ""])))["ok"]
+
+
+def test_the_rest_is_not_read_for_a_caller_that_has_gone() -> None:
+    slow, asked = Slow(), []
+
+    class Counting(app.Pictures):
+        def answer(self, data: bytes) -> dict:
+            asked.append(data)
+            slow.go.wait(10)
+            return {"ok": False, "why": "UNSURE"}
+
+    server = serve(Counting(Reader.__new__(Reader)))
+    port = int(next(server).rsplit(":", 1)[1])
+    body = b"".join(
+        b'--edge\r\ncontent-disposition: form-data; name="picture"\r\n\r\nx\r\n' for _ in range(3)
+    ) + b"--edge--\r\n"
+    with socket.create_connection(("127.0.0.1", port)) as caller:
+        caller.sendall(
+            f"POST /read HTTP/1.1\r\nhost: x\r\n{app.SECRET_HEADER}: {SECRET}\r\n"
+            f"content-type: multipart/form-data; boundary=edge\r\ncontent-length: {len(body)}\r\n\r\n".encode() + body
+        )
+        deadline = time.monotonic() + 5
+        while not asked and time.monotonic() < deadline:
+            time.sleep(0.05)
+    time.sleep(0.2)
+    slow.go.set()
+    time.sleep(0.5)
+    assert len(asked) == 1
+    next(server, None)

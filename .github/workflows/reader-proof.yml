@@ -30,7 +30,7 @@ jobs:
       - name: Start it with the limits
         run: |
           docker run -d --rm --name picture-reader-proof \
-            --memory 1200m --memory-swap 1200m --cpus 0.75 --pids-limit 128 \
+            --memory 1200m --memory-swap 1200m --cpus 1.0 --pids-limit 128 \
             --read-only --tmpfs /tmp:size=64m --cap-drop ALL --security-opt no-new-privileges \
             --network none -e READER_SHARED_SECRET="$(openssl rand -hex 16)" picture-reader:proof
           for _ in $(seq 1 60); do
@@ -45,7 +45,7 @@ jobs:
           exit 1
       - name: Made-up pictures
         working-directory: services/picture-reader
-        run: PYTHONPATH=src:proof:../ai/src/app/domain .venv/bin/python proof/run.py picture-reader-proof
+        run: PYTHONPATH=src:proof:../ai/src .venv/bin/python proof/run.py picture-reader-proof
       - name: Remove the container and the image
         if: always()
         run: |

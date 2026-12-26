@@ -33,6 +33,7 @@ const run = (tool: string, args: ToolArgs, content: string): ToolArgs => {
 
 test("the copy of the rule in the image is the rule", () => {
   assert.equal(read("../container/sensitive-numbers.ts"), read("../../../packages/contracts/src/sensitive-numbers.ts"));
+  assert.equal(read("../container/sensitive-fold.ts"), read("../../../packages/contracts/src/sensitive-fold.ts"));
 });
 
 test("every run loads the guard", () => {

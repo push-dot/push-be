@@ -62,6 +62,7 @@ class _Inside:
         return None if content.startswith(_OLE) else _plain_text(content)
 
     def _pdf_text(self, content: bytes) -> str | None:
+        from app.ingest.document_pictures import has_large_picture
         from app.ingest.pdf_check import inspect_pdf
         from app.ingest.text_quality import READABLE, assess_text_quality
 
@@ -69,7 +70,8 @@ class _Inside:
         # A page that is a picture is read by nobody here.
         if found.get("tooLong") or found["scannedPage"] or assess_text_quality(found["text"]) != READABLE:
             return None
-        self.unread = self.unread or found["holdsFiles"]
+        # Nobody reads the pictures of a file inside.
+        self.unread = self.unread or found["holdsFiles"] or has_large_picture(content)
         return f"{found['text']}\n{found['other']}"
 
     def _office_text(self, content: bytes) -> str | None:
@@ -83,7 +85,8 @@ class _Inside:
         shown, other = docx_hidden_and_other_text(content)
         body = docx_text(content) if "word/document.xml" in names else ""
         text = f"{body}\n{shown}\n{other}".strip()
-        self.unread = self.unread or docx_holds_files(content)
+        # Nobody reads the pictures of a file inside.
+        self.unread = self.unread or docx_holds_files(content) or any("/media/" in name for name in names)
         return text or None
 
 

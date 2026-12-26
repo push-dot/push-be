@@ -5,6 +5,7 @@ import type { FilesBucket } from "../files.ts";
 import { HttpError, data, fieldError } from "../http.ts";
 import { stripImageMetadata } from "../image-metadata.ts";
 import type { CoreEnv, Ctx } from "../types.ts";
+import { assertCleanPicture, readsPictures } from "../picture-check.ts";
 import { langOf } from "../reply-lang.ts";
 import { readForm } from "./recruiting-shared.ts";
 import { tooLarge } from "../upload-body.ts";
@@ -38,13 +39,19 @@ const insertImage = async (q: Query, bucket: FilesBucket, userId: string, mime: 
   return key;
 };
 
-/** An image fetched for the user (an OAuth profile photo). Null when it is not an image, too large, over the user's storage quota, or no IMAGES bucket is bound. */
-export const storeImage = async (q: Query, bucket: FilesBucket | undefined, userId: string, bytes: Uint8Array, at: string): Promise<string | null> => {
+/**
+ * An image fetched for the user (an OAuth profile photo). Null when it is not an image, too large, over the user's storage quota,
+ * or no IMAGES bucket is bound. `check` throws for a picture that must not be kept.
+ */
+export const storeImage = async (
+  q: Query, bucket: FilesBucket | undefined, userId: string, bytes: Uint8Array, at: string, check?: (mime: string, clean: Uint8Array) => Promise<void>,
+): Promise<string | null> => {
   const mime = sniffImage(bytes);
   if (!bucket || mime === null || bytes.length > IMAGE_MAX_BYTES) {return null;}
   const clean = stripImageMetadata(bytes, mime);
   const usage = await storageUsage(q, userId);
   if (usage.usedBytes + clean.length > usage.limitBytes) {return null;}
+  await check?.(mime, clean);
   return insertImage(q, bucket, userId, mime, clean, at);
 };
 
@@ -69,6 +76,7 @@ const uploadImage = async (ctx: Ctx): Promise<Response> => {
   if (mime === null) {throw fieldError("file", "unsupported image type");}
   const clean = stripImageMetadata(bytes, mime);
   await assertStorageRoom(ctx.deps.query, ctx.user.id, clean.length);
+  if (readsPictures(ctx.env)) {await assertCleanPicture(ctx, mime, clean);}
   const key = await insertImage(ctx.deps.query, requireFilesBucket(ctx.env.IMAGES), ctx.user.id, mime, clean, ctx.now.toISOString(), ctx.rowId);
   return data(201, { key, url: "/api/v1/uploads/images/" + key }, ctx.rid);
 };

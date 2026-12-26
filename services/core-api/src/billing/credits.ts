@@ -86,7 +86,7 @@ export const ensureMonthlyGrant = async (
       return;
     }
     const dropped = store ? await one(q, RETIRE_STALE_STORE, [input.ownerId, storeCutoff(input.now)]) : null;
-    await q(USER_GRANT, [crypto.randomUUID(), input.ownerId, dropped ? grantMicro("PERSONAL", "FREE") : amount, month, input.now.toISOString()]);
+    await q(USER_GRANT, [crypto.randomUUID(), input.ownerId, dropped ? grantMicro("PERSONAL", String(dropped.plan)) : amount, month, input.now.toISOString()]);
     return;
   }
   let below = 0;
@@ -101,7 +101,7 @@ const STORE_GRACE_MS = 16 * 86_400_000;
 
 const CURRENT_STORE = "SELECT original_transaction_id, expires_at, (expires_at IS NULL OR expires_at > $2::timestamptz) AS live, platform, bundle_id, product_id, sandbox, (SELECT plan FROM users WHERE id = $1) AS plan FROM iap_subscriptions WHERE user_id = $1 AND status = 'ACTIVE' ORDER BY live DESC, expires_at DESC NULLS FIRST, (SELECT max(l.seq) FROM billing_ledger l WHERE l.user_id = $1 AND l.type = 'PURCHASE' AND (l.reference_id = iap_subscriptions.original_transaction_id OR l.reference_id LIKE 'period:' || iap_subscriptions.original_transaction_id || ':%' OR l.reference_id LIKE 'grace:' || iap_subscriptions.original_transaction_id || ':%')) DESC NULLS LAST LIMIT 1";
 export const STRIPE_LAPSED = "(stripe_customer_id IS NULL OR period_ends_at IS NULL OR period_ends_at <= $2::timestamptz)";
-const RETIRE_STALE_STORE = "WITH stale AS (UPDATE iap_subscriptions SET status = 'CANCELED' WHERE user_id = $1 AND status = 'ACTIVE') UPDATE users SET plan = 'FREE', subscription_status = 'CANCELED' WHERE id = $1 AND " + STRIPE_LAPSED + " RETURNING id";
+const RETIRE_STALE_STORE = "WITH stale AS (UPDATE iap_subscriptions SET status = 'CANCELED' WHERE user_id = $1 AND status = 'ACTIVE' RETURNING plan_before, period_ends_before), kept AS (SELECT b.* FROM (SELECT 1) one LEFT JOIN (SELECT * FROM stale WHERE plan_before IS NOT NULL LIMIT 1) b ON true) UPDATE users SET plan = COALESCE(kept.plan_before, 'FREE'), subscription_status = CASE WHEN kept.plan_before IS NULL THEN 'CANCELED' ELSE 'NONE' END, period_ends_at = CASE WHEN kept.plan_before IS NULL THEN period_ends_at ELSE kept.period_ends_before END FROM kept WHERE id = $1 AND " + STRIPE_LAPSED + " RETURNING plan";
 const TOKEN_GRANTED = "SELECT 1 FROM billing_ledger WHERE user_id = $1 AND type = 'PURCHASE' AND (reference_id = $2 OR reference_id LIKE $3) LIMIT 1";
 const STORE_COVERED = "SELECT 1 FROM billing_ledger WHERE user_id = $1 AND type = 'PURCHASE' AND (reference_id = $2 OR reference_id = $8 OR (reference_id = $3 AND created_at >= $4::timestamptz AND created_at < $5::timestamptz) OR (reference_id = $6 AND amount_micro_credits > $7::bigint)) LIMIT 1";
 
