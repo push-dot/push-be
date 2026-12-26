@@ -157,7 +157,10 @@ export interface SessionStore {
   /** Removes every user's uploads that no message used and that are older than `before`. */
   deleteStaleAttachments(before: string): Promise<void>;
   /** Object keys of deleted attachments whose R2 objects still have to be removed. */
-  pendingPurges(limit: number): Promise<Array<string>>;
+  /** Names an object before it is written, so one whose row never follows is deleted. `insertAttachment` takes it off. */
+  queuePurge(objectKey: string, at: string): Promise<void>;
+  /** Keys queued before `before`: a younger one may belong to an upload still on its way. */
+  pendingPurges(limit: number, before: string): Promise<Array<string>>;
   clearPurges(keys: Array<string>): Promise<void>;
   /** Every attachment a message of this session used. */
   sessionAttachments(sessionId: string): Promise<Array<AttachmentMeta>>;
