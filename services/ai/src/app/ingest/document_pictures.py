@@ -23,7 +23,7 @@ MIN_HEIGHT: Final = 30
 MAX_SIDE: Final = 2400
 MAX_MEMBER_BYTES: Final = 10 << 20
 MAX_PIXELS: Final = 40_000_000
-PAGE_DPI: Final = 200
+PAGE_DPI: Final = 150
 _DOCX_PICTURES: Final = ("word/media/", "docprops/thumbnail")
 
 
