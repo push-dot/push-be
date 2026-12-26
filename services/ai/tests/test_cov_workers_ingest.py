@@ -103,6 +103,8 @@ class _ProfileQuery(Query):
         self.writes = []
 
     async def fetchrow(self, sql, *args):
+        if "FROM document_versions" in sql:
+            return None
         if "FROM users" in sql:
             return {"plan": self.plan}
         return await super().fetchrow(sql, *args)
