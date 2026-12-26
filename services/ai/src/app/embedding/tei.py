@@ -1,6 +1,7 @@
 import asyncio
 import os
 from contextvars import ContextVar
+from typing import Any
 
 import httpx
 
@@ -45,7 +46,7 @@ class TeiEmbedder:
                 {"inputs": chunk, "normalize": True, "truncate": True}))
         return out
 
-    async def _ask(self, body: dict) -> list[list[float]]:
+    async def _ask(self, body: dict[str, Any]) -> list[list[float]]:
         waits = iter(_RETRY_AFTER_S)
         slow = iter(_SLOW_AFTER_S if saving.get() else ())
         while True:
