@@ -4,6 +4,8 @@
  * Identity documents (여권·운전면허·외국인등록번호) are not accepted either (D2).
  */
 
+import { maskSensitive } from "../../../../packages/contracts/src/sensitive-numbers.ts";
+
 const MASK = "••••";
 
 /** The approvals kinds the vault owns. They are answered through /api/v1/vault, never through the generic approval route. */
@@ -55,7 +57,9 @@ export const hasCardNumber = (text: string): boolean => {
 };
 
 /** A field value the vault never stores. */
-export const refusedValue = (value: string): boolean => hasRrn(value) || hasCardNumber(value);
+export const refusedValue = (value: string): boolean => hasRrn(value) || hasCardNumber(value)
+  // The one rule also reads full-width digits and other signs between them.
+  || maskSensitive(value).kinds.some((kind) => kind === "RESIDENT_NUMBER" || kind === "CARD");
 
 const REFUSED_LABEL = /주민\s*(등록)?\s*번호|주민\s*등록|주민\s*증|resident\s*registration|\brrn\b|social\s*security|\bssn\b|카드\s*번호|신용\s*카드|체크\s*카드|카드\s*(유효|비밀|cvc|cvv)|card\s*(number|no\b|num\b)|credit\s*card|debit\s*card|\bcvc\b|\bcvv\b/i;
 
@@ -86,6 +90,7 @@ export type Scrubbed = { text: string; found: boolean };
 /**
  * Replaces a password-like value in a chat text with "••••". A Korean word after 비밀번호 is prose
  * ("비밀번호 변경해줘"), so a Korean value counts only when it has a letter, digit or symbol of the ASCII range.
+ * Sensitive numbers are masked with "*" by the one rule, and what this file alone catches the same way.
  */
 export const scrubChatText = (text: string): Scrubbed => {
   let found = false;
@@ -95,16 +100,19 @@ export const scrubChatText = (text: string): Scrubbed => {
     return `${word}${gap}${MASK}`;
   };
   let out = text.replaceAll(KOREAN_PASSWORD, keepWord).replaceAll(ENGLISH_PASSWORD, keepWord);
-  const mask = (): string => {
+  const stars = (part: string): string => {
     found = true;
-    return MASK;
+    return part.replaceAll(/\d/g, "*");
   };
-  out = out.replaceAll(RRN, (all: string, ...rest: Array<unknown>) => {
+  const ruled = maskSensitive(out);
+  found ||= ruled.kinds.length > 0;
+  out = ruled.text.replaceAll(RRN, (all: string, ...rest: Array<unknown>) => {
     const month = Number(rest[1]);
     const day = Number(rest[2]);
-    return day <= MONTH_DAYS[month - 1] ? mask() : all;
+    return day <= MONTH_DAYS[month - 1] ? all.slice(0, -6) + stars(all.slice(-6)) : all;
   });
-  out = out.replaceAll(CARD, (all) => (luhn(all.replaceAll(/\D/g, "")) ? mask() : all));
+  // 13 and 17 to 19 digits are cards here, not in the rule.
+  out = out.replaceAll(CARD, (all) => (luhn(all.replaceAll(/\D/g, "")) ? stars(all.slice(0, -4)) + all.slice(-4) : all));
   return { text: out, found };
 };
 

@@ -97,7 +97,7 @@ test("an upload stores the file and returns its id and type", async () => {
   assert.equal(body.kind, "image");
   assert.equal(body.sizeBytes, PNG.byteLength);
   assert.equal(typeof body.id, "string");
-  assert.deepEqual(Object.keys(body).sort(), ["createdAt", "id", "kind", "mediaType", "name", "originalRemovedReason", "sizeBytes"]);
+  assert.deepEqual(Object.keys(body).sort(), ["createdAt", "id", "kind", "maskedKinds", "mediaType", "name", "originalRemovedReason", "sizeBytes"]);
 });
 
 test("an upload rejects binary it does not know, JSON bodies, empty files, and files over 10 MiB", async () => {

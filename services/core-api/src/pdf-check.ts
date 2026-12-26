@@ -1,5 +1,7 @@
 import { isNotRead, notReadMessage, scannedPageMessage } from "../../../packages/contracts/src/upload-messages.ts";
 import type { NotRead } from "../../../packages/contracts/src/upload-messages.ts";
+import { checkedKinds } from "../../../packages/contracts/src/sensitive-numbers.ts";
+import type { SensitiveKind } from "../../../packages/contracts/src/sensitive-numbers.ts";
 import { HttpError, data } from "./http.ts";
 import { langOf } from "./reply-lang.ts";
 import { unreadable } from "./upload-rules.ts";
@@ -13,7 +15,9 @@ export interface PdfCheck {
   readable: boolean;
   /** At least one page is a picture of text. */
   scannedPage: boolean;
+  /** It holds a sensitive number of any kind. */
   residentNumber: boolean;
+  kinds: Array<SensitiveKind>;
   /** The masked text, only with residentNumber. */
   text: string | null;
   /** Why the file was not read whole; the fields above then say nothing about it. */
@@ -46,7 +50,8 @@ export const checkDocument = async (ctx: Ctx, kind: DocumentKind, bytes: Uint8Ar
     || !("notRead" in found) || (found.notRead !== null && !isNotRead(found.notRead))) {throw unavailable();}
   const text = "text" in found && typeof found.text === "string" ? found.text : null;
   if (found.residentNumber && text === null) {throw unavailable();}
-  return { readable: found.readable, scannedPage: found.scannedPage, residentNumber: found.residentNumber, text, notRead: found.notRead };
+  const kinds = checkedKinds("kinds" in found ? found.kinds : undefined, found.residentNumber);
+  return { readable: found.readable, scannedPage: found.scannedPage, residentNumber: found.residentNumber, kinds, text, notRead: found.notRead };
 };
 
 const refused = (ctx: Ctx, reason: NotRead | "SCANNED_PAGE"): HttpError => {

@@ -4,6 +4,8 @@
  * answers carry a model key and a repository token that must not cross it.
  */
 
+import { checkedKinds } from "../../../packages/contracts/src/sensitive-numbers.ts";
+import type { SensitiveKind } from "../../../packages/contracts/src/sensitive-numbers.ts";
 import { isNotRead } from "../../../packages/contracts/src/upload-messages.ts";
 import type { NotRead } from "../../../packages/contracts/src/upload-messages.ts";
 import { errorForLog } from "./error-log.ts";
@@ -112,8 +114,9 @@ export interface PdfCheck {
   readable: boolean;
   /** At least one page is a picture of text. */
   scannedPage: boolean;
-  /** The text with its registration number masked; null when it holds none. */
+  /** The text with its sensitive numbers masked; null when it holds none. */
   maskedText: string | null;
+  kinds: Array<SensitiveKind>;
   /** Why the file was not read whole; null when it was. */
   notRead: NotRead | null;
 }
@@ -129,7 +132,9 @@ export async function checkPdf(tools: ToolEnv, userId: string, pdf: Uint8Array):
   if (typeof answer.readable !== "boolean" || typeof answer.scannedPage !== "boolean") {
     throw new HttpError(503, "TEMPORARILY_UNAVAILABLE", "the PDF could not be checked right now", { retryAfterSec: 5 });
   }
-  return { readable: answer.readable, scannedPage: answer.scannedPage, maskedText: typeof answer.text === "string" ? answer.text : null, notRead: isNotRead(answer.notRead) ? answer.notRead : null };
+  const maskedText = typeof answer.text === "string" ? answer.text : null;
+  const kinds = checkedKinds(answer.kinds, maskedText !== null);
+  return { readable: answer.readable, scannedPage: answer.scannedPage, maskedText, kinds, notRead: isNotRead(answer.notRead) ? answer.notRead : null };
 }
 
 /** What a push is about: how a run ended, or an action waiting for approval. */

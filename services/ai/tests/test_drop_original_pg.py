@@ -75,7 +75,7 @@ async def test_every_copy_and_the_bin_hold_the_masked_text_and_the_original_is_g
         "SELECT user_id, 'file', id, now(), to_jsonb(s) FROM sources s WHERE id = $1", binned)
     await db.q().execute("DELETE FROM sources WHERE id = $1", binned)
 
-    await SourceStore(db).drop_original(user, first, MASKED)
+    await SourceStore(db).drop_original(user, first, MASKED, ["RESIDENT_NUMBER"])
 
     rows = await db.q().fetch("SELECT * FROM sources WHERE id = ANY($1::uuid[])", [first, copy])
     for row in rows:
@@ -103,7 +103,7 @@ async def test_the_original_stays_only_for_an_application_that_was_sent_with_it(
     await db.q().execute(
         "INSERT INTO application_files (id, application_id, source_id, file_name, mime_type, size, storage_key, object_key) "
         "VALUES ($1, $2, $3, 'a.pdf', 'application/pdf', 4, 'x', $4)", uuid4(), application, source, key)
-    await SourceStore(db).drop_original(user, source, MASKED)
+    await SourceStore(db).drop_original(user, source, MASKED, ["RESIDENT_NUMBER"])
     assert key in bucket
     assert await db.q().fetchval("SELECT object_key FROM sources WHERE id = $1", source) != key
 
@@ -120,7 +120,7 @@ async def test_the_bot_reads_only_the_masked_text_of_a_word_file_whose_original_
     await db.q().execute(
         "UPDATE sources SET file_name = '이력서.docx', mime_type = $2, ocr_text = NULL WHERE id = $1", source, DOCX)
     original = bucket[key]
-    await SourceStore(db).drop_original(user, source, "결제 플랫폼 백엔드 개발자입니다. 900101-1******")
+    await SourceStore(db).drop_original(user, source, "결제 플랫폼 백엔드 개발자입니다. 900101-1******", ["RESIDENT_NUMBER"])
     found = await read_source_text(db, user, source)
     assert found == {"title": "이력서.txt", "text": "결제 플랫폼 백엔드 개발자입니다. 900101-1******"}
     assert original not in bucket.values()

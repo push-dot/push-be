@@ -9,7 +9,7 @@ from urllib.parse import unquote
 from uuid import UUID
 from xml.etree import ElementTree
 
-from app.domain.resident_number import mask_resident_numbers
+from app.domain.sensitive_numbers import mask_sensitive
 from app.infrastructure.files import stored_bytes
 from app.ingest.pdf_text import read_pdf_raw
 from app.ingest.text_quality import assess_text_quality
@@ -141,9 +141,9 @@ async def read_source(query: Any, source_id: UUID) -> dict[str, Any] | None:
         logging.getLogger(__name__).warning(
             "source not readable for search: %s", type(exc).__name__)
         raw = ""
-    text = mask_resident_numbers(raw)
+    text, kinds = mask_sensitive(raw)
     return {"user_id": row["user_id"], "text": text,
-            "text_quality": assess_text_quality(text), "resident_number": text != raw}
+            "text_quality": assess_text_quality(text), "resident_number": text != raw, "kinds": kinds}
 
 
 async def read_posting(query: Any, posting_id: UUID) -> dict[str, Any] | None:

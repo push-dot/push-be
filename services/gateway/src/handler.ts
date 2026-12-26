@@ -8,7 +8,7 @@
 import { storableUrl } from "../../../packages/contracts/src/storable.ts";
 import type { Deps, FrontEnv } from "./types.ts";
 import { errorResponse, fieldError, localizeError, parseUuid, preflight, requestIdOf, requestLang, withCors, fromEntrance } from "./http.ts";
-import { maskResidentNumbersInBody } from "./middleware/resident-number.ts";
+import { maskSensitiveNumbersInBody } from "./middleware/sensitive-numbers.ts";
 import { observabilityConfig, reportError } from "./observability.ts";
 import { authMe } from "./routes/auth.ts";
 import { health, liveness } from "./routes/health.ts";
@@ -60,7 +60,7 @@ export async function handle(received: Request, env: FrontEnv, deps: Deps): Prom
 }
 
 async function route(received: Request, env: FrontEnv, deps: Deps, url: URL, path: string, rid: string): Promise<Response> {
-  const request = await maskResidentNumbersInBody(received, path,
+  const request = await maskSensitiveNumbersInBody(received, path,
     async () => await isInternalCall(received, env, rid) !== false);
   const now = deps.now ?? (() => new Date());
   const limits = deps.limits ?? { user: 600, public: 60, windowMs: 60_000 };

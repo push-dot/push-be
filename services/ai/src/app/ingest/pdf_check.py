@@ -166,19 +166,19 @@ def inspect_pdf(data: bytes) -> dict[str, Any]:
 
 
 def not_read(reason: str) -> dict[str, Any]:
-    return {"readable": False, "scannedPage": False, "residentNumber": False, "text": None, "notRead": reason}
+    return {"readable": False, "scannedPage": False, "residentNumber": False, "kinds": [], "text": None, "notRead": reason}
 
 
 def looked_at(text: str, scanned_page: bool, shown: str | None = None) -> dict[str, Any]:
     """The answer about a file that was read whole."""
-    from app.domain.resident_number import mask_resident_numbers
+    from app.domain.sensitive_numbers import mask_sensitive, mask_sensitive_numbers
     from app.ingest.text_quality import READABLE, assess_text_quality
 
-    masked = mask_resident_numbers(text)
+    masked, kinds = mask_sensitive(text)
     number = masked != text
-    read = masked if shown is None else mask_resident_numbers(shown)
+    read = masked if shown is None else mask_sensitive_numbers(shown)
     return {"readable": assess_text_quality(read) == READABLE, "scannedPage": scanned_page,
-            "residentNumber": number, "text": masked if number else None, "notRead": None}
+            "residentNumber": number, "kinds": kinds, "text": masked if number else None, "notRead": None}
 
 
 async def check_pdf(data: bytes) -> dict[str, Any]:

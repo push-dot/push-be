@@ -266,7 +266,7 @@ async function route(request: Request, url: URL, path: string, verified: Verifie
       if (!deps.tools) {throw new HttpError(503, "NOT_CONFIGURED", "PDF checks need the CORE binding");}
       return checkPdf(deps.tools, verified.userId, pdf);
     }, request.headers.get("accept-language"));
-    return data(201, { ...presentAttachment(stored), originalRemovedReason: stored.originalRemovedReason }, rid);
+    return data(201, { ...presentAttachment(stored), originalRemovedReason: stored.originalRemovedReason, maskedKinds: stored.maskedKinds }, rid);
   }
   if (path === "/api/v1/code/sessions" && request.method === "GET") {
     const limit = limitOf(url);

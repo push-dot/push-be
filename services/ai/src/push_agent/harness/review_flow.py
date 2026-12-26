@@ -6,7 +6,7 @@ import json
 from typing import Any
 
 from app.domain.plan_levers import levers_for
-from app.domain.resident_number import mask_resident_numbers
+from app.domain.sensitive_numbers import mask_sensitive_numbers
 from app.framework.tasks import spawn
 from app.harness.evidence_loop.final import Final, render
 from app.harness.evidence_loop.ledger import add_evidence, ledger_text, squash
@@ -100,7 +100,7 @@ async def _read_attachment(run: FlowRun, state: dict[str, Any], flow: dict[str, 
         emit({"token": reply})
         return _done(state, "cancelled", reply=reply)
     raw = await stored_bytes(found)
-    text = (mask_resident_numbers(raw.decode("utf-8", errors="replace"))
+    text = (mask_sensitive_numbers(raw.decode("utf-8", errors="replace"))
             if found["mime_type"] == "text/plain" else await run.read_pdf(raw))
     emit(line("read_documents", "ok", "첨부 서류 읽기", found["file_name"]))
     return flow_update(

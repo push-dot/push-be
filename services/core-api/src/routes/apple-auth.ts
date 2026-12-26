@@ -1,4 +1,4 @@
-import { maskResidentNumbers } from "../../../../packages/contracts/src/resident-number.ts";
+import { maskSensitiveNumbers } from "../../../../packages/contracts/src/sensitive-numbers.ts";
 import { outside } from "../outside.ts";
 import { HttpError, sha256Hex, withTrace } from "../http.ts";
 import { one, query } from "../db.ts";
@@ -257,7 +257,7 @@ const appleCallback = async (ctx: Ctx): Promise<Response> => {
     const identity = await verifyIdentity(ctx, idToken, [cfg.clientId], null);
     const refresh = typeof answer.refresh_token === "string" ? answer.refresh_token : "";
     step = "sign-in";
-    const display = maskResidentNumbers(nameFrom(form.get("user")) || PLACEHOLDER_NAME);
+    const display = maskSensitiveNumbers(nameFrom(form.get("user")) || PLACEHOLDER_NAME);
     const codeValue = crypto.randomUUID().replaceAll('-', "") + crypto.randomUUID().replaceAll('-', "");
     const expires = new Date(ctx.now.getTime() + 60_000).toISOString();
     await query(ctx.deps.query,
@@ -290,7 +290,7 @@ const appleNative = async (ctx: Ctx): Promise<Response> => {
     provider_subject: identity.sub,
     email: identity.email,
     email_verified: identity.emailVerified,
-    display_name: maskResidentNumbers(personName(fullName.givenName, fullName.familyName) || PLACEHOLDER_NAME),
+    display_name: maskSensitiveNumbers(personName(fullName.givenName, fullName.familyName) || PLACEHOLDER_NAME),
     account_type: "PERSONAL",
   }, profilePublic);
 };

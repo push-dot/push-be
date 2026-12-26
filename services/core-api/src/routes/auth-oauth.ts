@@ -1,4 +1,4 @@
-import { maskResidentNumbers } from "../../../../packages/contracts/src/resident-number.ts";
+import { maskSensitiveNumbers } from "../../../../packages/contracts/src/sensitive-numbers.ts";
 import { outside } from "../outside.ts";
 import { isUndefinedColumn, query, one } from "../db.ts";
 import type { Row } from "../db.ts";
@@ -213,7 +213,7 @@ export async function oauthCallback(ctx: Ctx): Promise<Response> {
     const body = asRecord(await ident.json());
     subject = textOf(body.sub) || ((body.id !== null && body.id !== undefined) ? String(body.id) : "");
     if (!subject) {throw new Error("subject");}
-    name = maskResidentNumbers(textOf(body.name) || textOf(body.login) || textOf(body.email) || "user");
+    name = maskSensitiveNumbers(textOf(body.name) || textOf(body.login) || textOf(body.email) || "user");
     picture = textOf(body.picture) || textOf(body.avatar_url) || null;
     if (provider === "google") {
       const raw = textOf(body.email).trim().toLowerCase();
