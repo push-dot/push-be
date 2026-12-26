@@ -4,6 +4,8 @@
  * approves it, which pushes the branch and opens the pull request, or discards it.
  */
 
+import { maskSensitiveNumbers } from "../../../packages/contracts/src/sensitive-numbers.ts";
+import { maskDiff } from "./agent-output.ts";
 import type { PublishedAs } from "./core-runs.ts";
 import type { JsonObject } from "./http.ts";
 
@@ -73,15 +75,18 @@ export function publishKey(ownerUserId: string, sessionId: string, id: string): 
 /** Counts every file of a unified diff while keeping only the first MAX_DIFF characters of its text. */
 export class DiffTally {
   readonly files: Array<PublishFile> = [];
-  diff = "";
-  truncated = false;
+  private text = "";
+  private cut = false;
+  /** The lines of the current hunk: they are masked together before any is kept. */
+  private hunk: Array<string> = [];
+  private held = 0;
   private current: PublishFile | null = null;
   private inHunk = false;
 
   add(line: string): void {
     if (line.startsWith("diff --git ")) {
       const header = /^diff --git a\/(.+?) b\/(.+)$/.exec(line);
-      this.current = { path: header?.[2] ?? line.slice(11), status: "modified", added: 0, removed: 0 };
+      this.current = { path: maskSensitiveNumbers(header?.[2] ?? line.slice(11)), status: "modified", added: 0, removed: 0 };
       this.files.push(this.current);
       this.inHunk = false;
     } else if (this.current && !this.inHunk) {
@@ -93,12 +98,34 @@ export class DiffTally {
       if (line.startsWith("+")) {this.current.added += 1;}
       else if (line.startsWith("-")) {this.current.removed += 1;}
     }
-    if (this.truncated) {return;}
-    if (this.diff.length + line.length + 1 > MAX_DIFF) {
-      this.truncated = true;
-      return;
+    if (line.startsWith("@@") || line.startsWith("diff --git ")) {this.keep();}
+    if (this.cut) {return;}
+    this.hunk.push(line);
+    this.held += line.length + 1;
+    // A hunk past the limit is cut anyway: it is not held whole.
+    if (this.held > MAX_DIFF) {this.keep();}
+  }
+
+  /** Read after the last line. */
+  get diff(): string {
+    this.keep();
+    return this.text;
+  }
+
+  get truncated(): boolean {
+    this.keep();
+    return this.cut;
+  }
+
+  private keep(): void {
+    if (!this.hunk.length) {return;}
+    for (const line of maskDiff(this.hunk.join("\n")).split("\n")) {
+      this.cut ||= this.text.length + line.length + 1 > MAX_DIFF;
+      if (this.cut) {break;}
+      this.text += `${line}\n`;
     }
-    this.diff += `${line}\n`;
+    this.hunk = [];
+    this.held = 0;
   }
 }
 
