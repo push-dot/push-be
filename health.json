@@ -7,7 +7,7 @@
     "lint_off": 0,
     "any": 0,
     "test_skipped": 0,
-    "silent_catch": 44
+    "silent_catch": 1
   },
   "generated": [
     "services/code-api/src/bundles/",
