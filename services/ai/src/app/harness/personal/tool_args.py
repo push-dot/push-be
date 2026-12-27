@@ -29,6 +29,10 @@ class StartDocumentArgs(BaseModel):
     experience_in_message: bool = Field(
         default=False,
         description="사용자가 이번 메시지에 자기 경력이나 경험을 직접 적었으면 true")
+    source_ids: list[UUID] = Field(
+        default_factory=list,
+        description="사용자가 자료로 고른 보관함 파일의 id. list_documents나 CHOOSE_FILE이 준 id만 넣어요. "
+                    "사용자가 파일을 말하지 않았으면 비워요.")
 
     # A model mistake drops the value instead of failing the call.
     @field_validator("targets", mode="before")
@@ -36,6 +40,17 @@ class StartDocumentArgs(BaseModel):
     def _known(cls, value: Any) -> list[str]:
         items = value if isinstance(value, list) else [value]
         return [item for item in items if item in _DOCUMENT_TARGETS]
+
+    @field_validator("source_ids", mode="before")
+    @classmethod
+    def _ids(cls, value: Any) -> list[UUID]:
+        found: list[UUID] = []
+        for item in value if isinstance(value, list) else [value]:
+            try:
+                found.append(UUID(str(item)))
+            except ValueError:
+                continue
+        return found
 
     @field_validator("experience_in_message", mode="before")
     @classmethod
