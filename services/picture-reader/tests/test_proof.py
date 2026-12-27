@@ -5,18 +5,20 @@ import time
 
 from made import Case, hard, packed, page
 from reader import app
-from reader.app import Pictures
-from reader.read import Reader, decode
-from run import body_of, measure, too_much
+from reader.answer import read_picture
+from reader.read import Reader, Refused, decode
+from run import body_of, measure, settled, too_much
 
 
 def test_the_proof_counts_every_picture() -> None:
     reader = Reader()
-    pictures = Pictures(reader)
 
     def ask(data: bytes) -> tuple[float, dict]:
         started = time.monotonic()
-        answer = pictures.answer(data)
+        try:
+            answer = read_picture(reader, data)
+        except Refused as refused:
+            answer = {"ok": False, "why": refused.why}
         return time.monotonic() - started, answer
 
     result = measure(hard(4), ask, lambda data: " ".join(line.text for line in reader.lines(decode(data))))
@@ -34,6 +36,13 @@ def test_a_number_that_stays_is_counted() -> None:
     case = Case("x", case.data, ("910213-2473491",))
     answer = {"ok": True, "text": "연락처 010-2132-1807 주민 ******-*******"}
     assert measure([case], lambda data: (1.0, answer), str)["left in part"] == 0
+
+
+def test_memory_is_back_when_one_model_remains() -> None:
+    assert settled(3, 800_000_000, 3, 810_000_000)
+    assert settled(3, 800_000_000, 3, 700_000_000)
+    assert not settled(3, 800_000_000, 4, 800_000_000)
+    assert not settled(3, 800_000_000, 3, 800_000_000 + 500_000_000)
 
 
 def test_the_limits_of_the_proof() -> None:

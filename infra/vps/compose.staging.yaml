@@ -371,6 +371,7 @@ services:
       - /tmp:size=64m,mode=1777
     environment:
       READER_SHARED_SECRET: ${INTERNAL_API_SECRET:?INTERNAL_API_SECRET is required}
+      READ_SECONDS: ${READ_SECONDS:-}
     networks:
       - reader
 

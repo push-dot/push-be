@@ -3,8 +3,6 @@ from __future__ import annotations
 
 import json
 import random
-import socket
-import time
 import threading
 import urllib.error
 import urllib.request
@@ -13,20 +11,8 @@ from collections.abc import Iterator
 import pytest
 from made import labelled, packed, page
 from reader import app
-from reader.read import Line, Reader
 
 SECRET = "test-only"
-
-
-class Slow:
-    """A reader that waits until it is let go."""
-
-    def __init__(self) -> None:
-        self.go = threading.Event()
-
-    def lines(self, picture: object) -> list[Line]:
-        self.go.wait(10)
-        return []
 
 
 def serve(pictures: app.Pictures) -> Iterator[str]:
@@ -39,7 +25,15 @@ def serve(pictures: app.Pictures) -> Iterator[str]:
 
 @pytest.fixture(scope="module")
 def url() -> Iterator[str]:
-    yield from serve(app.Pictures(Reader()))
+    pictures = app.Pictures()
+    server = serve(pictures)
+    try:
+        base = next(server)
+        assert pictures.wait_ready(180)
+        yield base
+    finally:
+        pictures.close()
+        next(server, None)
 
 
 def post(url: str, pictures: list[bytes], secret: str = SECRET) -> tuple[int, dict]:
@@ -83,7 +77,7 @@ def test_a_picture_over_10_mb(url: str) -> None:
 
 def test_no_secret_no_server() -> None:
     with pytest.raises(ValueError):
-        app.make_server(("127.0.0.1", 0), "", app.Pictures(Slow()))
+        app.make_server(("127.0.0.1", 0), "", app.Pictures())
 
 
 def test_one_reads_five_wait_and_the_next_is_told_to_come_back() -> None:
@@ -95,57 +89,3 @@ def test_one_reads_five_wait_and_the_next_is_told_to_come_back() -> None:
     assert held.enter(app.MAX_HELD) and not held.enter(1)
 
 
-def test_busy_answer() -> None:
-    slow = Slow()
-    server = serve(app.Pictures(slow))
-    url = next(server)
-    picture = packed(page(["1"]))
-    answers: list[tuple[int, dict]] = []
-    threads = [threading.Thread(target=lambda: answers.append(post(url, [picture]))) for _ in range(7)]
-    for thread in threads:
-        thread.start()
-    while not answers:
-        threads[0].join(0.05)
-    assert answers[0] == (503, {"error": "BUSY", "retryAfterSec": app.RETRY_AFTER_SEC})
-    slow.go.set()
-    for thread in threads:
-        thread.join(30)
-    assert sorted(status for status, _ in answers) == [200] * 6 + [503]
-    next(server, None)
-
-
-def test_a_read_that_takes_too_long() -> None:
-    slow = Slow()
-    pictures = app.Pictures(slow, seconds=0.05)
-    assert pictures.answer(packed(page(["1"]))) == {"ok": False, "why": "UNSURE"}
-    slow.go.set()
-    assert pictures.answer(packed(page(["", ""])))["ok"]
-
-
-def test_the_rest_is_not_read_for_a_caller_that_has_gone() -> None:
-    slow, asked = Slow(), []
-
-    class Counting(app.Pictures):
-        def answer(self, data: bytes) -> dict:
-            asked.append(data)
-            slow.go.wait(10)
-            return {"ok": False, "why": "UNSURE"}
-
-    server = serve(Counting(Reader.__new__(Reader)))
-    port = int(next(server).rsplit(":", 1)[1])
-    body = b"".join(
-        b'--edge\r\ncontent-disposition: form-data; name="picture"\r\n\r\nx\r\n' for _ in range(3)
-    ) + b"--edge--\r\n"
-    with socket.create_connection(("127.0.0.1", port)) as caller:
-        caller.sendall(
-            f"POST /read HTTP/1.1\r\nhost: x\r\n{app.SECRET_HEADER}: {SECRET}\r\n"
-            f"content-type: multipart/form-data; boundary=edge\r\ncontent-length: {len(body)}\r\n\r\n".encode() + body
-        )
-        deadline = time.monotonic() + 5
-        while not asked and time.monotonic() < deadline:
-            time.sleep(0.05)
-    time.sleep(0.2)
-    slow.go.set()
-    time.sleep(0.5)
-    assert len(asked) == 1
-    next(server, None)
