@@ -2204,7 +2204,7 @@ test("a number split around a tool call is masked in the tokens, the summary and
   assert.equal(outcome, "completed");
   const tokens = events.filter((event) => event.kind === "token").map((event) => String(event.payload.text));
   assert.equal(tokens.join(""), `주민번호 ${MASKED}`);
-  const blob = JSON.stringify(events).replace(/[\s\-+./_|*'"]/g, "");
+  const blob = JSON.stringify(events).replaceAll(/[\s\-+./_|*'"]/g, "");
   assert.equal(blob.includes(NUMBER.replaceAll("-", "")), false);
   assert.equal(String(events.find((event) => event.kind === "done")?.payload.summary).includes(NUMBER), false);
   assert.equal(events.some((event) => event.kind === "tool"), true);

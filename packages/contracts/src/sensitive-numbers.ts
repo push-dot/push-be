@@ -90,6 +90,9 @@ const luhn = (digits: string): boolean => {
 };
 
 const RESIDENT = new RegExp(String.raw`${HEAD}(\d{6}|\d\d[ -]\d\d[ -]\d\d|\d(?:[ \n\r|-]{1,3}\d){5})${SEP}\d(?:${SEP}\d){6}${TAIL}`, "g");
+/** A short number and one dash. The dash inside the 13 is required, so a folded 0.9001011234567 stays a longer number. */
+const SHORT_DASH = String.raw`[ \n\r|]{0,4}-(?:[ \n\r|]{0,4}-)?[ \n\r|]{0,4}`;
+const PREFIXED_RESIDENT = new RegExp(String.raw`(?<!\d)\d{1,5}${SHORT_DASH}(\d{6}${SHORT_DASH}\d{7})${TAIL}`, "g");
 const BACK_HALF = /뒷 ?자리[^\d\n]{0,8}(?<!\d)([1-8]\d{6})(?!\d)/g;
 
 // Digits with any mix of blanks, line ends and signs between them.
@@ -113,6 +116,16 @@ const behind = (text: string, words: RegExp, count: number): Array<Run & { near:
 
 const residents = (text: string, now: Date): Array<Found> => {
   const found: Array<Found> = [];
+  const prefixed: Array<Found> = [];
+  for (const match of text.matchAll(PREFIXED_RESIDENT)) {
+    const body = match[1] ?? "";
+    const end = match.index + match[0].length;
+    const start = end - body.length;
+    const digits = onlyDigits(body);
+    const plain = digits.length === 13 && isBirthday(digits, digits.charAt(6), now) && !isCompany(digits) && !(body.length === 13 && isClock(digits, now));
+    if (plain) {prefixed.push({ kind: "RESIDENT_NUMBER", start, end, hide: digitsAt(text, start, end).slice(-6), near: nearest(WORDS.RESIDENT, before(text, start)) });}
+  }
+  found.push(...prefixed);
   for (const match of text.matchAll(RESIDENT)) {
     const start = match.index;
     const end = start + match[0].length;
@@ -124,6 +137,9 @@ const residents = (text: string, now: Date): Array<Found> => {
     if (near <= CONTEXT || plain) {found.push({ kind: "RESIDENT_NUMBER", start, end, hide: digitsAt(text, start, end).slice(-6), near });}
   }
   for (const { start, places } of loose(text, 13)) {
+    const looseEnd = (places[12] ?? start) + 1;
+    // The 14-digit reading starts at the short number and would hide the wrong six. An invalid date stays here.
+    if (prefixed.some((find) => start < find.end && find.start < looseEnd)) {continue;}
     const digits = places.slice(0, 13).map((place) => text.charAt(place)).join("");
     const near = nearest(WORDS.RESIDENT, before(text, start));
     // Without its word the run has to be these 13 digits and no more: a column of a table goes on.

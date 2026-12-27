@@ -14,7 +14,7 @@ const SAMPLES: Array<[string, string]> = [
   ["건강보험 1-2345678901", "12345678901"],
 ];
 
-const deliver = (parts: Array<string>): { tokens: Array<string>; summary: string } => {
+const deliver = (parts: Array<string>) => {
   const mask = new AnswerMask();
   const tokens: Array<string> = [];
   for (const part of parts) {tokens.push(...mask.push(part));}
@@ -26,7 +26,7 @@ const leaked = (parts: Array<string>, text: string, digits: string): string | nu
   const { tokens, summary } = deliver(parts);
   const done = { summary };
   const blob = JSON.stringify({ tokens, summary, done });
-  const flat = blob.replace(/[\s\-+./_|*'"]/g, "");
+  const flat = blob.replaceAll(/[\s\-+./_|*'"]/g, "");
   if (blob.includes(text) || flat.includes(digits)) {return blob;}
   if (tokens.join("") !== tokens.join("").replace(text, "")) {return blob;}
   return null;

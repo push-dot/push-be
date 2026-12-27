@@ -4,24 +4,22 @@ import test from "node:test";
 import { proofConfig } from "../proof/config.ts";
 import { judge } from "../proof/judge.ts";
 import { HIDDEN, REAL, REFUSAL, nextCall, startStub } from "../proof/stub.ts";
+import { isJsonObject } from "../src/http.ts";
 
 test("the proof config is the OpenCode config aimed at the stub", () => {
-  const config = JSON.parse(proofConfig("http://127.0.0.1:9/v1")) as {
-    plugin: Array<string>;
-    model: string;
-    small_model: string;
-    enabled_providers: Array<string>;
-    permission: { edit: string; bash: string; webfetch: string; external_directory: string };
-    provider: { push: { npm: string; options: { apiKey: string; baseURL: string } } };
-  };
-  assert.deepEqual(config.plugin, ["file:///usr/local/share/push/guard-plugin.ts"]);
-  assert.equal(config.model, "push/deepseek/deepseek-v4.1-flash-1017");
-  assert.equal(config.small_model, config.model);
-  assert.deepEqual(config.enabled_providers, ["push"]);
-  assert.equal(config.provider.push.npm, "@openrouter/ai-sdk-provider");
-  assert.equal(config.provider.push.options.baseURL, "http://127.0.0.1:9/v1");
-  assert.equal(config.provider.push.options.apiKey, "stub");
-  assert.deepEqual(config.permission, { edit: "allow", bash: "allow", webfetch: "allow", external_directory: "deny" });
+  const raw: unknown = JSON.parse(proofConfig("http://127.0.0.1:9/v1"));
+  if (!isJsonObject(raw) || !isJsonObject(raw.provider) || !isJsonObject(raw.provider.push) || !isJsonObject(raw.provider.push.options) || !isJsonObject(raw.permission)) {
+    assert.fail("proof config shape");
+  }
+  const options = raw.provider.push.options;
+  assert.deepEqual(raw.plugin, ["file:///usr/local/share/push/guard-plugin.ts"]);
+  assert.equal(raw.model, "push/deepseek/deepseek-v4.1-flash-1017");
+  assert.equal(raw.small_model, raw.model);
+  assert.deepEqual(raw.enabled_providers, ["push"]);
+  assert.equal(raw.provider.push.npm, "@openrouter/ai-sdk-provider");
+  assert.equal(options.baseURL, "http://127.0.0.1:9/v1");
+  assert.equal(options.apiKey, "stub");
+  assert.deepEqual(raw.permission, { edit: "allow", bash: "allow", webfetch: "allow", external_directory: "deny" });
 });
 
 test("the stub answers sed, a here document, then edit, and a request with no tools is a title", () => {
@@ -55,16 +53,22 @@ test("the stub speaks chat completions on this machine", async () => {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ messages: [{ role: "user", content: "title" }] }),
     });
-    const titled = await title.json() as { choices: Array<{ message: { content: string } }> };
-    assert.equal(titled.choices[0]?.message.content, "note");
+    const titled: unknown = await title.json();
+    const titleChoice = isJsonObject(titled) && Array.isArray(titled.choices) ? titled.choices[0] : undefined;
+    const titleContent = isJsonObject(titleChoice) && isJsonObject(titleChoice.message) ? titleChoice.message.content : undefined;
+    assert.equal(titleContent, "note");
     const tool = await fetch(`${stub.url}/chat/completions`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ messages: [{ role: "user", content: "go" }], tools: [{ name: "bash" }] }),
     });
-    const called = await tool.json() as { choices: Array<{ message: { tool_calls: Array<{ function: { name: string; arguments: string } }> } }> };
-    assert.equal(called.choices[0]?.message.tool_calls[0]?.function.name, "bash");
-    assert.equal(called.choices[0]?.message.tool_calls[0]?.function.arguments.includes(HIDDEN), true);
+    const called: unknown = await tool.json();
+    const toolChoice = isJsonObject(called) && Array.isArray(called.choices) ? called.choices[0] : undefined;
+    const toolMessage = isJsonObject(toolChoice) && isJsonObject(toolChoice.message) ? toolChoice.message : undefined;
+    const toolCall = isJsonObject(toolMessage) && Array.isArray(toolMessage.tool_calls) ? toolMessage.tool_calls[0] : undefined;
+    const toolFunction = isJsonObject(toolCall) && isJsonObject(toolCall.function) ? toolCall.function : undefined;
+    assert.equal(toolFunction?.name, "bash");
+    assert.equal(typeof toolFunction?.arguments === "string" && toolFunction.arguments.includes(HIDDEN), true);
   } finally {
     await stub.close();
   }

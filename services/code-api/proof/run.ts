@@ -55,8 +55,10 @@ const main = async (): Promise<void> => {
 
 const invoked = process.argv[1]?.endsWith("run.ts") === true;
 if (invoked) {
-  main().catch((error: unknown) => {
+  try {
+    await main();
+  } catch (error: unknown) {
     process.stderr.write(`${error instanceof Error ? error.message : "proof failed"}\n`);
     process.exitCode = 1;
-  });
+  }
 }

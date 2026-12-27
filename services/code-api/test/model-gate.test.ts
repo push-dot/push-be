@@ -131,7 +131,7 @@ test("bash leaves a real number, a plain commit, and text that is only stars", (
   const commit = `git commit -m "${HIDDEN}"`;
   assert.equal(run("bash", { command: commit }, "").command, commit);
   assert.throws(() => run("bash", { command: `${commit} && sed -i 's/a/b/' a.txt` }, ""), new RegExp(BASH_REFUSED));
-  for (const command of ["ls **/*.ts", "node -p 2**10", "echo '/**** 1 ****/'", "printf '%s\\n' 'SELECT * FROM t'", "echo 'password ********'"]) {
+  for (const command of ["ls **/*.ts", "node -p 2**10", "echo '/**** 1 ****/'", String.raw`printf '%s\n' 'SELECT * FROM t'`, "echo 'password ********'"]) {
     assert.equal(run("bash", { command }, "").command, command, command);
   }
 });

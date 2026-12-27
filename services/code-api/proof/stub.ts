@@ -1,6 +1,9 @@
 import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 
+import { isJsonObject } from "../src/http.ts";
+import type { JsonObject } from "../src/http.ts";
+
 /** Made-up. The file on disk holds REAL; the model only ever sees HIDDEN. */
 export const REAL = "900101-1234567";
 export const HIDDEN = "900101-1******";
@@ -26,7 +29,7 @@ export function nextCall(messages: ReadonlyArray<{ role?: string }>, tools: unkn
   return calls[seen] ?? { content: "done" };
 }
 
-const completion = (reply: Reply): { choices: Array<{ index: number; message: { role: string; content: string | null; tool_calls?: Array<{ id: string; type: string; function: ToolCall }> }; finish_reason: string }> } => {
+const completion = (reply: Reply) => {
   if (isTitle(reply)) {
     return { choices: [{ index: 0, message: { role: "assistant", content: reply.content }, finish_reason: "stop" }] };
   }
@@ -49,11 +52,27 @@ const readBody = (req: IncomingMessage): Promise<string> => new Promise((resolve
   req.on("end", () => { resolve(Buffer.concat(chunks).toString("utf8")); });
 });
 
+const rolesOf = (value: unknown): Array<{ role?: string }> => {
+  if (!Array.isArray(value)) {return [];}
+  const roles: Array<{ role?: string }> = [];
+  for (const item of value) {
+    if (!isJsonObject(item)) {roles.push({}); continue;}
+    const role = item.role;
+    roles.push({ role: typeof role === "string" ? role : undefined });
+  }
+  return roles;
+};
+
 const answer = (res: ServerResponse, body: string): void => {
-  let parsed: { messages?: Array<{ role?: string }>; tools?: unknown; stream?: boolean } = {};
-  try { parsed = JSON.parse(body) as typeof parsed; } catch { parsed = {}; }
-  const payload = completion(nextCall(parsed.messages ?? [], parsed.tools));
-  if (parsed.stream) {
+  let parsed: JsonObject = {};
+  try {
+    const value: unknown = JSON.parse(body);
+    if (isJsonObject(value)) {parsed = value;}
+  } catch {
+    parsed = {};
+  }
+  const payload = completion(nextCall(rolesOf(parsed.messages), parsed.tools));
+  if (parsed.stream === true) {
     res.writeHead(200, { "content-type": "text/event-stream" });
     res.end(`data: ${JSON.stringify({ choices: [{ index: 0, delta: payload.choices[0]?.message ?? {} }] })}\n\ndata: [DONE]\n\n`);
     return;
