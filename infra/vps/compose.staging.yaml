@@ -352,8 +352,11 @@ services:
       - internal
 
   # Reads the text in pictures (services/picture-reader). Its only network is the one it shares with the two that ask it.
+  # A normal up neither starts nor removes it. push-deploy starts it with the reader profile, and timeout stops it.
   staging-picture-reader:
     <<: *hardened
+    profiles: ["reader"]
+    restart: "no"
     build:
       context: ../..
       dockerfile: services/picture-reader/Dockerfile
@@ -361,6 +364,7 @@ services:
       sbom: false
     image: picture-reader:staging
     user: "10001:10001"
+    command: ["timeout", "${READER_MINUTES:-30}m", "python", "-m", "reader.app"]
     # No swap, and the last in line for the processor: reading a picture must not slow the chats.
     mem_limit: 1200m
     memswap_limit: 1200m

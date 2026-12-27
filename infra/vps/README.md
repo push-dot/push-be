@@ -140,6 +140,8 @@ develop에 push하면 테스트 서버가 배포된다. main은 지금처럼 운
 - 마이그레이션은 `gh workflow run migrate.yml --ref develop -f transport=tcp -f environment=staging`으로 돌린다.
 - 처음 한 번은 root가 `push-deploy`를 다시 설치하고 `/opt/push-be-staging`을 만들어야 한다. `harden.sh`를 다시 돌리거나 아래 세 줄을 실행한다.
 - 테스트 서버의 한 부분이 잠깐 없을 때 사용자에게 무엇이 보이는지 확인하려면 Actions에서 `Staging away` 워크플로를 실행하세요(`push-deploy staging away <part> <seconds>`, 5~60초 뒤에 스스로 돌아와요).
+- 테스트 서버의 사진 읽기는 평소에는 꺼져 있어요. Actions에서 `Staging reader`를 실행하면 그때만 켜져요(`push-deploy staging reader start <분>`, 1에서 180, 비우면 30분). 그 시간이 지나면 스스로 꺼지고, `staging reader stop`은 바로 꺼요. 메모리가 부족하거나 배포 중이면 `reader: skipped (memory)` 또는 `reader: skipped (deploy)`로 끝나고, 그 결과는 확인이 성공한 것이 아니에요. 꺼져 있는 동안 사진은 확인되지 않은 것으로 거절돼요. 다른 서비스는 이 컨테이너를 기다리지 않아요.
+- 이 명령을 쓰려면 root가 `push-deploy`를 한 번 더 설치해요(아래 `install ... bin/push-deploy` 줄).
 - 처음 쓰기 전에 root로 새 `push-deploy`를 한 번 설치하세요(아래 `install ... bin/push-deploy` 줄).
 
 ```bash

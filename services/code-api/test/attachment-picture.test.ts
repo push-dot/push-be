@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { storeUpload } from "../src/attachments.ts";
+import { pictureReaderDue } from "../src/picture-from.ts";
 import type { PictureCheck } from "../src/core-runs.ts";
 import { HttpError } from "../src/http.ts";
 import { MemoryStore } from "../src/store.ts";
@@ -52,4 +53,21 @@ test("without an answer nothing is kept", async () => {
 
 test("where no reader runs a picture is kept as sent", async () => {
   assert.deepEqual((await attach()).kept, [PNG]);
+});
+
+const DAY = new Date("2026-12-27T12:00:00+09:00");
+
+test("the three dates: kept unread, kept or refused as the reader says, or not checked", async () => {
+  assert.equal(pictureReaderDue("", DAY), false);
+  assert.equal(pictureReaderDue(undefined, DAY), false);
+  assert.deepEqual((await attach()).kept, [PNG]);
+
+  assert.equal(pictureReaderDue("2020-01-01", DAY), true);
+  assert.deepEqual((await attach(answers("CLEAN"))).kept, [PNG]);
+  assert.deepEqual((await attach(answers("MASKED", PAINTED))).kept, [PAINTED]);
+  assert.equal((await attach(answers("NUMBER"))).error?.code, "PICTURE_HOLDS_NUMBER");
+  assert.equal((await attach(answers("UNREADABLE"))).error?.code, "PICTURE_NOT_READABLE");
+
+  const down = await attach(() => Promise.reject(new HttpError(503, "TEMPORARILY_UNAVAILABLE", "the picture could not be checked right now")));
+  assert.deepEqual([down.error?.status, down.error?.code, down.kept], [503, "TEMPORARILY_UNAVAILABLE", []]);
 });

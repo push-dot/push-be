@@ -100,6 +100,7 @@ line() { grep -nE -m1 -- "$1" "$FAKE/calls" | cut -d: -f1; }
 reset
 up || fail "a change failed"
 one_new_each 2 "change"
+grep -q 'profile reader' "$FAKE/calls" && fail "production up called the staging reader"
 [ "$(line ' build$')" -lt "$(line 'scale push-bot=2')" ] || fail "scaled before the build"
 [ "$(line 'scale push-bot=2')" -lt "$(line '^stop push-bot.1$')" ] || fail "stopped the old one first"
 [ "$(line '^rm push-bot.1$')" -lt "$(line 'up -d --build --remove-orphans')" ] || fail "the last up ran before the old one was gone"

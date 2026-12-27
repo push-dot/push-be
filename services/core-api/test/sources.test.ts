@@ -763,6 +763,23 @@ test("a PDF that cannot be checked is 503 and nothing is stored", async () => {
   nothingStored(out);
 });
 
+test("a phone scan is accepted with the date empty, with a reader answer, and with no answer", async () => {
+  const masked = `${SCAN_TEXT}\n900101-1******`;
+  const states: Array<[string, string, PdfAnswer | null]> = [
+    ["empty", "", READABLE_PDF],
+    ["answers", "2020-01-01", READABLE_PDF],
+    ["silent", "2020-01-01", null],
+  ];
+  for (const [name, from, answer] of states) {
+    for (const request of [scan(), scan({ residentNumberFound: "true", text: masked })]) {
+      resetLimits();
+      const [seen, bucket] = [new Array<Call>(), new MemoryBucket()];
+      const res = await handle(request, { ...env, FILES: bucket, PICTURE_READER_FROM: from }, { ...deps(seen), fetch: pdfCheck(answer) });
+      assert.equal(res.status, 201, name);
+    }
+  }
+});
+
 test("a scan the phone read is stored with its text and is readable at once", async () => {
   const out = await send(scan());
   assert.equal(out.status, 201);
