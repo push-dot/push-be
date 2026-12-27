@@ -19,6 +19,7 @@ from app.harness.policy import Decision, Origin, Tier, decide
 from app.harness.source_text import read_source_text
 from app.harness.status import waiting
 from app.harness.tools import ToolContext, emit
+from app.harness.turn_notes import UPLOAD_READ_ONLY
 from app.jsonutil import to_jsonable
 
 _LIBRARY_SQL = (
@@ -207,6 +208,8 @@ def _document_event(job_id: str, tool_call_id: str, document_id: str, hunks: lis
 _UPLOAD_NOTE = (
     "업로드한 파일은 고칠 수 없어요. 이 파일로 edit_document를 다시 부르지 않아요. "
     "파일은 그대로 둔다고 한 문장으로 말하고, 이 내용으로 새 서류를 만들지 물어봐요."
+    " 이번 답에서는 start_document도 부르지 않아요."
+    " 사용자가 다음 메시지에서 그러자고 하면 이 파일의 id를 source_ids에 넣어 start_document를 불러요."
 )
 
 
@@ -222,7 +225,7 @@ async def _not_a_document(ctx: ToolContext, document_id: UUID) -> dict[str, Any]
     except DomainError as err:
         if err.code == NOT_FOUND and ctx.db is not None and await ctx.db.q().fetchrow(
                 "SELECT 1 FROM sources WHERE id = $1 AND user_id = $2", document_id, user_id):
-            return {"error": "UPLOADED_FILE_READ_ONLY", "note": _UPLOAD_NOTE}
+            return {"error": UPLOAD_READ_ONLY, "sourceId": str(document_id), "note": _UPLOAD_NOTE}
         return {"error": err.code}
     return None
 

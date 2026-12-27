@@ -16,6 +16,7 @@ from app.harness.policy import Exposure
 from app.harness.status import acting_user
 from app.harness.tool_results import message_text, split_card_line
 from app.harness.tools import ToolContext, call_key
+from app.harness.turn_notes import UPLOAD_READ_ONLY
 from app.harness.write_gate import _origin, _seen_text
 from app.infrastructure.store_chat_jobs import user_message_id
 
@@ -196,6 +197,16 @@ def _human_text(state: Mapping[str, Any]) -> str:
         if isinstance(message, HumanMessage):
             return _content(message)
     return ""
+
+
+def upload_refused(messages: list[Any]) -> bool:
+    """Whether an uploaded file was refused as read-only since the user's last message."""
+    for message in reversed(messages):
+        if isinstance(message, HumanMessage):
+            return False
+        if isinstance(message, ToolMessage) and f'"{UPLOAD_READ_ONLY}"' in message_text(message):
+            return True
+    return False
 
 
 def _pages_read(messages: list[Any]) -> dict[str, str]:

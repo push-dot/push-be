@@ -48,6 +48,11 @@ _REPEAT_NOTE = (
     "같은 읽기 도구를 세 번 불렀어요. 이번에는 실행하지 않았어요. "
     "도구를 더 부르지 말고 지금 가진 자료로 답해요."
 )
+UPLOAD_READ_ONLY = "UPLOADED_FILE_READ_ONLY"
+_ANSWER_FIRST = (
+    "업로드한 파일을 고치지 못한 답이 먼저예요. 도구를 더 부르지 말고, 파일은 그대로 둔다고 말한 뒤 "
+    "이 내용으로 새 서류를 만들지 물어봐요. 사용자가 그러자고 하면 그때 start_document를 불러요."
+)
 # A Markdown link "[..](..)" and a check box "[ ]" / "[x]" are not placeholders.
 # ASCII boundaries: a Korean suffix such as "OOO님" must not hide the word.
 _PLACEHOLDER = re.compile(
