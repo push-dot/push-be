@@ -2193,6 +2193,49 @@ test("a run stores the diff and the proposal masked, the proposal stays JSON, an
   assert.equal(events.filter((event) => JSON.stringify(event).includes(NUMBER)).length, 0);
 });
 
+test("a number split around a tool call is masked in the tokens, the summary and done", async () => {
+  const sandbox = new FakeSandbox([
+    text(`주민번호 ${NUMBER.slice(0, 7)}`),
+    tool("read", { filePath: "a.txt" }),
+    text(NUMBER.slice(7)),
+    step(1, 1),
+  ]);
+  const { outcome, events } = await run(sandbox, new FakeCore());
+  assert.equal(outcome, "completed");
+  const tokens = events.filter((event) => event.kind === "token").map((event) => String(event.payload.text));
+  assert.equal(tokens.join(""), `주민번호 ${MASKED}`);
+  const blob = JSON.stringify(events).replaceAll(/[\s\-+./_|*'"]/g, "");
+  assert.equal(blob.includes(NUMBER.replaceAll("-", "")), false);
+  assert.equal(String(events.find((event) => event.kind === "done")?.payload.summary).includes(NUMBER), false);
+  assert.equal(events.some((event) => event.kind === "tool"), true);
+});
+
+test("a sentence with one digit leaves before the tool, in the order text, tool, text", async () => {
+  const sandbox = new FakeSandbox([
+    text("I will read 3 files."),
+    tool("read", { filePath: "a.txt" }),
+    text("Done."),
+    step(1, 1),
+  ]);
+  const { events } = await run(sandbox, new FakeCore());
+  const order = events.filter((event) => event.kind === "token" || event.kind === "tool").map((event) =>
+    event.kind === "token" ? String(event.payload.text) : "tool");
+  assert.deepEqual(order, ["I will read 3 files.", "tool", "Done."]);
+});
+
+test("a failed run still sends the held tail, and the number is masked", async () => {
+  const sandbox = new FakeSandbox([
+    text(`주민번호 ${NUMBER}`),
+    line({ type: "error", error: { data: { message: "agent stopped" } } }),
+  ]);
+  sandbox.agentExit = 1;
+  const { outcome, events } = await run(sandbox, new FakeCore());
+  assert.equal(outcome, "failed");
+  const tokens = events.filter((event) => event.kind === "token").map((event) => String(event.payload.text));
+  assert.deepEqual(tokens, [`주민번호 ${MASKED}`]);
+  assert.equal(JSON.stringify(events).includes(NUMBER), false);
+});
+
 test("a blocked host that carries a number is reported masked", async () => {
   const sandbox = new FakeSandbox(async function* () {
     await runner.networkBlocked(`a.${NUMBER}.example.com`);

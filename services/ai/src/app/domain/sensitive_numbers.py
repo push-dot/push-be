@@ -111,6 +111,9 @@ def _luhn(digits: str) -> bool:
 
 
 _RESIDENT = _rule(rf"{_HEAD}(\d{{6}}|\d\d[ -]\d\d[ -]\d\d|\d(?:[ \n\r|-]{{1,3}}\d){{5}}){_SEP}\d(?:{_SEP}\d){{6}}{_TAIL}")
+# A short number and one dash. The dash inside the 13 is required, so a folded 0.9001011234567 stays a longer number.
+_SHORT_DASH = r"[ \n\r|]{0,4}-(?:[ \n\r|]{0,4}-)?[ \n\r|]{0,4}"
+_PREFIXED_RESIDENT = _rule(rf"(?<!\d)\d{{1,5}}{_SHORT_DASH}(\d{{6}}{_SHORT_DASH}\d{{7}}){_TAIL}")
 _BACK_HALF = _rule(r"뒷 ?자리[^\d\n]{0,8}(?<!\d)([1-8]\d{6})(?!\d)")
 _ONE_BY_ONE = _rule(r"\d \d \d")
 # Digits with any mix of blanks, line ends and signs between them. Possessive, so a search stays linear.
@@ -138,7 +141,21 @@ def _behind(text: str, words: re.Pattern[str], count: int) -> Iterator[tuple[re.
 
 
 def _residents(text: str, now: datetime) -> list[_Found]:
-    found = []
+    found: list[_Found] = []
+    prefixed: list[_Found] = []
+    for match in _PREFIXED_RESIDENT.finditer(text):
+        body = match[1]
+        start, end = match.end() - len(body), match.end()
+        digits = _only_digits(body)
+        plain = (
+            len(digits) == 13
+            and _is_birthday(digits, digits[6], now)
+            and not _is_company(digits)
+            and not (len(body) == 13 and _is_clock(digits, now))
+        )
+        if plain:
+            prefixed.append(_Found("RESIDENT_NUMBER", start, end, _digits_at(text, start, end)[-6:], _nearest(_RESIDENT_WORD, _before(text, start))))
+    found.extend(prefixed)
     for match in _RESIDENT.finditer(text):
         start, end = match.span()
         digits = _only_digits(match[0])
@@ -151,6 +168,9 @@ def _residents(text: str, now: datetime) -> list[_Found]:
             found.append(_Found("RESIDENT_NUMBER", start, end, _digits_at(text, start, end)[-6:], near))
     for match, places in _loose(text, 13):
         start, end = match.start(), places[12] + 1
+        # The 14-digit reading starts at the short number and would hide the wrong six. An invalid date stays here.
+        if any(start < find.end and find.start < end for find in prefixed):
+            continue
         digits = "".join(text[place] for place in places[:13])
         near = _nearest(_RESIDENT_WORD, _before(text, start))
         # Without its word the run has to be these 13 digits and no more: a column of a table goes on.

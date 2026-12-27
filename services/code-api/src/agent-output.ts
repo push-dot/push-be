@@ -53,6 +53,8 @@ export interface AgentLine {
   usage?: RunUsage;
   error?: string;
   text?: string;
+  /** What the model wrote, secrets removed, not yet masked. The runner masks it across parts. */
+  plain?: string;
   agentSession?: string;
 }
 
@@ -65,10 +67,12 @@ export function parseAgentLine(line: string, scrub: (text: string) => string): A
   const part = objectOf(event.part);
   const agentSession = typeof event.sessionID === "string" ? event.sessionID : undefined;
   if (type === "text") {
-    // What the model wrote, not a file: it leaves masked, in the reply and in the summary made of it.
-    const text = typeof part.text === "string" ? maskSensitiveNumbers(scrub(part.text)) : "";
-    if (!text.trim()) {return { events: [], agentSession };}
-    return { events: [{ kind: "token", payload: { text } }], text, agentSession };
+    // What the model wrote, not a file. `plain` is the raw part: a number may finish in the next one.
+    const plain = typeof part.text === "string" ? scrub(part.text) : "";
+    if (!plain) {return { events: [], agentSession };}
+    const text = maskSensitiveNumbers(plain);
+    if (!text.trim()) {return { events: [], plain, agentSession };}
+    return { events: [{ kind: "token", payload: { text } }], text, plain, agentSession };
   }
   if (type === "tool_use") {
     const state = objectOf(part.state);
