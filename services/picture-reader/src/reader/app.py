@@ -246,7 +246,7 @@ class Pictures:
                         break
                     self._put(line)
         except Exception:
-            pass
+            self._ready.clear()
         self._finish(child)
         return became
 

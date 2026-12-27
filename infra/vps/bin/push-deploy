@@ -5,7 +5,8 @@
 #   release <sha>   tar of the repo on stdin -> /opt/push-be/releases/<sha>
 #   env             KEY='value' lines on stdin -> /opt/push-be/.env (0600)
 #   up <sha>        check the rendered compose, then build and start it; a changed push-bot, push-agent or
-#                   dispatcher runs beside the old one until it is healthy
+#                   dispatcher runs beside the old one until it is healthy. picture-reader starts with the
+#                   rest: if it does not become healthy, one line is printed and the others stay up
 #   ps | logs       current release status, last 200 log lines
 #   away <part> <seconds>   "staging" only: take one part of the test server away for 5 to 60 seconds
 # Prefix any verb with "staging" to act on the test server instead:
@@ -225,6 +226,21 @@ case "$verb" in
     for pair in ${exchanged[@]+"${exchanged[@]}"}; do
       [ "$(containers_of "${pair% *}")" = "${pair#* }" ] || die "the last up did not keep the one new ${pair% *}"
     done
+    # A reader that is not healthy does not stop the others or roll them back.
+    reader="${prefix}picture-reader"
+    if compose "$dir" config --services 2>/dev/null | grep -qx "$reader"; then
+      ok=0
+      for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+        reader_ids="$(compose "$dir" ps -a -q "$reader")"
+        reader_id="${reader_ids%%$'\n'*}"
+        if [ -n "$reader_id" ] && [ "$(state_of "$reader_id")" = "true healthy" ]; then
+          ok=1
+          break
+        fi
+        sleep 2
+      done
+      [ "$ok" = 1 ] || echo "push-deploy: picture-reader is not healthy"
+    fi
     ln -sfn "$dir" "$ROOT/current"
     # Keep the newest releases and the one now running.
     find "$ROOT/releases" -mindepth 1 -maxdepth 1 -type d ! -name '*.tmp' -printf '%T@ %p\n' \

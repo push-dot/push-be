@@ -263,8 +263,8 @@ services:
       QUEUE_CONCURRENCY: "24"
       # One pool slot per concurrent job; an explicit DB_POOL_MAX_SIZE below the concurrency would starve jobs.
       DB_POOL_MAX_SIZE: "24"
-      # Pictures are read by staging-picture-reader. Production has neither the setting nor the reader.
-      PICTURE_READER: "on"
+      # Pictures are read from PICTURE_READER_FROM by staging-picture-reader.
+      PICTURE_READER_FROM: ${PICTURE_READER_FROM:-}
       PICTURE_READER_URL: http://staging-picture-reader:8080
       READER_SHARED_SECRET: ${INTERNAL_API_SECRET:?INTERNAL_API_SECRET is required}
     volumes:
@@ -317,8 +317,8 @@ services:
       <<: *ai-env
       QUEUE_GROUP: ingest
       QUEUE_CONCURRENCY: "1"
-      # Pictures are read by staging-picture-reader. Production has neither the setting nor the reader.
-      PICTURE_READER: "on"
+      # Pictures are read from PICTURE_READER_FROM by staging-picture-reader.
+      PICTURE_READER_FROM: ${PICTURE_READER_FROM:-}
       PICTURE_READER_URL: http://staging-picture-reader:8080
       READER_SHARED_SECRET: ${INTERNAL_API_SECRET:?INTERNAL_API_SECRET is required}
     volumes:

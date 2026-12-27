@@ -53,7 +53,7 @@ class Child:
             try:
                 stream.close()
             except OSError:
-                pass
+                continue
 
     def kill(self) -> None:
         try:
@@ -62,7 +62,7 @@ class Child:
             else:
                 os.kill(self.pid, signal.SIGKILL)
         except ProcessLookupError:
-            pass
+            return
 
 
 def child_env(extra: dict[str, str] | None = None) -> dict[str, str]:

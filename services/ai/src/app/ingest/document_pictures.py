@@ -1,6 +1,6 @@
 """The pictures of a PDF or DOCX, read by the picture reader: scanned pages and pictures beside text.
 
-Behind PICTURE_READER. Run as a script this file draws the pictures of a PDF in a child process, so at the top it
+Behind PICTURE_READER_FROM. Run as a script this file draws the pictures of a PDF in a child process, so at the top it
 imports nothing of the app.
 """
 from __future__ import annotations

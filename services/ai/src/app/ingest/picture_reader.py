@@ -1,6 +1,7 @@
 """Asks the picture reader (services/picture-reader) what text pictures hold.
 
-Anything but a whole, well formed answer is "not checked" (None), never "clean". Behind the setting PICTURE_READER.
+Anything but a whole, well formed answer is "not checked" (None), never "clean".
+On from 00:00 KST of PICTURE_READER_FROM. Empty or not a date stays off.
 """
 from __future__ import annotations
 
@@ -8,11 +9,13 @@ import asyncio
 import logging
 import os
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, Final
 
 import httpx
 
 from app.domain.sensitive_numbers import SENSITIVE_KINDS
+from app.ingest.picture_from import KST, on
 
 logger = logging.getLogger(__name__)
 
@@ -39,7 +42,7 @@ class PictureRead:
 
 
 def picture_reader_on() -> bool:
-    return os.environ.get("PICTURE_READER") == "on"
+    return on(os.environ.get("PICTURE_READER_FROM"), datetime.now(KST))
 
 
 def _read_of(answer: Any) -> PictureRead | None:

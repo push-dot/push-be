@@ -193,7 +193,7 @@ async function route(request: Request, env: CoreEnv, deps: Deps, rid: string): P
     const ctx = base(request, env, deps, rid, url, now, user);
     // The secret save holds the secret in its body: no body hash, no stored response. requestId dedupes it.
     // A refused picture goes to its route without the idempotency record, which would read the body first.
-    const refusedPicture = path === "/api/v1/uploads/images" && !takesPictures(env);
+    const refusedPicture = path === "/api/v1/uploads/images" && !takesPictures(env, now);
     if (request.method !== "POST" || path.endsWith("/stream") || skipsIdempotency(request.method, path) || refusedPicture) {return await dispatch(ctx, path);}
     return await idempotent(await withApprovalAnswerKey(ctx, path), path);
   } catch (error) {

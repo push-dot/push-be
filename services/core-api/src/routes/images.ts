@@ -1,3 +1,4 @@
+import { pictureReaderOn } from "../../../code-api/src/picture-from.ts";
 import { isUnique, one, query } from "../db.ts";
 import type { Query } from "../db.ts";
 import { imageObjectKey, objectKeyOf, readFile, requireFilesBucket } from "../files.ts";
@@ -55,8 +56,9 @@ export const storeImage = async (
   return insertImage(q, bucket, userId, mime, clean, at);
 };
 
-// Nothing reads pictures yet, so production takes no new one. Any value but "on" counts as off.
-export const takesPictures = (env: CoreEnv): boolean => env.PICTURE_UPLOADS === "on";
+/** Pictures are taken when PICTURE_UPLOADS is "on", or from 00:00 KST of PICTURE_READER_FROM. */
+export const takesPictures = (env: CoreEnv, now: Date = new Date()): boolean =>
+  env.PICTURE_UPLOADS === "on" || pictureReaderOn(env.PICTURE_READER_FROM, now);
 
 const picturesOff = (ctx: Ctx): HttpError => new HttpError(422, "PICTURE_UPLOADS_OFF",
   langOf(ctx.request.headers.get("accept-language"), ctx.user.locale) === "en"
@@ -64,7 +66,7 @@ const picturesOff = (ctx: Ctx): HttpError => new HttpError(422, "PICTURE_UPLOADS
   { field: "file" });
 
 const uploadImage = async (ctx: Ctx): Promise<Response> => {
-  if (!takesPictures(ctx.env)) {throw picturesOff(ctx);}
+  if (!takesPictures(ctx.env, ctx.now)) {throw picturesOff(ctx);}
   if (declaredTooLarge(ctx.request, IMAGE_MAX_BYTES)) {throw tooLarge();}
   const form = await readForm(ctx.request);
   const file = form.get("file");
@@ -76,7 +78,7 @@ const uploadImage = async (ctx: Ctx): Promise<Response> => {
   if (mime === null) {throw fieldError("file", "unsupported image type");}
   const clean = stripImageMetadata(bytes, mime);
   await assertStorageRoom(ctx.deps.query, ctx.user.id, clean.length);
-  if (readsPictures(ctx.env)) {await assertCleanPicture(ctx, mime, clean);}
+  if (readsPictures(ctx.env, ctx.now)) {await assertCleanPicture(ctx, mime, clean);}
   const key = await insertImage(ctx.deps.query, requireFilesBucket(ctx.env.IMAGES), ctx.user.id, mime, clean, ctx.now.toISOString(), ctx.rowId);
   return data(201, { key, url: "/api/v1/uploads/images/" + key }, ctx.rid);
 };
