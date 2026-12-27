@@ -497,6 +497,7 @@ async def test_an_uploaded_file_is_refused_before_a_card(monkeypatch, mode, case
     )
     if case == "file":
         assert out["error"] == "UPLOADED_FILE_READ_ONLY"
+        assert out["sourceId"] == str(doc_id)
         assert "새 서류" in out["note"]
         assert db.calls == [(doc_id, UUID(USER))]
     elif case == "missing":
