@@ -263,8 +263,8 @@ services:
       QUEUE_CONCURRENCY: "24"
       # One pool slot per concurrent job; an explicit DB_POOL_MAX_SIZE below the concurrency would starve jobs.
       DB_POOL_MAX_SIZE: "24"
-      # Pictures are read by staging-picture-reader. Production has neither the setting nor the reader.
-      PICTURE_READER: "on"
+      # Pictures are read from PICTURE_READER_FROM by staging-picture-reader.
+      PICTURE_READER_FROM: ${PICTURE_READER_FROM:-}
       PICTURE_READER_URL: http://staging-picture-reader:8080
       READER_SHARED_SECRET: ${INTERNAL_API_SECRET:?INTERNAL_API_SECRET is required}
     volumes:
@@ -317,8 +317,8 @@ services:
       <<: *ai-env
       QUEUE_GROUP: ingest
       QUEUE_CONCURRENCY: "1"
-      # Pictures are read by staging-picture-reader. Production has neither the setting nor the reader.
-      PICTURE_READER: "on"
+      # Pictures are read from PICTURE_READER_FROM by staging-picture-reader.
+      PICTURE_READER_FROM: ${PICTURE_READER_FROM:-}
       PICTURE_READER_URL: http://staging-picture-reader:8080
       READER_SHARED_SECRET: ${INTERNAL_API_SECRET:?INTERNAL_API_SECRET is required}
     volumes:
@@ -352,8 +352,11 @@ services:
       - internal
 
   # Reads the text in pictures (services/picture-reader). Its only network is the one it shares with the two that ask it.
+  # A normal up neither starts nor removes it. push-deploy starts it with the reader profile, and timeout stops it.
   staging-picture-reader:
     <<: *hardened
+    profiles: ["reader"]
+    restart: "no"
     build:
       context: ../..
       dockerfile: services/picture-reader/Dockerfile
@@ -361,6 +364,7 @@ services:
       sbom: false
     image: picture-reader:staging
     user: "10001:10001"
+    command: ["timeout", "${READER_MINUTES:-30}m", "python", "-m", "reader.app"]
     # No swap, and the last in line for the processor: reading a picture must not slow the chats.
     mem_limit: 1200m
     memswap_limit: 1200m
@@ -371,6 +375,7 @@ services:
       - /tmp:size=64m,mode=1777
     environment:
       READER_SHARED_SECRET: ${INTERNAL_API_SECRET:?INTERNAL_API_SECRET is required}
+      READ_SECONDS: ${READ_SECONDS:-}
     networks:
       - reader
 

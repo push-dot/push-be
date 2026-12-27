@@ -9,19 +9,21 @@ import re
 import statistics
 import subprocess
 import sys
+import time
 from collections.abc import Callable
 
 from made import Case, full_page, hard, left_of, packed, stays
 
 # Sent into the container, which has no network: the body on stdin, the answers and the time on stdout.
-CLIENT = """
+def client(timeout: int) -> str:
+    return f"""
 import json, os, sys, time, urllib.request
 body = sys.stdin.buffer.read()
-headers = {"content-type": "multipart/form-data; boundary=edge", "x-reader-secret": os.environ["READER_SHARED_SECRET"]}
+headers = {{"content-type": "multipart/form-data; boundary=edge", "x-reader-secret": os.environ["READER_SHARED_SECRET"]}}
 started = time.monotonic()
-with urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:8080/read", body, headers), timeout=600) as response:
+with urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:8080/read", body, headers), timeout={timeout}) as response:
     answers = json.load(response)["pictures"]
-print(json.dumps({"seconds": time.monotonic() - started, "answers": answers}))
+print(json.dumps({{"seconds": time.monotonic() - started, "answers": answers}}))
 """
 # The most the container may have taken of its 1200 MB, and the most one request of 5 scanned pages may take of its 60 s.
 MEMORY_LIMIT_MB = 1100
@@ -31,6 +33,14 @@ FIVE_PAGES_LIMIT_S = 55
 def body_of(pictures: list[bytes]) -> bytes:
     head = b'--edge\r\ncontent-disposition: form-data; name="picture"; filename="a"\r\n\r\n'
     return b"".join(head + data + b"\r\n" for data in pictures) + b"--edge--\r\n"
+
+
+def settled(before_procs: int, before_mem: int, after_procs: int, after_mem: int) -> bool:
+    """Same process count, and memory is not another model above the earlier value."""
+    if after_procs != before_procs:
+        return False
+    room = max(64 * 1024 * 1024, int(before_mem * 0.15))
+    return after_mem <= before_mem + room
 
 
 def too_much(result: dict[str, float]) -> list[str]:
@@ -77,14 +87,64 @@ def measure(cases: list[Case], ask: Callable[[bytes], tuple[float, dict]], raw: 
     return {**counts, "seconds middle": round(statistics.median(seconds), 2), "seconds slowest": round(max(seconds), 2)}
 
 
-def main(container: str) -> int:
+def process_count(container: str) -> int:
+    done = subprocess.run(
+        ["docker", "exec", container, "python", "-c",
+         "import os; print(sum(name.isdigit() for name in os.listdir('/proc')))"],
+        capture_output=True, check=True, text=True,
+    )
+    return int(done.stdout.strip())
+
+
+def memory_current(container: str) -> int:
+    done = subprocess.run(
+        ["docker", "exec", container, "cat", "/sys/fs/cgroup/memory.current"],
+        capture_output=True, check=True, text=True,
+    )
+    return int(done.stdout.strip())
+
+
+def _ask(container: str, data: bytes, timeout: int) -> tuple[float, dict]:
+    done = subprocess.run(
+        ["docker", "exec", "-i", container, "python", "-c", client(timeout)],
+        input=body_of([data]), capture_output=True, check=True,
+    )
+    result = json.loads(done.stdout)
+    return result["seconds"], result["answers"][0]
+
+
+def limit_check(container: str) -> int:
+    """One picture with a tiny limit: UNSURE in time, then the process count and memory are back."""
+    before_procs = process_count(container)
+    before_mem = memory_current(container)
+    high = before_mem
+    took, answer = _ask(container, packed(full_page()), 10)
+    after_procs, after_mem = before_procs, before_mem
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        after_procs = process_count(container)
+        after_mem = memory_current(container)
+        high = max(high, after_mem)
+        if settled(before_procs, before_mem, after_procs, after_mem):
+            break
+        time.sleep(0.5)
+    print(f"seconds slowest: {round(took, 2)}")
+    print(f"highest memory MB: {round(high / 1024 / 1024)}")
+    unsure = (not answer.get("ok")) and answer.get("why") == "UNSURE" and took < 5
+    if not (unsure and settled(before_procs, before_mem, after_procs, after_mem)):
+        print("FAILED on: limit")
+        return 1
+    return 0
+
+
+def proof(container: str) -> int:
     from reader.read import Reader, Refused, decode
 
     reader = Reader()
 
     def send(pictures: list[bytes]) -> tuple[float, list[dict]]:
         done = subprocess.run(
-            ["docker", "exec", "-i", container, "python", "-c", CLIENT],
+            ["docker", "exec", "-i", container, "python", "-c", client(600)],
             input=body_of(pictures), capture_output=True, check=True,
         )
         result = json.loads(done.stdout)
@@ -122,5 +182,14 @@ def main(container: str) -> int:
     return 1 if failed else 0
 
 
+def main(argv: list[str]) -> int:
+    if len(argv) == 3 and argv[1] == "--limit":
+        return limit_check(argv[2])
+    if len(argv) == 2:
+        return proof(argv[1])
+    print("usage: proof/run.py <container> | proof/run.py --limit <container>", file=sys.stderr)
+    return 2
+
+
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1]))
+    sys.exit(main(sys.argv))

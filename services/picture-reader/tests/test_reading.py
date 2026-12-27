@@ -20,7 +20,7 @@ from made import (
     turned,
 )
 from PIL import Image, ImageDraw, ImageFilter
-from reader.app import read_picture
+from reader.answer import read_picture
 from reader.read import Reader, Refused, decode
 
 

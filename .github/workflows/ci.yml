@@ -83,7 +83,7 @@ jobs:
           if match '^(services/gateway/|packages/contracts/|package\.json|package-lock\.json|\.github/workflows/ci\.yml)'; then gateway=true; fi
           if match '^(docs/ai-providers\.json|services/ai/src/(app|push_agent)/harness/|services/(core-api|code-api|browser-worker)/|packages/contracts/|package\.json|package-lock\.json|\.github/workflows/ci\.yml)'; then core=true; fi
           if match '^(db/|\.github/workflows/migrate\.yml|services/ai/scripts/migrate\.py|\.github/workflows/ci\.yml)'; then db=true; fi
-          if match '^(services/ai/|infra/vps/|\.github/scripts/ssh-vps\.sh|\.github/workflows/ci\.yml)'; then vps=true; fi
+          if match '^(services/ai/|services/picture-reader/|infra/vps/|\.github/scripts/ssh-vps\.sh|\.github/workflows/ci\.yml)'; then vps=true; fi
           if match '^(services/sms-api/|\.github/workflows/ci\.yml)'; then sms_api=true; fi
           if match '^(docs/ai-providers\.json|services/code-api/|services/browser-worker/|package\.json|package-lock\.json|\.github/workflows/ci\.yml)'; then code=true; fi
           if match '^(services/picture-reader/|services/ai/src/app/ingest/|services/ai/tests/test_image_check\.py|services/ai/src/app/domain/sensitive_(numbers|fold)\.py|\.github/workflows/ci\.yml)'; then reader=true; fi
@@ -1008,6 +1008,10 @@ jobs:
           MEMORY_CONSENT_2_REQUIRED: ${{ vars.MEMORY_CONSENT_2_REQUIRED }}
           # The day terms 1.4 is published (YYYY-MM-DD), for the AI services here and for core and code-api below.
           TERMS_1_4_PUBLISHED_ON: ${{ vars.TERMS_1_4_PUBLISHED_ON }}
+          # Optional. Empty keeps one picture's read limit at its default.
+          READ_SECONDS: ${{ vars.READ_SECONDS }}
+          # A Korean day (YYYY-MM-DD). Empty, or a day still ahead, leaves pictures unread.
+          PICTURE_READER_FROM: ${{ vars.PICTURE_READER_FROM }}
           ALERT_EMAIL_TO: ${{ secrets.ALERT_EMAIL_TO }}
           ALERT_EMAIL_FROM: ${{ vars.ALERT_EMAIL_FROM }}
           # The sender of the dispatcher's operator notice mail, the same address core mails from.
@@ -1025,6 +1029,10 @@ jobs:
           OTEL_EXPORTER_OTLP_ENDPOINT: ${{ vars.OTEL_EXPORTER_OTLP_ENDPOINT }}
         run: |
           set -euo pipefail
+          if [ -n "${PICTURE_READER_FROM:-}" ] && ! [[ "$PICTURE_READER_FROM" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
+            echo "::error::the PICTURE_READER_FROM variable must be a date, YYYY-MM-DD"
+            exit 1
+          fi
           # shellcheck source=.github/scripts/ssh-vps.sh
           . .github/scripts/ssh-vps.sh
           # /opt/push-be/.env is rebuilt from GitHub on every deploy (0600, owned
@@ -1044,7 +1052,7 @@ jobs:
                SENS_SERVICE_ID, SMS_FROM, STAGING_AI_HOST,
                STAGING_AGENT_HOST, STAGING_DISPATCH_HOST, AI_HOST, AGENT_HOST, DISPATCH_HOST, CORE_ORIGIN, CODE_ORIGIN, CODE_HMAC_SECRET,
                QUEUE_BACKEND, EMBEDDING_PROVIDER,
-               RERANK_PROVIDER, AI_BASE_URL, NEON_STORAGE_LIMIT_BYTES, MODEL_PRO, MODEL_ULTRA, MEMORY_CONSENT_2_REQUIRED, TERMS_1_4_PUBLISHED_ON, ALERT_EMAIL_TO,
+               RERANK_PROVIDER, AI_BASE_URL, NEON_STORAGE_LIMIT_BYTES, MODEL_PRO, MODEL_ULTRA, MEMORY_CONSENT_2_REQUIRED, TERMS_1_4_PUBLISHED_ON, READ_SECONDS, PICTURE_READER_FROM, ALERT_EMAIL_TO,
                ALERT_EMAIL_FROM, MAIL_FROM, AI_WORKER_CONCURRENCY, AGENT_WORKER_CONCURRENCY,
                INGEST_WORKER_CONCURRENCY, SENTRY_DSN, SENTRY_ENVIRONMENT, SENTRY_RELEASE,
                DD_TRACES_SAMPLE_RATE, DD_API_KEY, DD_SITE, DD_ENV, OTEL_EXPORTER_OTLP_ENDPOINT,
@@ -1128,6 +1136,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           TERMS_1_4_PUBLISHED_ON: ${{ vars.TERMS_1_4_PUBLISHED_ON }}
+          PICTURE_READER_FROM: ${{ vars.PICTURE_READER_FROM }}
         run: |
           set -euo pipefail
           # Unset means no --var at all. The value goes into a command line, so only a date passes.
@@ -1139,7 +1148,15 @@ jobs:
             fi
             terms=(--var "TERMS_1_4_PUBLISHED_ON:$TERMS_1_4_PUBLISHED_ON")
           fi
-          npm exec --no-install -- wrangler deploy $WRANGLER_ENV "${terms[@]}"
+          picture=()
+          if [ -n "${PICTURE_READER_FROM:-}" ]; then
+            if ! [[ "$PICTURE_READER_FROM" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
+              echo "::error::the PICTURE_READER_FROM variable must be a date, YYYY-MM-DD"
+              exit 1
+            fi
+            picture=(--var "PICTURE_READER_FROM:$PICTURE_READER_FROM")
+          fi
+          npm exec --no-install -- wrangler deploy $WRANGLER_ENV "${terms[@]}" "${picture[@]}"
       - name: Set code-api secrets
         working-directory: services/code-api
         env:
@@ -1167,6 +1184,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           TERMS_1_4_PUBLISHED_ON: ${{ vars.TERMS_1_4_PUBLISHED_ON }}
+          PICTURE_READER_FROM: ${{ vars.PICTURE_READER_FROM }}
         # AGENT_ORIGIN only when push-agent has a public host; without it a company conversation's AI routes go to AI_ORIGIN.
         run: |
           set -euo pipefail
@@ -1179,7 +1197,15 @@ jobs:
             fi
             terms=(--var "TERMS_1_4_PUBLISHED_ON:$TERMS_1_4_PUBLISHED_ON")
           fi
-          npm exec --no-install -- wrangler deploy $WRANGLER_ENV --var AI_ORIGIN:https://${{ vars.AI_HOST }} ${{ vars.AGENT_HOST != '' && format('--var AGENT_ORIGIN:https://{0}', vars.AGENT_HOST) || '' }} ${{ vars.MEMORY_CONSENT_2_REQUIRED == 'true' && '--var MEMORY_CONSENT_2_REQUIRED:true' || '' }} --var SENTRY_RELEASE:${{ github.sha }} --var DD_SITE:${{ vars.DD_SITE || 'datadoghq.com' }} "${terms[@]}"
+          picture=()
+          if [ -n "${PICTURE_READER_FROM:-}" ]; then
+            if ! [[ "$PICTURE_READER_FROM" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
+              echo "::error::the PICTURE_READER_FROM variable must be a date, YYYY-MM-DD"
+              exit 1
+            fi
+            picture=(--var "PICTURE_READER_FROM:$PICTURE_READER_FROM")
+          fi
+          npm exec --no-install -- wrangler deploy $WRANGLER_ENV --var AI_ORIGIN:https://${{ vars.AI_HOST }} ${{ vars.AGENT_HOST != '' && format('--var AGENT_ORIGIN:https://{0}', vars.AGENT_HOST) || '' }} ${{ vars.MEMORY_CONSENT_2_REQUIRED == 'true' && '--var MEMORY_CONSENT_2_REQUIRED:true' || '' }} --var SENTRY_RELEASE:${{ github.sha }} --var DD_SITE:${{ vars.DD_SITE || 'datadoghq.com' }} "${terms[@]}" "${picture[@]}"
       # Optional: uploads sourcemaps only when Sentry is configured.
       - name: Upload core sourcemaps to Sentry
         if: env.SENTRY_SOURCEMAPS == 'true'

@@ -5,10 +5,11 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-scripts=(harden.sh install-push-logs.sh bin/check-compose bin/push-firewall bin/push-watchdog bin/push-deploy bin/service-healthy test/run.sh test/real-logrotate.sh test/real-push-logs.sh test/routes.sh test/keep-containers.sh test/away.sh test/up.sh test/exchange.sh ../../.github/scripts/ssh-vps.sh)
+scripts=(harden.sh install-push-logs.sh bin/check-compose bin/push-firewall bin/push-watchdog bin/push-deploy bin/service-healthy test/run.sh test/real-logrotate.sh test/real-push-logs.sh test/routes.sh test/keep-containers.sh test/away.sh test/reader.sh test/up.sh test/exchange.sh ../../.github/scripts/ssh-vps.sh)
 for s in "${scripts[@]}"; do bash -n "$s"; done
 python3 test/push-logs-test.py
 test/away.sh
+test/reader.sh
 test/up.sh
 if command -v shellcheck >/dev/null; then
   shellcheck -x "${scripts[@]}"
@@ -54,21 +55,34 @@ docker compose --env-file "$env_file" -f compose.yaml config --quiet
 docker compose --env-file "$env_file" --profile rerank -f compose.yaml config --format json | bin/check-compose
 docker compose --env-file "$env_file" -f compose.staging.yaml config --format json | bin/check-compose
 
-# The picture reader is on the test server only: limited, with no port, on a closed network that only the two who ask it share.
+# The picture reader: limited, with no port, on a closed network that only the two who ask it share.
+reader_ok() {
+  local file="$1" name="$2" bot="$3" ingest="$4" profile="${5:-}"
+  local -a compose_args
+  compose_args=(--env-file "$env_file" -f "$file")
+  [ -z "$profile" ] || compose_args=(--env-file "$env_file" --profile "$profile" -f "$file")
+  docker compose "${compose_args[@]}" config --format json | jq -e \
+    --arg name "$name" --arg bot "$bot" --arg ingest "$ingest" '
+    .services[$name] as $r
+    | ($r.mem_limit | tonumber) == 1258291200 and ($r.memswap_limit | tonumber) == 1258291200
+      and ($r.cpus | tonumber) == 1 and ($r.cpu_shares | tonumber) == 256 and ($r.pids_limit | tonumber) == 128
+      and ($r.ports // []) == [] and ($r.networks | keys) == ["reader"] and .networks.reader.internal == true
+      and ([.services | to_entries[] | select(.value.networks | has("reader")) | .key] | sort) == [$ingest, $name, $bot]
+      and ([.services | to_entries[] | select((.value.environment // {}) | has("PICTURE_READER_FROM")) | .key] | sort) == [$ingest, $bot]
+      and ([.services | to_entries[] | select((.value.environment // {}) | has("PICTURE_READER")) | .key] | length) == 0
+  ' >/dev/null || { echo "$file: the picture reader is not as it must be" >&2; exit 1; }
+}
+reader_ok compose.staging.yaml staging-picture-reader staging-push-bot staging-ingest-worker reader
+reader_ok compose.yaml picture-reader push-bot ingest-worker
+# A normal staging up leaves the reader out, and nothing waits on it. Started, it stops itself.
 docker compose --env-file "$env_file" -f compose.staging.yaml config --format json | jq -e '
-  .services["staging-picture-reader"] as $r
-  | ($r.mem_limit | tonumber) == 1258291200 and ($r.memswap_limit | tonumber) == 1258291200
-    and ($r.cpus | tonumber) == 1 and ($r.cpu_shares | tonumber) == 256 and ($r.pids_limit | tonumber) == 128
-    and ($r.ports // []) == [] and ($r.networks | keys) == ["reader"] and .networks.reader.internal == true
-    and ([.services | to_entries[] | select(.value.networks | has("reader")) | .key] | sort)
-      == ["staging-ingest-worker", "staging-picture-reader", "staging-push-bot"]
-    and ([.services | to_entries[] | select(.value.environment.PICTURE_READER == "on") | .key] | sort)
-      == ["staging-ingest-worker", "staging-push-bot"]
-' >/dev/null || { echo "compose.staging.yaml: the picture reader is not as it must be" >&2; exit 1; }
-if grep -qi 'picture.reader\|PICTURE_READER' compose.yaml; then
-  echo "compose.yaml: production has no picture reader" >&2
-  exit 1
-fi
+  .services["staging-picture-reader"] == null
+  and ([.services | to_entries[] | (.value.depends_on // {}) | if type == "array" then . else keys end | .[]] | index("staging-picture-reader")) == null
+' >/dev/null || { echo "compose.staging.yaml: a normal up still has the picture reader" >&2; exit 1; }
+env -u READER_MINUTES docker compose --env-file "$env_file" --profile reader -f compose.staging.yaml config --format json | jq -e '
+  .services["staging-picture-reader"]
+  | .restart == "no" and .profiles == ["reader"] and .command == ["timeout", "30m", "python", "-m", "reader.app"]
+' >/dev/null || { echo "compose.staging.yaml: the reader does not stop itself" >&2; exit 1; }
 
 # A deploy recreates these services; each needs the 30s stop grace to drain in-flight jobs
 # before Docker sends SIGKILL (uvicorn's 20s graceful timeout leaves the worker its 8s drain).

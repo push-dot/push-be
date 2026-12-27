@@ -22,7 +22,7 @@ from app.ingest.picture_reader import PictureRead
 
 @pytest.fixture(autouse=True)
 def _reader(monkeypatch):
-    monkeypatch.setenv("PICTURE_READER", "on")
+    monkeypatch.setenv("PICTURE_READER_FROM", "2020-01-01")
     monkeypatch.setenv("PICTURE_READER_URL", "http://reader.test/")
     monkeypatch.setenv("READER_SHARED_SECRET", "s")
 
@@ -53,7 +53,7 @@ async def test_the_route_answers_a_state_or_503(monkeypatch, read, expected):
 
 async def test_the_route_is_for_core_only_and_checks_nothing_when_off(monkeypatch):
     assert (await _ask(headers={})).status_code == 404
-    monkeypatch.setenv("PICTURE_READER", "off")
+    monkeypatch.setenv("PICTURE_READER_FROM", "off")
     assert (await _ask()).status_code == 503
 
 

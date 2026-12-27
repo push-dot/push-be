@@ -59,11 +59,11 @@ const fillPhoto = async (ctx: Ctx, userId: string, raw: string | null): Promise<
   const at = ctx.now.toISOString();
   await query(ctx.deps.query, "INSERT INTO profiles (user_id, created_at, updated_at) VALUES ($1,$2,$2) ON CONFLICT (user_id) DO NOTHING", [userId, at]);
   const row = await one(ctx.deps.query, "SELECT avatar_key FROM profiles WHERE user_id = $1", [userId]);
-  if (row?.avatar_key || !takesPictures(ctx.env)) {return;}
+  if (row?.avatar_key || !takesPictures(ctx.env, ctx.now)) {return;}
   const bytes = await fetchPhoto(ctx, url);
   if (!bytes) {return;}
   // A refused or unchecked photo is thrown and not kept; fillProviderProfile logs it and the sign-in goes on.
-  const check = readsPictures(ctx.env) ? (mime: string, clean: Uint8Array) => assertCleanPicture(ctx, mime, clean) : undefined;
+  const check = readsPictures(ctx.env, ctx.now) ? (mime: string, clean: Uint8Array) => assertCleanPicture(ctx, mime, clean) : undefined;
   const key = await storeImage(ctx.deps.query, ctx.env.IMAGES, userId, bytes, at, check);
   if (!key) {return;}
   await query(ctx.deps.query, "UPDATE profiles SET avatar_key = $2, updated_at = $3 WHERE user_id = $1 AND avatar_key IS NULL", [userId, key, at]);

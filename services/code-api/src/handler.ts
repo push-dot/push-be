@@ -48,7 +48,7 @@ export interface CodeDeps {
   tools?: ToolEnv;
   /** R2 bucket for attachment bytes. Needed for uploads. */
   bucket?: BlobBucket;
-  /** An attached picture is read before it is kept (PICTURE_READER "on", test server only). */
+  /** An attached picture is read before it is kept, from one minute before PICTURE_READER_FROM. */
   readsPictures?: boolean;
 }
 

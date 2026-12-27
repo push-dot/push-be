@@ -14,7 +14,7 @@ UNSURE = {"ok": False, "why": "UNSURE"}
 
 @pytest.fixture(autouse=True)
 def _reader(monkeypatch):
-    monkeypatch.setenv("PICTURE_READER", "on")
+    monkeypatch.setenv("PICTURE_READER_FROM", "2020-01-01")
     monkeypatch.setenv("PICTURE_READER_URL", "http://reader.test/")
     monkeypatch.setenv("READER_SHARED_SECRET", "s")
 

@@ -46,11 +46,32 @@ jobs:
       - name: Made-up pictures
         working-directory: services/picture-reader
         run: PYTHONPATH=src:proof:../ai/src .venv/bin/python proof/run.py picture-reader-proof
+      - name: Start it again with a short limit
+        run: |
+          docker run -d --rm --name picture-reader-limit \
+            --memory 1200m --memory-swap 1200m --cpus 1.0 --pids-limit 128 \
+            --read-only --tmpfs /tmp:size=64m --cap-drop ALL --security-opt no-new-privileges \
+            --network none -e READER_SHARED_SECRET="$(openssl rand -hex 16)" \
+            -e READ_SECONDS=0.05 picture-reader:proof
+          for _ in $(seq 1 60); do
+            if docker exec picture-reader-limit python -c \
+              "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health')" 2>/dev/null; then
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "the reader did not answer"
+          docker logs --tail 40 picture-reader-limit
+          exit 1
+      - name: A short limit answers UNSURE
+        working-directory: services/picture-reader
+        run: PYTHONPATH=src:proof:../ai/src .venv/bin/python proof/run.py --limit picture-reader-limit
       - name: Remove the container and the image
         if: always()
         run: |
-          docker stop picture-reader-proof 2>/dev/null || true
+          docker stop picture-reader-proof picture-reader-limit 2>/dev/null || true
           docker image rm -f picture-reader:proof 2>/dev/null || true
           test -z "$(docker ps -aq --filter name=picture-reader-proof)"
+          test -z "$(docker ps -aq --filter name=picture-reader-limit)"
           test -z "$(docker images -q picture-reader:proof)"
           echo "container and image are gone"

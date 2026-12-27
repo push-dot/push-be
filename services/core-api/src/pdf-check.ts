@@ -48,7 +48,7 @@ export const checkDocument = async (ctx: Ctx, kind: DocumentKind, bytes: Uint8Ar
   const secret = (ctx.env.AI_SHARED_SECRET || "").trim();
   if (secret) {headers.set("x-push-ai-secret", secret);}
   const answer: unknown = await (ctx.deps.fetch ?? fetch)(`${origin}/internal/${kind}/check`, {
-    method: "POST", headers, body: bytes, signal: AbortSignal.timeout(readsPictures(ctx.env) ? WITH_PICTURES_MS : TIMEOUT_MS),
+    method: "POST", headers, body: bytes, signal: AbortSignal.timeout(readsPictures(ctx.env, ctx.now) ? WITH_PICTURES_MS : TIMEOUT_MS),
   }).then((res) => (res.ok ? res.json() : null)).catch(() => null);
   const found = typeof answer === "object" && answer !== null && "data" in answer ? answer.data : null;
   if (typeof found !== "object" || found === null || !("readable" in found) || typeof found.readable !== "boolean"

@@ -1,6 +1,7 @@
 import { checkedKinds } from "../../../packages/contracts/src/sensitive-kinds.ts";
 import { PICTURE_REFUSALS } from "../../../packages/contracts/src/upload-messages.ts";
 import type { SensitiveKind } from "../../../packages/contracts/src/sensitive-numbers.ts";
+import { pictureReaderDue } from "../../code-api/src/picture-from.ts";
 import { HttpError, data } from "./http.ts";
 import { langOf } from "./reply-lang.ts";
 import { readObject } from "./routes/recruiting-shared.ts";
@@ -9,8 +10,8 @@ import type { CoreEnv, Ctx } from "./types.ts";
 // The AI service gives the reader 60 s.
 const TIMEOUT_MS = 65_000;
 
-/** A picture others will see is read first. Any value but "on" counts as off: only the test server has a reader. */
-export const readsPictures = (env: CoreEnv): boolean => env.PICTURE_READER === "on";
+/** A picture others will see is read first, from one minute before PICTURE_READER_FROM, so a clock a few seconds ahead cannot store it unread. */
+export const readsPictures = (env: CoreEnv, now: Date = new Date()): boolean => pictureReaderDue(env.PICTURE_READER_FROM, now);
 
 const unavailable = (): HttpError =>
   new HttpError(503, "TEMPORARILY_UNAVAILABLE", "the picture could not be checked right now", { retryAfterSec: 5 });
