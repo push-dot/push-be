@@ -6,6 +6,7 @@ from typing import Any
 import httpx
 
 from app.embedding.port import BATCH, batches
+from app.framework import outgoing
 
 _RETRY_AFTER_S = (0.5, 1, 2, 4)
 _BUSY = (429, 503)
@@ -52,7 +53,7 @@ class TeiEmbedder:
         while True:
             try:
                 async with _places():
-                    resp = await self.client.post(self.base_url + "/embed", json=body)
+                    resp = await self.client.post(self.base_url + "/embed", json=outgoing.masked_body(body))
                 if resp.status_code not in _BUSY or (wait := next(waits, None)) is None:
                     break
             except (httpx.NetworkError, httpx.ConnectTimeout, httpx.RemoteProtocolError):
@@ -75,7 +76,7 @@ class TeiReranker:
         scores: list[float] = []
         for chunk in batches(texts):
             resp = await self.client.post(
-                self.base_url + "/rerank", json={"query": query, "texts": chunk, "truncate": True})
+                self.base_url + "/rerank", json=outgoing.masked_body({"query": query, "texts": chunk, "truncate": True}))
             resp.raise_for_status()
             part = [0.0] * len(chunk)
             for hit in resp.json():

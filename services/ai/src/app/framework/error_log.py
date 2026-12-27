@@ -3,6 +3,7 @@ the trace id. Never its text: that can hold the value that caused it (a phone nu
 
 ``install`` sits where every log record of the process is made, so every handler, Sentry and libraries are covered.
 Messages of our own loggers stay; an exception among their arguments prints as its type and code.
+Every record and every Sentry event also passes the rule of sensitive numbers (``masked_log``).
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ import warnings
 from typing import TYPE_CHECKING, Any, Final, cast
 from urllib.parse import urlsplit
 
+from app.domain.sensitive_numbers import mask_sensitive_numbers
 from app.framework.trace import current_trace_id
 
 if TYPE_CHECKING:
@@ -30,6 +32,31 @@ _MAX_FRAMES: Final = 40
 _MAX_CHAIN: Final = 5
 # An outside service that refuses or does not answer: one log line, no Sentry event.
 _OUTSIDE: Final = frozenset({402, 429, 502})
+# A trace or commit id in hex: its digit runs can read as a card or a registration number.
+_HEX_ID: Final = re.compile(r"(?<![0-9A-Za-z])(?=[0-9]*[a-f])[0-9a-f]{16,}(?![0-9A-Za-z])")
+
+
+def masked_log(text: str) -> str:
+    """A log or report line with its sensitive numbers hidden and its ids as they were."""
+    found = mask_sensitive_numbers(text)
+    if found == text or len(found) != len(text):
+        return found
+    for hex_id in _HEX_ID.finditer(text):
+        found = found[:hex_id.start()] + hex_id.group() + found[hex_id.end():]
+    return found
+
+
+def _masked_values(value: Any) -> Any:
+    if isinstance(value, str):
+        return masked_log(value)
+    if isinstance(value, dict):
+        for key, item in value.items():
+            value[key] = _masked_values(item)
+    elif isinstance(value, list):
+        value[:] = [_masked_values(item) for item in value]
+    elif isinstance(value, tuple):
+        return tuple(_masked_values(item) for item in value)
+    return value
 
 
 def _root(name: str | None) -> str:
@@ -116,17 +143,31 @@ def _clean(record: logging.LogRecord) -> None:
         record.exc_text = error_line(record.exc_info[1])
     record.stack_info = None
     root = _root(record.name)
-    if root == "uvicorn":  # start, stop and "Exception in ASGI application": fixed sentences
-        return
-    if root not in _OWN:
+    if root != "uvicorn" and root not in _OWN:
         # A library writes what it likes into its message, also the text of an error.
         record.msg, record.args = f"library message of {record.name} at {_place(record.pathname, record.lineno)}", ()
         return
+    # uvicorn writes start, stop, "Exception in ASGI application" and the request lines with their paths.
     record.msg = _safe_arg(record.msg)
     if isinstance(record.args, dict):
         record.args = {key: _safe_arg(value) for key, value in record.args.items()}
     elif record.args:
         record.args = tuple(_safe_arg(value) for value in record.args)
+    _mask_message(record, keep_args=root == "uvicorn")
+
+
+def _mask_message(record: logging.LogRecord, *, keep_args: bool) -> None:
+    try:
+        written = record.getMessage()
+    except Exception:  # a wrong format string: the handler reports it, and prints the arguments
+        record.msg, record.args = _masked_values(record.msg), _masked_values(record.args)
+        return
+    if (found := masked_log(written)) == written:
+        return
+    if keep_args:  # uvicorn's formatter takes the arguments apart
+        record.args = _masked_values(record.args)
+    else:
+        record.msg, record.args = found, ()
 
 
 class _SafeRecord(logging.LogRecord):
@@ -178,3 +219,4 @@ def sentry_values(event: dict[str, Any], hint: dict[str, Any] | None) -> None:
         # A log line is clean already; other messages are SQL text or a command line.
         if crumb.get("type") != "log":
             crumb.pop("message", None)
+    _masked_values(event)

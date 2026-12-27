@@ -1,4 +1,4 @@
-import { maskResidentNumbers } from "../../../packages/contracts/src/resident-number.ts";
+import { maskSensitiveNumbers } from "../../../packages/contracts/src/sensitive-numbers.ts";
 import type { Query } from "./db.ts";
 import { handle } from "./handler.ts";
 import type { CoreEnv } from "./handler.ts";
@@ -150,7 +150,7 @@ export const handleInboundEmail = async (
   let text = "";
   if (message.rawSize <= MAX_RAW_BYTES) {
     try {
-      text = maskResidentNumbers(extractEmailText(await new Response(message.raw).text()));
+      text = maskSensitiveNumbers(extractEmailText(await new Response(message.raw).text()));
     } catch (error) {
       console.error(`inbound mail text not read: ${errorForLog(error)}`);
       text = "";

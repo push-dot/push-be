@@ -7,13 +7,15 @@ from uuid import UUID, uuid4
 from app.db import DB
 from app.domain.errors import DomainError
 from app.domain.profile_draft import draft_to_document
-from app.domain.resident_number import mask_resident_numbers
+from app.domain.sensitive_numbers import mask_sensitive_numbers
 from app.embedding.tei import saving
 from app.framework.permit import AiPermit
 from app.framework.profile_draft_llm import parse_profile_draft_llm
 from app.harness.consent import TRANSFER_CODES
 from app.infrastructure.files import stored_bytes
 from app.infrastructure.store_evidence import AttachmentStore, SourceStore
+from app.ingest.inside import read_inside
+from app.ingest.pdf_check import pdf_holds_files
 from app.ingest.pdf_text import read_pdf_raw
 from app.ingest.text_quality import UNREADABLE, assess_text_quality
 from app.ingest.vision_text import ensure_ocr_text
@@ -63,6 +65,11 @@ def _uuid(value: object) -> UUID | None:
     return None if value is None else UUID(str(value))
 
 
+def _must_go(source: dict[str, Any]) -> bool:
+    """A number, or a file nobody has read inside one whose own text can be kept."""
+    return bool(source.get("resident_number") or (source.get("holds_files") and source["text_quality"] != UNREADABLE))
+
+
 def _missing() -> JobFailed:
     return JobFailed({"code": "NOT_FOUND", "message": "resource not found"})
 
@@ -93,8 +100,8 @@ async def reindex_all(query: Callable[[], Any], store: RagNodeStore, ingestor: I
         if source is not None:
             text = source["text"]
             quality = source["text_quality"]
-            if source.get("resident_number"):
-                await source_store.drop_original(cast("UUID", _uuid(row["user_id"])), row["id"], text)
+            if _must_go(source):
+                await source_store.drop_original(cast("UUID", _uuid(row["user_id"])), row["id"], text, source["kinds"])
             elif quality == UNREADABLE:
                 recovered, _ = await _ocr_or_consent(
                     _QueryDB(query), cast("UUID", _uuid(row["user_id"])), row["id"],
@@ -172,8 +179,8 @@ async def _fill_profile_document(
     text = source["text"]
     quality = source["text_quality"]
     plan = None
-    if source.get("resident_number"):
-        await _sources(query).drop_original(cast("UUID", user_id), source_id, text)
+    if _must_go(source):
+        await _sources(query).drop_original(cast("UUID", user_id), source_id, text, source["kinds"])
     elif quality == UNREADABLE:
         plan = await _plan_of(conn, user_id)
         text, blocked = await _ocr_or_consent(
@@ -238,8 +245,8 @@ def make_ingest(query: Callable[[], Any], store: RagNodeStore, ingestor: Ingesto
             text = source["text"]
             blocked = None
             # Before the quality is set: a client takes a set quality as "the file has been checked".
-            if source.get("resident_number"):
-                await sources.drop_original(cast("UUID", user_id), source_id, text)
+            if _must_go(source):
+                await sources.drop_original(cast("UUID", user_id), source_id, text, source["kinds"])
             elif quality == UNREADABLE:
                 text, blocked = await _ocr_or_consent(
                     sources, cast("UUID", user_id), source_id, config=config, plan="FREE")
@@ -263,11 +270,13 @@ def make_ingest(query: Callable[[], Any], store: RagNodeStore, ingestor: Ingesto
             if row["mime_type"] != "application/pdf":
                 return {"checked": True}
             try:
-                raw = await read_pdf_raw(await stored_bytes(row))
+                content = await stored_bytes(row)
+                raw = await read_pdf_raw(content)
             except Exception:
                 return {"checked": False}
-            masked = mask_resident_numbers(raw)
-            if masked != raw:
+            masked = mask_sensitive_numbers(raw)
+            unread, inside = await read_inside(content) if await pdf_holds_files(content) else (False, "")
+            if masked != raw or mask_sensitive_numbers(inside) != inside or (masked.strip() and unread):
                 await _attachments(query).drop_original(attachment_id, masked)
             return {"checked": True}
         if payload.get("evidenceId"):

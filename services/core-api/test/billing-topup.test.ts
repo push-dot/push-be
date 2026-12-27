@@ -68,7 +68,7 @@ const ledgerQuery = (world: World, sql: string, params: Array<unknown>): QueryRe
 };
 
 const storeQuery = (world: World, sql: string, params: Array<unknown>): QueryResult => {
-  if (sql.startsWith("INSERT INTO iap_subscriptions")) {return claim(world, params);}
+  if (sql.includes("INSERT INTO iap_subscriptions")) {return claim(world, params);}
   if (sql.startsWith("SELECT user_id FROM iap_subscriptions")) {
     const sub = world.subs.get(String(params[0]));
     return sub ? rows([{ user_id: sub.userId }]) : empty;

@@ -10,7 +10,6 @@ from uuid import NAMESPACE_URL, UUID, uuid5
 from langgraph.types import Command
 
 from app.harness.approvals import insert_chat_approval
-from app.harness.personal.connections import unconnected
 from app.harness.personal.tool_args import _DOCUMENT_TARGETS, StartDocumentArgs
 from app.harness.status import waiting
 from app.harness.tools import ToolContext, emit
@@ -63,10 +62,10 @@ def _draft_offer(saved: dict[str, Any]) -> list[str]:
     return said
 
 
+# What the flow reads without being told: the resume pinned on the profile and the profile's GitHub links.
 _HAS_MATERIAL = """SELECT
-  EXISTS (SELECT 1 FROM sources WHERE user_id = $1)
-  OR EXISTS (SELECT 1 FROM documents WHERE user_id = $1 AND status <> 'ARCHIVED')
-  OR EXISTS (SELECT 1 FROM career_evidence WHERE user_id = $1 AND NOT archived)
+  EXISTS (SELECT 1 FROM profiles p JOIN sources s ON s.id = p.resume_source_id AND s.user_id = p.user_id
+          WHERE p.user_id = $1)
   OR EXISTS (SELECT 1 FROM user_links WHERE user_id = $1 AND kind = 'github' AND ai_read
              AND deleted_at IS NULL) AS found"""
 _TURN_MATERIAL = (
@@ -79,6 +78,13 @@ _NOTHING_NOTE = (
     "경력과 경험을 메시지에 적어 달라고 말해요. "
     "공고 링크가 있으면 같이 보내 달라고 덧붙여요. 만들었다거나 시작했다고 말하지 않아요."
 )
+_CHOOSE_NOTE = (
+    "[시스템] 어떤 자료로 쓸지 아직 몰라요. 카드는 나가지 않았어요. "
+    "files의 이름을 보여 주고 어떤 파일로 쓸지 한 번의 짧은 답으로 물어봐요. "
+    "사용자가 고르면 그 파일의 id를 source_ids에 넣어 start_document를 다시 불러요. "
+    "사용자 대신 고르지 않아요. 만들었다거나 시작했다고 말하지 않아요."
+)
+_FILES_SHOWN = 10
 
 
 async def _nothing_to_start_from(ctx: ToolContext) -> bool:
@@ -89,19 +95,19 @@ async def _nothing_to_start_from(ctx: ToolContext) -> bool:
         return False
     try:
         row = await ctx.db.q().fetchrow(_HAS_MATERIAL, UUID(str(ctx.user_id)))
-        if row is None or row["found"] is not False:
-            return False
+        return row is not None and row["found"] is False
     except Exception:
         logging.getLogger(__name__).warning("materials not read", exc_info=True)
         return False
-    # A failed connections read reports none unconnected, which also starts the flow.
-    return {"github", "notion", "drive"} <= set(await unconnected(ctx.db, ctx.user_id))
 
 
-async def _turn_start(ctx: ToolContext, args: StartDocumentArgs) -> dict[str, Any]:
-    """The material of this turn, as the quick start takes it. With no file attached and no
-    experience typed, the person's one uploaded résumé is taken too."""
-    from app.harness.personal.resume.material import turn_material, uploaded_resume
+async def _turn_start(
+    ctx: ToolContext, args: StartDocumentArgs, files: list[tuple[str, str]],
+) -> dict[str, Any]:
+    """The material of this turn, as the quick start takes it. A library file the person named, or the
+    agent was told to use, counts as attached. With none of them and no experience typed, the person's
+    one uploaded résumé is taken."""
+    from app.harness.personal.resume.material import named_files, turn_material, uploaded_resume
     from app.harness.personal.resume.profile_document import resolve_uploaded_source
 
     turn = ctx.turn
@@ -111,6 +117,10 @@ async def _turn_start(ctx: ToolContext, args: StartDocumentArgs) -> dict[str, An
         turn.get("posting_id"),
         turn.get("read"),
     )
+    known = {file_id for file_id, _name in files}
+    chosen = [str(item) for item in args.source_ids if str(item) in known]
+    chosen += named_files(str(turn.get("text") or ""), files)
+    material["attachments"] = list(dict.fromkeys([*material["attachments"], *chosen]))
     if not (material["attachments"] or material.get("documentId") or args.experience_in_message):
         material["attachments"] = await uploaded_resume(ctx.db, ctx.user_id)
     stamped = await resolve_uploaded_source(ctx.db, {"user_id": ctx.user_id, "inputs": material})
@@ -150,9 +160,15 @@ async def _start_document(ctx: ToolContext, args: StartDocumentArgs) -> dict[str
         waiting(choice["id"], "answer")
         emit(choice)
         return {"choice": choice}
-    material = await _turn_start(ctx, args)
+    from app.harness.personal.resume.material import library_files
+
+    files = await library_files(ctx.db, ctx.user_id)
+    material = await _turn_start(ctx, args, files or [])
     if (not args.experience_in_message and not any(material.get(key) for key in _TURN_MATERIAL)
-            and await _nothing_to_start_from(ctx)):
+            and files is not None and await _nothing_to_start_from(ctx)):
+        if files:
+            shown = [{"id": file_id, "fileName": name} for file_id, name in files[:_FILES_SHOWN]]
+            return {"error": "CHOOSE_FILE", "files": shown, "note": _CHOOSE_NOTE}
         return {"error": "NOTHING_TO_START_FROM", "note": _NOTHING_NOTE}
     state: dict[str, Any] = {"status": "active", "phase": "mode_select"}
     if any(material.get(key) for key in (*_TURN_MATERIAL, "document_language")):

@@ -29,6 +29,10 @@ export interface CoreEnv {
   DD_API_KEY?: string;
   DD_SITE?: string;
   PAYMENTS_ENABLED?: string;
+  /** "on": pictures are taken (uploads/images and the sign-in photo). Anything else refuses them. */
+  PICTURE_UPLOADS?: string;
+  /** A Korean day, YYYY-MM-DD. From that day a picture is read before it is stored. Empty or not a date: not read. */
+  PICTURE_READER_FROM?: string;
   DEV_AUTH_TOKEN?: string;
   DEV_USER_ID?: string;
   MANAGED_AI?: string;
@@ -167,6 +171,7 @@ export interface CoreEnv {
   /** Price of cloud browser time in micro-USD an hour (browser-charge.ts). Unset: the price in the code. */
   BROWSER_MICRO_PER_HOUR?: string;
   STORE_SANDBOX_USER_IDS?: string;
+  STORE_SANDBOX_PHONES?: string;
   APPLE_BUNDLE_ID?: string;
   APPLE_BOT_BUNDLE_ID?: string;
   APPLE_ROOT_PEM?: string;

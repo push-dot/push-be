@@ -64,7 +64,7 @@ test("an incomplete purchase or an unreadable Google notice is a 400 that writes
     resetLimits();
     const writes: Array<string> = [];
     const w = world((sql) => {
-      if (/^(INSERT INTO billing_ledger|INSERT INTO iap_subscriptions|UPDATE users)/.test(sql)) {writes.push(sql);}
+      if (/^(INSERT INTO billing_ledger|WITH before|INSERT INTO iap_subscriptions|UPDATE users)/.test(sql)) {writes.push(sql);}
       return sql.startsWith("INSERT INTO idempotency_keys") ? [{ id: "idem" }] : undefined;
     });
     const request = new Request("https://core.example" + path, {

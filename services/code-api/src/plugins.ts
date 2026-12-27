@@ -15,8 +15,6 @@ import { HttpError, fieldError, isJsonObject } from "./http.ts";
 import type { JsonObject } from "./http.ts";
 import type { PluginBundle, PluginPartKind } from "./manifest.ts";
 import { verifyBundle } from "./plugin-pins.ts";
-import { PUSH_APP_TOOLS } from "./push-app.ts";
-import type { PushAppTool } from "./push-app.ts";
 import type { PluginInstall, SessionStore } from "./types.ts";
 
 type PluginKind = "skill" | "tools";
@@ -56,15 +54,6 @@ export const CATALOG: ReadonlyArray<CatalogPlugin> = [
     requirements: [],
     bundle: SUPERPOWERS,
   },
-  {
-    id: "push-app",
-    name: "Push App",
-    description: "Lets the agent use Push app features (postings, profile, calendar, offers) as the signed-in user.",
-    version: "1",
-    kind: "tools",
-    defaultInstalled: true,
-    requirements: [],
-  },
 ];
 
 const PLUGIN_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
@@ -79,7 +68,7 @@ const PART_PERMISSIONS: Record<PluginPartKind, string> = {
 };
 
 const permissionsOf = (plugin: CatalogPlugin): Array<string> => {
-  if (!plugin.bundle) {return plugin.kind === "tools" ? ["tools:push-app"] : [];}
+  if (!plugin.bundle) {return [];}
   return [...new Set(plugin.bundle.parts.map((part) => PART_PERMISSIONS[part.kind]))].sort();
 };
 
@@ -110,7 +99,6 @@ export interface ResolvedPlugin {
   requirements: Array<PluginRequirement>;
   /** Present only when the plugin is installed and enabled. The runner reads these parts. */
   bundle?: PluginBundle;
-  tools?: ReadonlyArray<PushAppTool>;
 }
 
 function catalogPlugin(id: string): CatalogPlugin | null {
@@ -168,7 +156,6 @@ function toResolved(plugin: CatalogPlugin, row: PluginInstall): ResolvedPlugin {
     requirements: plugin.requirements,
   };
   if (plugin.bundle) {resolved.bundle = plugin.bundle;}
-  if (plugin.id === "push-app") {resolved.tools = PUSH_APP_TOOLS;}
   return resolved;
 }
 

@@ -2,6 +2,7 @@ import type { Route } from "./shared.ts";
 import { get, post, put, del, noContent, ok, okList, obj, closed, arr, str, int, bool, nullable, ref, body, pathParam, query, enumOf, dateTime, uuid, any, sse } from "./shared.ts";
 
 // The gateway checks the user and the plan (PRO or ULTRA), then proxies these to the code-api worker.
+const maskedKinds = { type: "array", items: enumOf("RESIDENT_NUMBER", "PASSPORT", "DRIVER_LICENCE", "CARD", "CARD_CODE", "ACCOUNT", "HEALTH_INSURANCE"), description: "What was hidden in the content; empty when nothing was." };
 const codeModel = enumOf(
   "deepseek/deepseek-v4.1-flash-1017",
   "anthropic/claude-haiku-5-5",
@@ -57,7 +58,7 @@ export const routes: Array<Route> = [
   post("gateway", "/api/v1/code/attachments", {
     tag: "code",
     summary: "Upload a file for a Code message",
-    description: "multipart/form-data with a `file` part, max 10 MiB. Accepted: png, jpeg, gif and webp images, PDF, and UTF-8 text (code, markdown, json and so on); the type comes from the bytes. A PDF with a page that is a picture of text is 422 UNREADABLE_SOURCE with details.reason SCANNED_PAGE; so is one without readable text, without a reason; so is one that cannot be read to the end, with details.reason LOCKED_OR_DAMAGED or TOO_LONG and a message for the person; 503 TEMPORARILY_UNAVAILABLE when the PDF could not be checked. A registration number in a text file is masked, and a PDF with one is stored as its masked text: the answer then has kind text, mediaType text/plain and a name ending in .txt. 415 UNSUPPORTED_MEDIA_TYPE otherwise, 413 PAYLOAD_TOO_LARGE over 10 MiB or over the per-user quota (300 files, 500 MiB; uploads no message used are removed after 24 hours). Pass the returned id in attachments on a message or session create.",
+    description: "multipart/form-data with a `file` part, max 10 MiB. Accepted: png, jpeg, gif and webp images, PDF, and UTF-8 text (code, markdown, json and so on); the type comes from the bytes. A PDF with a page that is a picture of text is 422 UNREADABLE_SOURCE with details.reason SCANNED_PAGE; so is one without readable text, without a reason; so is one that cannot be read to the end, with details.reason LOCKED_OR_DAMAGED or TOO_LONG and a message for the person; 503 TEMPORARILY_UNAVAILABLE when the PDF could not be checked. A registration number in a text file is masked, and a PDF with one is stored as its masked text: the answer then has kind text, mediaType text/plain and a name ending in .txt. So is a PDF with a number in an attached file, or with an attached file that cannot be read (originalRemovedReason HOLDS_FILES). 415 UNSUPPORTED_MEDIA_TYPE otherwise, 413 PAYLOAD_TOO_LARGE over 10 MiB or over the per-user quota (300 files, 500 MiB; uploads no message used are removed after 24 hours). Where pictures are read (the test server): a picture with a number is painted over and stored as PNG (name ending in .png, originalRemovedReason and maskedKinds set); 422 PICTURE_HOLDS_NUMBER (details.maskedKinds) when a number stays; 422 PICTURE_NOT_READABLE when its text could not be checked, which every GIF is; 503 TEMPORARILY_UNAVAILABLE without an answer. There a scanned PDF of at most 5 such pages is read, and pictures beside text in a PDF are read too. Pass the returned id in attachments on a message or session create.",
     body: {
       required: true,
       content: { "multipart/form-data": { schema: obj({ file: { type: "string", format: "binary" } }) } },
@@ -209,7 +210,7 @@ const attachmentFields = {
 const attachment = obj(attachmentFields);
 const attachmentUpload = obj({
   ...attachmentFields,
-  originalRemovedReason: { ...nullable(enumOf("RESIDENT_NUMBER")), description: "RESIDENT_NUMBER: the PDF held a registration number, so only its masked text is kept." },
+  maskedKinds, originalRemovedReason: { ...nullable(enumOf("RESIDENT_NUMBER", "SENSITIVE_NUMBER", "HOLDS_FILES")), description: "The PDF held a sensitive number, so only its masked text is kept: RESIDENT_NUMBER for registration numbers alone, else SENSITIVE_NUMBER. HOLDS_FILES: no number, but a file attached inside the PDF could not be read." },
 });
 
 const LIMIT_NAMES = ["FIVE_HOURS", "WEEK"];
@@ -291,7 +292,7 @@ export const schemas = {
     installedVersion: nullable(str),
     config: { type: "object", additionalProperties: true },
     ready: bool,
-    permissions: { ...arr(enumOf("skills", "agents", "hooks", "commands", "rules", "tools:push-app")), description: "What the current version declares" },
+    permissions: { ...arr(enumOf("skills", "agents", "hooks", "commands", "rules")), description: "What the current version declares" },
     addedPermissions: { ...arr(str), description: "permissions the user has not granted yet" },
     reapprovalRequired: { ...bool, description: "Installed and addedPermissions is not empty. The plugin stays out of runs until POST .../enable." },
   }),

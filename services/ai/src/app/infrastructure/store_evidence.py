@@ -7,6 +7,7 @@ from uuid import UUID
 from app.db import NotFoundError
 from app.domain.entities import CareerEvidence, Source
 from app.domain.pagination import Cursor, Page, PageRequest
+from app.domain.sensitive_values import removal_reason
 from app.infrastructure.files import delete_object, put_object, stored_bytes
 from app.infrastructure.store_common import Conds, Store, like_contains, list_page, to_model
 from app.jsonutil import dump
@@ -66,13 +67,13 @@ class EvidenceStore(Store):
 _DROP_ORIGINAL = """WITH changed AS (
     UPDATE sources SET object_key = $3, sha256 = $4, size = $5, mime_type = 'text/plain', page_count = NULL,
       file_name = regexp_replace(file_name, '[.][^.]{1,5}$', '') || '.txt', ocr_text = NULL,
-      original_removed = 'RESIDENT_NUMBER'
+      original_removed = $6, masked_kinds = $7::text[]
     WHERE user_id = $1 AND object_key = $2 RETURNING id),
   binned AS (
     UPDATE material_bin SET snapshot = snapshot || jsonb_build_object('object_key', $3::text, 'sha256', $4::text,
       'size', $5::bigint, 'mime_type', 'text/plain', 'page_count', NULL, 'ocr_text', NULL,
       'file_name', regexp_replace(snapshot->>'file_name', '[.][^.]{1,5}$', '') || '.txt',
-      'original_removed', 'RESIDENT_NUMBER')
+      'original_removed', $6::text, 'masked_kinds', to_jsonb($7::text[]))
     WHERE user_id = $1 AND kind = 'file' AND snapshot->>'object_key' = $2),
   queued AS (INSERT INTO file_purges (object_key) VALUES ($2) ON CONFLICT (object_key) DO NOTHING)
   SELECT EXISTS (SELECT 1 FROM application_files WHERE object_key = $2)
@@ -99,8 +100,8 @@ class SourceStore(Store):
             "UPDATE sources SET ocr_text = $3 WHERE id = $1 AND user_id = $2",
             id_, user_id, text)
 
-    async def drop_original(self, user_id: UUID, id_: UUID, masked: str) -> None:
-        """The original holds a registration number: every row and bin entry of the user that points at it now holds
+    async def drop_original(self, user_id: UUID, id_: UUID, masked: str, kinds: list[str]) -> None:
+        """The original holds a sensitive number or a file: every row and bin entry of the user that points at it now holds
         its masked text as a .txt, and the original is deleted. A copy already sent with an application stays."""
         row = await self.one("SELECT object_key FROM sources WHERE id = $1 AND user_id = $2", id_, user_id)
         data = masked.encode()
@@ -108,7 +109,8 @@ class SourceStore(Store):
         key = f"sources/{user_id}/sha256/{sha}"
         await self.q().execute("DELETE FROM file_purges WHERE object_key = $1", key)
         await put_object(key, data, "text/plain")
-        in_use = await self.q().fetchval(_DROP_ORIGINAL, user_id, row["object_key"], key, sha, len(data))
+        in_use = await self.q().fetchval(
+            _DROP_ORIGINAL, user_id, row["object_key"], key, sha, len(data), removal_reason(kinds), kinds or None)
         if not in_use:
             await delete_object(row["object_key"])
 
@@ -138,7 +140,7 @@ class AttachmentStore(Store):
     """Files a company attached to its chat."""
 
     async def drop_original(self, attachment_id: UUID, masked: str) -> None:
-        """The file holds a registration number: the row now holds its masked text as a .txt, the file is deleted."""
+        """The file holds a number or a file: the row now holds its masked text as a .txt, the file is deleted."""
         row = await self.q().fetchrow(
             "SELECT object_key, conversation_id FROM conversation_attachments WHERE id = $1",
             attachment_id)

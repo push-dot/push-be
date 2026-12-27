@@ -6,6 +6,7 @@ import { revokeAll, userById } from "./auth.ts";
 import { bindIdentity, checkPhoneCode, codeOf, consumePhoneCode, hasSocial, phoneOf, taken } from "./phone-auth.ts";
 import { MAIL_COOLDOWN_SEC, checkMailCode, emailOf, sendMailCode } from "./mail-code.ts";
 import { readObject } from "./recruiting-shared.ts";
+import { signedInState } from "./signed-in-state.ts";
 
 // Where an employer reaches a personal applicant: a phone checked by SMS and an email checked by a mail code.
 const CONTACT_PATH = "/api/v1/me/contact";
@@ -28,8 +29,8 @@ const COPY_DOCUMENTS = `WITH d AS (
     INSERT INTO document_versions (id, user_id, document_id, application_id, number, content, blocks, change_note, quality, created_at)
     SELECT d.vid, $2, d.nid, NULL, 1, v.content, v.blocks, '', v.quality, $3 FROM d JOIN document_versions v ON v.id = d.latest_version_id
   ), files AS (
-    INSERT INTO sources (id, user_id, file_name, mime_type, size, sha256, path, status, created_at, page_count, origin, object_key, doc_kind, original_removed, text_quality, ocr_text)
-    SELECT gen_random_uuid(), $2, s.file_name, s.mime_type, s.size, s.sha256, s.path, s.status, $3, s.page_count, s.origin, s.object_key, s.doc_kind, s.original_removed, s.text_quality, s.ocr_text
+    INSERT INTO sources (id, user_id, file_name, mime_type, size, sha256, path, status, created_at, page_count, origin, object_key, doc_kind, original_removed, masked_kinds, text_quality, ocr_text)
+    SELECT gen_random_uuid(), $2, s.file_name, s.mime_type, s.size, s.sha256, s.path, s.status, $3, s.page_count, s.origin, s.object_key, s.doc_kind, s.original_removed, s.masked_kinds, s.text_quality, s.ocr_text
     FROM sources s WHERE s.user_id = $1 RETURNING id
   )
   SELECT (SELECT count(*) FROM docs) AS documents, (SELECT count(*) FROM files) AS files`;
@@ -115,7 +116,7 @@ const verifyPhone = async (ctx: Ctx): Promise<Response> => {
   if (!other) {
     await consumePhoneCode(ctx, codeId);
     await setPhone(ctx, phone);
-    return data(200, { phone }, ctx.rid);
+    return data(200, { phone, ...await signedInState(ctx, ctx.user.id) }, ctx.rid);
   }
   // Not a security boundary (phone login already opens that account): copy only when the SMS proves the same login, so documents never land in a different person's account.
   const merged = canMoveDocuments ? await userById(ctx, other) : null;
@@ -133,7 +134,8 @@ const verifyPhone = async (ctx: Ctx): Promise<Response> => {
     await setPhone(tx, phone);
     return rows;
   });
-  return data(200, { phone, moved: { documents: Number(copied?.documents ?? 0), files: Number(copied?.files ?? 0) } }, ctx.rid);
+  const moved = { documents: Number(copied?.documents ?? 0), files: Number(copied?.files ?? 0) };
+  return data(200, { phone, moved, ...await signedInState(ctx, ctx.user.id) }, ctx.rid);
 };
 
 const sendEmail = async (ctx: Ctx): Promise<Response> => {

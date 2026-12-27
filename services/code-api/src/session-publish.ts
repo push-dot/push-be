@@ -1,3 +1,4 @@
+import { maskSensitiveNumbers } from "../../../packages/contracts/src/sensitive-numbers.ts";
 import { MAX_BODY, MAX_TITLE, coreActions, presentAction, sameProposal, targetUrl } from "./actions.ts";
 import type { Action, ActionDraft, ActionTarget, MergeDetails } from "./actions.ts";
 import type { BlobBucket } from "./blobs.ts";
@@ -138,7 +139,7 @@ export async function approveAction(deps: PublishDeps, sessionId: string, userId
       if (tried !== action) {await deps.store.updateAction({ ...action, triedAt: since }, ["PENDING"]);}
       throw error;
     }
-    const failure = { code: "GITHUB_CALL_FAILED", message: error instanceof HttpError ? error.message.slice(0, 500) : "the GitHub call failed" };
+    const failure = { code: "GITHUB_CALL_FAILED", message: error instanceof HttpError ? maskSensitiveNumbers(error.message).slice(0, 500) : "the GitHub call failed" };
     await deps.store.updateAction({ ...tried, status: "FAILED", error: failure, idempotencyKey: key || null, decidedAt: deps.now().toISOString() }, ["PENDING"]);
     throw new HttpError(502, "GITHUB_CALL_FAILED", failure.message);
   }
@@ -175,8 +176,9 @@ export async function propose(deps: PublishDeps, sessionId: string, draft: Actio
   const session = await deps.store.getSession(sessionId);
   const repo = session?.repoFullName;
   if (!session || !repo) {return { refused: "REPO_REQUIRED" };}
-  const title = draft.title?.trim() ? draft.title.trim().slice(0, MAX_TITLE) : null;
-  const body = draft.body?.trim() ? draft.body.slice(0, MAX_BODY) : null;
+  // The model wrote both: they go to GitHub masked.
+  const title = draft.title?.trim() ? maskSensitiveNumbers(draft.title.trim()).slice(0, MAX_TITLE) : null;
+  const body = draft.body?.trim() ? maskSensitiveNumbers(draft.body).slice(0, MAX_BODY) : null;
   const prNumber = Number(/\/pull\/(\d+)/.exec(session.prUrl ?? "")?.[1]) || null;
   let target: ActionTarget;
   if (draft.type === "issue") {

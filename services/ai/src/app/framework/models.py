@@ -8,7 +8,7 @@ import httpx
 
 from app.domain import entities as ent
 from app.domain.plan_levers import openrouter_route
-from app.framework import model_http
+from app.framework import model_http, outgoing
 from app.framework.flag import use_langchain
 from app.framework.permit import AiPermit
 from app.framework.prompts import render_messages
@@ -53,6 +53,23 @@ def _asking_model() -> type[ChatOpenAI]:
         _permit: AiPermit = PrivateAttr()
         # Request id -> model, for each request that started to answer and did not report its usage (GateModel._open).
         _unreported: dict[str, str] | None = PrivateAttr(default=None)
+        # Request id -> what of its streamed answer is still held back.
+        _streams: dict[str, outgoing.StreamChunks] = PrivateAttr(default_factory=dict)
+
+        def _get_request_payload(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+            """The last step before a request leaves: a new body, the caller's messages stay as they are."""
+            return outgoing.masked_body(super()._get_request_payload(*args, **kwargs))
+
+        def _masked_chunk(self, chunk: dict[str, Any]) -> dict[str, Any]:
+            choices = chunk.get("choices")
+            if not choices:
+                return chunk
+            key = str(chunk.get("id"))
+            stream = self._streams.setdefault(key, outgoing.StreamChunks())
+            first = stream.take(choices[0])
+            if choices[0].get("finish_reason"):
+                self._streams.pop(key, None)
+            return {**chunk, "choices": [first, *choices[1:]]}
 
         def _keep_cost(self, message: BaseMessage | None, usage: dict[str, Any] | None, request_id: str | None = None) -> None:
             if message is not None and usage:
@@ -62,7 +79,7 @@ def _asking_model() -> type[ChatOpenAI]:
                 message.response_metadata["billed_usd"] = [reported_cost(usage, self.model_name)]
 
         def _convert_chunk_to_generation_chunk(self, chunk: dict[str, Any], default_chunk_class: type, base_generation_info: dict[str, Any] | None) -> Any:
-            made = super()._convert_chunk_to_generation_chunk(chunk, default_chunk_class, base_generation_info)
+            made = super()._convert_chunk_to_generation_chunk(self._masked_chunk(chunk), default_chunk_class, base_generation_info)
             usage = chunk.get("usage")
             if self._unreported is not None and (request_id := chunk.get("id")):
                 if usage:
@@ -74,6 +91,11 @@ def _asking_model() -> type[ChatOpenAI]:
 
         def _create_chat_result(self, response: Any, generation_info: dict[str, Any] | None = None) -> Any:
             result = super()._create_chat_result(response, generation_info)
+            from langchain_core.outputs import ChatGeneration
+
+            result.generations = [
+                ChatGeneration(message=outgoing.masked_message(made.message), generation_info=made.generation_info)
+                for made in result.generations]
             for generation in result.generations:
                 request_id = response.get("id") if isinstance(response, dict) else getattr(response, "id", None)
                 self._keep_cost(generation.message, (result.llm_output or {}).get("token_usage"), request_id)

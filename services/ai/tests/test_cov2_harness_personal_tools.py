@@ -445,6 +445,68 @@ async def test_edit_document_without_a_change_tells_the_model_and_opens_no_card(
     assert out == {"error": "NOTHING_TO_CHANGE"}
 
 
+class _NoDocs:
+    def __init__(self, err=None):
+        self.err = err
+
+    async def get(self, user_id, doc_id):
+        from app.domain.errors import not_found
+
+        raise self.err or not_found()
+
+
+class _SourceRows:
+    """fetchrow records a sources lookup. execute is never part of a refusal."""
+
+    def __init__(self, row):
+        self.row = row
+        self.calls: list[tuple] = []
+
+    def q(self):
+        return self
+
+    async def fetchrow(self, sql, *args):
+        if "FROM sources" not in sql:
+            pytest.fail(sql)
+        self.calls.append(args)
+        return self.row
+
+    async def execute(self, sql, *args):
+        pytest.fail(sql)
+
+
+@pytest.mark.parametrize("mode", ["ALWAYS_ASK", "AUTO"])
+@pytest.mark.parametrize(("case", "row"), [("file", {"?column?": 1}), ("missing", None), ("internal", None)])
+async def test_an_uploaded_file_is_refused_before_a_card(monkeypatch, mode, case, row):
+    from app.domain.errors import DomainError
+
+    async def _no_apply(*_args, **_kwargs):
+        pytest.fail("apply")
+
+    monkeypatch.setattr(document_tools, "interrupt", lambda payload: pytest.fail("card"))
+    monkeypatch.setattr(document_tools, "emit", lambda event: pytest.fail("emit"))
+    monkeypatch.setattr(document_tools, "apply_edit", _no_apply)
+    doc_id = uuid4()
+    err = DomainError(500, "INTERNAL", "x") if case == "internal" else None
+    db = _SourceRows(row)
+    out = await _run(
+        "edit_document",
+        {"document_id": str(doc_id), "before": "이전", "after": "이후"},
+        _ctx(db, mode),
+        svc=SimpleNamespace(document_svc=_NoDocs(err)),
+    )
+    if case == "file":
+        assert out["error"] == "UPLOADED_FILE_READ_ONLY"
+        assert out["sourceId"] == str(doc_id)
+        assert "새 서류" in out["note"]
+        assert db.calls == [(doc_id, UUID(USER))]
+    elif case == "missing":
+        assert out == {"error": "NOT_FOUND"}
+    else:
+        assert out == {"error": "INTERNAL"}
+        assert db.calls == []
+
+
 async def test_an_edit_with_a_number_from_nowhere_is_sent_back_before_any_card(monkeypatch):
     monkeypatch.setattr(
         document_tools, "interrupt", lambda payload: pytest.fail("no card for an invented number"))

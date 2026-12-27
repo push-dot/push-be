@@ -12,7 +12,7 @@
 # QUEUE_BACKEND=postgres rolls back to the in-process FOR UPDATE SKIP LOCKED poller in both: push-bot
 # claims the personal conversations' chat_jobs, push-agent a company's.
 # Do not set CF_WORKER or CHAT_EXECUTOR=workflow on this host.
-# Memory: limits sum to 5,888 MB (tmpfs counts against each limit). The table is in README.md.
+# Memory: limits sum to 7,088 MB (tmpfs counts against each limit). The table is in README.md.
 # bin/check-compose rejects docker.sock, privileged, host namespaces and Dokploy in the
 # rendered config; CI and the VPS deploy both run it. Every image is pinned by digest
 # (check-compose rejects a bare tag); Dependabot proposes bumps.
@@ -294,6 +294,9 @@ services:
       QUEUE_CONCURRENCY: ${AI_WORKER_CONCURRENCY:-10}
       # One pool slot per concurrent job; an explicit DB_POOL_MAX_SIZE below the concurrency would starve jobs.
       DB_POOL_MAX_SIZE: ${DB_POOL_MAX_SIZE:-${AI_WORKER_CONCURRENCY:-10}}
+      PICTURE_READER_FROM: ${PICTURE_READER_FROM:-}
+      PICTURE_READER_URL: http://picture-reader:8080
+      READER_SHARED_SECRET: ${INTERNAL_API_SECRET:?INTERNAL_API_SECRET is required}
     volumes:
       - ai-data:/data
     depends_on:
@@ -301,6 +304,7 @@ services:
     networks:
       - edge
       - push-internal
+      - reader
     expose:
       - "8080"
 
@@ -343,6 +347,9 @@ services:
       <<: *ai-env
       QUEUE_GROUP: ingest
       QUEUE_CONCURRENCY: ${INGEST_WORKER_CONCURRENCY:-2}
+      PICTURE_READER_FROM: ${PICTURE_READER_FROM:-}
+      PICTURE_READER_URL: http://picture-reader:8080
+      READER_SHARED_SECRET: ${INTERNAL_API_SECRET:?INTERNAL_API_SECRET is required}
     volumes:
       - ai-data:/data:ro
     depends_on:
@@ -350,6 +357,7 @@ services:
       - embed
     networks:
       - push-internal
+      - reader
 
   notify-worker:
     <<: *bot-image
@@ -371,6 +379,30 @@ services:
       - redis
     networks:
       - push-internal
+
+  # Reads the text in pictures (services/picture-reader). Its only network is the one it shares with the two that ask it.
+  picture-reader:
+    <<: *hardened
+    build:
+      context: ../..
+      dockerfile: services/picture-reader/Dockerfile
+      provenance: "disabled=true"
+      sbom: false
+    image: picture-reader:local
+    user: "10001:10001"
+    # No swap, and the last in line for the processor: reading a picture must not slow the chats.
+    mem_limit: 1200m
+    memswap_limit: 1200m
+    cpus: 1.0
+    cpu_shares: 256
+    pids_limit: 128
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    environment:
+      READER_SHARED_SECRET: ${INTERNAL_API_SECRET:?INTERNAL_API_SECRET is required}
+      READ_SECONDS: ${READ_SECONDS:-}
+    networks:
+      - reader
 
   redis:
     <<: *hardened
@@ -483,5 +515,9 @@ networks:
   # embed alone, so the test server's workers can use the production TEI embed without
   # joining push-internal (Redis, production workers). No other service attaches here.
   embed-shared:
+    driver: bridge
+    internal: true
+  # picture-reader alone with push-bot and ingest-worker. No published port.
+  reader:
     driver: bridge
     internal: true

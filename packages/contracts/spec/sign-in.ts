@@ -3,7 +3,7 @@ import {
   get, post, ref, nullable, obj, str, int, bool, uuid, dateTime, enumOf, body, ok, noContent, redirect, pathParam, query,
   accountType, companyRole, tokenParam,
 } from "./shared.ts";
-import { accepted, email, notModified } from "./account.ts";
+import { accepted, email, notModified, profilePublic, signedInState } from "./account.ts";
 
 const password: Schema = { type: "string", minLength: 8, maxLength: 128, description: "8 to 128 code points" };
 const restored: Schema = { ...bool, description: "True when this sign-in canceled a requested account deletion; stays true for sign-ins in the 10 minutes after it." };
@@ -73,9 +73,9 @@ export const routes: Array<Route> = [
     summary: "Apple native identity token",
     auth: "public",
     description: "Verifies an identity token from expo-apple-authentication. Audience is the iOS bundle id. The nonce claim is the lowercase hex SHA-256 of the raw nonce. A linked identity returns AuthTokens. First login creates a personal account without a phone and returns AuthTokens (created=true); the phone is asked for at apply time. Does not join an existing account by email. fullName is optional; Apple sends it only on the first authorization, and a new account takes it as its name. 503 NOT_CONFIGURED when APPLE_BUNDLE_ID is empty. 502 PROVIDER_ERROR when JWKS fetch fails. 401 TOKEN_EXPIRED when the identity token is expired. 409 EMAIL_TAKEN (details.accountType) when that Apple subject is already an EMPLOYER.",
-    body: body(obj({ identityToken: str, nonce: str, fullName: obj({ givenName: str, familyName: str }, []) }, ["identityToken", "nonce"])),
+    body: body(obj({ identityToken: str, nonce: str, fullName: obj({ givenName: str, familyName: str }, []), profilePublic }, ["identityToken", "nonce"])),
     responses: {
-      200: ok(ref("SignInTokens")),
+      200: ok(ref("SignInState")),
     },
   }),
   post("core", "/api/v1/auth/exchange", {
@@ -83,9 +83,9 @@ export const routes: Array<Route> = [
     summary: "Exchange OAuth code for tokens",
     auth: "public",
     description: "A linked personal identity returns AuthTokens and creates no user. First personal Google, GitHub, or Apple login creates a personal account without a phone and returns AuthTokens (created=true); an email already used by another account is left off the new one. Employer login still creates or joins by email. Apple does not join an existing account by email. 400 EMAIL_NOT_VERIFIED when a new Google or GitHub email is not verified. 409 EMAIL_TAKEN (details.accountType) when the identity, or an employer email, belongs to the other account type. Clears a pending account deletion on session issue.",
-    body: body(obj({ code: str, codeVerifier: str })),
+    body: body(obj({ code: str, codeVerifier: str, profilePublic }, ["code", "codeVerifier"])),
     responses: {
-      200: ok(ref("SignInTokens")),
+      200: ok(ref("SignInState")),
     },
   }),
   post("core", "/api/v1/auth/refresh", {
@@ -246,6 +246,7 @@ export const routes: Array<Route> = [
     body: body(obj({
       phone: { type: "string", pattern: String.raw`^\+[1-9]\d{7,14}$` },
       code: { type: "string", pattern: String.raw`^\d{6}$` },
+      profilePublic,
     }, ["phone", "code"])),
     responses: {
       200: ok(obj({
@@ -262,6 +263,7 @@ export const routes: Array<Route> = [
           companyId: nullable(uuid),
           companyRole: nullable(companyRole),
         }),
+        ...signedInState,
       }, ["accessToken", "refreshToken", "expiresIn", "created", "restored", "user"])),
     },
   }),
@@ -282,4 +284,5 @@ export const schemas = {
   }),
   AuthTokens: obj(authTokens),
   SignInTokens: obj({ ...authTokens, restored }),
+  SignInState: obj({ ...authTokens, restored, ...signedInState }, ["accessToken", "refreshToken", "expiresIn", "restored", "user"]),
 } satisfies Record<string, Schema>;

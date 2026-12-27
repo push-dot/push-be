@@ -486,6 +486,41 @@ async def test_attachment_payload_without_a_number_keeps_the_file(monkeypatch):
     assert attachments.dropped == []
 
 
+async def test_attachment_payload_drops_the_original_when_a_file_is_inside(monkeypatch):
+    async def holds(_data):
+        return True
+
+    attachment_id = uuid4()
+    ingest, attachments = attachment_handler(
+        monkeypatch, AttachmentQuery({"mime_type": "application/pdf", "object_key": "k"}), "번호 없는 이력서")
+    monkeypatch.setattr("app.workers.handlers.ingest.pdf_holds_files", holds)
+    assert await ingest(ctx({"attachmentId": str(attachment_id)})) == {"checked": True}
+    assert attachments.dropped == [(attachment_id, "번호 없는 이력서")]
+
+
+async def test_source_payload_drops_an_original_with_a_file_inside(monkeypatch):
+    dropped = []
+
+    async def fake_read(_conn, _source_id):
+        return {"user_id": USER, "text": "이력서 본문", "text_quality": "READABLE", "holds_files": True, "kinds": []}
+
+    class Sources:
+        def __init__(self, _db):
+            pass
+
+        async def drop_original(self, *args):
+            dropped.append(args)
+
+        async def set_text_quality(self, *args):
+            pass
+
+    monkeypatch.setattr("app.workers.handlers.ingest.read_source", fake_read)
+    monkeypatch.setattr("app.workers.handlers.ingest.SourceStore", Sources)
+    ingest, _ingestor = handler(Query(sources={SOURCE: (USER, "")}))
+    await ingest(ctx({"sourceId": str(SOURCE)}))
+    assert dropped == [(USER, SOURCE, "이력서 본문", [])]
+
+
 async def test_an_unreadable_attachment_pdf_is_not_checked(monkeypatch):
     ingest, attachments = attachment_handler(
         monkeypatch, AttachmentQuery({"mime_type": "application/pdf", "object_key": "k"}),

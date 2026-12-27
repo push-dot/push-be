@@ -55,6 +55,8 @@ export const ACT_AS_ROUTES: ReadonlyArray<readonly [RegExp, ReadonlySet<string>]
   [/^\/api\/v1\/internal\/code-runs\/lost$/, new Set(["POST"])],
   // Code attachments: code-api asks what an attached PDF holds (pdf-check.ts).
   [/^\/api\/v1\/internal\/pdf-check$/, new Set(["POST"])],
+  // The same for an attached picture (picture-check.ts).
+  [/^\/api\/v1\/internal\/picture-mask$/, new Set(["POST"])],
   // Code pushes: code-api tells the session owner a run ended or an action waits (routes/code-notifications.ts).
   [/^\/api\/v1\/internal\/notifications\/code$/, new Set(["POST"])],
   // Code publishes: code-api files a published project as a career evidence draft (routes/code-evidence.ts).

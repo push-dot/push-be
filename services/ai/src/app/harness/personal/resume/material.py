@@ -10,11 +10,12 @@ import json
 import logging
 import os
 import re
+import unicodedata
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any, cast
 from uuid import UUID
 
-from app.harness.personal.resume.subject import own_material, turn_links
+from app.harness.personal.resume.subject import _DOCUMENT, own_material, turn_links
 from app.harness.reply_lang import named_document_language
 from app.ingest.web_page import fetch_page_text
 from app.rag.readers import DOCX
@@ -54,6 +55,15 @@ _UPLOADED_RESUMES = (
     "AND (mime_type = 'application/pdf' OR mime_type = $2 OR mime_type LIKE 'text/%') "
     "AND source_unread_reason(user_id, mime_type, text_quality, COALESCE(ocr_text, '')) IS NULL "
     "ORDER BY sha256, created_at DESC LIMIT 2"
+)
+# The files of the library a flow can read, newest first: the same checks as an attached file.
+_LIBRARY_FILES = (
+    "SELECT id, file_name FROM sources WHERE user_id = $1 AND origin IN ('UPLOAD', 'AI') "
+    "AND connection_consented(user_id, origin) "
+    "AND (mime_type = 'application/pdf' OR mime_type = $2 OR mime_type LIKE 'text/%' "
+    "OR COALESCE(ocr_text, '') <> '') "
+    "AND source_unread_reason(user_id, mime_type, text_quality, COALESCE(ocr_text, '')) IS NULL "
+    "ORDER BY created_at DESC, id DESC LIMIT 200"
 )
 
 
@@ -185,3 +195,41 @@ async def uploaded_resume(db: DB | None, user_id: object) -> list[str]:
     except Exception:
         logging.getLogger(__name__).warning("uploaded resume not read", exc_info=True)
         return []
+
+
+async def library_files(db: DB | None, user_id: object) -> list[tuple[str, str]] | None:
+    """(id, file name) of the files a flow can read, or None when they could not be looked up."""
+    if db is None:
+        return None
+    try:
+        rows = await db.q().fetch(_LIBRARY_FILES, UUID(str(user_id)), DOCX)
+        return [(str(row["id"]), str(row["file_name"] or "")) for row in rows]
+    except Exception:
+        logging.getLogger(__name__).warning("library not read", exc_info=True)
+        return None
+
+
+def _letters(text: str) -> int:
+    return sum(char.isalnum() for char in text)
+
+
+def named_files(text: str, files: list[tuple[str, str]]) -> list[str]:
+    """The ids of the files whose exact name stands in the text. Without its ending a name counts only
+    when it says more than the kind of document: "이력서" alone is a word, not the file 이력서.pdf."""
+    names: list[tuple[str, str]] = []
+    for file_id, raw in files:
+        name = unicodedata.normalize("NFC", raw).casefold().strip()
+        stem = name.rsplit(".", 1)[0].strip()
+        if name:
+            names.append((name, file_id))
+        if stem != name and _letters(stem) >= 4 and _letters(_DOCUMENT.sub("", stem)) >= 2:
+            names.append((stem, file_id))
+    said = unicodedata.normalize("NFC", text).casefold()
+    found: list[str] = []
+    # Longest first, and a name that was found is taken out: "보고서 2" must not find "보고서" as well.
+    for name, file_id in sorted(names, key=lambda item: -len(item[0])):
+        said, hits = re.subn(
+            rf"(?<![0-9a-z가-힣_\-/.]){re.escape(name)}(?![0-9a-z_\-]|\.[0-9a-z])", "\n", said)
+        if hits and file_id not in found:
+            found.append(file_id)
+    return found

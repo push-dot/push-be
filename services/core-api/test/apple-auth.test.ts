@@ -483,6 +483,18 @@ test("an identity token logs in once", async () => {
   assert.equal((await errOf(replay)).error.code, "UNAUTHENTICATED");
 });
 
+test("a resident number in the name Apple hands over is masked before the account is made", async () => {
+  prepare();
+  const db = createDb();
+  const res = await handle(new Request("https://core.example/api/v1/auth/apple/native", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ identityToken: signJwt(claims()), nonce: NONCE, fullName: { givenName: "900101-1234567", familyName: "Kim" } }),
+  }), env(), deps(db));
+  assert.equal(res.status, 200);
+  assert.match(String(db.users[0]?.display_name), /900101-1\*{6}/);
+});
+
 test("account deletion revokes the apple grant with the Push Bot id", async () => {
   const calls: Array<{ url: string; form: URLSearchParams }> = [];
   const fetchImpl: typeof fetch = async (input, init) => {

@@ -37,8 +37,8 @@ from app.harness.status import job_of, tool_status, waiting, waiting_text, worki
 from app.harness.tool_events import _open_calls, _parts, _tool_command, _tool_event, _utc_now
 from app.harness.tools import call_retrying, emit, write_done
 from app.harness.turn import _CAP, _dictated
-from app.harness.turn_context import _call_key, _context
-from app.harness.turn_notes import _CAP_NOTE, _REPEAT_NOTE
+from app.harness.turn_context import _call_key, _context, upload_refused
+from app.harness.turn_notes import _ANSWER_FIRST, _CAP_NOTE, _REPEAT_NOTE
 from app.harness.write_gate import (
     _after_card,
     _audit_intent,
@@ -151,6 +151,15 @@ async def _refused(deps: GraphDeps, state: HarnessState, one: One) -> Command[An
     """A write that may not run at all."""
     tool, args, call_id, summary, tier, meta, used, mode, _source = one
     tool_tier = (meta or {}).get("tier")
+    if tool.name == "start_document" and upload_refused(state.get("messages") or []):
+        # No card and no failed line: the person first hears why the file stays as it is.
+        held = {"error": "ANSWER_FIRST", "message": _ANSWER_FIRST}
+        return _tool_command(
+            state,
+            [ToolMessage(content=json.dumps(held, ensure_ascii=False), tool_call_id=call_id)],
+            {call_id},
+            tool_calls_used=used + 1,
+        )
     if tool_tier not in (Tier.READ, Tier.EXTERNAL_READ):
         placeholders = _placeholders(args, _given_text(state))
         if placeholders:

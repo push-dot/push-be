@@ -1,3 +1,4 @@
+import { maskSensitiveNumbersInJson } from "../../../packages/contracts/src/sensitive-numbers.ts";
 import { MAX_PROPOSALS } from "./actions.ts";
 import type { ActionDraft } from "./actions.ts";
 import { isJsonObject } from "./http.ts";
@@ -108,7 +109,7 @@ export async function proposeActions(sandbox: Sandbox, input: RunInput, signal: 
   const propose = input.proposeAction;
   if (!propose) {return 0;}
   const read = await collect(sandbox, ["bash", "-c", `test -f ${ACTIONS_FILE} && cat ${ACTIONS_FILE} || true`], { cwd: WORKSPACE, env: { PATH }, signal }, scrub);
-  const drafts = read.lines.map(actionDraftOf).filter((draft): draft is ActionDraft => draft !== null).slice(0, MAX_PROPOSALS);
+  const drafts = read.lines.map((line) => actionDraftOf(maskSensitiveNumbersInJson(line))).filter((draft): draft is ActionDraft => draft !== null).slice(0, MAX_PROPOSALS);
   let created = 0;
   for (const draft of drafts) {
     const proposal = await propose(draft);

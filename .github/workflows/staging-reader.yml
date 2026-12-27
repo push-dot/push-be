@@ -1,0 +1,72 @@
+# Starts or stops the picture reader on the test server (infra/vps/bin/push-deploy, verb "reader").
+# The reader is not part of a normal deploy. A skipped start is not a successful proof. This log is public.
+name: Staging reader
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: Start or stop the picture reader
+        required: true
+        type: choice
+        options: [start, stop]
+      minutes:
+        description: Minutes it runs, for start (1 to 180)
+        required: true
+        type: string
+        default: "30"
+
+permissions:
+  contents: read
+
+jobs:
+  reader:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    environment: staging
+    # The group of the staging deploy (ci.yml): never while one runs, and it is not cancelled.
+    concurrency:
+      group: deploy-staging
+      cancel-in-progress: false
+    env:
+      STAGE: staging
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Start or stop the reader
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_SSH_HOST_KEY: ${{ vars.VPS_SSH_HOST_KEY }}
+          ACTION: ${{ inputs.action }}
+          MINUTES: ${{ inputs.minutes }}
+        run: |
+          set -euo pipefail
+          # shellcheck source=.github/scripts/ssh-vps.sh
+          . .github/scripts/ssh-vps.sh
+          # Connects first, with retries. The call that starts or stops the reader is sent once.
+          ssh_vps staging ps >/dev/null
+          set +e
+          if [ "$ACTION" = start ]; then
+            SSH_VPS_ATTEMPTS=1 ssh_vps staging reader start "$MINUTES" | tee "$RUNNER_TEMP/reader.log"
+          else
+            SSH_VPS_ATTEMPTS=1 ssh_vps staging reader stop | tee "$RUNNER_TEMP/reader.log"
+          fi
+          status=${PIPESTATUS[0]}
+          set -e
+          tail -n 1 "$RUNNER_TEMP/reader.log" >"$RUNNER_TEMP/reader.last"
+          if grep -qx 'reader: skipped (memory)' "$RUNNER_TEMP/reader.last" || grep -qx 'reader: skipped (deploy)' "$RUNNER_TEMP/reader.last"; then
+            echo "reader result: skipped"
+            echo "::error::the reader was skipped, so this is not a proof"
+            exit 1
+          fi
+          if [ "$status" != 0 ]; then
+            echo "::error::the reader did not finish"
+            exit "$status"
+          fi
+          if grep -qx 'reader: started' "$RUNNER_TEMP/reader.last" || grep -qx 'reader: stopped' "$RUNNER_TEMP/reader.last"; then
+            exit 0
+          fi
+          echo "::error::the reader did not finish"
+          exit 1

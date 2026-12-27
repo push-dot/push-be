@@ -8,6 +8,7 @@ import httpx
 
 from app.domain import entities as ent
 from app.domain.plan_levers import openrouter_route
+from app.framework import outgoing
 from app.framework.models import reported_cost
 from app.framework.provider_failure import ProviderHttpError
 
@@ -18,7 +19,7 @@ if TYPE_CHECKING:
 def completion_body(
         model: str, messages: list[dict[str, Any]], reasoning: str = "", *, vision: bool = False) -> dict[str, Any]:
     route = openrouter_route(model, vision=True) if vision else openrouter_route(model)
-    body = {"model": model, "messages": messages, **route}
+    body = {"model": model, "messages": outgoing.masked_body(messages), **route}
     if reasoning:
         body["reasoning"] = {"effort": reasoning}
     return body
@@ -109,7 +110,7 @@ class OpenAIClient:
         if not body.get("choices"):
             raise ValueError("openai returned no choices")
         return ent.AICompletion(
-            text=body["choices"][0]["message"]["content"],
+            text=outgoing.masked_body(body["choices"][0]["message"]["content"]),
             input_tokens=(body.get("usage") or {}).get("prompt_tokens", 0),
             output_tokens=(body.get("usage") or {}).get("completion_tokens", 0),
             usage=_usage(body.get("usage") or {}, model))
@@ -139,6 +140,7 @@ class OpenAIClient:
                 msg = (body.get("error") or {}).get("message") or \
                     f"openai status {resp.status_code}"
                 raise ProviderHttpError(resp.status_code, msg, _request_id(resp))
+            written = outgoing.StreamText()
             async for line in resp.aiter_lines():
                 if not line.startswith("data:"):
                     continue
@@ -152,8 +154,10 @@ class OpenAIClient:
                     if c.get("finish_reason"):
                         usage["finish"] = c["finish_reason"]
                     delta = (c.get("delta") or {}).get("content")
-                    if delta:
-                        yield delta
+                    if delta and (ready := written.feed(delta)):
+                        yield ready
+            if rest := written.end():
+                yield rest
 
     async def aclose(self) -> None:
         await self._client.aclose()

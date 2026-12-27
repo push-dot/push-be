@@ -4,12 +4,14 @@
  * answers carry a model key and a repository token that must not cross it.
  */
 
+import { checkedKinds } from "../../../packages/contracts/src/sensitive-kinds.ts";
+import type { SensitiveKind } from "../../../packages/contracts/src/sensitive-numbers.ts";
 import { isNotRead } from "../../../packages/contracts/src/upload-messages.ts";
 import type { NotRead } from "../../../packages/contracts/src/upload-messages.ts";
 import { errorForLog } from "./error-log.ts";
 import { HttpError, base64Of, isJsonObject } from "./http.ts";
 import type { Json, JsonObject } from "./http.ts";
-import { sendCore } from "./push-app.ts";
+import { sendCore } from "./core-call.ts";
 import type { Instance } from "./sandbox.ts";
 import type { ToolEnv } from "./session-values.ts";
 
@@ -112,8 +114,9 @@ export interface PdfCheck {
   readable: boolean;
   /** At least one page is a picture of text. */
   scannedPage: boolean;
-  /** The text with its registration number masked; null when it holds none. */
+  /** The text to keep instead of the file, its numbers masked: with a sensitive number or a file inside, else null. */
   maskedText: string | null;
+  kinds: Array<SensitiveKind>;
   /** Why the file was not read whole; null when it was. */
   notRead: NotRead | null;
 }
@@ -129,7 +132,32 @@ export async function checkPdf(tools: ToolEnv, userId: string, pdf: Uint8Array):
   if (typeof answer.readable !== "boolean" || typeof answer.scannedPage !== "boolean") {
     throw new HttpError(503, "TEMPORARILY_UNAVAILABLE", "the PDF could not be checked right now", { retryAfterSec: 5 });
   }
-  return { readable: answer.readable, scannedPage: answer.scannedPage, maskedText: typeof answer.text === "string" ? answer.text : null, notRead: isNotRead(answer.notRead) ? answer.notRead : null };
+  const maskedText = typeof answer.text === "string" ? answer.text : null;
+  const kinds = checkedKinds(answer.kinds, maskedText !== null && answer.holdsFiles !== true);
+  return { readable: answer.readable, scannedPage: answer.scannedPage, maskedText, kinds, notRead: isNotRead(answer.notRead) ? answer.notRead : null };
+}
+
+export interface PictureCheck {
+  state: "CLEAN" | "MASKED" | "NUMBER" | "UNREADABLE";
+  kinds: Array<SensitiveKind>;
+  /** The painted PNG, with MASKED. */
+  image: Uint8Array | null;
+}
+
+/** What an attached picture shows, read on Push's own server. No answer is a 503, so nothing unchecked is attached. */
+export async function checkPicture(tools: ToolEnv, userId: string, picture: Uint8Array): Promise<PictureCheck> {
+  let answer: JsonObject = {};
+  try {
+    answer = await postCore(tools, userId, "/api/v1/internal/picture-mask", { picture: base64Of(picture) });
+  } catch (error) {
+    console.error(`picture check failed: ${errorForLog(error)}`);
+  }
+  const { state } = answer;
+  const image = state === "MASKED" && typeof answer.image === "string" ? Uint8Array.from(atob(answer.image), (char) => char.charCodeAt(0)) : null;
+  if ((state !== "CLEAN" && state !== "MASKED" && state !== "NUMBER" && state !== "UNREADABLE") || (state === "MASKED" && !image)) {
+    throw new HttpError(503, "TEMPORARILY_UNAVAILABLE", "the picture could not be checked right now", { retryAfterSec: 5 });
+  }
+  return { state, image, kinds: checkedKinds(answer.kinds, false) };
 }
 
 /** What a push is about: how a run ended, or an action waiting for approval. */

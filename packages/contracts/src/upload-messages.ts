@@ -23,3 +23,15 @@ export const scannedPageMessage = (language: "ko" | "en"): string => SCANNED_PAG
 export const isNotRead = (value: unknown): value is NotRead => value === "LOCKED_OR_DAMAGED" || value === "TOO_LONG";
 
 export const notReadMessage = (reason: NotRead, language: "ko" | "en"): string => NOT_READ[reason][language];
+
+/** A picture the server read and does not keep: it shows a number, or its text could not be checked. */
+export const PICTURE_REFUSALS = {
+  PICTURE_HOLDS_NUMBER: {
+    ko: "사진에 주민등록번호나 카드 번호 같은 번호가 보여요. 번호를 가리고 다시 올려 주세요.",
+    en: "This picture shows a number, such as an ID or card number. Cover it and upload it again.",
+  },
+  PICTURE_NOT_READABLE: {
+    ko: "사진에 있는 글자를 확인하지 못했어요. 더 선명한 JPG나 PNG 사진으로 올려 주세요.",
+    en: "We couldn't check what is in this picture. Upload a sharper JPG or PNG.",
+  },
+} as const;

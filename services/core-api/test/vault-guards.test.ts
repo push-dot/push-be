@@ -6,6 +6,7 @@ import { asksForRefused, hasCardNumber, hasRrn, isRegistrable, normalizeDomain, 
 test("a 주민등록번호 is refused with and without the dash, and only with a real date and gender digit", () => {
   assert.equal(refusedValue("900101-1234567"), true);
   assert.equal(refusedValue("9001011234567"), true);
+  assert.equal(refusedValue("９００１０１－１２３４５６７"), true, "full-width digits");
   assert.equal(refusedValue("내 번호는 010203-4123456 입니다"), true);
   assert.equal(refusedValue("850315-5123456"), true, "a foreigner number has the same shape");
   assert.equal(hasRrn("901301-1234567"), false, "month 13");
@@ -49,8 +50,8 @@ test("a password in a chat text is replaced with four bullets", () => {
     ["password: s3cret!", "password: ••••"],
     ["PW=abcd1234", "PW=••••"],
     ["pw is Zxcv9876", "pw is ••••"],
-    ["900101-1234567 이게 내 번호", "•••• 이게 내 번호"],
-    ["카드 4111 1111 1111 1111 로 결제", "카드 •••• 로 결제"],
+    ["900101-1234567 이게 내 번호", "900101-1****** 이게 내 번호"],
+    ["카드 4111 1111 1111 1111 로 결제", "카드 **** **** **** 1111 로 결제"],
   ];
   for (const [input, want] of cases) {
     const got = scrubChatText(input);

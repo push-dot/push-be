@@ -31,8 +31,10 @@ const authRow = {
   created_at: "2026-01-02T03:04:05Z", token_expires_at: "2099-01-01T00:00:00Z",
 };
 
-type PdfAnswer = { readable: boolean; scannedPage: boolean; residentNumber: boolean; text: string | null; notRead: string | null };
+type PdfAnswer = { readable: boolean; scannedPage: boolean; residentNumber: boolean; kinds?: Array<string>; holdsFiles?: boolean; text: string | null; notRead: string | null };
 const READABLE_PDF: PdfAnswer = { readable: true, scannedPage: false, residentNumber: false, text: null, notRead: null };
+// What the AI service returns for a scan when the picture reader returns nothing: the check, unchanged.
+const READER_SILENT: PdfAnswer = { readable: false, scannedPage: true, residentNumber: false, kinds: [], holdsFiles: false, text: null, notRead: null };
 /** The AI service's answer about a PDF; null: it does not answer. */
 const pdfCheck = (answer: PdfAnswer | null, asked: Array<Request> = []): typeof fetch => async (input, init) => {
   asked.push(new Request(input, init));
@@ -99,7 +101,7 @@ test("source upload stores the bytes in R2, the key in postgres and enqueues an 
   assert.equal(res.status, 201);
   const body = await readJson<{ data: JsonObject }>(res);
   const sha = createHash("sha256").update(bytes).digest("hex");
-  assert.deepEqual(Object.keys(body.data), ["id", "fileName", "mimeType", "size", "sha256", "status", "textQuality", "originalRemovedReason", "jobId"]);
+  assert.deepEqual(Object.keys(body.data), ["id", "fileName", "mimeType", "size", "sha256", "status", "textQuality", "originalRemovedReason", "maskedKinds", "jobId"]);
   assert.equal(body.data.textQuality, "UNREADABLE", "12 characters are too few to read");
   assert.equal(body.data.originalRemovedReason, null);
   assert.equal(body.data.fileName, "cv.txt");
@@ -346,7 +348,7 @@ test("renaming a source trims the name, updates only the caller's upload and ret
   assert.equal(res.status, 200);
   assert.deepEqual((await readJson<{ data: unknown }>(res)).data, {
     id: E1, fileName: "김서준_이력서.pdf", mimeType: "application/pdf", size: 9, pageCount: 2,
-    textQuality: "UNKNOWN", originalRemovedReason: null, createdAt: "2026-10-04T00:00:00Z",
+    textQuality: "UNKNOWN", originalRemovedReason: null, maskedKinds: [], createdAt: "2026-10-04T00:00:00Z",
     origin: "UPLOAD", kind: "RESUME", company: null, postingTitle: null,
   });
   const update = calls.find((c) => c.sql.startsWith("UPDATE sources SET file_name"))!;
@@ -763,6 +765,30 @@ test("a PDF that cannot be checked is 503 and nothing is stored", async () => {
   nothingStored(out);
 });
 
+test("a phone scan is accepted with the date empty, with a reader answer, and when the reader did not answer", async () => {
+  const masked = `${SCAN_TEXT}\n900101-1******`;
+  const states: Array<[string, string, PdfAnswer]> = [
+    ["empty", "", READABLE_PDF],
+    ["answers", "2020-01-01", READABLE_PDF],
+    ["silent", "2020-01-01", READER_SILENT],
+  ];
+  for (const [name, from, answer] of states) {
+    for (const request of [scan(), scan({ residentNumberFound: "true", text: masked })]) {
+      resetLimits();
+      const [seen, bucket] = [new Array<Call>(), new MemoryBucket()];
+      const res = await handle(request, { ...env, FILES: bucket, PICTURE_READER_FROM: from }, { ...deps(seen), fetch: pdfCheck(answer) });
+      assert.equal(res.status, 201, name);
+    }
+  }
+});
+
+test("a phone scan without a number and no answer from the AI service is 503 and nothing is stored", async () => {
+  const out = await send(scan(), null);
+  assert.equal(out.status, 503);
+  assert.equal(out.body.error?.code, "TEMPORARILY_UNAVAILABLE");
+  nothingStored(out);
+});
+
 test("a scan the phone read is stored with its text and is readable at once", async () => {
   const out = await send(scan());
   assert.equal(out.status, 201);
@@ -770,7 +796,7 @@ test("a scan the phone read is stored with its text and is readable at once", as
   assert.equal(out.body.data?.originalRemovedReason, null);
   assert.equal(out.body.data?.mimeType, "application/pdf");
   assert.equal(out.body.data?.fileName, "경력증명서.pdf");
-  assert.deepEqual(stored(out.seen)?.params.slice(10), ["RESUME", "READABLE", SCAN_TEXT, 2, null]);
+  assert.deepEqual(stored(out.seen)?.params.slice(10), ["RESUME", "READABLE", SCAN_TEXT, 2, null, "[]"]);
   assert.deepEqual([...out.bucket.objects.values()].map((item) => item.bytes), [PDF_BYTES]);
 });
 
@@ -790,7 +816,7 @@ test("a number found by the phone, in the text or in the PDF leaves only the mas
     assert.equal(out.body.data?.fileName, "경력증명서.txt");
     assert.equal(out.body.data?.textQuality, "READABLE");
     assert.equal(out.body.data?.originalRemovedReason, "RESIDENT_NUMBER");
-    assert.deepEqual(stored(out.seen)?.params.slice(10), ["RESUME", "READABLE", null, null, "RESIDENT_NUMBER"]);
+    assert.deepEqual(stored(out.seen)?.params.slice(10), ["RESUME", "READABLE", null, null, "RESIDENT_NUMBER", '["RESIDENT_NUMBER"]']);
     assert.deepEqual([...out.bucket.objects.values()].map((item) => new TextDecoder().decode(item.bytes)), [text]);
   }
 });

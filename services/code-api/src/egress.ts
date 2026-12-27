@@ -4,8 +4,10 @@
  * Nothing is logged: not the key, headers or bodies.
  */
 
+import { maskSensitiveNumbers } from "../../../packages/contracts/src/sensitive-numbers.ts";
 import { isJsonObject } from "./http.ts";
 import type { JsonObject } from "./http.ts";
+import { maskedBody } from "./model-mask.ts";
 import { providerFor } from "./providers.ts";
 import { PROXIED_HOST } from "./sandbox.ts";
 import type { SessionNamespace } from "./types.ts";
@@ -31,6 +33,16 @@ export const ANSWER_PATH = "/internal/model-answer";
 
 /** True: a model answer arrived. False: OpenRouter refused the call with 402. */
 export type AnswerReport = (answered: boolean) => Promise<void>;
+
+/** A body of a path with no pin: masked string by string when it is JSON, as one text when it is not. */
+function maskedText(text: string): string {
+  try {
+    const parsed: unknown = JSON.parse(text);
+    return isJsonObject(parsed) ? JSON.stringify(maskedBody(parsed)) : maskSensitiveNumbers(text);
+  } catch {
+    return maskSensitiveNumbers(text);
+  }
+}
 
 /**
  * The request.url comes from the Host header the container controls, so protocol and host are checked before the key is added.
@@ -67,7 +79,7 @@ export async function forwardToOpenRouter(
     delete body.models;
     headers.delete("content-length");
     headers.set("content-type", "application/json");
-    const answer = await fetchImpl(new Request(request, { method: "POST", body: JSON.stringify(body), headers }));
+    const answer = await fetchImpl(new Request(request, { method: "POST", body: JSON.stringify(maskedBody(body)), headers }));
     // Told before the container gets the answer, so a later 402 finds it on record.
     if (answer.ok) {await recordAnswer();}
     if (answer.status !== 402) {return answer;}
@@ -75,7 +87,10 @@ export async function forwardToOpenRouter(
     return json(402, { error: { message: NO_FUNDS_MARK, code: 402 } });
   }
   // The upstream Response is returned as is, so an SSE stream is not buffered.
-  const passed = await fetchImpl(new Request(request, { headers }));
+  if (request.method === "POST") {headers.delete("content-length");}
+  const passed = await fetchImpl(request.method === "POST"
+    ? new Request(request, { method: "POST", body: maskedText(await request.text()), headers })
+    : new Request(request, { headers }));
   // A POST on any other path can be answered by a model too, so it counts.
   if (request.method === "POST" && passed.ok) {await recordAnswer();}
   return passed;

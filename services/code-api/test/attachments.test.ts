@@ -97,7 +97,7 @@ test("an upload stores the file and returns its id and type", async () => {
   assert.equal(body.kind, "image");
   assert.equal(body.sizeBytes, PNG.byteLength);
   assert.equal(typeof body.id, "string");
-  assert.deepEqual(Object.keys(body).sort(), ["createdAt", "id", "kind", "mediaType", "name", "originalRemovedReason", "sizeBytes"]);
+  assert.deepEqual(Object.keys(body).sort(), ["createdAt", "id", "kind", "maskedKinds", "mediaType", "name", "originalRemovedReason", "sizeBytes"]);
 });
 
 test("an upload rejects binary it does not know, JSON bodies, empty files, and files over 10 MiB", async () => {
@@ -289,6 +289,14 @@ test("a PDF with a registration number is stored as its masked text", async () =
   const body = await dataOf(res);
   assert.deepEqual([body.name, body.mediaType, body.kind, body.sizeBytes], ["contract.txt", "text/plain", "text", text.length]);
   assert.equal(body.originalRemovedReason, "RESIDENT_NUMBER");
+  assert.deepEqual([...(api.bucket?.objects.values() ?? [])], [{ bytes: new TextEncoder().encode(text), contentType: "text/plain" }]);
+});
+
+test("a PDF with a file inside is stored as its masked text", async () => {
+  const text = "Kim, a plain cover letter";
+  const api = app(true, { ...READABLE_PDF, holdsFiles: true, kinds: [], text });
+  const body = await dataOf(await upload(api, PDF, "contract.pdf", "application/pdf"));
+  assert.deepEqual([body.name, body.mediaType, body.originalRemovedReason, body.maskedKinds], ["contract.txt", "text/plain", "HOLDS_FILES", []]);
   assert.deepEqual([...(api.bucket?.objects.values() ?? [])], [{ bytes: new TextEncoder().encode(text), contentType: "text/plain" }]);
 });
 

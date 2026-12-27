@@ -5,9 +5,15 @@
 #   release <sha>   tar of the repo on stdin -> /opt/push-be/releases/<sha>
 #   env             KEY='value' lines on stdin -> /opt/push-be/.env (0600)
 #   up <sha>        check the rendered compose, then build and start it; a changed push-bot, push-agent or
-#                   dispatcher runs beside the old one until it is healthy
+#                   dispatcher runs beside the old one until it is healthy. picture-reader starts with the
+#                   rest: if it does not become healthy, one line is printed and the others stay up.
+#                   On staging the reader is stopped first and up does not start it
 #   ps | logs       current release status, last 200 log lines
 #   away <part> <seconds>   "staging" only: take one part of the test server away for 5 to 60 seconds
+#   reader start <minutes> | reader stop
+#                   "staging" only. start runs the picture reader for 1 to 180 minutes and does not wait
+#                   for the deploy lock. The last line is reader: started, reader: skipped (memory),
+#                   reader: skipped (deploy) or reader: failed. stop removes it and says reader: stopped
 # Prefix any verb with "staging" to act on the test server instead:
 # /opt/push-be-staging, compose project push-ai-staging, infra/vps/compose.staging.yaml.
 set -euo pipefail
@@ -57,6 +63,22 @@ if [ "$verb" = away ]; then
     *) die "part is one of: redis push-bot push-agent dispatcher ingest-worker front embed" ;;
   esac
   [[ "$seconds" =~ ^([5-9]|[1-5][0-9]|60)$ ]] || die "seconds is 5 to 60"
+fi
+# Same rule as away: a call that is not allowed waits for nothing and touches nothing.
+if [ "$verb" = reader ]; then
+  [ "$PROJECT" = push-ai-staging ] || die "reader works on the test server only"
+  action="${argv[1]:-}"
+  case "$action" in
+    start)
+      [ "${#argv[@]}" = 3 ] || die "usage: staging reader start <minutes>"
+      minutes="${argv[2]}"
+      [[ "$minutes" =~ ^(180|1[0-7][0-9]|[1-9][0-9]?)$ ]] || die "minutes is 1 to 180"
+      ;;
+    stop)
+      [ "${#argv[@]}" = 2 ] || die "usage: staging reader stop"
+      ;;
+    *) die "usage: staging reader start <minutes> | staging reader stop" ;;
+  esac
 fi
 
 state_of() {
@@ -180,8 +202,30 @@ bring_back() {
   exit "$status"
 }
 
+# 0 when the image is missing or this release is newer than the image.
+reader_image_stale() {
+  docker image inspect "$1" >/dev/null 2>&1 || return 0
+  python3 -c '
+import os, re, subprocess, sys
+from datetime import datetime
+image, release = sys.argv[1], sys.argv[2]
+try:
+    created = subprocess.check_output(["docker", "image", "inspect", "-f", "{{.Created}}", image], text=True).strip()
+    created = re.sub(r"\.\d+", "", created).replace("Z", "+00:00")
+    stamp = datetime.fromisoformat(created).timestamp()
+except (subprocess.CalledProcessError, ValueError):
+    sys.exit(0)
+sys.exit(0 if os.stat(release).st_mtime > stamp else 1)
+' "$1" "$2"
+}
+
 exec 9>"$ROOT/.deploy.lock"
-flock -w 600 9 || die "another deploy holds the lock"
+if [ "$verb" = reader ] && [ "$action" = start ]; then
+  # A deploy in progress wins. Start does not wait, and it does not touch the reader.
+  flock -n 9 || { echo "reader: skipped (deploy)"; exit 0; }
+else
+  flock -w 600 9 || die "another deploy holds the lock"
+fi
 
 case "$verb" in
   release)
@@ -213,6 +257,10 @@ case "$verb" in
     dir="$(release_dir)"
     [ -d "$dir" ] || die "release $release is not unpacked"
     [ -f "$ROOT/.env" ] || die "$ROOT/.env is missing; send it with 'env' first"
+    # An old staging reader must not stay beside this release. A normal up does not start the next one.
+    if [ "$PROJECT" = push-ai-staging ]; then
+      compose "$dir" --profile reader rm -sf staging-picture-reader >/dev/null 2>&1 || true
+    fi
     config="$(compose "$dir" config --format json)"
     "$CHECK" <<<"$config"
     compose "$dir" build
@@ -225,6 +273,21 @@ case "$verb" in
     for pair in ${exchanged[@]+"${exchanged[@]}"}; do
       [ "$(containers_of "${pair% *}")" = "${pair#* }" ] || die "the last up did not keep the one new ${pair% *}"
     done
+    # A reader that is not healthy does not stop the others or roll them back.
+    reader="${prefix}picture-reader"
+    if compose "$dir" config --services 2>/dev/null | grep -qx "$reader"; then
+      ok=0
+      for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+        reader_ids="$(compose "$dir" ps -a -q "$reader")"
+        reader_id="${reader_ids%%$'\n'*}"
+        if [ -n "$reader_id" ] && [ "$(state_of "$reader_id")" = "true healthy" ]; then
+          ok=1
+          break
+        fi
+        sleep 2
+      done
+      [ "$ok" = 1 ] || echo "push-deploy: picture-reader is not healthy"
+    fi
     ln -sfn "$dir" "$ROOT/current"
     # Keep the newest releases and the one now running.
     find "$ROOT/releases" -mindepth 1 -maxdepth 1 -type d ! -name '*.tmp' -printf '%T@ %p\n' \
@@ -266,7 +329,46 @@ case "$verb" in
     sleeper=$!
     wait "$sleeper"
     ;;
+  reader)
+    dir="$ROOT/current"
+    [ -d "$dir" ] || die "no release is current"
+    service=staging-picture-reader
+    if [ "$action" = stop ]; then
+      compose "$dir" --profile reader rm -sf "$service" >/dev/null 2>&1 || true
+      echo "reader: stopped"
+    else
+      config="$(compose "$dir" --profile reader config --format json)"
+      limit="$(jq -r --arg s "$service" '.services[$s].mem_limit // 0 | tonumber' <<<"$config")"
+      free="$(awk '/^MemAvailable:/ {print $2}' "$MEMINFO")"
+      free=$((${free:-0} * 1024))
+      if [ "$free" -lt $((limit + SPARE_BYTES)) ]; then
+        echo "reader: skipped (memory)"
+      else
+        image="$(jq -r --arg s "$service" '.services[$s].image' <<<"$config")"
+        if reader_image_stale "$image" "$dir"; then
+          compose "$dir" --profile reader build "$service"
+        fi
+        READER_MINUTES="$minutes" compose "$dir" --profile reader up -d --force-recreate --no-deps "$service"
+        ok=0
+        for ((i = 0; i < HEALTHY_CHECKS; i++)); do
+          reader_ids="$(compose "$dir" --profile reader ps -a -q "$service")"
+          reader_id="${reader_ids%%$'\n'*}"
+          if [ -n "$reader_id" ] && [ "$(state_of "$reader_id")" = "true healthy" ]; then
+            ok=1
+            break
+          fi
+          sleep 2
+        done
+        if [ "$ok" != 1 ]; then
+          compose "$dir" --profile reader rm -sf "$service" >/dev/null 2>&1 || true
+          echo "reader: failed"
+          exit 1
+        fi
+        echo "reader: started"
+      fi
+    fi
+    ;;
   *)
-    die "usage: [staging] release <sha> | env | up <sha> | ps | logs | away <part> <seconds>"
+    die "usage: [staging] release <sha> | env | up <sha> | ps | logs | away <part> <seconds> | reader start <minutes> | reader stop"
     ;;
 esac

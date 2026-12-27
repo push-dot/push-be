@@ -8,7 +8,7 @@
 import { captureException, withScope } from "@sentry/cloudflare";
 import type { ErrorEvent, EventHint } from "@sentry/cloudflare";
 
-import { codeOf, errorDetail, typeOf } from "./error-log.ts";
+import { codeOf, errorDetail, maskedJson, maskForLog, typeOf } from "./error-log.ts";
 import type { ErrorDetail } from "./error-log.ts";
 
 export interface ObservabilityEnv {
@@ -77,6 +77,9 @@ export function sentryOptions(config: ObservabilityConfig) {
       for (const crumb of event.breadcrumbs ?? []) {
         if (typeof crumb.data?.url === "string") {crumb.data.url = redact(crumb.data.url).split("?")[0];}
       }
+      // The SDK's own notes are not sent and may not go through JSON.
+      const { sdkProcessingMetadata: _kept, ...sent } = event;
+      Object.assign(event, JSON.parse(maskedJson(JSON.stringify(sent))));
       return event;
     },
   };
@@ -185,7 +188,7 @@ function captureToSentry(error: unknown, tags: Record<string, string>): void {
 }
 
 function redact(value: string): string {
-  return value.replaceAll(SECRET_PATH, "$1***").replaceAll(SECRET_ASSIGN, "$1=***").replaceAll(URL_USERINFO, "$1");
+  return maskForLog(value.replaceAll(SECRET_PATH, "$1***").replaceAll(SECRET_ASSIGN, "$1=***").replaceAll(URL_USERINFO, "$1"));
 }
 
 function pathOf(request: Request): string {
@@ -202,11 +205,11 @@ function shipLogs(
   waitUntil?: (promise: Promise<unknown>) => void,
 ): void {
   if (!config.ddApiKey) {return;}
-  const body = JSON.stringify([{
+  const body = maskedJson(JSON.stringify([{
     ...fields,
     ddsource: config.service,
     ddtags: `env:${config.environment}`,
-  }]);
+  }]));
   const sending = fetch(`https://http-intake.logs.${config.ddSite}/api/v2/logs`, {
     method: "POST",
     headers: { "content-type": "application/json", "DD-API-KEY": config.ddApiKey },
