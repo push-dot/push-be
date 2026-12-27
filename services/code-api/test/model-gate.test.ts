@@ -4,8 +4,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { guard, REFUSED } from "../container/guard.ts";
+import { guard, BASH_REFUSED, REFUSED } from "../container/guard.ts";
 import type { ToolArgs } from "../container/guard.ts";
+import { maskSensitiveNumbers } from "../container/sensitive-numbers.ts";
 import { PushGuard } from "../container/guard-plugin.ts";
 import { opencodeConfig, ownKeyConfig } from "../src/agent-config.ts";
 import { titleOf } from "../src/agent-git.ts";
@@ -78,6 +79,73 @@ test("apply_patch puts the real numbers back", () => {
 test("a commit message is masked", () => {
   assert.equal(run("bash", { command: `git commit -m "${RRN}"` }, "").command, `git commit -m "${HIDDEN}"`);
   assert.equal(run("bash", { command: `echo ${RRN}` }, "").command, `echo ${RRN}`);
+});
+
+const NOW = new Date("2026-12-23T00:00:00.000Z");
+
+const hiddenPhrase = (text: string): string => {
+  const masked = maskSensitiveNumbers(text, NOW);
+  assert.notEqual(masked, text, text);
+  assert.ok(masked.includes("*"), text);
+  return masked;
+};
+
+const shellWrites = (hidden: string): Array<string> => [
+  `sed -i 's/old/${hidden}/' a.txt`,
+  `printf '%s\\n' '${hidden}' > a.txt`,
+  `cat > a.txt <<'END'\n${hidden}\nEND`,
+  `python -c "open('a.txt','w').write('${hidden}')"`,
+  `printf '%s\\n' '${hidden}' | tee a.txt`,
+  `git apply <<'END'\n*** Update File: a.txt\n-${hidden}\nEND`,
+];
+
+test("bash that would write a masked number is refused, for every kind and every way of writing", async () => {
+  const phrases = [
+    "주민번호 900101-1234567",
+    "여권 M12345678",
+    "passport M123A4567",
+    "운전면허 11-12-123456-12",
+    "카드 4111111111111111",
+    "cvc 123",
+    "계좌 110123456789",
+    "건강보험 1-2345678901",
+  ].map(hiddenPhrase);
+  const directory = folder("");
+  const hooks = await PushGuard({ directory });
+  for (const hidden of phrases) {
+    for (const command of shellWrites(hidden)) {
+      assert.throws(() => run("bash", { command }, ""), new RegExp(BASH_REFUSED), command);
+      const args: ToolArgs = { command };
+      await assert.rejects(hooks["tool.execute.before"]({ tool: "bash" }, { args }), new RegExp(BASH_REFUSED));
+    }
+  }
+  const split = `sed -i 's/old/${HIDDEN.slice(0, 9)}''${HIDDEN.slice(9)}/' a.txt`;
+  const slashed = `printf '%s' ${HIDDEN.slice(0, 9)}\\${HIDDEN.slice(9).split("").join("\\")}`;
+  assert.throws(() => run("bash", { command: split }, ""), new RegExp(BASH_REFUSED));
+  assert.throws(() => run("bash", { command: slashed }, ""), new RegExp(BASH_REFUSED));
+});
+
+test("bash leaves a real number, a plain commit, and text that is only stars", () => {
+  const real = `sed -i 's/old/${RRN}/' a.txt`;
+  assert.equal(run("bash", { command: real }, "").command, real);
+  const commit = `git commit -m "${HIDDEN}"`;
+  assert.equal(run("bash", { command: commit }, "").command, commit);
+  assert.throws(() => run("bash", { command: `${commit} && sed -i 's/a/b/' a.txt` }, ""), new RegExp(BASH_REFUSED));
+  for (const command of ["ls **/*.ts", "node -p 2**10", "echo '/**** 1 ****/'", "printf '%s\\n' 'SELECT * FROM t'", "echo 'password ********'"]) {
+    assert.equal(run("bash", { command }, "").command, command, command);
+  }
+});
+
+test("a long command with hundreds of stars is judged in under a second", () => {
+  const stars = Array.from({ length: 400 }, () => "a*").join("") + "b".repeat(100_000);
+  const plain = `echo ${stars}`;
+  const started = Date.now();
+  assert.equal(run("bash", { command: plain }, "").command, plain);
+  assert.ok(Date.now() - started < 1000, String(Date.now() - started));
+  const hidden = `echo ${"c".repeat(100_000)}주민번호 ${HIDDEN}`;
+  const again = Date.now();
+  assert.throws(() => run("bash", { command: hidden }, ""), new RegExp(BASH_REFUSED));
+  assert.ok(Date.now() - again < 1000, String(Date.now() - again));
 });
 
 test("the model's reply and the commit title are masked", () => {
