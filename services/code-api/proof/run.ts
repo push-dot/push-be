@@ -17,6 +17,8 @@ const runAgent = (config: string): Promise<{ code: number; output: string }> => 
     "run", "--format", "json", "--model", `push/${PROOF_MODEL}`, "--dangerously-skip-permissions", "--", "Add a memo line under the number in note.txt",
   ], {
     cwd: "/workspace",
+    // An open stdin pipe makes `opencode run` wait for its end.
+    stdio: ["ignore", "pipe", "pipe"],
     env: {
       PATH: process.env.PATH ?? "",
       HOME: "/home/agent",
@@ -46,7 +48,7 @@ const main = async (): Promise<void> => {
   const file = readFileSync("/workspace/note.txt", "utf8");
   const problem = judge(ran.output, file);
   process.stdout.write(ran.output);
-  process.stdout.write(`\nfile: ${JSON.stringify(file)}\n`);
+  process.stdout.write(`\nexit: ${ran.code}\nfile: ${JSON.stringify(file)}\n`);
   if (problem) {
     process.stderr.write(`${problem}\n`);
     process.exitCode = 1;
