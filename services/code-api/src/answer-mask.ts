@@ -35,7 +35,7 @@ const held = (text: string): number => {
   }
   let late = 0;
   for (const match of text.matchAll(RUN)) {
-    const count = match[0].replaceAll(/\D/gu, "").length;
+    const count = match[0].replaceAll(/\P{Nd}/gu, "").length;
     const end = match.index + match[0].length;
     if (count >= LONG && end >= text.length - LATE) {late = Math.max(late, text.length - match.index);}
   }
