@@ -5,6 +5,7 @@ import { repeatableSignIn } from "./routes/sign-in-repeat.ts";
 import { runTossRenewals } from "./routes/toss-billing.ts";
 import { withApprovalAnswerKey } from "./routes/conversation-approvals.ts";
 import { PDF_CHECK, answerPdfCheck } from "./pdf-check.ts";
+import { PICTURE_MASK, answerPictureMask } from "./picture-check.ts";
 import { CODE_ACTIONS, dispatchCodeActions } from "./routes/code-actions.ts";
 import { CODE_SESSIONS, dispatchCodeEvidence } from "./routes/code-evidence.ts";
 import { CODE_NOTIFICATION, dispatchCodeNotification } from "./routes/code-notifications.ts";
@@ -25,6 +26,7 @@ import { isPublic, isGuestRead, termsOpen } from "./routes/open-paths.ts";
 import { idempotent } from "./idempotency-answers.ts";
 import { dispatch } from "./dispatch.ts";
 import { resolveUser } from "./routes/auth-session.ts";
+import { takesPictures } from "./routes/images.ts";
 
 const SERVICE = "core-api";
 const GUEST_ID = "00000000-0000-0000-0000-000000000000";
@@ -98,6 +100,11 @@ async function route(request: Request, env: CoreEnv, deps: Deps, rid: string): P
       const runner = await actAs(request, env, deps.query);
       if (!runner) {return errorResponse(401, "UNAUTHENTICATED", "unauthenticated", rid);}
       return await answerPdfCheck(base(request, env, deps, rid, url, now, await userForActAs(deps.query, runner)));
+    }
+    if (request.method === "POST" && path === PICTURE_MASK) {
+      const runner = await actAs(request, env, deps.query);
+      if (!runner) {return errorResponse(401, "UNAUTHENTICATED", "unauthenticated", rid);}
+      return await answerPictureMask(base(request, env, deps, rid, url, now, await userForActAs(deps.query, runner)));
     }
     if (path === CODE_NOTIFICATION) {
       const runner = await actAs(request, env, deps.query);
@@ -185,7 +192,9 @@ async function route(request: Request, env: CoreEnv, deps: Deps, rid: string): P
     }
     const ctx = base(request, env, deps, rid, url, now, user);
     // The secret save holds the secret in its body: no body hash, no stored response. requestId dedupes it.
-    if (request.method !== "POST" || path.endsWith("/stream") || skipsIdempotency(request.method, path)) {return await dispatch(ctx, path);}
+    // A refused picture goes to its route without the idempotency record, which would read the body first.
+    const refusedPicture = path === "/api/v1/uploads/images" && !takesPictures(env, now);
+    if (request.method !== "POST" || path.endsWith("/stream") || skipsIdempotency(request.method, path) || refusedPicture) {return await dispatch(ctx, path);}
     return await idempotent(await withApprovalAnswerKey(ctx, path), path);
   } catch (error) {
     if (error instanceof HttpError && error.status < 500) {return errorOf(error, rid);}

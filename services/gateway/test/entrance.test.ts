@@ -61,7 +61,8 @@ test("with the right key core, the AI service and the limit per address get the 
     resetLimits();
     buckets.length = 0;
     await health(caller);
-    return buckets[0]?.match(/ip:[^"]*/)?.[0];
+    // Without the minute behind the address: it can change between two calls.
+    return buckets[0]?.match(/ip:[^":]*/)?.[0];
   };
   const [first, again, other] = [await bucketOf("203.0.113.7"), await bucketOf("203.0.113.7"), await bucketOf("203.0.113.8")];
   assert.ok(first);

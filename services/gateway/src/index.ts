@@ -5,6 +5,7 @@ import { withNeonRetry } from './db-retry.ts';
 import { handle } from './handler.ts';
 import type { Deps, FrontEnv, Query } from './handler.ts';
 import { requestIdOf } from './http.ts';
+import { maskLogs } from './error-log.ts';
 import {
   logRequest, observabilityConfig, reportError, reportServerError, sentryOptions,
 } from './observability.ts';
@@ -25,6 +26,8 @@ function schedule(ctx?: WorkerContext): ((promise: Promise<unknown>) => void) | 
   if (!ctx?.waitUntil) {return undefined;}
   return (promise) => { ctx.waitUntil?.call(ctx, promise); };
 }
+
+maskLogs();
 
 const worker = {
   async fetch(request: Request, env: FrontEnv, ctx?: WorkerContext): Promise<Response> {

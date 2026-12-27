@@ -7,7 +7,7 @@ from uuid import NAMESPACE_URL, UUID, uuid5
 from langgraph.types import interrupt
 
 from app.domain.access_mode import AccessMode
-from app.domain.errors import DomainError, unreadable_source
+from app.domain.errors import NOT_FOUND, DomainError, unreadable_source
 from app.domain.pagination import PageRequest
 from app.framework.untrusted import page_text
 from app.harness.approvals import insert_chat_approval
@@ -19,6 +19,7 @@ from app.harness.policy import Decision, Origin, Tier, decide
 from app.harness.source_text import read_source_text
 from app.harness.status import waiting
 from app.harness.tools import ToolContext, emit
+from app.harness.turn_notes import UPLOAD_READ_ONLY
 from app.jsonutil import to_jsonable
 
 _LIBRARY_SQL = (
@@ -204,11 +205,39 @@ def _document_event(job_id: str, tool_call_id: str, document_id: str, hunks: lis
     }
 
 
+_UPLOAD_NOTE = (
+    "업로드한 파일은 고칠 수 없어요. 이 파일로 edit_document를 다시 부르지 않아요. "
+    "파일은 그대로 둔다고 한 문장으로 말하고, 이 내용으로 새 서류를 만들지 물어봐요."
+    " 이번 답에서는 start_document도 부르지 않아요."
+    " 사용자가 다음 메시지에서 그러자고 하면 이 파일의 id를 source_ids에 넣어 start_document를 불러요."
+)
+
+
+async def _not_a_document(ctx: ToolContext, document_id: UUID) -> dict[str, Any] | None:
+    """Why this id cannot be edited, or None. Files and documents share one list, so a file's id comes here too."""
+    svc = _svc()
+    document_svc = getattr(svc, "document_svc", None) if svc else None
+    if document_svc is None:
+        return None
+    user_id = UUID(ctx.user_id)
+    try:
+        await document_svc.get(user_id, document_id)
+    except DomainError as err:
+        if err.code == NOT_FOUND and ctx.db is not None and await ctx.db.q().fetchrow(
+                "SELECT 1 FROM sources WHERE id = $1 AND user_id = $2", document_id, user_id):
+            return {"error": UPLOAD_READ_ONLY, "sourceId": str(document_id), "note": _UPLOAD_NOTE}
+        return {"error": err.code}
+    return None
+
+
 async def _edit_document(ctx: ToolContext, args: EditDocumentArgs) -> dict[str, Any]:
     if args.posting_id and args.job_id:
         return {"error": "ONE_POSTING_ONLY"}
     if args.before == args.after:
         return {"error": "NOTHING_TO_CHANGE"}
+    refused = await _not_a_document(ctx, args.document_id)
+    if refused:
+        return refused
     # A number in the new text must come from the old text, the document or what the user said.
     invented = unsupported_numbers(args.after, args.before, ctx.user_text)
     if invented:

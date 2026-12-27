@@ -1,3 +1,4 @@
+import { maskSensitiveNumbers } from "../../../packages/contracts/src/sensitive-numbers.ts";
 import type { PublishError } from "./publish.ts";
 import { HttpError, SQLSTATE, isJsonObject } from "./http.ts";
 import type { JsonObject } from "./http.ts";
@@ -65,10 +66,10 @@ export function payField(value: unknown): Pay {
 }
 
 export function failureOf(error: unknown): PublishError {
-  if (error instanceof HttpError) {return { code: error.code, message: error.message };}
+  if (error instanceof HttpError) {return { code: error.code, message: maskSensitiveNumbers(error.message) };}
   if (error instanceof Error && "code" in error && typeof error.code === "string") {
     if (SQLSTATE.test(error.code)) {return { code: "DATABASE_ERROR", message: "database error" };}
-    return { code: error.code, message: error.message.slice(0, 500) };
+    return { code: error.code, message: maskSensitiveNumbers(error.message).slice(0, 500) };
   }
   return { code: "PUBLISH_FAILED", message: "the push failed" };
 }

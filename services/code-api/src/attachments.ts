@@ -7,9 +7,11 @@
 
 import { attachmentKey } from "./blobs.ts";
 import type { BlobBucket } from "./blobs.ts";
-import { maskResidentNumbers } from "../../../packages/contracts/src/resident-number.ts";
-import { notReadMessage, scannedPageMessage } from "../../../packages/contracts/src/upload-messages.ts";
-import type { PdfCheck } from "./core-runs.ts";
+import { maskSensitive, maskSensitiveNumbers } from "../../../packages/contracts/src/sensitive-numbers.ts";
+import { removalReason } from "../../../packages/contracts/src/sensitive-kinds.ts";
+import type { SensitiveKind } from "../../../packages/contracts/src/sensitive-numbers.ts";
+import { PICTURE_REFUSALS, notReadMessage, scannedPageMessage } from "../../../packages/contracts/src/upload-messages.ts";
+import type { PdfCheck, PictureCheck } from "./core-runs.ts";
 import { errorForLog } from "./error-log.ts";
 import { HttpError, fieldError, parseUuid } from "./http.ts";
 import type { AttachmentFile, AttachmentMeta, SessionStore } from "./types.ts";
@@ -101,19 +103,37 @@ async function readUpload(bytes: Uint8Array, contentType: string): Promise<{ nam
   return { name: displayName(file.name), declared: file.type || "", content };
 }
 
-type Attached = { name: string; kind: AttachmentKind; mediaType: string; content: Uint8Array; originalRemovedReason?: "RESIDENT_NUMBER" };
+type RemovalReason = ReturnType<typeof removalReason>;
+type CheckPicture = (picture: Uint8Array) => Promise<PictureCheck>;
+type Attached = { name: string; kind: AttachmentKind; mediaType: string; content: Uint8Array; originalRemovedReason?: RemovalReason; maskedKinds?: Array<SensitiveKind> };
+
+/** A picture as it may be attached: as sent, or with its numbers painted over. */
+function checkedPicture(file: Attached, found: PictureCheck, language: "ko" | "en"): Attached {
+  const refused = (code: keyof typeof PICTURE_REFUSALS, details: { maskedKinds?: Array<SensitiveKind> } = {}): HttpError =>
+    new HttpError(422, code, PICTURE_REFUSALS[code][language], { field: "file", ...details });
+  if (found.state === "CLEAN") {return file;}
+  if (found.state === "NUMBER") {throw refused("PICTURE_HOLDS_NUMBER", { maskedKinds: found.kinds });}
+  if (found.state === "UNREADABLE" || !found.image) {throw refused("PICTURE_NOT_READABLE");}
+  return {
+    name: file.name.replace(/\.[A-Za-z]{3,4}$/, "") + ".png", kind: "image", mediaType: "image/png", content: found.image,
+    // A long number of no known kind has no kind to name.
+    originalRemovedReason: found.kinds.length ? removalReason(found.kinds) : "SENSITIVE_NUMBER", maskedKinds: found.kinds,
+  };
+}
 
 /**
  * What of the upload may reach a model. A PDF goes there with its page images, so one with a scanned page is refused and
- * one with a registration number becomes its masked text. The number is masked in a text file too.
+ * one with a sensitive number becomes its masked text. Numbers are masked in a text file too.
  */
-async function checked(file: Attached, check: (pdf: Uint8Array) => Promise<PdfCheck>, language: "ko" | "en"): Promise<Attached> {
+async function checked(
+  file: Attached, check: (pdf: Uint8Array) => Promise<PdfCheck>, language: "ko" | "en", checkPicture: CheckPicture | undefined,
+): Promise<Attached> {
   if (file.kind === "text") {
     const text = new TextDecoder().decode(file.content);
-    const masked = maskResidentNumbers(text);
-    return masked === text ? file : { ...file, content: new TextEncoder().encode(masked) };
+    const masked = maskSensitive(text);
+    return masked.text === text ? file : { ...file, content: new TextEncoder().encode(masked.text), maskedKinds: masked.kinds };
   }
-  if (file.kind !== "pdf") {return file;}
+  if (file.kind !== "pdf") {return checkPicture ? checkedPicture(file, await checkPicture(file.content), language) : file;}
   const pdf = await check(file.content);
   if (pdf.notRead) {
     throw new HttpError(422, "UNREADABLE_SOURCE", notReadMessage(pdf.notRead, language), { field: "file", textQuality: "UNREADABLE", reason: pdf.notRead });
@@ -127,7 +147,7 @@ async function checked(file: Attached, check: (pdf: Uint8Array) => Promise<PdfCh
   if (pdf.maskedText === null) {return file;}
   return {
     name: file.name.replace(/\.pdf$/i, "") + ".txt", kind: "text", mediaType: "text/plain", content: new TextEncoder().encode(pdf.maskedText),
-    originalRemovedReason: "RESIDENT_NUMBER",
+    originalRemovedReason: removalReason(pdf.kinds), maskedKinds: pdf.kinds,
   };
 }
 
@@ -137,14 +157,14 @@ async function checked(file: Attached, check: (pdf: Uint8Array) => Promise<PdfCh
  */
 export async function storeUpload(
   store: SessionStore, bucket: BlobBucket | undefined, userId: string, bytes: Uint8Array, contentType: string, now: Date,
-  check: (pdf: Uint8Array) => Promise<PdfCheck>, acceptLanguage: string | null,
-): Promise<AttachmentMeta & { originalRemovedReason: "RESIDENT_NUMBER" | null }> {
+  check: (pdf: Uint8Array) => Promise<PdfCheck>, acceptLanguage: string | null, checkPicture?: CheckPicture,
+): Promise<AttachmentMeta & { originalRemovedReason: RemovalReason | null; maskedKinds: Array<SensitiveKind> }> {
   if (!bucket) {throw new HttpError(503, "NOT_CONFIGURED", "attachment storage is not configured");}
   const sent = await readUpload(bytes, contentType);
   const type = classify(sent.content, sent.declared);
   if (!type) {throw new HttpError(415, "UNSUPPORTED_MEDIA_TYPE", "attach an image (png, jpeg, gif, webp), a PDF, or a text file");}
   const language = acceptLanguage?.trim().toLowerCase().startsWith("en") ? "en" : "ko";
-  const upload = await checked({ name: maskResidentNumbers(sent.name), content: sent.content, ...type }, check, language);
+  const upload = await checked({ name: maskSensitiveNumbers(sent.name), content: sent.content, ...type }, check, language, checkPicture);
   await store.deleteUnusedAttachments(userId, new Date(now.getTime() - UNUSED_TTL_MS).toISOString());
   const usage = await store.attachmentUsage(userId);
   if (usage.files >= USER_QUOTA.files || usage.bytes + upload.content.byteLength > USER_QUOTA.bytes) {
@@ -165,7 +185,7 @@ export async function storeUpload(
       objectKey,
       at: now.toISOString(),
     });
-    return { ...row, originalRemovedReason: upload.originalRemovedReason ?? null };
+    return { ...row, originalRemovedReason: upload.originalRemovedReason ?? null, maskedKinds: upload.maskedKinds ?? [] };
   } catch (error) {
     await bucket.delete(objectKey).catch((error_: unknown) => {
       console.error(`attachment cleanup failed: ${errorForLog(error_)}`);

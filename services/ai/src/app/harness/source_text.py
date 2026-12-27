@@ -4,7 +4,7 @@ import asyncio
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
-from app.domain.resident_number import mask_resident_numbers
+from app.domain.sensitive_numbers import mask_sensitive_numbers
 from app.infrastructure.files import stored_bytes
 from app.ingest.pdf_text import read_pdf_text
 from app.ingest.text_quality import UNREADABLE, assess_text_quality
@@ -80,11 +80,11 @@ async def read_source_text(db: DB | None, user_id: UUID | str | None, source_id:
             return {"error": "UNREADABLE_SOURCE"}
     elif mime == DOCX:
         try:
-            text = mask_resident_numbers(await asyncio.to_thread(docx_text, content))
+            text = mask_sensitive_numbers(await asyncio.to_thread(docx_text, content))
         except Exception:
             return {"error": "UNREADABLE_SOURCE"}
     elif mime.startswith("text/") or name.lower().endswith((".txt", ".md", ".markdown")):
-        text = mask_resident_numbers(content.decode("utf-8", errors="replace"))
+        text = mask_sensitive_numbers(content.decode("utf-8", errors="replace"))
     else:
         return {"error": "UNSUPPORTED_TYPE"}
     if assess_text_quality(text) == UNREADABLE:

@@ -1,3 +1,4 @@
+import { maskSensitiveNumbers } from "../../../../packages/contracts/src/sensitive-numbers.ts";
 import { outside } from "../outside.ts";
 import { HttpError, sha256Hex, withTrace } from "../http.ts";
 import { one, query } from "../db.ts";
@@ -12,6 +13,7 @@ import { backToClient } from "./auth-oauth.ts";
 import { PLACEHOLDER_NAME, personName } from "./provider-profile.ts";
 import { readObject } from "./recruiting-shared.ts";
 import { completePersonalSocial } from "./social-sign-in.ts";
+import { profilePublicOf } from "./profile-choice.ts";
 
 const CALLBACK_PATH = "/api/v1/auth/apple/callback";
 const NATIVE_PATH = "/api/v1/auth/apple/native";
@@ -255,7 +257,7 @@ const appleCallback = async (ctx: Ctx): Promise<Response> => {
     const identity = await verifyIdentity(ctx, idToken, [cfg.clientId], null);
     const refresh = typeof answer.refresh_token === "string" ? answer.refresh_token : "";
     step = "sign-in";
-    const display = nameFrom(form.get("user")) || PLACEHOLDER_NAME;
+    const display = maskSensitiveNumbers(nameFrom(form.get("user")) || PLACEHOLDER_NAME);
     const codeValue = crypto.randomUUID().replaceAll('-', "") + crypto.randomUUID().replaceAll('-', "");
     const expires = new Date(ctx.now.getTime() + 60_000).toISOString();
     await query(ctx.deps.query,
@@ -275,6 +277,7 @@ const appleNative = async (ctx: Ctx): Promise<Response> => {
   const body = await readObject(ctx.request);
   const identityToken = requireText(body, "identityToken");
   const nonce = requireText(body, "nonce");
+  const profilePublic = profilePublicOf(body);
   const fullName = typeof body.fullName === "object" && body.fullName !== null && !Array.isArray(body.fullName) ? body.fullName : {};
   const identity = await verifyIdentity(ctx, identityToken, bundleIds, nonce);
   // The client picks the nonce, so a captured request replays until the token expires; one token signs in once.
@@ -287,9 +290,9 @@ const appleNative = async (ctx: Ctx): Promise<Response> => {
     provider_subject: identity.sub,
     email: identity.email,
     email_verified: identity.emailVerified,
-    display_name: personName(fullName.givenName, fullName.familyName) || PLACEHOLDER_NAME,
+    display_name: maskSensitiveNumbers(personName(fullName.givenName, fullName.familyName) || PLACEHOLDER_NAME),
     account_type: "PERSONAL",
-  });
+  }, profilePublic);
 };
 
 const postForm = async (ctx: Pick<Ctx, "deps" | "traceId" | "rid">, url: string, form: Record<string, string>): Promise<Response> =>

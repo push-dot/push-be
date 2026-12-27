@@ -21,7 +21,7 @@ test("source, image and career evidence routes answer like the python routes", a
   for (const [key, bytes] of SOURCE_BYTES) {await files.put(key, bytes);}
   const images = new MemoryBucket();
   await images.put(IMAGE_KEY, hex("89504e470d0a1a0a0000000d49484452"));
-  const out = await parityGroup("sources", { APP_ENV: "production", FILES: files, IMAGES: images });
+  const out = await parityGroup("sources", { APP_ENV: "production", PICTURE_UPLOADS: "on", FILES: files, IMAGES: images });
   if (!out.ran) {return t.skip("no recorded queries; run with PARITY_PG_URL");}
   assert.deepEqual(out.mismatches, []);
 });

@@ -9,7 +9,9 @@ import { ContainerRunner } from "../src/agent.ts";
 import { CHECKPOINT, CHECKPOINT_FILE, RESTORE, branchOf } from "../src/agent-git.ts";
 import { ACTION_RULES, PUSH_ACTION, REPLY_RULES, actionDraftOf } from "../src/agent-actions.ts";
 import { TOKEN_ENV, ownKeyConfig, INSTALL_PLUGINS, OPENROUTER_MODEL, PROXIED_KEY, opencodeConfig, pluginFiles } from "../src/agent-config.ts";
-import { diffEvents, parseAgentLine, redactor } from "../src/agent-output.ts";
+import { diffEvents, lastLines, maskDiff, parseAgentLine, redactor } from "../src/agent-output.ts";
+import { RunError, failureOf as runFailureOf } from "../src/agent-error.ts";
+import { failureOf as publishFailureOf } from "../src/session-values.ts";
 import type { Action, ActionDraft } from "../src/actions.ts";
 import { coreRuns } from "../src/core-runs.ts";
 import type { CoreRuns, LostRun, PublishedAs, PullRequestDraft, RunUsage } from "../src/core-runs.ts";
@@ -111,6 +113,7 @@ class FakeSandbox implements Sandbox {
   restoreExit = 0;
   /** The restore script finds the checkpoint's commit unrelated to HEAD. */
   restoreRefused = false;
+  bundle = "bundle-1";
   /** Lines push-action left in the proposals file. */
   proposals: Array<string> = [];
 
@@ -151,7 +154,7 @@ class FakeSandbox implements Sandbox {
     // A failing push echoes the credential, as a misconfigured remote can: the scrub must catch it.
     if (argv[0] === "git" && argv[1] === "push") {return finished(this.pushExit ? [`fatal: could not push with ${options.env?.PUSH_GIT_TOKEN ?? ""}`] : [], this.pushExit);}
     if (argv[0] === "git" && argv.includes("diff")) {return finished(this.diff);}
-    if (argv[0] === "base64") {return finished([btoa("bundle-1")]);}
+    if (argv[0] === "base64") {return finished([btoa(this.bundle)]);}
     if (argv[0] === "bash") {
       const script = argv[2] ?? "";
       if (script.includes("git clone") || script.includes("git init")) {
@@ -851,7 +854,7 @@ test("diff events cut large patches and cap the file count", () => {
 test("plugin bundles install under one folder per plugin; unsafe paths are skipped", () => {
   const files = pluginFiles([
     plugin("pstack", [{ path: "skills/poteto-mode/SKILL.md", body: "a" }, { path: "agents/x.md", body: "b" }, { path: "skills/../../etc/passwd", body: "c" }]),
-    plugin("push-app", []),
+    plugin("no-parts", []),
   ]);
   assert.deepEqual(files, [
     { path: "skills/pstack/poteto-mode/SKILL.md", body: "a" },
@@ -2119,4 +2122,127 @@ test("saved changes are reported to core; a report that fails leaves the publish
   }, new AbortController().signal);
   assert.deepEqual(kept.lostSettles, [{ changes: true }]);
   assert.equal(lastError(events)?.message, "The run stopped because of a problem on our side. Its changes are ready for you to look at.");
+});
+
+const NUMBER = "900101-1234567";
+const MASKED = "900101-1******";
+const keepText = (value: string): string => value;
+const NUMBERED = [
+  "diff --git a/src/900101-1234567.ts b/src/900101-1234567.ts",
+  "index 9001011..1234567 100644",
+  "--- a/src/900101-1234567.ts",
+  "+++ b/src/900101-1234567.ts",
+  `@@ -1,5 +1,5 @@ const rrn = "${NUMBER}";`,
+  " 여권번호",
+  " 123456789",
+  `-${NUMBER}`,
+  `+id: ${NUMBER}`,
+  ` ${NUMBER}`,
+];
+const EXPECTED = [
+  "diff --git a/src/900101-1******.ts b/src/900101-1******.ts",
+  "index 9001011..1234567 100644",
+  "--- a/src/900101-1******.ts",
+  "+++ b/src/900101-1******.ts",
+  `@@ -1,5 +1,5 @@ const rrn = "${MASKED}";`,
+  " 여권번호",
+  " 1********",
+  `-${MASKED}`,
+  `+id: ${MASKED}`,
+  ` ${MASKED}`,
+];
+
+test("a tool event leaves masked: the command, the title, the error and the error line, each masked before it is clipped", () => {
+  const state = { status: "error", input: { command: `echo ${NUMBER}` }, title: `echo ${NUMBER}`, error: `${"x".repeat(490)} ${NUMBER}` };
+  const [event] = parseAgentLine(line({ type: "tool_use", part: { tool: "bash", state } }), keepText).events;
+  assert.deepEqual(event?.payload.input, { command: `echo ${MASKED}` });
+  assert.equal(event?.payload.title, `echo ${MASKED}`);
+  assert.equal(event?.payload.error, `${"x".repeat(490)} 900101-1*…`);
+  const long = parseAgentLine(line({ type: "error", error: { data: { message: `${"x".repeat(489)} ${NUMBER}` } } }), keepText);
+  assert.equal(long.error, `${"x".repeat(489)} 900101-1**…`);
+});
+
+test("a diff is masked on added, removed and unchanged lines, with the word on the line before, and keeps its shape", () => {
+  assert.equal(maskDiff(NUMBERED.join("\n")), EXPECTED.join("\n"));
+  const [event] = diffEvents(NUMBERED.join("\n"), keepText);
+  assert.deepEqual(event?.payload, { path: "src/900101-1******.ts", patch: EXPECTED.join("\n") });
+  const tally = new DiffTally();
+  for (const item of NUMBERED) {tally.add(item);}
+  assert.equal(tally.diff, `${EXPECTED.join("\n")}\n`);
+  assert.deepEqual(tally.files, [{ path: "src/900101-1******.ts", status: "modified", added: 1, removed: 1 }]);
+  const plain = `${PATCH.join("\n")}\n\\ No newline at end of file\n`;
+  assert.equal(maskDiff(plain), plain);
+});
+
+test("error texts are masked before they are cut", () => {
+  assert.equal(lastLines([`${"x".repeat(489)} ${NUMBER}`]), `${"x".repeat(489)} 900101-1**…`);
+  assert.equal(runFailureOf(new RunError("X", `bad ${NUMBER}`), false, keepText).message, `bad ${MASKED}`);
+  assert.equal(publishFailureOf(new RunError("X", `${"x".repeat(489)} ${NUMBER}`)).message, `${"x".repeat(489)} 900101-1**`);
+});
+
+test("a run stores the diff and the proposal masked, the proposal stays JSON, and the bundle keeps the number", async () => {
+  const sandbox = new FakeSandbox([step(1, 1)]);
+  sandbox.diff = NUMBERED;
+  sandbox.bundle = `file ${NUMBER}`;
+  sandbox.proposals = [line({ type: "issue", title: `number ${NUMBER}`, body: `a "quoted"\n${NUMBER}`, target: null })];
+  const proposed: Array<ActionDraft> = [];
+  const { drafts, events } = await run(sandbox, new FakeCore(), { proposeAction: async (draft) => { proposed.push(draft); return { refused: "X" }; } });
+  assert.equal(drafts[0]?.diff, `${EXPECTED.join("\n")}\n`);
+  assert.equal(new TextDecoder().decode(drafts[0]?.bundle), `file ${NUMBER}`);
+  assert.deepEqual(proposed, [{ type: "issue", title: `number ${MASKED}`, body: `a "quoted"\n${MASKED}`, target: null }]);
+  assert.equal(events.filter((event) => JSON.stringify(event).includes(NUMBER)).length, 0);
+});
+
+test("a number split around a tool call is masked in the tokens, the summary and done", async () => {
+  const sandbox = new FakeSandbox([
+    text(`주민번호 ${NUMBER.slice(0, 7)}`),
+    tool("read", { filePath: "a.txt" }),
+    text(NUMBER.slice(7)),
+    step(1, 1),
+  ]);
+  const { outcome, events } = await run(sandbox, new FakeCore());
+  assert.equal(outcome, "completed");
+  const tokens = events.filter((event) => event.kind === "token").map((event) => String(event.payload.text));
+  assert.equal(tokens.join(""), `주민번호 ${MASKED}`);
+  const blob = JSON.stringify(events).replaceAll(/[\s\-+./_|*'"]/g, "");
+  assert.equal(blob.includes(NUMBER.replaceAll("-", "")), false);
+  assert.equal(String(events.find((event) => event.kind === "done")?.payload.summary).includes(NUMBER), false);
+  assert.equal(events.some((event) => event.kind === "tool"), true);
+});
+
+test("a sentence with one digit leaves before the tool, in the order text, tool, text", async () => {
+  const sandbox = new FakeSandbox([
+    text("I will read 3 files."),
+    tool("read", { filePath: "a.txt" }),
+    text("Done."),
+    step(1, 1),
+  ]);
+  const { events } = await run(sandbox, new FakeCore());
+  const order = events.filter((event) => event.kind === "token" || event.kind === "tool").map((event) =>
+    event.kind === "token" ? String(event.payload.text) : "tool");
+  assert.deepEqual(order, ["I will read 3 files.", "tool", "Done."]);
+});
+
+test("a failed run still sends the held tail, and the number is masked", async () => {
+  const sandbox = new FakeSandbox([
+    text(`주민번호 ${NUMBER}`),
+    line({ type: "error", error: { data: { message: "agent stopped" } } }),
+  ]);
+  sandbox.agentExit = 1;
+  const { outcome, events } = await run(sandbox, new FakeCore());
+  assert.equal(outcome, "failed");
+  const tokens = events.filter((event) => event.kind === "token").map((event) => String(event.payload.text));
+  assert.deepEqual(tokens, [`주민번호 ${MASKED}`]);
+  assert.equal(JSON.stringify(events).includes(NUMBER), false);
+});
+
+test("a blocked host that carries a number is reported masked", async () => {
+  const sandbox = new FakeSandbox(async function* () {
+    await runner.networkBlocked(`a.${NUMBER}.example.com`);
+    yield step(1, 1);
+  });
+  const events: Array<RunnerEvent> = [];
+  const runner: ContainerRunner = new ContainerRunner({ sandbox, core: () => new FakeCore() });
+  await runner.run(input({ savePublish: keep([]) }), async (event) => { events.push(event); }, new AbortController().signal);
+  assert.equal(events.find((event) => event.payload.phase === "network_blocked")?.payload.host, `a.${MASKED}.example.com`);
 });

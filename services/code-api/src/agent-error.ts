@@ -1,3 +1,4 @@
+import { maskSensitiveNumbers } from "../../../packages/contracts/src/sensitive-numbers.ts";
 import { HttpError, isJsonObject } from "./http.ts";
 import type { JsonObject } from "./http.ts";
 import { SandboxError } from "./sandbox.ts";
@@ -22,12 +23,12 @@ const WITH_DETAILS: ReadonlySet<string> = new Set([
 export function failureOf(error: unknown, timedOut: boolean, scrub: (text: string) => string): JsonObject {
   if (timedOut) {return { code: "RUN_TIMEOUT", message: "the run took longer than 30 minutes" };}
   if (error instanceof RunError || error instanceof SandboxError) {
-    const failure: JsonObject = { code: error.code, message: scrub(error.message) };
+    const failure: JsonObject = { code: error.code, message: maskSensitiveNumbers(scrub(error.message)) };
     if (error instanceof RunError && error.details) {failure.details = error.details;}
     return failure;
   }
   if (error instanceof HttpError) {
-    const failure: JsonObject = { code: error.code, message: scrub(error.message) };
+    const failure: JsonObject = { code: error.code, message: maskSensitiveNumbers(scrub(error.message)) };
     if (WITH_DETAILS.has(error.code) && isJsonObject(error.details)) {failure.details = error.details;}
     return failure;
   }

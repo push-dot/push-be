@@ -9,6 +9,7 @@ import { errorForLog } from "../error-log.ts";
 import { pageOf, pageResult, ts } from "../page.ts";
 import type { CoreEnv, Ctx } from "../types.ts";
 import { allow } from "../ratelimit.ts";
+import { isSandboxPhone } from "../bot-access.ts";
 import { TOSS_PRICES } from "../billing/toss.ts";
 import { ignored } from "../ignored.ts";
 
@@ -310,10 +311,12 @@ export const productKind = (env: CoreEnv, productId: string, apps: Array<IapApp>
   return products.find((item) => item.productId === productId)?.kind ?? "UNKNOWN";
 };
 
-export const sandboxAllowed = (ctx: Ctx, userId: string): boolean => {
+export const sandboxAllowed = async (ctx: Ctx, userId: string): Promise<boolean> => {
   if (ctx.env.APP_ENV === "development") {return true;}
   const allowed = ctx.env.STORE_SANDBOX_USER_IDS ?? "";
-  return allowed.split(",").some((id) => id.trim() === userId);
+  if (allowed.split(",").some((id) => id.trim() === userId)) {return true;}
+  const phone = userId ? (await one(ctx.deps.query, "SELECT phone FROM users WHERE id = $1", [userId]))?.phone : null;
+  return Boolean(phone) && isSandboxPhone(ctx.env, String(phone));
 };
 
 export const storePort = (ctx: Ctx): StoreReceipts => ctx.deps.stores
@@ -324,6 +327,9 @@ export const storePort = (ctx: Ctx): StoreReceipts => ctx.deps.stores
   );
 
 export const SET_PLAN = "UPDATE users SET plan = $2, subscription_status = 'ACTIVE', period_ends_at = COALESCE($3::timestamptz, period_ends_at) WHERE id = $1";
+
+// The end of a store row's plan: FREE, or for a test purchase over a granted plan that plan and its end. $4: not while Stripe pays.
+export const END_STORE_PLAN = "UPDATE users u SET plan = COALESCE(s.plan_before, 'FREE'), subscription_status = CASE WHEN s.plan_before IS NULL THEN 'CANCELED' ELSE 'NONE' END, period_ends_at = CASE WHEN s.plan_before IS NULL THEN COALESCE($3::timestamptz, u.period_ends_at) ELSE s.period_ends_before END FROM iap_subscriptions s WHERE s.original_transaction_id = $5 AND u.id = $1 AND (NOT $4::boolean OR " + STRIPE_LAPSED + ")";
 
 export const requireKind = (env: CoreEnv, productId: string, apps: Array<IapApp>): IapKind => {
   const kind = productKind(env, productId, apps);
@@ -379,9 +385,7 @@ export const storeNote = async (
       return;
     }
     if (drivesPlan) {
-      await query(ctx.deps.query,
-        "UPDATE users SET plan = 'FREE', subscription_status = 'CANCELED', period_ends_at = COALESCE($3::timestamptz, period_ends_at) WHERE id = $1 AND (NOT $4::boolean OR " + STRIPE_LAPSED + ")",
-        [String(row.user_id), storeCutoff(ctx.now), expiresAt, orphan]);
+      await query(ctx.deps.query, END_STORE_PLAN, [String(row.user_id), storeCutoff(ctx.now), expiresAt, orphan, transactionId]);
     }
     return;
   }
@@ -393,7 +397,7 @@ export const storeNote = async (
     [transactionId]);
   if (!row) {return;}
   const userId = String(row.user_id);
-  if (sandbox && !sandboxAllowed(ctx, userId)) {return;}
+  if (sandbox && !await sandboxAllowed(ctx, userId)) {return;}
   await lockUser(ctx, userId);
   if (kind === "TOPUP") {
     await userLedger(ctx, userId, topupMicro(productId), transactionId);

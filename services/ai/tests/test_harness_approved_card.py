@@ -24,7 +24,12 @@ from app.harness.tool_results import (
     split_card_line,
 )
 from app.harness.tools import ToolContext, ToolSpec, run_tool
-from app.harness.turn_context import _job_tool_results, _original_results, _tool_result_json
+from app.harness.turn_context import (
+    _job_tool_results,
+    _original_results,
+    _tool_result_json,
+    upload_refused,
+)
 from app.infrastructure.store_chat_jobs import user_message_id
 from push_agent.harness.tools import EMPLOYER_TOOLS
 from tests import test_bot_own_job_pg as own_job
@@ -365,6 +370,41 @@ async def test_the_document_card(monkeypatch, option, note):
     events = await _answer(graph, option)
     assert _last(events, "edit_document")["state"] == ("ok" if note else "err")
     assert _line(model, "c1") == note
+
+
+@pytest.mark.parametrize("access_mode", ["ALWAYS_ASK", "AUTO"])
+async def test_a_read_only_file_is_explained_before_a_new_document(monkeypatch, access_mode):
+    async def refused(ctx, document_id):
+        return {"error": "UPLOADED_FILE_READ_ONLY", "note": "n"}
+
+    monkeypatch.setattr(document_tools, "_not_a_document", refused)
+    graph, model = _graph(
+        _tools("edit_document", "start_document"),
+        [
+            {"tool_calls": [_call("edit_document", "c1", document_id=str(FIRST), before="가", after="나")]},
+            {"tool_calls": [_call("start_document", "c2")]},
+            {"content": "그대로 둘게요"},
+        ],
+        MemApprovals(),
+    )
+    events = await _run(
+        graph, {**_input(UUID(int=2), "conv-1", "job-1"), "access_mode": access_mode})
+    assert not [event for event in events if event.get("type") in ("approval", "choice")]
+    assert not [
+        event for event in events if event.get("type") == "tool" and event.get("name") == "start_document"]
+    assert "ANSWER_FIRST" in _results(model)["c2"].values()
+    assert any(event.get("token") == "그대로 둘게요" for event in events)
+
+
+def test_upload_refused_lasts_until_the_next_message():
+    refused = ToolMessage(
+        content=as_data(json.dumps({"error": "UPLOADED_FILE_READ_ONLY"}), "edit_document"),
+        tool_call_id="c1",
+    )
+    messages = [HumanMessage(content="고쳐 줘"), refused]
+    assert upload_refused(messages) is True
+    assert upload_refused([*messages, HumanMessage(content="만들어 줘")]) is False
+    assert upload_refused([]) is False
 
 
 def _noted_message():

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import unicodedata
+from uuid import uuid4
 
 import pytest
 from langgraph.types import Command
@@ -8,6 +10,7 @@ from langgraph.types import Command
 from app.domain import a2ui
 from app.harness.personal import start_document, tools
 from app.harness.personal.resume import analysis_nodes, gates, phase_model
+from app.harness.personal.resume.material import named_files
 from app.harness.personal.resume.progress import analyze_steps
 from app.harness.runtime import HarnessRuntime
 from app.harness.tools import ToolContext
@@ -72,9 +75,9 @@ async def test_an_unreadable_posting_gets_one_answer():
 
 
 class _Materials(Rows):
-    def __init__(self, found: bool = False, fail: bool = False):
+    def __init__(self, found: bool = False, fail: bool = False, files=()):
         super().__init__()
-        self.found, self.fail = found, fail
+        self.found, self.fail, self.files = found, fail, files
 
     async def fetchrow(self, sql, *args):
         if "AS found" in sql:
@@ -85,12 +88,19 @@ class _Materials(Rows):
             return dict.fromkeys(("gmail", "calendar", "drive", "notion", "github"), False)
         return await super().fetchrow(sql, *args)
 
+    async def fetch(self, sql, *args):
+        if "FROM sources" in sql and "LIMIT 200" in sql:
+            return self.files
+        return []
 
-async def _start(db, args=None, text=_ASK):
+
+async def _start(db, args=None, text=_ASK, turn=None):
     ctx = ToolContext(
         user_id=str(USER), company_id=None, conversation_id=str(CONV),
         job_id="job-1", tool_call_id="call-1", db=db, core=None, user_text=text,
     )
+    if turn is not None:
+        ctx.turn = turn
     return await _TOOL.run(ctx, _TOOL.args_model.model_validate(args or {}))
 
 
@@ -115,9 +125,74 @@ async def test_start_document_starts_when_there_is_something_or_any_doubt(db, ar
 
 
 def test_the_material_query_counts_only_live_rows():
-    for part in ("FROM sources", "status <> 'ARCHIVED'", "NOT archived", "ai_read",
-                 "deleted_at IS NULL"):
+    for part in ("resume_source_id", "ai_read", "deleted_at IS NULL"):
         assert part in start_document._HAS_MATERIAL
+
+
+A = "11111111-1111-4111-8111-111111111111"
+B = "22222222-2222-4222-8222-222222222222"
+C = "33333333-3333-4333-8333-333333333333"
+D = "44444444-4444-4444-8444-444444444444"
+E = "55555555-5555-4555-8555-555555555555"
+_NAMED = "1-text-numbers 내용으로 이력서 서류를 새로 만들어줘"
+_LIBRARY = (
+    (A, "1-text-numbers.pdf"),
+    (B, "이력서.pdf"),
+    (C, "새 이력서.pdf"),
+    (D, "보고서자료 2.pdf"),
+    (E, "보고서자료.pdf"),
+)
+
+
+def _turn(text):
+    return {"text": text, "context": {}, "posting_id": None, "read": {}}
+
+
+def _rows(*pairs):
+    return tuple({"id": file_id, "file_name": name} for file_id, name in pairs)
+
+
+@pytest.mark.parametrize(("text", "file_d", "expected"), [
+    (_NAMED, "보고서자료 2.pdf", [A]),
+    ("1-TEXT-NUMBERS.pdf로 써줘", "보고서자료 2.pdf", [A]),
+    ("11-text-numbers로", "보고서자료 2.pdf", []),
+    ("1-text-numbers-2로", "보고서자료 2.pdf", []),
+    ("이력서 만들어줘", "보고서자료 2.pdf", []),
+    ("새 이력서.pdf로 만들어줘", "보고서자료 2.pdf", [C]),
+    ("보고서자료 2로 써줘", "보고서자료 2.pdf", [D]),
+    ("보고서자료 2로 써줘", unicodedata.normalize("NFD", "보고서자료 2.pdf"), [D]),
+    ("https://a.kr/1-text-numbers.pdf", "보고서자료 2.pdf", []),
+])
+def test_a_typed_name_matches_only_that_file(text, file_d, expected):
+    files = [(A, "1-text-numbers.pdf"), (B, "이력서.pdf"), (C, "새 이력서.pdf"),
+             (D, file_d), (E, "보고서자료.pdf")]
+    assert named_files(text, files) == expected
+
+
+async def test_a_typed_file_name_is_attached():
+    result = await _start(_Materials(files=_rows(*_LIBRARY)), text=_NAMED, turn=_turn(_NAMED))
+    assert isinstance(result, Command)
+    assert result.update["resume"]["inputs"]["attachments"] == [A]
+
+
+async def test_files_with_no_name_ask_before_a_card():
+    db = _Materials(files=_rows((A, "1-text-numbers.pdf")))
+    result = await _start(db, text="이력서 만들어줘", turn=_turn("이력서 만들어줘"))
+    assert result["error"] == "CHOOSE_FILE"
+    assert result["files"] == [{"id": A, "fileName": "1-text-numbers.pdf"}]
+    assert db.executed == [] and db.approvals == {}
+
+
+async def test_a_told_source_id_starts_with_that_file():
+    result = await _start(_Materials(files=_rows((A, "1-text-numbers.pdf"))), {"source_ids": [A]})
+    assert isinstance(result, Command)
+    assert result.update["resume"]["inputs"]["attachments"] == [A]
+
+
+async def test_a_source_id_outside_the_library_asks():
+    db = _Materials(files=_rows((A, "1-text-numbers.pdf")))
+    result = await _start(db, {"source_ids": ["no-id", str(uuid4())]})
+    assert result["error"] == "CHOOSE_FILE"
 
 
 async def test_experience_in_the_message_becomes_the_resume_source():

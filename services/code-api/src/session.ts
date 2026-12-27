@@ -14,7 +14,6 @@ import { HttpError, data, errorOf, errorResponse, isJsonObject, parseUuid, reque
 import type { JsonObject } from "./http.ts";
 import { resolveEnabled } from "./plugins.ts";
 import type { ResolvedPlugin } from "./plugins.ts";
-import { callPushAppTool } from "./push-app.ts";
 import type { AgentRunner, RunInput, RunOutcome } from "./runner.ts";
 import { coreRuns } from "./core-runs.ts";
 import { runLost } from "./run-lost.ts";
@@ -354,24 +353,6 @@ export class SessionRuntime {
     if (bucket) {input.savePublish = (draft) => savePublish(this.publishing, bucket, session, draft);}
     if (bucket && session.repoFullName) {input.checkpoint = bucketCheckpoint(bucket, sessionId, this.now);}
     if (session.repoFullName) {input.proposeAction = (draft) => propose(this.publishing, sessionId, draft);}
-    const pushApp = plugins.some((plugin) => plugin.id === "push-app");
-    const secret = this.tools.secret.trim();
-    const origin = this.tools.origin.trim();
-    if (pushApp && secret && (origin || this.tools.binding)) {
-      // The coding agent does not get these tools. Before anyone connects them, the privacy policy and the agreement for
-      // own API keys must change first: both say that Code sends no other Push data to an AI company.
-      input.callTool = (name, args, context) => {
-        if (signal.aborted) {throw new DOMException("The operation was aborted", "AbortError");}
-        return callPushAppTool({
-          secret,
-          origin,
-          binding: this.tools.binding,
-          fetchImpl: this.tools.fetchImpl,
-          nowMs: this.tools.nowMs(),
-          userId,
-        }, name, args, context);
-      };
-    }
     return input;
   }
 

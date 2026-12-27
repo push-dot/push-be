@@ -1471,7 +1471,7 @@ export interface paths {
         put?: never;
         /**
          * Upload a file for a Code message
-         * @description multipart/form-data with a `file` part, max 10 MiB. Accepted: png, jpeg, gif and webp images, PDF, and UTF-8 text (code, markdown, json and so on); the type comes from the bytes. A PDF with a page that is a picture of text is 422 UNREADABLE_SOURCE with details.reason SCANNED_PAGE; so is one without readable text, without a reason; so is one that cannot be read to the end, with details.reason LOCKED_OR_DAMAGED or TOO_LONG and a message for the person; 503 TEMPORARILY_UNAVAILABLE when the PDF could not be checked. A registration number in a text file is masked, and a PDF with one is stored as its masked text: the answer then has kind text, mediaType text/plain and a name ending in .txt. 415 UNSUPPORTED_MEDIA_TYPE otherwise, 413 PAYLOAD_TOO_LARGE over 10 MiB or over the per-user quota (300 files, 500 MiB; uploads no message used are removed after 24 hours). Pass the returned id in attachments on a message or session create.
+         * @description multipart/form-data with a `file` part, max 10 MiB. Accepted: png, jpeg, gif and webp images, PDF, and UTF-8 text (code, markdown, json and so on); the type comes from the bytes. A PDF with a page that is a picture of text is 422 UNREADABLE_SOURCE with details.reason SCANNED_PAGE; so is one without readable text, without a reason; so is one that cannot be read to the end, with details.reason LOCKED_OR_DAMAGED or TOO_LONG and a message for the person; 503 TEMPORARILY_UNAVAILABLE when the PDF could not be checked. A registration number in a text file is masked, and a PDF with one is stored as its masked text: the answer then has kind text, mediaType text/plain and a name ending in .txt. So is a PDF with a number in an attached file, or with an attached file that cannot be read (originalRemovedReason HOLDS_FILES). 415 UNSUPPORTED_MEDIA_TYPE otherwise, 413 PAYLOAD_TOO_LARGE over 10 MiB or over the per-user quota (300 files, 500 MiB; uploads no message used are removed after 24 hours). Where pictures are read (the test server): a picture with a number is painted over and stored as PNG (name ending in .png, originalRemovedReason and maskedKinds set); 422 PICTURE_HOLDS_NUMBER (details.maskedKinds) when a number stays; 422 PICTURE_NOT_READABLE when its text could not be checked, which every GIF is; 503 TEMPORARILY_UNAVAILABLE without an answer. There a scanned PDF of at most 5 such pages is read, and pictures beside text in a PDF are read too. Pass the returned id in attachments on a message or session create.
          */
         post: operations["postCodeAttachments"];
         delete?: never;
@@ -2188,7 +2188,7 @@ export interface paths {
         put?: never;
         /**
          * Upload a PDF attachment
-         * @description Company members only. A personal conversation, or one the caller cannot see, is 404. An unverified company is 403 BUSINESS_NOT_VERIFIED. pdf_attachment requires ULTRA, else 403 PLAN_REQUIRED with details.requiredPlan. PDF only, else 400. Over 10 MiB is 413 PAYLOAD_TOO_LARGE. The PDF is checked before it is stored, by the same rule as every upload: a page that is a picture of text is 422 UNREADABLE_SOURCE with details.reason SCANNED_PAGE, and so is no readable text at all, without a reason (details.field file); so is a PDF that cannot be read to the end, with details.reason LOCKED_OR_DAMAGED or TOO_LONG. 503 TEMPORARILY_UNAVAILABLE when it could not be checked. Nothing is stored on any of these. A PDF with a resident registration number is kept only as its masked text: mimeType text/plain, a name ending in .txt, originalRemovedReason RESIDENT_NUMBER. The fileName in the answer is the stored one, with a number in it masked.
+         * @description Company members only. A personal conversation, or one the caller cannot see, is 404. An unverified company is 403 BUSINESS_NOT_VERIFIED. pdf_attachment requires ULTRA, else 403 PLAN_REQUIRED with details.requiredPlan. PDF only, else 400. Over 10 MiB is 413 PAYLOAD_TOO_LARGE. The PDF is checked before it is stored, by the same rule as every upload: a page that is a picture of text is 422 UNREADABLE_SOURCE with details.reason SCANNED_PAGE, and so is no readable text at all, without a reason (details.field file); so is a PDF that cannot be read to the end, with details.reason LOCKED_OR_DAMAGED or TOO_LONG. 503 TEMPORARILY_UNAVAILABLE when it could not be checked. Nothing is stored on any of these. A PDF with a resident registration number is kept only as its masked text: mimeType text/plain, a name ending in .txt, originalRemovedReason RESIDENT_NUMBER. So is a PDF with a number in an attached file, or with an attached file that cannot be read (originalRemovedReason HOLDS_FILES). The fileName in the answer is the stored one, with a number in it masked. Where pictures are read (the test server), scanned pages and pictures in the PDF are read as for POST /api/v1/sources.
          */
         post: operations["postConversationsByIdAttachments"];
         delete?: never;
@@ -4161,7 +4161,7 @@ export interface paths {
         get?: never;
         /**
          * Store signup terms
-         * @description Unknown keys are rejected. The body needs marketing, or all three of age14, serviceTerms, and privacy. Those three flags are accepted only as true and cannot be cleared. termsVersion is accepted only with those three, max 64 UTF-16 code units. It is stored on the first agreement. The same version again keeps the stored version and timestamps. A newer version copies the previous agreement into user_consent_history and then stores the new version and timestamps; an older one keeps the stored version and timestamps. 400 VALIDATION_ERROR (details.field termsVersion) for a version that cannot be agreed to now: not published yet, already replaced by a newer version in force, or unknown. Read GET /legal again then. Omitted version is 1.3. Each marketing value sent is recorded in marketing_consent_events.
+         * @description Unknown keys are rejected. The body needs marketing, or all three of age14, serviceTerms, and privacy. Those three flags are accepted only as true and cannot be cleared. termsVersion is accepted only with those three, max 64 UTF-16 code units. It is stored on the first agreement. The same version again keeps the stored version and timestamps. A newer version copies the previous agreement into user_consent_history and then stores the new version and timestamps; an older one keeps the stored version and timestamps. 400 VALIDATION_ERROR (details.field termsVersion) for a version that cannot be agreed to now: not published yet, already replaced by a newer version in force, or unknown. Read GET /legal again then. Omitted version is 1.3. Each marketing value sent is recorded in marketing_consent_events. joinBot true: after the consent is saved the account joins push-bot as POST /me/bot-access does, and the answer also has botAccess. When the join is refused the consent stays, the answer is 200 with botAccess null and botAccessError.code (the code that route answers, such as PHONE_REQUIRED or TERMS_REQUIRED): send only the join again. Sending it twice takes one seat.
          */
         put: operations["putMeConsentsTerms"];
         post?: never;
@@ -4246,7 +4246,7 @@ export interface paths {
         put?: never;
         /**
          * Verify the contact phone
-         * @description Send the code with POST /auth/phone/send. Open before the terms are agreed, for the phone step; moveDocuments=true then answers 403 TERMS_REQUIRED before the code is looked at, so no attempt is taken and the code stays open. The number is checked against other accounts only after the code matches, so a wrong code never says whether a number is registered. 409 PHONE_TAKEN (details.conflict PHONE, details.provider phone, details.canMoveDocuments) when another personal account has the number. The code stays open, and the same code again with moveDocuments=true moves the number and its phone login to this account. canMoveDocuments true: that account logs in by phone only, so its live documents (latest version, no application) and files are copied here first. canMoveDocuments false: it has another login, so only the number moves and moved is {documents: 0, files: 0}. The other account keeps its own rows. Same 400/429 code errors as /auth/phone/verify.
+         * @description Send the code with POST /auth/phone/send. Open before the terms are agreed, for the phone step; moveDocuments=true then answers 403 TERMS_REQUIRED before the code is looked at, so no attempt is taken and the code stays open. The number is checked against other accounts only after the code matches, so a wrong code never says whether a number is registered. 409 PHONE_TAKEN (details.conflict PHONE, details.provider phone, details.canMoveDocuments) when another personal account has the number. The code stays open, and the same code again with moveDocuments=true moves the number and its phone login to this account. canMoveDocuments true: that account logs in by phone only, so its live documents (latest version, no application) and files are copied here first. canMoveDocuments false: it has another login, so only the number moves and moved is {documents: 0, files: 0}. The other account keeps its own rows. Same 400/429 code errors as /auth/phone/verify. The answer also has terms and botAccess, read after the number is saved.
          */
         post: operations["postMeContactPhone"];
         /**
@@ -6142,7 +6142,7 @@ export interface paths {
         put?: never;
         /**
          * Upload a source file
-         * @description Max 20 MiB (413 PAYLOAD_TOO_LARGE). Allowed file types: application/pdf, DOCX, text/plain, text/markdown, application/octet-stream. Queues an ingest job. Every upload is its own entry with its own id, also when the same file was uploaded before; the same bytes are stored and counted once. PDF and DOCX are checked before they are stored: a file without readable text is 422 UNREADABLE_SOURCE (details.field file); a PDF with a page that is a picture of text is refused with details.reason SCANNED_PAGE and a message for the person (a scan that the phone read, textSource DEVICE, stays accepted); so is one that cannot be read to the end, with details.reason LOCKED_OR_DAMAGED (a password or a broken file) or TOO_LONG and a message for the person. Nothing is stored; 503 TEMPORARILY_UNAVAILABLE when the server could not check the file, nothing is stored either. textQuality in the answer is final: READABLE for a stored PDF or DOCX, READABLE or UNREADABLE for plain text and markdown. A PDF or DOCX with a resident registration number is kept only as its masked text, as text/plain with a name ending in .txt and originalRemovedReason RESIDENT_NUMBER. In a DOCX the headers, footers, notes, comments, deleted text, field codes, properties, custom XML and link addresses count too; in a PDF the properties, XMP, form fields, annotations, link addresses and embedded files. A scan the phone has read comes as one multipart request with textSource DEVICE, text, fileName, pageCount, residentNumberFound and, unless a registration number was found, the PDF as file: the server masks the text again, and the answer already has textQuality READABLE. With a registration number in the text or in the PDF only the masked text is kept, as text/plain with a name ending in .txt and originalRemovedReason RESIDENT_NUMBER. Text with fewer than 20 readable characters is 422 UNREADABLE_SOURCE (details.field text). Also accepts a raw body: Content-Type is the file's MIME type, the body is the file bytes, the query kind is required and X-File-Name carries the file name as percent-encoded UTF-8 (optionally prefixed UTF-8''). A missing or malformed X-File-Name is 400 VALIDATION_ERROR with details.field X-File-Name. The limit, type check, quota and response are the same as multipart.
+         * @description Max 20 MiB (413 PAYLOAD_TOO_LARGE). Allowed file types: application/pdf, DOCX, text/plain, text/markdown, application/octet-stream. Queues an ingest job. Every upload is its own entry with its own id, also when the same file was uploaded before; the same bytes are stored and counted once. PDF and DOCX are checked before they are stored: a file without readable text is 422 UNREADABLE_SOURCE (details.field file); a PDF with a page that is a picture of text is refused with details.reason SCANNED_PAGE and a message for the person (a scan that the phone read, textSource DEVICE, stays accepted); so is one that cannot be read to the end, with details.reason LOCKED_OR_DAMAGED (a password or a broken file) or TOO_LONG and a message for the person. Nothing is stored; 503 TEMPORARILY_UNAVAILABLE when the server could not check the file, nothing is stored either. textQuality in the answer is final: READABLE for a stored PDF or DOCX, READABLE or UNREADABLE for plain text and markdown. A PDF or DOCX with a sensitive number is kept only as its masked text, as text/plain with a name ending in .txt, with originalRemovedReason and maskedKinds. A file inside a DOCX or a PDF is read too, one level deep (PDF, DOCX, XLSX, PPTX, plain text): a number in it counts like one in the document, and only the document's own masked text is kept. A file inside that cannot be read is kept the same way, with originalRemovedReason HOLDS_FILES and no maskedKinds unless a number was found too. In a DOCX the headers, footers, notes, comments, deleted text, field codes, properties, custom XML and link addresses count too; in a PDF the properties, XMP, bookmark titles, form fields, annotations, link addresses and embedded files. A scan the phone has read comes as one multipart request with textSource DEVICE, text, fileName, pageCount, residentNumberFound and, unless a registration number was found, the PDF as file: the server masks the text again, and the answer already has textQuality READABLE. With a sensitive number in the text or in the PDF only the masked text is kept, as text/plain with a name ending in .txt, with originalRemovedReason and maskedKinds. residentNumberFound true means that the phone masked something: maskedKinds says what, and without it a registration number. Text with fewer than 20 readable characters is 422 UNREADABLE_SOURCE (details.field text). Also accepts a raw body: Content-Type is the file's MIME type, the body is the file bytes, the query kind is required and X-File-Name carries the file name as percent-encoded UTF-8 (optionally prefixed UTF-8''). A missing or malformed X-File-Name is 400 VALIDATION_ERROR with details.field X-File-Name. The limit, type check, quota and response are the same as multipart. Where pictures are read (the test server): at most 5 scanned pages are read and, when all are certain, count as text; pictures in a PDF or DOCX that has text are read, and with a number in one only the masked text is kept, as with originalRemovedReason HOLDS_FILES when one may be a document and could not be read or there are more than 10.
          */
         post: operations["postSources"];
         delete?: never;
@@ -6227,7 +6227,7 @@ export interface paths {
         put?: never;
         /**
          * Upload an image
-         * @description multipart/form-data with a `file` part, max 10 MiB. The part content type must match the sniffed bytes. image/jpg and image/pjpeg count as JPEG. image/heif counts as HEIC. 413 PAYLOAD_TOO_LARGE.
+         * @description multipart/form-data with a `file` part, max 10 MiB. The part content type must match the sniffed bytes. image/jpg and image/pjpeg count as JPEG. image/heif counts as HEIC. 413 PAYLOAD_TOO_LARGE. While the server takes no pictures: 422 PICTURE_UPLOADS_OFF (details.field file), and nothing is stored. Where pictures are read first: 422 PICTURE_HOLDS_NUMBER (details.field file, maskedKinds, which is empty for a long number of no known kind) when a number is seen, 422 PICTURE_NOT_READABLE (details.field file) when the text could not be checked, which is every HEIC file, and 503 TEMPORARILY_UNAVAILABLE when the reader did not answer; nothing is stored in any of them.
          */
         post: operations["postUploadsImages"];
         delete?: never;
@@ -7858,10 +7858,12 @@ export interface components {
             id: string;
             /** @enum {string} */
             kind: "image" | "pdf" | "text";
+            /** @description What was hidden in the content; empty when nothing was. */
+            maskedKinds: ("RESIDENT_NUMBER" | "PASSPORT" | "DRIVER_LICENCE" | "CARD" | "CARD_CODE" | "ACCOUNT" | "HEALTH_INSURANCE")[];
             mediaType: string;
             name: string;
-            /** @description RESIDENT_NUMBER: the PDF held a registration number, so only its masked text is kept. */
-            originalRemovedReason: "RESIDENT_NUMBER" | null;
+            /** @description The PDF held a sensitive number, so only its masked text is kept: RESIDENT_NUMBER for registration numbers alone, else SENSITIVE_NUMBER. HOLDS_FILES: no number, but a file attached inside the PDF could not be read. */
+            originalRemovedReason: ("RESIDENT_NUMBER" | "SENSITIVE_NUMBER" | "HOLDS_FILES") | null;
             sizeBytes: number;
         };
         CodeKey: {
@@ -7973,7 +7975,7 @@ export interface components {
             kind: "skill" | "tools";
             name: string;
             /** @description What the current version declares */
-            permissions: ("skills" | "agents" | "hooks" | "commands" | "rules" | "tools:push-app")[];
+            permissions: ("skills" | "agents" | "hooks" | "commands" | "rules")[];
             ready: boolean;
             /** @description Installed and addedPermissions is not empty. The plugin stays out of runs until POST .../enable. */
             reapprovalRequired: boolean;
@@ -8167,6 +8169,16 @@ export interface components {
             service: "calendar" | "drive" | "notion" | "anthropic" | "openai";
             version: string;
         };
+        ConsentTerms: {
+            age14At: string | null;
+            marketing: boolean;
+            marketingAt: string | null;
+            privacyAt: string | null;
+            serviceTermsAt: string | null;
+            /** @description False when the user must agree to the terms again (also when there is no agreement, version null). True while the stored version is at least the newest version whose effective day has come, in Korean time: 1.1 until 2027-01-20, then 1.3, then 1.4 from its effective day (GET /legal). A version that is published but not in force yet is never required. */
+            termsValid: boolean;
+            version: string | null;
+        };
         Consents: {
             aiTransfer: {
                 /** @description True when the agreement covers the current notice (version 2.0 or newer, or web-employer-1.0). False with a version means: show the current notice. */
@@ -8195,16 +8207,7 @@ export interface components {
                 version: string | null;
             };
             referenceData: boolean;
-            terms: {
-                age14At: string | null;
-                marketing: boolean;
-                marketingAt: string | null;
-                privacyAt: string | null;
-                serviceTermsAt: string | null;
-                /** @description False when the user must agree to the terms again (also when there is no agreement, version null). True while the stored version is at least the newest version whose effective day has come, in Korean time: 1.1 until 2027-01-20, then 1.3, then 1.4 from its effective day (GET /legal). A version that is published but not in force yet is never required. */
-                termsValid: boolean;
-                version: string | null;
-            };
+            terms: components["schemas"]["ConsentTerms"];
             updatedAt: string | null;
         };
         Contact: {
@@ -8639,11 +8642,13 @@ export interface components {
             id: string;
             /** @description Document kind given at upload, or the document kind for an AI row. Null when that kind was not stored. */
             kind: string | null;
+            /** @description What was hidden in the content; empty when nothing was. */
+            maskedKinds: ("RESIDENT_NUMBER" | "PASSPORT" | "DRIVER_LICENCE" | "CARD" | "CARD_CODE" | "ACCOUNT" | "HEALTH_INSURANCE")[];
             mimeType: string;
             /** @description UPLOAD, AI, or the stored source origin */
             origin: string;
-            /** @description RESIDENT_NUMBER: the text read from the upload held a resident or foreigner registration number, so the original was deleted. The file now is its masked text: same id, mimeType text/plain, a name ending in .txt. Known once textQuality is no longer UNKNOWN. Such a file cannot be sent with an application. */
-            originalRemovedReason: "RESIDENT_NUMBER" | null;
+            /** @description The text read from the upload held a sensitive number, so the original was deleted: RESIDENT_NUMBER when only resident or foreigner registration numbers were found, else SENSITIVE_NUMBER. HOLDS_FILES: no number was found, but a file inside it could not be read. The file now is its masked text: same id, mimeType text/plain, a name ending in .txt. Known once textQuality is no longer UNKNOWN. Such a file cannot be sent with an application. */
+            originalRemovedReason: ("RESIDENT_NUMBER" | "SENSITIVE_NUMBER" | "HOLDS_FILES") | null;
             pageCount: number | null;
             /** @description Title of the application the AI document belongs to. Null for uploads. */
             postingTitle: string | null;
@@ -8691,9 +8696,11 @@ export interface components {
             id: string;
             /** Format: uuid */
             jobId: string;
+            /** @description What was hidden in the content; empty when nothing was. */
+            maskedKinds: ("RESIDENT_NUMBER" | "PASSPORT" | "DRIVER_LICENCE" | "CARD" | "CARD_CODE" | "ACCOUNT" | "HEALTH_INSURANCE")[];
             mimeType: string;
             /** @description As on GET /sources. */
-            originalRemovedReason: "RESIDENT_NUMBER" | null;
+            originalRemovedReason: ("RESIDENT_NUMBER" | "SENSITIVE_NUMBER" | "HOLDS_FILES") | null;
             sha256: string;
             size: number;
             /** @enum {string} */
@@ -8725,7 +8732,7 @@ export interface components {
         };
         Error: {
             error: {
-                /** @description Stable code; the full list with user sentences is packages/contracts/error-codes.json: ACCESS_PATH_LOCKED, ACCESS_PATH_REQUIRED, ACCOUNT_DELETING, ACTION_NOT_PENDING, ADMIN_TRANSFER_REQUIRED, AI_TRANSFER_UPDATE_REQUIRED, APPLICATION_WITHDRAWN, APPLY_CONSENT_REQUIRED, APPROVAL_ALREADY_RESOLVED, APPROVAL_EXPIRED, APPROVAL_REQUIRED, APPROVAL_STALE, APPROVAL_SUPERSEDED, ATTACHMENT_GONE, ATTACHMENT_IN_USE, BAD_SITE, BILLING_MISCONFIGURED, BLOCKED, BOT_ACCESS_REQUIRED, BOT_LIMIT, BRANCH_PROTECTED, BUSINESS_NOT_VERIFIED, BYOK_DAILY_LIMIT, CHECKS_FAILING, CODE_BUSY, CODE_KEY_CALL_LIMIT, CODE_KEY_CHECK_FAILED, CODE_KEY_DELETED, CODE_KEY_INVALID, CODE_KEY_NOT_ALLOWED, CODE_KEY_NO_FUNDS, CODE_KEY_RATE_LIMITED, CODE_KEY_REFUSED, CODE_KEY_REQUIRED, CODE_LIMIT_REACHED, CODE_MACHINES_OFF, CODE_UNAVAILABLE, COMPANY_EXISTS, COMPANY_NOT_VERIFIED, PROFILE_CHANGED, PURCHASE_OTHER_ACCOUNT, CONFLICT, CONNECTION_CONSENT_REQUIRED, CONSENT_REQUIRED, CONTACT_REQUIRED, DEFAULT_BOT_PROTECTED, DOCUMENT_NOT_FINALIZED, EMAIL_CODE_EXPIRED, EMAIL_CODE_INVALID, EMAIL_IN_USE, EMAIL_NOT_VERIFIED, EMAIL_TAKEN, FEATURE_DISABLED, FILES_UNAVAILABLE, FILE_NOT_CHECKED, FILE_ORIGINAL_REMOVED, FOLLOWUP_LIMIT, FORBIDDEN, FREE_MAIL_DOMAIN, GITHUB_API_ERROR, GITHUB_CALL_FAILED, GITHUB_NOT_CONNECTED, GITHUB_PERMISSION_REQUIRED, GITHUB_PUSH_FAILED, GITHUB_REPO_NOT_ALLOWED, GOOGLE_COOKIE_REFUSED, HANDOVER_EXPIRED, IDEMPOTENCY_CONFLICT, IDENTITY_NOT_ACCEPTED, INSUFFICIENT_CREDITS, INTEGRATION_REQUIRED, INTERNAL, INVALID_CREDENTIALS, INVALID_TRANSITION, INVITE_EXHAUSTED, INVITE_USED, TURN_INTERRUPTED, JOB_FAILED, KEY_PROXY_UNAVAILABLE, MODEL_KEY_ERROR, MODEL_NOT_ALLOWED, MODEL_REQUIRED, NEEDS_PERSON, NEEDS_REAUTH, NOTION_RECONNECT_REQUIRED, NOT_CONFIGURED, NOT_CONNECTED, NOT_FOUND, NOT_INSTALLED, NOT_RUNNING, NO_ACTIVE_STREAM, NO_PUBLISH, PAGE_NOT_SELECTED, PAYLOAD_TOO_LARGE, PAYMENTS_DISABLED, PAYMENT_FAILED, PAYMENT_IN_PROGRESS, PASSWORD_COMMON, PASSWORD_IS_EMAIL, PHONE_CODE_EXPIRED, PHONE_CODE_INVALID, PHONE_IS_LOGIN, PHONE_REQUIRED, PHONE_TAKEN, PLAN_REQUIRED, POSTING_DEADLINE_PASSED, POSTINGS_NOT_AVAILABLE, PROVIDER_ERROR, PR_NOT_FROM_SESSION, PR_NOT_MERGEABLE, PUBLISH_NOT_PENDING, PUBLISH_UNAVAILABLE, QUEUE_BUSY, RATE_LIMITED, READ_ONLY, REAUTH_REQUIRED, REFRESH_EXPIRED, REFRESH_REVOKED, REPLAYED, REPO_LOCKED, REPO_REQUIRED, REQUEST_EXPIRED, REQUEST_NOT_FOUND, REQUEST_NOT_PENDING, REVISION_CONFLICT, RUN_ALREADY_RESERVED, RUN_IN_PROGRESS, RUN_KEY_ISSUED, RUN_LOST, RUN_NOT_RESERVED, RUN_START_FAILED, SAMPLE_POSTING, SEAT_LIMIT, SECRET_KIND_REFUSED, SECRET_NOT_FOUND, SESSION_BUSY, SESSION_NOT_FOUND, SESSION_REPLACED, SHARING_UNAVAILABLE, SIGNUP_STEP_REQUIRED, SITE_NOT_CONNECTED, STORAGE_QUOTA_EXCEEDED, TASK_BLOCKED, TASK_CLOSED, TEMPORARILY_UNAVAILABLE, TERMS_REQUIRED, TERMS_UPDATE_REQUIRED, TOKEN_EXPIRED, TOO_MANY_FAILURES, TURN_ANSWERED, TURN_CANCELLED, TURN_NOT_LATEST, UNAUTHENTICATED, UNAUTHORIZED, UNREADABLE_SOURCE, UNSUPPORTED_CLAIM, UNSUPPORTED_FILE, UNSUPPORTED_MEDIA_TYPE, UPGRADE_REQUIRED, UPSTREAM, VALIDATION_ERROR */
+                /** @description Stable code; the full list with user sentences is packages/contracts/error-codes.json: ACCESS_PATH_LOCKED, ACCESS_PATH_REQUIRED, ACCOUNT_DELETING, ACTION_NOT_PENDING, ADMIN_TRANSFER_REQUIRED, AI_TRANSFER_UPDATE_REQUIRED, APPLICATION_WITHDRAWN, APPLY_CONSENT_REQUIRED, APPROVAL_ALREADY_RESOLVED, APPROVAL_EXPIRED, APPROVAL_REQUIRED, APPROVAL_STALE, APPROVAL_SUPERSEDED, ATTACHMENT_GONE, ATTACHMENT_IN_USE, BAD_SITE, BILLING_MISCONFIGURED, BLOCKED, BOT_ACCESS_REQUIRED, BOT_LIMIT, BRANCH_PROTECTED, BUSINESS_NOT_VERIFIED, BYOK_DAILY_LIMIT, CHECKS_FAILING, CODE_BUSY, CODE_KEY_CALL_LIMIT, CODE_KEY_CHECK_FAILED, CODE_KEY_DELETED, CODE_KEY_INVALID, CODE_KEY_NOT_ALLOWED, CODE_KEY_NO_FUNDS, CODE_KEY_RATE_LIMITED, CODE_KEY_REFUSED, CODE_KEY_REQUIRED, CODE_LIMIT_REACHED, CODE_MACHINES_OFF, CODE_UNAVAILABLE, COMPANY_EXISTS, COMPANY_NOT_VERIFIED, PROFILE_CHANGED, PURCHASE_OTHER_ACCOUNT, CONFLICT, CONNECTION_CONSENT_REQUIRED, CONSENT_REQUIRED, CONTACT_REQUIRED, DEFAULT_BOT_PROTECTED, DOCUMENT_NOT_FINALIZED, EMAIL_CODE_EXPIRED, EMAIL_CODE_INVALID, EMAIL_IN_USE, EMAIL_NOT_VERIFIED, EMAIL_TAKEN, FEATURE_DISABLED, FILES_UNAVAILABLE, FILE_NOT_CHECKED, FILE_ORIGINAL_REMOVED, FOLLOWUP_LIMIT, FORBIDDEN, FREE_MAIL_DOMAIN, GITHUB_API_ERROR, GITHUB_CALL_FAILED, GITHUB_NOT_CONNECTED, GITHUB_PERMISSION_REQUIRED, GITHUB_PUSH_FAILED, GITHUB_REPO_NOT_ALLOWED, GOOGLE_COOKIE_REFUSED, HANDOVER_EXPIRED, IDEMPOTENCY_CONFLICT, IDENTITY_NOT_ACCEPTED, INSUFFICIENT_CREDITS, INTEGRATION_REQUIRED, INTERNAL, INVALID_CREDENTIALS, INVALID_TRANSITION, INVITE_EXHAUSTED, INVITE_USED, TURN_INTERRUPTED, JOB_FAILED, KEY_PROXY_UNAVAILABLE, MODEL_KEY_ERROR, MODEL_NOT_ALLOWED, MODEL_REQUIRED, NEEDS_PERSON, NEEDS_REAUTH, NOTION_RECONNECT_REQUIRED, NOT_CONFIGURED, NOT_CONNECTED, NOT_FOUND, NOT_INSTALLED, NOT_RUNNING, NO_ACTIVE_STREAM, NO_PUBLISH, PAGE_NOT_SELECTED, PAYLOAD_TOO_LARGE, PAYMENTS_DISABLED, PAYMENT_FAILED, PAYMENT_IN_PROGRESS, PASSWORD_COMMON, PASSWORD_IS_EMAIL, PHONE_CODE_EXPIRED, PHONE_CODE_INVALID, PHONE_IS_LOGIN, PHONE_REQUIRED, PHONE_TAKEN, PICTURE_HOLDS_NUMBER, PICTURE_NOT_READABLE, PICTURE_UPLOADS_OFF, PLAN_REQUIRED, POSTING_DEADLINE_PASSED, POSTINGS_NOT_AVAILABLE, PROVIDER_ERROR, PR_NOT_FROM_SESSION, PR_NOT_MERGEABLE, PUBLISH_NOT_PENDING, PUBLISH_UNAVAILABLE, QUEUE_BUSY, RATE_LIMITED, READ_ONLY, REAUTH_REQUIRED, REFRESH_EXPIRED, REFRESH_REVOKED, REPLAYED, REPO_LOCKED, REPO_REQUIRED, REQUEST_EXPIRED, REQUEST_NOT_FOUND, REQUEST_NOT_PENDING, REVISION_CONFLICT, RUN_ALREADY_RESERVED, RUN_IN_PROGRESS, RUN_KEY_ISSUED, RUN_LOST, RUN_NOT_RESERVED, RUN_START_FAILED, SAMPLE_POSTING, SEAT_LIMIT, SECRET_KIND_REFUSED, SECRET_NOT_FOUND, SESSION_BUSY, SESSION_NOT_FOUND, SESSION_REPLACED, SHARING_UNAVAILABLE, SIGNUP_STEP_REQUIRED, SITE_NOT_CONNECTED, STORAGE_QUOTA_EXCEEDED, TASK_BLOCKED, TASK_CLOSED, TEMPORARILY_UNAVAILABLE, TERMS_REQUIRED, TERMS_UPDATE_REQUIRED, TOKEN_EXPIRED, TOO_MANY_FAILURES, TURN_ANSWERED, TURN_CANCELLED, TURN_NOT_LATEST, UNAUTHENTICATED, UNAUTHORIZED, UNREADABLE_SOURCE, UNSUPPORTED_CLAIM, UNSUPPORTED_FILE, UNSUPPORTED_MEDIA_TYPE, UPGRADE_REQUIRED, UPSTREAM, VALIDATION_ERROR */
                 code: string;
                 details: {
                     [key: string]: unknown;
@@ -8908,11 +8915,13 @@ export interface components {
             id: string;
             /** @constant */
             kind: "file";
+            /** @description What was hidden in the content; empty when nothing was. */
+            maskedKinds: ("RESIDENT_NUMBER" | "PASSPORT" | "DRIVER_LICENCE" | "CARD" | "CARD_CODE" | "ACCOUNT" | "HEALTH_INSURANCE")[];
             mimeType: string;
             /** @enum {string} */
             origin: "UPLOAD" | "AI";
             /** @description As on GET /sources. */
-            originalRemovedReason: "RESIDENT_NUMBER" | null;
+            originalRemovedReason: ("RESIDENT_NUMBER" | "SENSITIVE_NUMBER" | "HOLDS_FILES") | null;
             pageCount: number | null;
             size: number;
             title: string;
@@ -9501,6 +9510,28 @@ export interface components {
         };
         /** @description Posting for type=postings, Profile for type=people, Post for type=posts. */
         SearchResult: components["schemas"]["Posting"] | components["schemas"]["Profile"] | components["schemas"]["Post"];
+        SignInState: {
+            accessToken: string;
+            /** @description Personal accounts: the answer of GET /me/bot-access. Null for a company account. */
+            botAccess?: components["schemas"]["BotAccess"] | null;
+            /** @description Access token lifetime in seconds (900) */
+            expiresIn: number;
+            refreshToken: string;
+            /** @description True when this sign-in canceled a requested account deletion; stays true for sign-ins in the 10 minutes after it. */
+            restored: boolean;
+            /** @description Personal accounts: the terms of GET /me/consents. Null for a company account. */
+            terms?: components["schemas"]["ConsentTerms"] | null;
+            user: {
+                /** @enum {string} */
+                accountType: "PERSONAL" | "EMPLOYER";
+                companyId: string | null;
+                companyRole: ("ADMIN" | "MEMBER") | null;
+                displayName: string;
+                /** Format: uuid */
+                id: string;
+                locale: string;
+            };
+        };
         SignInTokens: {
             accessToken: string;
             /** @description Access token lifetime in seconds (900) */
@@ -9539,9 +9570,11 @@ export interface components {
             fileName: string;
             /** Format: uuid */
             id: string;
+            /** @description What was hidden in the content; empty when nothing was. */
+            maskedKinds: ("RESIDENT_NUMBER" | "PASSPORT" | "DRIVER_LICENCE" | "CARD" | "CARD_CODE" | "ACCOUNT" | "HEALTH_INSURANCE")[];
             mimeType: string;
-            /** @description RESIDENT_NUMBER: the text read from the upload held a resident or foreigner registration number, so the original was deleted. The file now is its masked text: same id, mimeType text/plain, a name ending in .txt. Known once textQuality is no longer UNKNOWN. Such a file cannot be sent with an application. */
-            originalRemovedReason: "RESIDENT_NUMBER" | null;
+            /** @description The text read from the upload held a sensitive number, so the original was deleted: RESIDENT_NUMBER when only resident or foreigner registration numbers were found, else SENSITIVE_NUMBER. HOLDS_FILES: no number was found, but a file inside it could not be read. The file now is its masked text: same id, mimeType text/plain, a name ending in .txt. Known once textQuality is no longer UNKNOWN. Such a file cannot be sent with an application. */
+            originalRemovedReason: ("RESIDENT_NUMBER" | "SENSITIVE_NUMBER" | "HOLDS_FILES") | null;
             sha256: string;
             size: number;
             status: string;
@@ -9829,6 +9862,13 @@ export interface components {
             turn: string;
             /** @enum {string} */
             type: "cancelled";
+        };
+        TermsConsents: components["schemas"]["Consents"] & {
+            /** @description Only with joinBot true */
+            botAccess?: components["schemas"]["BotAccess"] | null;
+            botAccessError?: {
+                code: string;
+            };
         };
         Transcript: {
             data: components["schemas"]["BotTurn"][];
@@ -10819,6 +10859,8 @@ export interface operations {
                     };
                     identityToken: string;
                     nonce: string;
+                    /** @description Counts only when this request makes a new personal account: whether its profile is public. An existing account is not changed. */
+                    profilePublic?: boolean;
                 };
             };
         };
@@ -10830,7 +10872,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        data: components["schemas"]["SignInTokens"];
+                        data: components["schemas"]["SignInState"];
                     };
                 };
             };
@@ -11241,6 +11283,8 @@ export interface operations {
                 "application/json": {
                     code: string;
                     codeVerifier: string;
+                    /** @description Counts only when this request makes a new personal account: whether its profile is public. An existing account is not changed. */
+                    profilePublic?: boolean;
                 };
             };
         };
@@ -11252,7 +11296,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        data: components["schemas"]["SignInTokens"];
+                        data: components["schemas"]["SignInState"];
                     };
                 };
             };
@@ -11365,6 +11409,8 @@ export interface operations {
                 "application/json": {
                     code: string;
                     phone: string;
+                    /** @description Counts only when this request makes a new personal account: whether its profile is public. An existing account is not changed. */
+                    profilePublic?: boolean;
                 };
             };
         };
@@ -11378,11 +11424,15 @@ export interface operations {
                     "application/json": {
                         data: {
                             accessToken: string;
+                            /** @description Personal accounts: the answer of GET /me/bot-access. Null for a company account. */
+                            botAccess?: components["schemas"]["BotAccess"] | null;
                             created: boolean;
                             expiresIn: number;
                             refreshToken: string;
                             /** @description True when this sign-in canceled a requested account deletion; stays true for sign-ins in the 10 minutes after it. */
                             restored: boolean;
+                            /** @description Personal accounts: the terms of GET /me/consents. Null for a company account. */
+                            terms?: components["schemas"]["ConsentTerms"] | null;
                             user: {
                                 /** @enum {string} */
                                 accountType: "PERSONAL" | "EMPLOYER";
@@ -14353,10 +14403,12 @@ export interface operations {
                             fileName: string;
                             /** Format: uuid */
                             id: string;
+                            /** @description What was hidden in the content; empty when nothing was. */
+                            maskedKinds?: ("RESIDENT_NUMBER" | "PASSPORT" | "DRIVER_LICENCE" | "CARD" | "CARD_CODE" | "ACCOUNT" | "HEALTH_INSURANCE")[];
                             /** @enum {string} */
                             mimeType: "application/pdf" | "text/plain";
                             /** @description As on GET /sources. */
-                            originalRemovedReason: "RESIDENT_NUMBER" | null;
+                            originalRemovedReason: ("RESIDENT_NUMBER" | "SENSITIVE_NUMBER" | "HOLDS_FILES") | null;
                             /** @description Stored size in bytes */
                             size?: number;
                         };
@@ -18397,6 +18449,7 @@ export interface operations {
             content: {
                 "application/json": {
                     age14?: boolean;
+                    joinBot?: boolean;
                     marketing?: boolean;
                     privacy?: boolean;
                     serviceTerms?: boolean;
@@ -18412,7 +18465,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        data: components["schemas"]["Consents"];
+                        data: components["schemas"]["TermsConsents"];
                     };
                 };
             };
@@ -18583,11 +18636,15 @@ export interface operations {
                 content: {
                     "application/json": {
                         data: {
+                            /** @description Personal accounts: the answer of GET /me/bot-access. Null for a company account. */
+                            botAccess?: components["schemas"]["BotAccess"] | null;
                             moved?: {
                                 documents: number;
                                 files: number;
                             };
                             phone: string;
+                            /** @description Personal accounts: the terms of GET /me/consents. Null for a company account. */
+                            terms?: components["schemas"]["ConsentTerms"] | null;
                         };
                     };
                 };
@@ -22510,9 +22567,11 @@ export interface operations {
                     file?: string;
                     fileName?: string;
                     kind: string;
+                    /** @description Only with residentNumberFound true: what the phone masked. Without it, a registration number. */
+                    maskedKinds?: ("RESIDENT_NUMBER" | "PASSPORT" | "DRIVER_LICENCE" | "CARD" | "CARD_CODE" | "ACCOUNT" | "HEALTH_INSURANCE")[];
                     pageCount?: number;
                     /**
-                     * @description true: the phone masked a registration number in the text.
+                     * @description true: the phone masked a sensitive number in the text; the original is not kept.
                      * @enum {string}
                      */
                     residentNumberFound?: "true" | "false";

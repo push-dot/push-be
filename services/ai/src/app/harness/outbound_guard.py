@@ -9,6 +9,8 @@ import re
 from collections.abc import Mapping
 from typing import Any
 
+from app.domain.sensitive_numbers import mask_sensitive
+
 _MONTH_DAYS = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
 _RRN = re.compile(
     r"(?<![\d-])(\d{2})(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])[-\s]?([1-8])\d{6}(?![\d-])")
@@ -81,12 +83,14 @@ def _has_account(text: str) -> bool:
 def sensitive_kinds(value: Any) -> list[str]:
     """The kinds of sensitive number in a tool argument value, empty when it is safe."""
     text = "\n".join(_strings(value))
+    # The one rule also reads full-width digits and other signs between them.
+    ruled = mask_sensitive(text)[1]
     kinds = []
-    if _has_rrn(text):
+    if _has_rrn(text) or "RESIDENT_NUMBER" in ruled:
         kinds.append("rrn")
-    if _has_card(text):
+    if _has_card(text) or "CARD" in ruled:
         kinds.append("card")
-    if _has_account(text):
+    if _has_account(text) or "ACCOUNT" in ruled:
         kinds.append("account")
     return kinds
 

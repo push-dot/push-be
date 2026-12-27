@@ -1,0 +1,9 @@
+[
+  {"name": "empty", "from": "", "now": "2027-06-02T00:00:00+09:00", "expected": false},
+  {"name": "blank", "from": "  ", "now": "2027-06-02T00:00:00+09:00", "expected": false},
+  {"name": "wrong form", "from": "soon", "now": "2027-06-02T00:00:00+09:00", "expected": false},
+  {"name": "a day no month has", "from": "2027-02-30", "now": "2027-06-02T00:00:00+09:00", "expected": false},
+  {"name": "the day before at 23:59:59 KST", "from": "2027-06-02", "now": "2027-06-01T23:59:59+09:00", "expected": false},
+  {"name": "the day at 00:00:00 KST", "from": "2027-06-02", "now": "2027-06-02T00:00:00+09:00", "expected": true},
+  {"name": "long ago", "from": "2020-01-01", "now": "2026-12-27T12:00:00+09:00", "expected": true}
+]

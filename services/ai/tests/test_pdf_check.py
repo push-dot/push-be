@@ -23,7 +23,7 @@ PHOTO = bytes([255] * 1000 + [0] * 1000)
 WHITE = bytes([255] * 2000)
 
 
-def _file(*pages: tuple[bytes, bytes]) -> bytes:
+def _file(*pages: tuple[bytes, bytes], size: tuple[int, int] = (40, 50)) -> bytes:
     """(drawing commands, grey picture named /P) for each page."""
     objects = [b"<</Type/Catalog/Pages 2 0 R>>", b"", b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>"]
     kids = []
@@ -35,8 +35,8 @@ def _file(*pages: tuple[bytes, bytes]) -> bytes:
             b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]/Contents %d 0 R"
             b"/Resources<</Font<</F 3 0 R>>/XObject<</P %d 0 R>>>>>>" % (at + 1, at + 2),
             b"<</Length %d>>stream\n%s\nendstream" % (len(commands), commands),
-            b"<</Type/XObject/Subtype/Image/Width 40/Height 50/ColorSpace/DeviceGray/BitsPerComponent 8"
-            b"/Filter/FlateDecode/Length %d>>stream\n%s\nendstream" % (len(packed), packed),
+            b"<</Type/XObject/Subtype/Image/Width %d/Height %d/ColorSpace/DeviceGray/BitsPerComponent 8"
+            b"/Filter/FlateDecode/Length %d>>stream\n%s\nendstream" % (*size, len(packed), packed),
         ]
     objects[1] = b"<</Type/Pages/Kids[%s]/Count %d>>" % (b" ".join(kids), len(kids))
     out, starts = b"%PDF-1.7\n", []
@@ -72,7 +72,7 @@ def _pdf(*pages) -> bytes:
 ])
 async def test_which_pages_count_as_a_scan(pages, readable, scanned):
     found = await check_pdf(_pdf(*pages))
-    assert found == {"readable": readable, "scannedPage": scanned, "residentNumber": False, "text": None, "notRead": None}
+    assert found == {"readable": readable, "scannedPage": scanned, "residentNumber": False, "kinds": [], "holdsFiles": False, "text": None, "notRead": None}
 
 
 async def test_text_drawn_as_lines_counts_as_a_scan():
@@ -90,7 +90,7 @@ async def test_a_number_comes_back_masked():
 
 @pytest.mark.parametrize("data", [b"", b"%PDF-1.7 broken", b"no pdf"])
 async def test_a_file_that_cannot_be_opened_is_not_readable(data):
-    assert await check_pdf(data) == {"readable": False, "scannedPage": False, "residentNumber": False, "text": None, "notRead": "LOCKED_OR_DAMAGED"}
+    assert await check_pdf(data) == {"readable": False, "scannedPage": False, "residentNumber": False, "kinds": [], "holdsFiles": False, "text": None, "notRead": "LOCKED_OR_DAMAGED"}
 
 
 def test_the_route_is_internal():

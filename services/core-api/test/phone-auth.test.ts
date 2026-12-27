@@ -601,6 +601,7 @@ const contactPhone = (db: ReturnType<typeof createDb>, sent: Array<Sent>, copies
 };
 
 type Moved = { data: { phone: string; moved: { documents: number; files: number } } };
+const movedOf = ({ data: { phone, moved } }: Moved) => [phone, moved];
 
 const takenPhone = async (ownerProvider: string) => {
   const db = createDb();
@@ -623,7 +624,7 @@ test("a contact phone held by a phone-only account copies its documents with the
 
   const moved = await contactPhone(db, sent, copies, { phone: PHONE, code: sent[0].code, moveDocuments: true });
   assert.equal(moved.status, 200);
-  assert.deepEqual((await jsonOf<Moved>(moved)).data, { phone: PHONE, moved: { documents: 2, files: 1 } });
+  assert.deepEqual(movedOf(await jsonOf<Moved>(moved)), [PHONE, { documents: 2, files: 1 }]);
   assert.deepEqual(copies, [OWNER]);
   assert.equal(db.users.find((row) => row.id === OWNER)?.phone, null);
   assert.equal(db.users.find((row) => row.id === OAUTH)?.phone, PHONE);
@@ -673,7 +674,7 @@ test("a contact phone held by an account with another login moves only the numbe
 
   const moved = await contactPhone(db, sent, copies, { phone: PHONE, code: sent[0].code, moveDocuments: true });
   assert.equal(moved.status, 200);
-  assert.deepEqual((await jsonOf<Moved>(moved)).data, { phone: PHONE, moved: { documents: 0, files: 0 } });
+  assert.deepEqual(movedOf(await jsonOf<Moved>(moved)), [PHONE, { documents: 0, files: 0 }]);
   assert.deepEqual(copies, []);
   assert.equal(db.users.find((row) => row.id === OWNER)?.phone, null);
   assert.equal(db.users.find((row) => row.id === OAUTH)?.phone, PHONE);

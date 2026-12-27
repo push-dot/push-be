@@ -1,4 +1,4 @@
-import { maskResidentNumbers } from "../../../packages/contracts/src/resident-number.ts";
+import { maskSensitiveNumbers } from "../../../packages/contracts/src/sensitive-numbers.ts";
 import { one, query } from "./db.ts";
 import type { Query } from "./db.ts";
 import { sha256Hex } from "./http.ts";
@@ -20,8 +20,8 @@ export type ImportedSourceInput = {
  * The extracted text goes in ocr_text so read_source can index it without a file object.
  */
 export const storeImportedSource = async (q: Query, input: ImportedSourceInput): Promise<string> => {
-  const text = maskResidentNumbers(input.text).slice(0, 1_000_000);
-  const title = (maskResidentNumbers(input.title).trim() || "제목 없음").slice(0, 200);
+  const text = maskSensitiveNumbers(input.text).slice(0, 1_000_000);
+  const title = (maskSensitiveNumbers(input.title).trim() || "제목 없음").slice(0, 200);
   const sha = await sha256Hex(text);
   const size = new TextEncoder().encode(text).length;
   const url = input.url?.trim() || null;

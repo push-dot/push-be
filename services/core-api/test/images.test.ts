@@ -7,7 +7,7 @@ import { MemoryBucket } from "../test-support/memory-bucket.ts";
 import { recorder } from "../test-support/recorder.ts";
 
 const NOW = new Date("2026-10-21T00:00:00Z");
-const ENV = { APP_ENV: "production" };
+const ENV = { APP_ENV: "production", PICTURE_UPLOADS: "on" };
 
 {
 const path = "/api/v1/uploads/images/%E0%A4%A";

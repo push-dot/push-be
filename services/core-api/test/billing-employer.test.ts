@@ -1197,8 +1197,8 @@ test("a store expiration drops the personal plan", async () => {
   const first = await handle(storeReq(), envOf(), { query, now: () => NOW, stores });
   assert.equal(first.status, 200);
   const update = seen.find((call) => call.sql.includes("UPDATE users"));
-  assert.match(update?.sql ?? "", /plan = 'FREE'/);
-  assert.match(update?.sql ?? "", /subscription_status = 'CANCELED'/);
+  assert.match(update?.sql ?? "", /plan = COALESCE\(s\.plan_before, 'FREE'\)/);
+  assert.match(update?.sql ?? "", /plan_before IS NULL THEN 'CANCELED'/);
   assert.equal(update?.params[0], USER);
   const second = await handle(storeReq(), envOf(), { query, now: () => NOW, stores });
   assert.equal(second.status, 200);
@@ -1297,7 +1297,7 @@ test("a stale store expiration does not downgrade a newer subscription", async (
   };
   const res = await handle(storeHook("/api/v1/billing/webhook/app-store", "signed"), envOf(), { query, now: () => NOW, stores });
   assert.equal(res.status, 200);
-  assert.equal(seen.some((call) => call.sql.includes("UPDATE users") && call.sql.includes("plan = 'FREE'")), false);
+  assert.equal(seen.some((call) => call.sql.includes("UPDATE users") && call.sql.includes("'FREE'")), false);
 });
 
 test("a stale store renewal does not overwrite the current plan", async () => {
@@ -1443,7 +1443,7 @@ test("a refunded credit top-up keeps the plan; a refunded subscription still end
     const res = await handle(storeHook("/api/v1/billing/webhook/app-store", await refund(id, productId)), env, { query, now: () => NOW });
     assert.equal(res.status, 200);
     assert.ok(seen.some((call) => call.sql.includes("UPDATE iap_subscriptions SET status = CASE") && call.params[0] === id), id);
-    assert.equal(seen.some((call) => call.sql.includes("UPDATE users SET plan = 'FREE'")), downgrades, id);
+    assert.equal(seen.some((call) => call.sql.includes("UPDATE users") && call.sql.includes("'FREE'")), downgrades, id);
   }
 });
 
@@ -1472,7 +1472,7 @@ test("google play: a voided one-time purchase is a refund; a canceled pending pu
     const name = JSON.stringify(note);
     assert.equal(seen.some((call) => call.sql.includes("UPDATE iap_subscriptions") && call.params[0] === "tok-void"), refunds, name);
     assert.equal(seen.some((call) => call.sql.includes("INSERT INTO billing_ledger") && call.params.includes("REFUND")), refunds, name);
-    assert.equal(seen.some((call) => call.sql.includes("plan = 'FREE'")), false, name);
+    assert.equal(seen.some((call) => call.sql.includes("UPDATE users") && call.sql.includes("'FREE'")), false, name);
   }
 });
 
@@ -1553,7 +1553,7 @@ const refusal = async (name: string, request: Request, env: CoreEnv, status: num
   const error = await codeOf(res);
   assert.equal(error.code, code, name);
   assert.equal(error.message, message, name);
-  assert.deepEqual(seen.filter((call) => /^(INSERT INTO billing_ledger|INSERT INTO iap_subscriptions|UPDATE iap_subscriptions|UPDATE users)/.test(call.sql)), [], name);
+  assert.deepEqual(seen.filter((call) => /^(INSERT INTO billing_ledger|WITH before|INSERT INTO iap_subscriptions|UPDATE iap_subscriptions|UPDATE users)/.test(call.sql)), [], name);
 };
 
 const signedRaw = async (head: string, body: string, privateKey: CryptoKey): Promise<string> => {

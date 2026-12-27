@@ -9,7 +9,7 @@ import { ACTION_STATUSES, coreActions, presentAction } from "./actions.ts";
 import type { Action } from "./actions.ts";
 import { attachmentIds, presentAttachment, storeUpload, usableAttachments } from "./attachments.ts";
 import type { BlobBucket } from "./blobs.ts";
-import { checkPdf } from "./core-runs.ts";
+import { checkPdf, checkPicture } from "./core-runs.ts";
 import { CODE_ATTACHMENTS_PATH, readJson, verifyCodeRequest } from "./hmac.ts";
 import type { VerifiedCodeCall } from "./hmac.ts";
 import { errorForLog } from "./error-log.ts";
@@ -22,7 +22,7 @@ import type { KeyCompany, KeySource } from "./models.ts";
 import { presentPublish } from "./publish.ts";
 import { CODE_MACHINES_OFF_MESSAGE, CODE_OFF_MESSAGE, CODE_PLAN_MESSAGE, codeOff, codePlan, machinesOff } from "./plan.ts";
 import { terms14Apply } from "./terms.ts";
-import { callPushAppTool } from "./push-app.ts";
+import { searchRepoFiles } from "./core-call.ts";
 import { disablePlugin, enablePlugin, installPlugin, listPlugins, parseConfig, uninstallPlugin } from "./plugins.ts";
 import type { SessionHost } from "./session.ts";
 import type { ToolEnv } from "./session-values.ts";
@@ -48,6 +48,8 @@ export interface CodeDeps {
   tools?: ToolEnv;
   /** R2 bucket for attachment bytes. Needed for uploads. */
   bucket?: BlobBucket;
+  /** An attached picture is read before it is kept, from one minute before PICTURE_READER_FROM. */
+  readsPictures?: boolean;
 }
 
 /** GPT models go to a company that only the current AI transfer notice names. */
@@ -265,8 +267,11 @@ async function route(request: Request, url: URL, path: string, verified: Verifie
     const stored = await storeUpload(store, deps.bucket, verified.userId, verified.bodyBytes, request.headers.get("content-type") || "", now(), (pdf) => {
       if (!deps.tools) {throw new HttpError(503, "NOT_CONFIGURED", "PDF checks need the CORE binding");}
       return checkPdf(deps.tools, verified.userId, pdf);
-    }, request.headers.get("accept-language"));
-    return data(201, { ...presentAttachment(stored), originalRemovedReason: stored.originalRemovedReason }, rid);
+    }, request.headers.get("accept-language"), deps.readsPictures ? (picture) => {
+      if (!deps.tools) {throw new HttpError(503, "NOT_CONFIGURED", "picture checks need the CORE binding");}
+      return checkPicture(deps.tools, verified.userId, picture);
+    } : undefined);
+    return data(201, { ...presentAttachment(stored), originalRemovedReason: stored.originalRemovedReason, maskedKinds: stored.maskedKinds }, rid);
   }
   if (path === "/api/v1/code/sessions" && request.method === "GET") {
     const limit = limitOf(url);
@@ -422,11 +427,7 @@ async function listFiles(deps: CodeDeps, userId: string, rawId: string, url: URL
   if (query.length > 200) {throw fieldError("query", "must be at most 200 characters");}
   if (!session.repoFullName) {return data(200, [], rid);}
   if (!deps.tools) {throw new HttpError(503, "NOT_CONFIGURED", "code files are not configured");}
-  const listed = await callPushAppTool(
-    { ...deps.tools, nowMs: deps.tools.nowMs(), userId },
-    "list_repo_files",
-    { repo: session.repoFullName, query },
-  );
+  const listed = await searchRepoFiles(deps.tools, userId, session.repoFullName, query);
   const items = Array.isArray(listed) ? listed : [];
   const out: Array<{ path: string; kind: "file" | "dir" }> = [];
   for (const item of items) {

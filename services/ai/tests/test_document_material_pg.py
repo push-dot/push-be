@@ -167,6 +167,39 @@ async def test_a_named_resume_without_a_link_is_taken(pool, fetched):
     assert (await _inputs(pool, person))["attachments"] == [source]
 
 
+_BY_NAME = "1-text-numbers 내용으로 이력서 서류를 새로 만들어줘"
+
+
+async def test_a_typed_library_file_is_the_attachment(pool, fetched):
+    async with Provider(*_script()) as provider:
+        person = await chat(pool, provider.url)
+        first = await _resume(pool, person.user, "1-text-numbers.pdf", kind="OTHER")
+        await _resume(pool, person.user, "3-picture-only.pdf", "다른 글", kind="OTHER")
+        await _turn(pool, person, _BY_NAME)
+    assert (await _inputs(pool, person))["attachments"] == [first]
+
+
+async def test_unnamed_files_ask_which_one_before_a_card(pool, fetched):
+    async with Provider(*_script()) as provider:
+        person = await chat(pool, provider.url)
+        await _resume(pool, person.user, "1-text-numbers.pdf", kind="OTHER")
+        await _resume(pool, person.user, "3-picture-only.pdf", "다른 글", kind="OTHER")
+        await _turn(pool, person, "이력서 만들어 줘")
+    assert "CHOOSE_FILE" in json.dumps(provider.asked, ensure_ascii=False)
+    assert await _inputs(pool, person) == {}
+    assert await pool.fetchval("SELECT count(*) FROM approvals WHERE user_id = $1", person.user) == 0
+
+
+async def test_a_named_file_of_another_person_is_not_taken(pool, fetched):
+    async with Provider(*_script()) as provider:
+        person = await chat(pool, provider.url)
+        other = await chat(pool, provider.url)
+        foreign = await _resume(pool, other.user, "1-text-numbers.pdf", kind="OTHER")
+        await _turn(pool, person, _BY_NAME)
+    assert not (await _inputs(pool, person)).get("attachments")
+    assert foreign not in json.dumps(provider.asked, ensure_ascii=False)
+
+
 @pytest.mark.parametrize("case", ["two", "same twice", "not readable", "someone else's", "pasted"])
 async def test_which_uploaded_resume_is_taken(pool, fetched, case):
     async with Provider(*_script()) as provider:
