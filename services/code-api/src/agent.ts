@@ -45,6 +45,7 @@ import { branchOf, gitAuthEnv, PREPARE_REPO, PREPARE_SCRATCH, GIT_IDENTITY, plac
 import { finishRun, settleWithRetry } from "./agent-outcome.ts";
 import type { PhaseMs, RunState } from "./agent-outcome.ts";
 import { WORKSPACE, PATH, redactor, clip, emptyUsage, parseAgentLine, addUsage, valueOf, lastLines, collect } from "./agent-output.ts";
+import { AnswerMask } from "./answer-mask.ts";
 
 /** A host name the status event may carry, and how many a run reports. */
 const HOST_NAME = /^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$/;
@@ -394,6 +395,11 @@ export class ContainerRunner implements AgentRunner {
     const onStop = (): void => proc.kill();
     signal.addEventListener("abort", onStop, { once: true });
     let error: string | null = null;
+    const answers = new AnswerMask();
+    const say = async (piece: string): Promise<void> => {
+      texts.push(piece);
+      await emit({ kind: "token", payload: { text: piece } });
+    };
     try {
       for await (const line of proc.lines) {
         clearTimeout(timer);
@@ -404,8 +410,12 @@ export class ContainerRunner implements AgentRunner {
         if (parsed.error) {error = parsed.error;}
         // What the tools themselves print, not what the agent says about the code.
         if (OUT_OF_ROOM.test(parsed.error ?? "") || (!line.startsWith("{") && OUT_OF_ROOM.test(line))) {this.outOfRoom = true;}
-        if (parsed.text) {texts.push(parsed.text);}
+        if (typeof parsed.plain === "string") {
+          for (const piece of answers.push(parsed.plain)) {await say(piece);}
+        }
         for (const event of parsed.events) {
+          // The token is emitted from the answer mask, so a number split over parts is one masked text.
+          if (event.kind === "token") {continue;}
           await emit(event);
           if (event.kind === "tool" && changesFiles(event.payload.name)) {checkpointer?.note();}
         }
@@ -417,9 +427,13 @@ export class ContainerRunner implements AgentRunner {
       if (code !== 0) {return error ?? `the agent exited with ${code}`;}
       return error;
     } finally {
-      clearTimeout(timer);
-      signal.removeEventListener("abort", onStop);
-      proc.kill();
+      try {
+        for (const piece of answers.end()) {await say(piece);}
+      } finally {
+        clearTimeout(timer);
+        signal.removeEventListener("abort", onStop);
+        proc.kill();
+      }
     }
   }
 
