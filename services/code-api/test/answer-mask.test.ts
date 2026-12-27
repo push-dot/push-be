@@ -12,6 +12,9 @@ const SAMPLES: Array<[string, string]> = [
   ["cvc 123", "123"],
   ["계좌 110123456789", "110123456789"],
   ["건강보험 1-2345678901", "12345678901"],
+  ["110-123-456789 계좌", "110123456789"],
+  ["계좌 110 123 456789", "110123456789"],
+  ["계좌번호\n110-123-\n456789", "110123456789"],
 ];
 
 const deliver = (parts: Array<string>) => {
@@ -69,6 +72,20 @@ test("a year leaves once later text pushes it out of the tail", () => {
   const rest = " ok".padEnd(201, ".");
   assert.deepEqual(mask.push(rest), ["year 2026", rest]);
   assert.deepEqual(mask.end(), []);
+});
+
+test("a sentence with one digit leaves at once", () => {
+  const mask = new AnswerMask();
+  assert.deepEqual(mask.push("I will read 3 files."), ["I will read 3 files."]);
+});
+
+test("two thousand parts are masked in under a second", () => {
+  const mask = new AnswerMask();
+  const part = "a".repeat(200);
+  const started = Date.now();
+  for (let index = 0; index < 2000; index += 1) {mask.push(part);}
+  mask.end();
+  assert.ok(Date.now() - started < 1000, String(Date.now() - started));
 });
 
 test("a star the part already has is not put back", () => {

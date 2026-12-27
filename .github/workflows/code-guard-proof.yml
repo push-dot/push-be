@@ -1,9 +1,16 @@
 name: Code guard proof
 
-# Started by hand. Builds the code image, runs OpenCode against a stub model in that same container, and checks
+# Started by hand, and on a pull request that changes the guard, the proof, the OpenCode config, or this file.
+# Builds the code image, runs OpenCode against a stub model in that same container, and checks
 # that a masked number cannot be written by bash. No server, no secret, no Cloudflare container.
 on:
   workflow_dispatch:
+  pull_request:
+    paths:
+      - services/code-api/container/**
+      - services/code-api/proof/**
+      - services/code-api/src/agent-config.ts
+      - .github/workflows/code-guard-proof.yml
 
 permissions:
   contents: read

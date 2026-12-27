@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { guard, BASH_REFUSED, REFUSED } from "../container/guard.ts";
+import { guard, BASH_REFUSED, COMMIT_ALONE, REFUSED } from "../container/guard.ts";
 import type { ToolArgs } from "../container/guard.ts";
 import { maskSensitiveNumbers } from "../container/sensitive-numbers.ts";
 import { PushGuard } from "../container/guard-plugin.ts";
@@ -134,6 +134,29 @@ test("bash leaves a real number, a plain commit, and text that is only stars", (
   for (const command of ["ls **/*.ts", "node -p 2**10", "echo '/**** 1 ****/'", String.raw`printf '%s\n' 'SELECT * FROM t'`, "echo 'password ********'"]) {
     assert.equal(run("bash", { command }, "").command, command, command);
   }
+});
+
+test("each run of stars is judged on its own", () => {
+  const card = hiddenPhrase("카드 4111111111111111");
+  const licence = hiddenPhrase("운전면허 11-12-123456-12");
+  const refused = [
+    `sed -i 's/900101-1234567/${HIDDEN}/' a.txt`,
+    `sed -i 's/010-1234-5678/${HIDDEN}/' a.txt`,
+    `echo ${card} ${card}`,
+    `echo ${HIDDEN} ${HIDDEN}`,
+    `echo ${licence}`,
+  ];
+  for (const command of refused) {
+    assert.throws(() => run("bash", { command }, ""), new RegExp(BASH_REFUSED), command);
+  }
+});
+
+test("a commit that shares its command does not write stars over a real number", () => {
+  const mixed = `sed -i 's/x/${RRN}/' a.txt && git commit -m x`;
+  assert.throws(() => run("bash", { command: mixed }, ""), new RegExp(COMMIT_ALONE));
+  assert.throws(() => run("bash", { command: `git commit -m "${RRN} $(date)"` }, ""), new RegExp(COMMIT_ALONE));
+  assert.throws(() => run("bash", { command: `git commit -m "${RRN} \`date\`"` }, ""), new RegExp(COMMIT_ALONE));
+  assert.equal(run("bash", { command: `git commit -m '${RRN} $(date)'` }, "").command, `git commit -m '${HIDDEN} $(date)'`);
 });
 
 test("a long command with hundreds of stars is judged in under a second", () => {

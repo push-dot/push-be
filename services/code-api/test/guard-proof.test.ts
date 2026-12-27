@@ -69,6 +69,32 @@ test("the stub speaks chat completions on this machine", async () => {
     const toolFunction = isJsonObject(toolCall) && isJsonObject(toolCall.function) ? toolCall.function : undefined;
     assert.equal(toolFunction?.name, "bash");
     assert.equal(typeof toolFunction?.arguments === "string" && toolFunction.arguments.includes(HIDDEN), true);
+    assert.equal(isJsonObject(toolCall) ? toolCall.id : undefined, "call_1");
+    const streamed = await fetch(`${stub.url}/chat/completions`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        stream: true,
+        messages: [{ role: "user" }, { role: "tool" }],
+        tools: [{ name: "bash" }],
+      }),
+    });
+    const events: Array<unknown> = [];
+    for (const block of (await streamed.text()).split("\n\n")) {
+      const data = block.startsWith("data: ") ? block.slice(6) : "";
+      if (data.length === 0 || data === "[DONE]") {continue;}
+      const value: unknown = JSON.parse(data);
+      events.push(value);
+    }
+    const opening = events[0];
+    const closing = events[1];
+    const openChoice = isJsonObject(opening) && Array.isArray(opening.choices) ? opening.choices[0] : undefined;
+    const openDelta = isJsonObject(openChoice) ? openChoice.delta : undefined;
+    const streamedCall = isJsonObject(openDelta) && Array.isArray(openDelta.tool_calls) ? openDelta.tool_calls[0] : undefined;
+    const closeChoice = isJsonObject(closing) && Array.isArray(closing.choices) ? closing.choices[0] : undefined;
+    assert.equal(isJsonObject(streamedCall) ? streamedCall.index : undefined, 0);
+    assert.equal(isJsonObject(streamedCall) ? streamedCall.id : undefined, "call_2");
+    assert.equal(isJsonObject(closeChoice) ? closeChoice.finish_reason : undefined, "tool_calls");
   } finally {
     await stub.close();
   }

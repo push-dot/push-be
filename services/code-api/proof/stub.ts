@@ -29,7 +29,7 @@ export function nextCall(messages: ReadonlyArray<{ role?: string }>, tools: unkn
   return calls[seen] ?? { content: "done" };
 }
 
-const completion = (reply: Reply) => {
+const completion = (reply: Reply, id: string) => {
   if (isTitle(reply)) {
     return { choices: [{ index: 0, message: { role: "assistant", content: reply.content }, finish_reason: "stop" }] };
   }
@@ -39,11 +39,25 @@ const completion = (reply: Reply) => {
       message: {
         role: "assistant",
         content: null,
-        tool_calls: [{ id: "call_1", type: "function", function: { name: reply.name, arguments: reply.arguments } }],
+        tool_calls: [{ id, type: "function", function: { name: reply.name, arguments: reply.arguments } }],
       },
       finish_reason: "tool_calls",
     }],
   };
+};
+
+/** One chunk for the delta, then one chunk whose finish_reason closes the turn. Tool calls carry index 0. */
+const streamBody = (payload: ReturnType<typeof completion>): string => {
+  const choice = payload.choices[0];
+  const message = choice?.message;
+  const calls = message && "tool_calls" in message ? message.tool_calls : undefined;
+  const delta = calls
+    ? { role: message.role, content: message.content, tool_calls: calls.map((call, index) => ({ index, ...call })) }
+    : { role: message?.role, content: message && "content" in message ? message.content : "" };
+  const finish = choice?.finish_reason ?? "stop";
+  const first = { choices: [{ index: 0, delta }] };
+  const last = { choices: [{ index: 0, delta: {}, finish_reason: finish }] };
+  return `data: ${JSON.stringify(first)}\n\ndata: ${JSON.stringify(last)}\n\ndata: [DONE]\n\n`;
 };
 
 const readBody = (req: IncomingMessage): Promise<string> => new Promise((resolve) => {
@@ -71,10 +85,12 @@ const answer = (res: ServerResponse, body: string): void => {
   } catch {
     parsed = {};
   }
-  const payload = completion(nextCall(rolesOf(parsed.messages), parsed.tools));
+  const messages = rolesOf(parsed.messages);
+  const seen = messages.filter((message) => message.role === "tool").length;
+  const payload = completion(nextCall(messages, parsed.tools), `call_${seen + 1}`);
   if (parsed.stream === true) {
     res.writeHead(200, { "content-type": "text/event-stream" });
-    res.end(`data: ${JSON.stringify({ choices: [{ index: 0, delta: payload.choices[0]?.message ?? {} }] })}\n\ndata: [DONE]\n\n`);
+    res.end(streamBody(payload));
     return;
   }
   res.writeHead(200, { "content-type": "application/json" });

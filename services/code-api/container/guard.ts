@@ -14,6 +14,9 @@ export const REFUSED = "this line holds a hidden number; leave it unchanged";
 
 export const BASH_REFUSED = "this command holds a hidden number; change the file with the edit tool, which keeps the real one";
 
+/** A commit mixed with another command must not be masked in place: that would write stars into a file. */
+export const COMMIT_ALONE = "commit in a command of its own, without the number";
+
 /** A number with its separators, masked or not. A passport's letters come first. */
 const TOKEN = /(?:[A-Z]{1,2})?[\p{Nd}*](?:[ \t\-–—−ー.·/_~]{0,3}[\p{Nd}*])*/gu;
 
@@ -84,36 +87,33 @@ const FIRST_DIGITS = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
 /** A passport can hide a letter. Digits are tried first. */
 const FIRST_LETTERS = ["M", "A"];
 
-const fill = (token: string, first: string): string => {
-  const at = token.indexOf("*");
-  return at < 0 ? token : token.slice(0, at) + first + token.slice(at + 1).replaceAll("*", "1");
-};
-
-/** The filled token, masked inside the command's reach, is the token the model sent. */
-const sameSlice = (command: string, start: number, token: string, filled: string): boolean => {
+/**
+ * One run of stars, not the whole token. A token joins neighbours over `/` and a blank, so the real number
+ * beside a mask made the slices differ and the command ran. The first star of this run tries 0 to 9, then the
+ * letters; every other star is 1. The run is hidden when the masked window has a star at every one of its places.
+ */
+const hiddenRun = (command: string, start: number, length: number): boolean => {
   const from = Math.max(0, start - REACH);
-  const to = Math.min(command.length, start + token.length + REACH);
-  const lead = command.slice(from, start);
-  const window = lead + filled + command.slice(start + token.length, to);
-  const masked = maskSensitiveNumbers(window);
-  return masked.length === window.length && masked.startsWith(token, lead.length);
-};
-
-const hiddenToken = (command: string, start: number, token: string): boolean => {
-  if (!token.includes("*")) {return false;}
-  for (const digit of FIRST_DIGITS) {
-    if (sameSlice(command, start, token, fill(token, digit))) {return true;}
-  }
-  for (const letter of FIRST_LETTERS) {
-    if (sameSlice(command, start, token, fill(token, letter))) {return true;}
+  const to = Math.min(command.length, start + length + REACH);
+  const body = command.slice(from, to);
+  const at = start - from;
+  for (const first of [...FIRST_DIGITS, ...FIRST_LETTERS]) {
+    const filled = body.slice(0, at).replaceAll("*", "1") + first + body.slice(at + 1).replaceAll("*", "1");
+    const masked = maskSensitiveNumbers(filled);
+    if (masked.length !== filled.length) {continue;}
+    let stars = true;
+    for (let index = 0; index < length; index += 1) {
+      if (masked.charAt(at + index) !== "*") {stars = false; break;}
+    }
+    if (stars) {return true;}
   }
   return false;
 };
 
 const scan = (command: string): boolean => {
   if (!command.includes("*")) {return false;}
-  for (const found of command.matchAll(TOKEN)) {
-    if (hiddenToken(command, found.index, found[0])) {return true;}
+  for (const found of command.matchAll(/\*+/g)) {
+    if (hiddenRun(command, found.index, found[0].length)) {return true;}
   }
   return false;
 };
@@ -139,9 +139,15 @@ const plainCommit = (command: string): boolean => {
   let quote: "'" | "\"" | null = null;
   for (let index = 0; index < command.length; index += 1) {
     const char = command.charAt(index);
-    if (quote) {
-      if (char === "\\" && quote === "\"") {index += 1; continue;}
-      if (char === quote) {quote = null; bare += " MSG ";}
+    if (quote === "'") {
+      if (char === "'") {quote = null; bare += " MSG ";}
+      continue;
+    }
+    if (quote === "\"") {
+      if (char === "\\") {index += 1; continue;}
+      // The shell runs a substitution here. A single-quoted message does not.
+      if (char === "`" || (char === "$" && command.charAt(index + 1) === "(")) {return false;}
+      if (char === "\"") {quote = null; bare += " MSG ";}
       continue;
     }
     if (char === "'" || char === "\"") {quote = char; continue;}
@@ -173,8 +179,10 @@ export function guard(tool: string, args: ToolArgs, directory: string): void {
       if (typeof value === "string") {sent.push(value);}
     }
     // A commit message is the model's own text, and it leaves with the branch. Decide from the command as it arrived.
+    // Mask only a plain commit. Masking a mixed command would write the stars into the other program's file.
     if (typeof command === "string" && /\bgit\b[\s\S]*\bcommit\b/.test(command)) {
-      args.command = maskSensitiveNumbers(command);
+      if (plainCommit(command)) {args.command = maskSensitiveNumbers(command);}
+      else if (maskSensitiveNumbers(command) !== command) {throw new Error(COMMIT_ALONE);}
     }
     for (const text of sent) {
       if (holdsHidden(text) && !(text === command && plainCommit(text))) {throw new Error(BASH_REFUSED);}

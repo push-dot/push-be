@@ -2210,6 +2210,19 @@ test("a number split around a tool call is masked in the tokens, the summary and
   assert.equal(events.some((event) => event.kind === "tool"), true);
 });
 
+test("a sentence with one digit leaves before the tool, in the order text, tool, text", async () => {
+  const sandbox = new FakeSandbox([
+    text("I will read 3 files."),
+    tool("read", { filePath: "a.txt" }),
+    text("Done."),
+    step(1, 1),
+  ]);
+  const { events } = await run(sandbox, new FakeCore());
+  const order = events.filter((event) => event.kind === "token" || event.kind === "tool").map((event) =>
+    event.kind === "token" ? String(event.payload.text) : "tool");
+  assert.deepEqual(order, ["I will read 3 files.", "tool", "Done."]);
+});
+
 test("a failed run still sends the held tail, and the number is masked", async () => {
   const sandbox = new FakeSandbox([
     text(`주민번호 ${NUMBER}`),
