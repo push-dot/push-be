@@ -7,7 +7,7 @@ from uuid import NAMESPACE_URL, UUID, uuid5
 from langgraph.types import interrupt
 
 from app.domain.access_mode import AccessMode
-from app.domain.errors import DomainError, unreadable_source
+from app.domain.errors import NOT_FOUND, DomainError, unreadable_source
 from app.domain.pagination import PageRequest
 from app.framework.untrusted import page_text
 from app.harness.approvals import insert_chat_approval
@@ -204,11 +204,37 @@ def _document_event(job_id: str, tool_call_id: str, document_id: str, hunks: lis
     }
 
 
+_UPLOAD_NOTE = (
+    "업로드한 파일은 고칠 수 없어요. 이 파일로 edit_document를 다시 부르지 않아요. "
+    "파일은 그대로 둔다고 한 문장으로 말하고, 이 내용으로 새 서류를 만들지 물어봐요."
+)
+
+
+async def _not_a_document(ctx: ToolContext, document_id: UUID) -> dict[str, Any] | None:
+    """Why this id cannot be edited, or None. Files and documents share one list, so a file's id comes here too."""
+    svc = _svc()
+    document_svc = getattr(svc, "document_svc", None) if svc else None
+    if document_svc is None:
+        return None
+    user_id = UUID(ctx.user_id)
+    try:
+        await document_svc.get(user_id, document_id)
+    except DomainError as err:
+        if err.code == NOT_FOUND and ctx.db is not None and await ctx.db.q().fetchrow(
+                "SELECT 1 FROM sources WHERE id = $1 AND user_id = $2", document_id, user_id):
+            return {"error": "UPLOADED_FILE_READ_ONLY", "note": _UPLOAD_NOTE}
+        return {"error": err.code}
+    return None
+
+
 async def _edit_document(ctx: ToolContext, args: EditDocumentArgs) -> dict[str, Any]:
     if args.posting_id and args.job_id:
         return {"error": "ONE_POSTING_ONLY"}
     if args.before == args.after:
         return {"error": "NOTHING_TO_CHANGE"}
+    refused = await _not_a_document(ctx, args.document_id)
+    if refused:
+        return refused
     # A number in the new text must come from the old text, the document or what the user said.
     invented = unsupported_numbers(args.after, args.before, ctx.user_text)
     if invented:
