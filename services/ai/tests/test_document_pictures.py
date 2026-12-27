@@ -87,6 +87,15 @@ async def test_a_scanned_page_that_is_not_certain_is_still_a_scan(reader, answer
     assert (await check_pdf(scan()))["scannedPage"] is True
 
 
+async def test_a_scan_the_reader_does_not_answer_stays_the_unchecked_scan(reader):
+    reader.answer = None
+    found = await check_pdf(scan())
+    assert found == {
+        "readable": False, "scannedPage": True, "residentNumber": False, "kinds": [],
+        "holdsFiles": False, "text": None, "notRead": None,
+    }
+
+
 async def test_more_than_five_scanned_pages_are_not_read(reader):
     assert (await check_pdf(scan(6)))["scannedPage"] is True
     assert reader.asked == []

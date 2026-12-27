@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # push-deploy "reader" against a fake docker: refused on production, bad minutes, low memory,
 # a deploy that holds the lock, an image that is missing or old, a reader that does not become
-# healthy, stop when it is absent, and a production up that does not call the reader.
+# healthy, stop when it is absent, and a staging up that stops the reader first.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -109,6 +109,7 @@ out="$(run staging reader start 45)" || fail "start failed: $out"
 [ "$(last "$out")" = "reader: started" ] || fail "start: $out"
 grep -q ' build ' "$FAKE/calls" && fail "a current image was built again"
 grep -q 'minutes=45' "$FAKE/calls" || fail "the minutes were not passed"
+grep -q -- '--force-recreate --no-deps staging-picture-reader' "$FAKE/calls" || fail "start did not recreate the reader"
 
 reset
 echo '2000-01-01T00:00:00Z' >"$FAKE/image-created"
@@ -136,15 +137,7 @@ out="$(run staging reader stop)" || fail "stop failed: $out"
 [ "$(last "$out")" = "reader: stopped" ] || fail "stop with a reader: $out"
 [ ! -e "$FAKE/c/id" ] || fail "stop left the reader"
 
-# Production up must not gain a reader call. Staging up adds only the stop.
-reset
-set +e
-bash "$work/push-deploy" up "$sha" >"$work/prod-out" 2>&1
-prod=$?
-set -e
-[ "$prod" != 0 ] || fail "production up ran without check-compose"
-grep -q 'profile reader' "$FAKE/calls" && fail "production up called the reader: $(cat "$FAKE/calls")"
-cp "$FAKE/calls" "$work/prod-calls"
+# Staging up stops the reader before the compose check. Production up is the call list in test/up.sh.
 reset
 set +e
 bash "$work/push-deploy" staging up "$sha" >"$work/stage-out" 2>&1
@@ -152,11 +145,8 @@ stage=$?
 set -e
 [ "$stage" != 0 ] || fail "staging up ran without check-compose"
 grep 'profile reader' "$FAKE/calls" >"$work/stage-only" || true
-echo "production up diff, lines only staging runs:"
-cat "$work/stage-only"
 count="$(grep -c . "$work/stage-only" || true)"
 [ "$count" = 1 ] || fail "staging up changed more than the stop"
 grep -q 'rm -sf staging-picture-reader' "$work/stage-only" || fail "staging up did not stop the reader"
-grep -q 'profile reader' "$work/prod-calls" && fail "the production side of the diff is not empty"
 
 echo "push-deploy reader checks passed"

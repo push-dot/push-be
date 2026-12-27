@@ -11,7 +11,6 @@ import { pageOf, ts } from "../page.ts";
 import { encodeCursor, parseUtc } from "../time.ts";
 import type { Ctx } from "../types.ts";
 import { checkUploadedDocument, checkWholeDocument } from "../pdf-check.ts";
-import type { PdfCheck } from "../pdf-check.ts";
 import { langOf } from "../reply-lang.ts";
 import { checkedFileName, fileNameHeader, isMultipart, mimeBody, rawMimeType, readCapped, tooLarge } from "../upload-body.ts";
 import { DEVICE_TEXT_MAX_CHARS, DOCUMENT_MAX_BYTES, FORM_OVERHEAD_BYTES, assertStorageRoom, claimsPdfOrWord, declaredTooLarge, documentKind, fileNotChecked, isPdf, isReadableText, maskedTextName, normalizeText, sniffDocument, unreadable } from "../upload-rules.ts";
@@ -117,17 +116,8 @@ const fromDevice = async (ctx: Ctx, upload: DeviceUpload): Promise<NewSource> =>
   const { text } = masked;
   if (!isReadableText(text)) {throw unreadable("text");}
   const fileName = maskSensitiveNumbers(upload.fileName);
-  let inFile: PdfCheck | null = null;
-  if (upload.bytes !== null && text === upload.text) {
-    try {
-      inFile = await checkWholeDocument(ctx, "pdf", upload.bytes);
-    } catch (error) {
-      // The phone already read this scan. No answer is not a reason to drop it.
-      if (!(error instanceof HttpError) || error.status !== 503) {throw error;}
-    }
-  }
-  const unread = inFile === null && text === upload.text;
-  if (upload.bytes !== null && (unread || (inFile !== null && !inFile.residentNumber && !inFile.holdsFiles))) {
+  const inFile = upload.bytes !== null && text === upload.text ? await checkWholeDocument(ctx, "pdf", upload.bytes) : null;
+  if (upload.bytes !== null && inFile !== null && !inFile.residentNumber && !inFile.holdsFiles) {
     return { fileName, mime: "application/pdf", payload: upload.bytes, quality: "READABLE", text, pageCount: upload.pageCount, removed: null, kinds: [] };
   }
   return asMaskedText(fileName, text, joinKinds(upload.phoneKinds, masked.kinds, inFile?.kinds ?? []));

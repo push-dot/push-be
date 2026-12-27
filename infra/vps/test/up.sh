@@ -31,6 +31,7 @@ if [ "$1" = compose ]; then
   shift 7
   case "$*" in
     "config --format json") cat "$FAKE/config.json" ;;
+    "config --services") jq -r '.services | keys[]' "$FAKE/config.json" ;;
     "config --hash "*) echo "$last $want_hash" ;;
     "ps -a -q "*) for f in "$FAKE/c/$last".*; do [ ! -e "$f" ] || basename "$f"; done ;;
     "up -d --no-deps --no-recreate --scale "*)
@@ -177,6 +178,89 @@ reset
 rm "$FAKE/c/"*
 up || fail "a first start failed"
 [ "$(calls 'scale ')" = 0 ] || fail "scaled with nothing running"
+
+# One production up with no picture-reader, from push-deploy at 1979f0f0dc with this fake.
+# This release adds one line: config --services. A healthy picture-reader adds one ps, then the inspect that reads it.
+cat >"$work/calls-1979" <<'EOF'
+compose -p push-ai --env-file WORK/push-be/.env -f WORK/push-be/releases/abc1234/infra/vps/compose.yaml config --format json
+compose -p push-ai --env-file WORK/push-be/.env -f WORK/push-be/releases/abc1234/infra/vps/compose.yaml build
+compose -p push-ai --env-file WORK/push-be/.env -f WORK/push-be/releases/abc1234/infra/vps/compose.yaml ps -a -q push-bot
+inspect -f {{.State.Running}} {{if .State.Health}}{{.State.Health.Status}}{{end}} push-bot.1
+compose -p push-ai --env-file WORK/push-be/.env -f WORK/push-be/releases/abc1234/infra/vps/compose.yaml config --hash push-bot
+inspect -f {{index .Config.Labels "com.docker.compose.config-hash"}} push-bot.1
+inspect -f {{.Config.Image}} push-bot.1
+compose -p push-ai --env-file WORK/push-be/.env -f WORK/push-be/releases/abc1234/infra/vps/compose.yaml up -d --no-deps --no-recreate --scale push-bot=2 push-bot
+compose -p push-ai --env-file WORK/push-be/.env -f WORK/push-be/releases/abc1234/infra/vps/compose.yaml ps -a -q push-bot
+inspect -f {{.State.Running}} {{if .State.Health}}{{.State.Health.Status}}{{end}} push-bot.2
+inspect -f {{.State.Running}} {{if .State.Health}}{{.State.Health.Status}}{{end}} push-bot.2
+stop push-bot.1
+rm push-bot.1
+compose -p push-ai --env-file WORK/push-be/.env -f WORK/push-be/releases/abc1234/infra/vps/compose.yaml ps -a -q push-agent
+inspect -f {{.State.Running}} {{if .State.Health}}{{.State.Health.Status}}{{end}} push-agent.1
+compose -p push-ai --env-file WORK/push-be/.env -f WORK/push-be/releases/abc1234/infra/vps/compose.yaml config --hash push-agent
+inspect -f {{index .Config.Labels "com.docker.compose.config-hash"}} push-agent.1
+inspect -f {{.Config.Image}} push-agent.1
+compose -p push-ai --env-file WORK/push-be/.env -f WORK/push-be/releases/abc1234/infra/vps/compose.yaml up -d --no-deps --no-recreate --scale push-agent=2 push-agent
+compose -p push-ai --env-file WORK/push-be/.env -f WORK/push-be/releases/abc1234/infra/vps/compose.yaml ps -a -q push-agent
+inspect -f {{.State.Running}} {{if .State.Health}}{{.State.Health.Status}}{{end}} push-agent.2
+inspect -f {{.State.Running}} {{if .State.Health}}{{.State.Health.Status}}{{end}} push-agent.2
+stop push-agent.1
+rm push-agent.1
+compose -p push-ai --env-file WORK/push-be/.env -f WORK/push-be/releases/abc1234/infra/vps/compose.yaml ps -a -q dispatcher
+inspect -f {{.State.Running}} {{if .State.Health}}{{.State.Health.Status}}{{end}} dispatcher.1
+compose -p push-ai --env-file WORK/push-be/.env -f WORK/push-be/releases/abc1234/infra/vps/compose.yaml config --hash dispatcher
+inspect -f {{index .Config.Labels "com.docker.compose.config-hash"}} dispatcher.1
+inspect -f {{.Config.Image}} dispatcher.1
+compose -p push-ai --env-file WORK/push-be/.env -f WORK/push-be/releases/abc1234/infra/vps/compose.yaml up -d --no-deps --no-recreate --scale dispatcher=2 dispatcher
+compose -p push-ai --env-file WORK/push-be/.env -f WORK/push-be/releases/abc1234/infra/vps/compose.yaml ps -a -q dispatcher
+inspect -f {{.State.Running}} {{if .State.Health}}{{.State.Health.Status}}{{end}} dispatcher.2
+inspect -f {{.State.Running}} {{if .State.Health}}{{.State.Health.Status}}{{end}} dispatcher.2
+stop dispatcher.1
+rm dispatcher.1
+compose -p push-ai --env-file WORK/push-be/.env -f WORK/push-be/releases/abc1234/infra/vps/compose.yaml up -d --build --remove-orphans
+compose -p push-ai --env-file WORK/push-be/.env -f WORK/push-be/releases/abc1234/infra/vps/compose.yaml ps -a -q push-bot
+compose -p push-ai --env-file WORK/push-be/.env -f WORK/push-be/releases/abc1234/infra/vps/compose.yaml ps -a -q push-agent
+compose -p push-ai --env-file WORK/push-be/.env -f WORK/push-be/releases/abc1234/infra/vps/compose.yaml ps -a -q dispatcher
+image prune -f
+EOF
+added_services='compose -p push-ai --env-file WORK/push-be/.env -f WORK/push-be/releases/abc1234/infra/vps/compose.yaml config --services'
+added_ps='compose -p push-ai --env-file WORK/push-be/.env -f WORK/push-be/releases/abc1234/infra/vps/compose.yaml ps -a -q picture-reader'
+added_inspect='inspect -f {{.State.Running}} {{if .State.Health}}{{.State.Health.Status}}{{end}} picture-reader.1'
+match_calls() {
+  python3 -c '
+import pathlib, sys
+before = pathlib.Path(sys.argv[1]).read_text().splitlines()
+got = pathlib.Path(sys.argv[2]).read_text().splitlines()
+expect = before[:-1] + sys.argv[3:] + before[-1:]
+if got != expect:
+    import difflib
+    print("\n".join(difflib.unified_diff(expect, got, lineterm="")), file=sys.stderr)
+    sys.exit(1)
+' "$work/calls-1979" "$work/got" "$@" || fail "production up calls changed"
+}
+save_calls() { sed "s|$work|WORK|g" "$FAKE/calls" >"$work/got"; }
+add_reader() {
+  jq '.services["picture-reader"] = {}' "$FAKE/config.json" >"$FAKE/config.tmp" && mv "$FAKE/config.tmp" "$FAKE/config.json"
+}
+
+reset
+up || fail "the listed up failed"
+save_calls
+match_calls "$added_services"
+
+reset
+add_reader
+echo "true healthy two img2" >"$FAKE/c/picture-reader.1"
+up || fail "a healthy reader failed the up"
+save_calls
+match_calls "$added_services" "$added_ps" "$added_inspect"
+
+reset
+add_reader
+echo "true starting two img2" >"$FAKE/c/picture-reader.1"
+up || fail "an unhealthy reader failed the up"
+[ "$(readlink "$work/push-be/current")" = "$work/push-be/releases/$sha" ] || fail "current does not point at the release"
+grep -q 'picture-reader is not healthy' "$work/out" || fail "unhealthy reader: no line"
 
 # The staging services have their own names.
 grep -q 'prefix=staging-' bin/push-deploy || fail "no staging prefix"

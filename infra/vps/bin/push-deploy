@@ -348,7 +348,7 @@ case "$verb" in
         if reader_image_stale "$image" "$dir"; then
           compose "$dir" --profile reader build "$service"
         fi
-        READER_MINUTES="$minutes" compose "$dir" --profile reader up -d --no-deps "$service"
+        READER_MINUTES="$minutes" compose "$dir" --profile reader up -d --force-recreate --no-deps "$service"
         ok=0
         for ((i = 0; i < HEALTHY_CHECKS; i++)); do
           reader_ids="$(compose "$dir" --profile reader ps -a -q "$service")"

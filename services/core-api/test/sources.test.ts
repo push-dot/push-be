@@ -31,8 +31,10 @@ const authRow = {
   created_at: "2026-01-02T03:04:05Z", token_expires_at: "2099-01-01T00:00:00Z",
 };
 
-type PdfAnswer = { readable: boolean; scannedPage: boolean; residentNumber: boolean; text: string | null; notRead: string | null };
+type PdfAnswer = { readable: boolean; scannedPage: boolean; residentNumber: boolean; kinds?: Array<string>; holdsFiles?: boolean; text: string | null; notRead: string | null };
 const READABLE_PDF: PdfAnswer = { readable: true, scannedPage: false, residentNumber: false, text: null, notRead: null };
+// What the AI service returns for a scan when the picture reader returns nothing: the check, unchanged.
+const READER_SILENT: PdfAnswer = { readable: false, scannedPage: true, residentNumber: false, kinds: [], holdsFiles: false, text: null, notRead: null };
 /** The AI service's answer about a PDF; null: it does not answer. */
 const pdfCheck = (answer: PdfAnswer | null, asked: Array<Request> = []): typeof fetch => async (input, init) => {
   asked.push(new Request(input, init));
@@ -763,12 +765,12 @@ test("a PDF that cannot be checked is 503 and nothing is stored", async () => {
   nothingStored(out);
 });
 
-test("a phone scan is accepted with the date empty, with a reader answer, and with no answer", async () => {
+test("a phone scan is accepted with the date empty, with a reader answer, and when the reader did not answer", async () => {
   const masked = `${SCAN_TEXT}\n900101-1******`;
-  const states: Array<[string, string, PdfAnswer | null]> = [
+  const states: Array<[string, string, PdfAnswer]> = [
     ["empty", "", READABLE_PDF],
     ["answers", "2020-01-01", READABLE_PDF],
-    ["silent", "2020-01-01", null],
+    ["silent", "2020-01-01", READER_SILENT],
   ];
   for (const [name, from, answer] of states) {
     for (const request of [scan(), scan({ residentNumberFound: "true", text: masked })]) {
@@ -778,6 +780,13 @@ test("a phone scan is accepted with the date empty, with a reader answer, and wi
       assert.equal(res.status, 201, name);
     }
   }
+});
+
+test("a phone scan without a number and no answer from the AI service is 503 and nothing is stored", async () => {
+  const out = await send(scan(), null);
+  assert.equal(out.status, 503);
+  assert.equal(out.body.error?.code, "TEMPORARILY_UNAVAILABLE");
+  nothingStored(out);
 });
 
 test("a scan the phone read is stored with its text and is readable at once", async () => {
