@@ -42,12 +42,12 @@ _IMPROVEMENTS_NOTE = (
     "GitHub은 explore_github로 공고와 맞는 저장소만 예산 안에서 고른 뒤, 저장소마다 read_github를 path 없이 "
     "불러 파일 목록을 보고 package.json 같은 설정 파일과 핵심 소스 파일 2~3개를 읽는다. "
     "읽은 파일에서 확인한 기술과 구현만 github.evidence 배열({repo, path, finding})에 넣고 근거로 쓴다. "
-    "E1 같은 근거 id는 정해진 id 칸에만 넣고, 사람이 읽는 문장에는 근거 id도 jobs, company 같은 칸 이름도 쓰지 않는다. "
+    "E1 같은 근거 id는 정해진 id 칸에만 넣고, 사람이 읽는 문장에는 근거 id도 jobs, company, ledger 같은 내부 이름도 쓰지 않고, 사용자를 'the user'나 '사용자'라고 부르지 않는다. "
 )
 _STRATEGY_NOTE = (
     "섹션별 전략을 sections 배열에 넣는다. 각 항목은 "
     "{section, action(keep|modify|expand|add|condense|remove), reason, suggested_keywords}다. "
-    "E1 같은 근거 id는 정해진 id 칸에만 넣고, 사람이 읽는 문장에는 근거 id도 jobs, company 같은 칸 이름도 쓰지 않는다. "
+    "E1 같은 근거 id는 정해진 id 칸에만 넣고, 사람이 읽는 문장에는 근거 id도 jobs, company, ledger 같은 내부 이름도 쓰지 않고, 사용자를 'the user'나 '사용자'라고 부르지 않는다. "
 )
 # Three generic stances; a plan runs the first `budget.reviewers` of them. They object, the main model decides.
 _REVIEWERS = (
@@ -82,7 +82,7 @@ _BODY_NOTE = (
     "verify_feedback이 있으면 그 문제를 모두 고친다. "
     "서류 본문 전체를 마크다운으로 markdown 키에 넣는다. message에는 본문을 넣지 않고 한두 문장만 쓴다. "
     "바꾼 점은 changes 배열에 짧은 문장으로 넣는다. "
-    "E1 같은 근거 id는 정해진 id 칸에만 넣고, 사람이 읽는 문장에는 근거 id도 jobs, company 같은 칸 이름도 쓰지 않는다. "
+    "E1 같은 근거 id는 정해진 id 칸에만 넣고, 사람이 읽는 문장에는 근거 id도 jobs, company, ledger 같은 내부 이름도 쓰지 않고, 사용자를 'the user'나 '사용자'라고 부르지 않는다. "
     "기술 섹션에는 확인된 기술 이름만 쉼표로 적고 안내 문장을 넣지 않는다. "
     "사용자가 채울 자리는 [Project name]처럼 짧은 대괄호로 쓰고 그 안에 쉼표와 줄표를 넣지 않는다. "
 )
