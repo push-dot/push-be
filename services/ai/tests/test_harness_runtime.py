@@ -1997,6 +1997,25 @@ async def test_blank_answer_fallback_follows_the_user_language(monkeypatch, text
     assert [payload["text"] for kind, payload in ctx.events if kind == "token"] == [expected]
 
 
+class _DoneCore:
+    def __init__(self):
+        self.calls = []
+
+    async def call(self, method, path, *, user_id, json=None, **kwargs):
+        self.calls.append((method, path, json))
+
+
+async def _assert_silent_notice(job, result):
+    from app.queue.done_notices import notify_turn_done
+
+    core = _DoneCore()
+    await notify_turn_done(core, {**job, "type": "chat"}, result)
+    assert len(core.calls) == 1
+    method, path, body = core.calls[0]
+    assert (method, path) == ("POST", "/api/v1/internal/notifications/ai-done")
+    assert "outcome" not in body
+
+
 @pytest.mark.parametrize("origin", ["check", "briefing", "routine"])
 async def test_a_blank_background_run_is_silent_logged_and_waived(monkeypatch, caplog, origin):
     from app.queue.done_notices import _outcome
@@ -2009,8 +2028,14 @@ async def test_a_blank_background_run_is_silent_logged_and_waived(monkeypatch, c
     with caplog.at_level("INFO"):
         result = await jobs.run_queue_turn(SimpleNamespace(graph=runtime), ctx, _not_cancelled)
 
-    assert result == {"cause": "EMPTY_REPLY"}
-    assert _outcome(result) is None  # no push
+    if origin == "routine":
+        assert result == {"cause": "EMPTY_REPLY", "silent": True}
+        assert _outcome(result) == "done"
+        await _assert_silent_notice(ctx.job, result)
+    else:
+        assert result == {"cause": "EMPTY_REPLY"}
+        assert "silent" not in result
+        assert _outcome(result) is None
     assert [kind for kind, _ in ctx.events if kind in ("token", "error")] == []
     assert [kind for kind, _ in ctx.events][-1] == "done"
     assert svc.messages == []
@@ -2026,11 +2051,12 @@ async def test_a_routine_with_text_and_no_card_saves_nothing(monkeypatch):
 
     result = await jobs.run_queue_turn(SimpleNamespace(graph=runtime), ctx, _not_cancelled)
 
-    assert result == {}
+    assert result == {"silent": True}
     assert svc.messages == []
     assert svc.ops_created == []
     assert [kind for kind, _ in ctx.events][-1] == "done"
     assert "cause" not in [payload for kind, payload in ctx.events if kind == "done"][-1]
+    await _assert_silent_notice(ctx.job, result)
 
 
 async def test_a_routine_with_a_card_still_saves_the_reply(monkeypatch):
@@ -2054,6 +2080,7 @@ async def test_a_check_with_text_and_no_card_still_saves(monkeypatch):
     result = await jobs.run_queue_turn(SimpleNamespace(graph=runtime), ctx, _not_cancelled)
 
     assert result.get("operationId")
+    assert "silent" not in result
     assert [m.text for m in svc.messages if m.role == "ASSISTANT"] == ["Nothing new to flag there."]
 
 
@@ -2146,6 +2173,7 @@ async def test_a_turn_that_ends_at_a_card_without_text_is_not_a_failure(monkeypa
     result = await jobs.run_queue_turn(SimpleNamespace(graph=runtime), ctx, _not_cancelled)
 
     assert result.get("operationId")
+    assert "silent" not in result
     assert [m.text for m in svc.messages if m.role == "ASSISTANT"] == [""]
     operation = svc.ops_created[-1]
     assert operation.status == ent.OP_SUCCEEDED

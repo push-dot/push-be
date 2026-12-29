@@ -230,6 +230,10 @@ async def run_queue_turn(svc: Any, ctx: Any, cancelled: Callable[[Any], Awaitabl
                         result["awaiting"] = chunk["awaiting"]
                     if chunk.get("type") == "done" and chunk.get("cause"):
                         result["cause"] = chunk["cause"]
+                    if (chunk.get("type") == "done" and not chunk.get("awaiting") and unasked
+                            and str(payload.get("origin") or "") == "routine"):
+                        # core closes the check, and tells nobody.
+                        result["silent"] = True
                     if "token" in chunk:
                         await reply.add(chunk["token"])
                     elif (live := _live_event(chunk, job["id"])) is not None:
