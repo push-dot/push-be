@@ -94,50 +94,31 @@ _CLAIM_NOTICE = (
 )
 
 
-def _notice_where(condition: str) -> str:
-    return _NOTICE_USERS if not condition else _NOTICE_USERS + " AND " + condition
-
-
-def _notice_write(condition: str) -> str:
-    return (
-        "INSERT INTO notifications (id, user_id, type, title, body, target, read_at, created_at, "
-        "source) SELECT gen_random_uuid(), u.id, 'NOTICE', $2, $3, $4, NULL, $5, 'push' "
-        "FROM users u WHERE " + _notice_where(condition)
-    )
-
-
-def _notice_devices(condition: str) -> str:
-    return (
-        "SELECT d.token, d.app FROM user_devices d JOIN users u ON u.id = d.user_id WHERE "
-        + _notice_where(condition)
-    )
-
-
-def _notice_emails(condition: str) -> str:
-    return (
-        "SELECT DISTINCT lower(" + _NOTICE_ADDRESS + ") AS email FROM users u WHERE " + _NOTICE_ADDRESS
-        + " IS NOT NULL AND " + _notice_where(condition) + " ORDER BY 1"
-    )
-
-
-_WRITE_NOTICES = _notice_write("")
-_WRITE_NOTICES_KO = _notice_write("NOT (" + _ENGLISH + ")")
-_WRITE_NOTICES_EN = _notice_write(_ENGLISH)
-_AD_WRITE_NOTICES = (
+_NOTICE_USERS_KO = _NOTICE_USERS + " AND NOT (" + _ENGLISH + ")"
+_NOTICE_USERS_EN = _NOTICE_USERS + " AND " + _ENGLISH
+_INSERT_NOTICES = (
     "INSERT INTO notifications (id, user_id, type, title, body, target, read_at, created_at, "
     "source) SELECT gen_random_uuid(), u.id, 'NOTICE', $2, $3, $4, NULL, $5, 'push' "
-    "FROM users u WHERE " + _NOTICE_MARKETING_USERS
+    "FROM users u WHERE "
 )
-_NOTICE_DEVICES = _notice_devices("")
-_NOTICE_DEVICES_KO = _notice_devices("NOT (" + _ENGLISH + ")")
-_NOTICE_DEVICES_EN = _notice_devices(_ENGLISH)
-_AD_NOTICE_DEVICES = (
+_SELECT_DEVICES = (
     "SELECT d.token, d.app FROM user_devices d JOIN users u ON u.id = d.user_id WHERE "
-    + _NOTICE_MARKETING_USERS
 )
-_NOTICE_EMAILS = _notice_emails("")
-_NOTICE_EMAILS_KO = _notice_emails("NOT (" + _ENGLISH + ")")
-_NOTICE_EMAILS_EN = _notice_emails(_ENGLISH)
+_SELECT_EMAILS = (
+    "SELECT DISTINCT lower(" + _NOTICE_ADDRESS + ") AS email FROM users u WHERE " + _NOTICE_ADDRESS
+    + " IS NOT NULL AND "
+)
+_WRITE_NOTICES = _INSERT_NOTICES + _NOTICE_USERS
+_WRITE_NOTICES_KO = _INSERT_NOTICES + _NOTICE_USERS_KO
+_WRITE_NOTICES_EN = _INSERT_NOTICES + _NOTICE_USERS_EN
+_AD_WRITE_NOTICES = _INSERT_NOTICES + _NOTICE_MARKETING_USERS
+_NOTICE_DEVICES = _SELECT_DEVICES + _NOTICE_USERS
+_NOTICE_DEVICES_KO = _SELECT_DEVICES + _NOTICE_USERS_KO
+_NOTICE_DEVICES_EN = _SELECT_DEVICES + _NOTICE_USERS_EN
+_AD_NOTICE_DEVICES = _SELECT_DEVICES + _NOTICE_MARKETING_USERS
+_NOTICE_EMAILS = _SELECT_EMAILS + _NOTICE_USERS + " ORDER BY 1"
+_NOTICE_EMAILS_KO = _SELECT_EMAILS + _NOTICE_USERS_KO + " ORDER BY 1"
+_NOTICE_EMAILS_EN = _SELECT_EMAILS + _NOTICE_USERS_EN + " ORDER BY 1"
 _AD_NOTICE_EMAILS = (
     "SELECT u.email FROM users u WHERE u.email IS NOT NULL AND " + _NOTICE_MARKETING_USERS
 )
@@ -399,10 +380,13 @@ class AdminJobs:
         copy goes to accounts whose locale does not start with en, and the English copy to the rest.
         An address in both groups is mailed only in Korean.
         """
-        if notice.kind == "ad" or notice.en is None:
-            queries = (_AD_WRITE_NOTICES, _AD_NOTICE_DEVICES, _AD_NOTICE_EMAILS) if notice.kind == "ad" else (
-                _WRITE_NOTICES, _NOTICE_DEVICES, _NOTICE_EMAILS)
-            count, devices, emails = await self._read_send(notice, now, *queries)
+        if notice.kind == "ad":
+            count, devices, emails = await self._read_send(
+                notice, now, _AD_WRITE_NOTICES, _AD_NOTICE_DEVICES, _AD_NOTICE_EMAILS)
+            sends = [(notice, devices, emails)]
+        elif notice.en is None:
+            count, devices, emails = await self._read_send(
+                notice, now, _WRITE_NOTICES, _NOTICE_DEVICES, _NOTICE_EMAILS)
             sends = [(notice, devices, emails)]
         else:
             korean = replace(notice, en=None)
