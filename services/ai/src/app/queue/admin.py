@@ -92,6 +92,8 @@ _CLAIM_NOTICE = (
     "publish_at, payload) "
     "VALUES ($2, $3, $4, $5, $6, $1::uuid[], $7, $8, $9) ON CONFLICT (key) DO NOTHING RETURNING key"
 )
+
+
 def _notice_where(condition: str) -> str:
     return _NOTICE_USERS if not condition else _NOTICE_USERS + " AND " + condition
 

@@ -436,7 +436,7 @@ async def test_a_due_notice_without_english_is_sent_in_korean(db, caplog):
         person, parsed.key)
     assert (row["title"], row["body"]) == ("약관이 바뀌어요", "2027년 1월 5일부터 적용돼요")
     warnings = [record for record in caplog.records if record.name == "app.queue.notices"]
-    assert len(warnings) == 1 and warnings[0].getMessage() == f"{parsed.key} 1"
+    assert len(warnings) == 1 and warnings[0].getMessage() == f"notice {parsed.key} has no English text, sent in Korean; accounts that use English: 1"
     assert str(person) not in warnings[0].getMessage()
 
 

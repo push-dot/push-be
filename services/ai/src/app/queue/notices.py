@@ -384,7 +384,7 @@ async def send_due_notices(db: PgJobs, now: datetime, push: Push | None, mail: M
                 continue
             pending = await needs_english(db, notice)
             if pending:
-                logger.warning("%s %s", notice.key, pending)
+                logger.warning("notice %s has no English text, sent in Korean; accounts that use English: %s", notice.key, pending)
             sends, recipients = await db.write_notice(notice, now)
             sent.append(await _deliver(db, notice, recipients, sends, now, push, mail))
             await db.log_admin_access("dispatcher", "POST", f"/admin/notices/{key}", 200,
