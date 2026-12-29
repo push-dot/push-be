@@ -9,6 +9,7 @@ from typing import Any
 from uuid import uuid4
 
 from app.harness.approvals import insert_chat_approval
+from app.harness.reply_lang import turn_lang
 from app.harness.status import current_run
 from app.harness.tools import emit
 from app.harness.turn_zone import turn_zone
@@ -52,11 +53,14 @@ async def create_suggestion(
     if _RELATIVE_DAY.search(title) or _RELATIVE_DAY.search(body):
         today = datetime.now(turn_zone.get())
         tomorrow = today + timedelta(days=1)
+        english = turn_lang.get() == "en"
+        today_name = f"{today:%B} {today.day}" if english else f"{today.month}월 {today.day}일"
+        tomorrow_name = f"{tomorrow:%B} {tomorrow.day}" if english else f"{tomorrow.month}월 {tomorrow.day}일"
         return {
             "error": "RELATIVE_DAY",
             "note": "[시스템] 제안은 며칠 동안 목록에 남아요. "
-            f"오늘은 {today.month}월 {today.day}일, "
-            f"내일은 {tomorrow.month}월 {tomorrow.day}일이에요. "
+            f"오늘은 {today_name}, "
+            f"내일은 {tomorrow_name}이에요. "
             "날짜로 바꿔서 다시 불러요.",
         }
     hidden = await ctx.db.q().fetchrow(
