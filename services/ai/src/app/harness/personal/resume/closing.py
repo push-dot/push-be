@@ -25,7 +25,12 @@ from app.harness.personal.resume.gates import (
 from app.harness.personal.resume.phase_model import (
     _looks_json,
 )
-from app.harness.personal.resume.progress_closing import done_summary, verify_items, without_ids
+from app.harness.personal.resume.progress_closing import (
+    done_summary,
+    plain_ids,
+    verify_items,
+    without_ids,
+)
 
 _SAVED_LINE = "내 서류에 저장했어요"
 _FILE_TASK = "이력서 수정 · 올린 파일 · 경력"
@@ -136,7 +141,7 @@ def _reply(phase: str, output: dict[str, Any]) -> str:
             continue
         text = value.strip()
         if text and text != phase and not _looks_json(text):
-            return without_ids(text)
+            return plain_ids(text)
     return without_ids(_PHASE_DONE[phase])
 
 
@@ -185,7 +190,7 @@ def present_message(view: dict[str, Any], notes: Mapping[str, Any], *, extras: b
         missing = [label for target, label in _TARGET_LABELS.items() if target not in _targets(view)]
         if made and missing:
             nxt = f"같은 근거로 {', '.join(missing)}도 만들 수 있어요. 원하면 말해 주세요."
-    decided = [without_ids(str(item)) for item in (notes.get("assumptions") or [])]
+    decided = [plain_ids(str(item)) for item in (notes.get("assumptions") or [])]
     return render(Final(made=made, decided=decided, left=left, next=nxt))
 
 

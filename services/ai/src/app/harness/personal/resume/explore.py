@@ -20,6 +20,7 @@ from app.framework.untrusted import DATA_RULE, as_data, strip_exfil
 from app.harness.evidence_loop.budget import Budget
 from app.harness.evidence_loop.stage import entry
 from app.harness.evidence_loop.workspace import load_json
+from app.harness.personal.resume.progress_closing import plain_ids
 from app.harness.personal.resume.workspace import (
     Notes,
     add_evidence,
@@ -55,7 +56,10 @@ _DEDUPE = {"read_github", "open_page", "research_company", "github_agent"}
 
 class NoteArgs(BaseModel):
     kind: Literal["repo", "resume", "company", "posting", "assumption", "ask"]
-    claim: str = Field(description="One sentence the draft may use; for ask, the question.")
+    claim: str = Field(
+        description="One sentence the draft may use; for ask, the question; for assumption, "
+        "one plain sentence the user reads, without field names or evidence ids."
+    )
     source: str = Field(default="", description="owner/repo:path or https URL the quote came from.")
     quote: str = Field(default="", description="Verbatim text from the source; for ask, options joined by |.")
 
@@ -185,7 +189,10 @@ class _Run:
                 return {"error": "ASK_NEEDS_OPTIONS"}
             self.asked = True
             self.new_ask = True
-            self.notes["ask"] = {"question": args.claim, "options": options}
+            self.notes["ask"] = {
+                "question": plain_ids(args.claim),
+                "options": [plain_ids(option) for option in options],
+            }
             return {"ok": True}
         item = add_evidence(self.notes, args.kind, args.source, args.quote, args.claim,
                             text=self._text_for(args.kind, args.source))

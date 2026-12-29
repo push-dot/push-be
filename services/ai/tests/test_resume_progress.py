@@ -751,7 +751,8 @@ def test_cut_words_keeps_a_whole_word_and_korean_as_it_was():
     assert cut_words("short text", 60, 120) == "short text"
     hangul = "이력서 문장은 그대로 두고 자릅니다"
     assert cut_words(hangul, 60, 5) == hangul
-    assert cut_words("가" * 80, 60, 120) == "가" * 60
+    assert cut_words("하나 둘 셋 넷", 6, 120) == "하나 둘…"
+    assert cut_words("가" * 80, 60, 120) == "가" * 60 + "…"
     assert cut_words("supercalifragilistic", 60, 10) == "supercalif…"
 
 
@@ -764,6 +765,26 @@ def test_without_ids_drops_only_a_ledger_id():
     assert without_ids("E2E") == "E2E"
     assert without_ids("E3 visa") == "E3 visa"
     assert without_ids("(E2 visa)") == "(E2 visa)"
+
+
+def test_plain_ids_replaces_a_code_and_a_heading_stays_out():
+    from app.harness.personal.resume.closing import _reply
+    from app.harness.personal.resume.progress_closing import _verify_item, plain_ids
+
+    assert plain_ids("what E1 actually proves") == "what your material actually proves"
+    assert plain_ids("E1 shows three years.") == "Your material shows three years."
+    assert plain_ids("This comes from E1 and E3.") == "This comes from your material."
+    assert plain_ids("backed by evidence E2.") == "backed by your material."
+    assert plain_ids("근거 E1은 충분해요") == "올려 주신 자료는 충분해요"
+    assert plain_ids("E1과 E2를 봤어요") == "올려 주신 자료를 봤어요"
+    assert plain_ids("E2E") == "E2E"
+    assert plain_ids("E3 visa") == "E3 visa"
+    assert plain_ids("E2 비자") == "E2 비자"
+    assert plain_ids("Intel E500X") == "Intel E500X"
+    shown = "I mapped the Harbor Payments posting to what E1 actually proves"
+    assert "E1" not in _reply("craft", {"message": shown})
+    detail = _verify_item({"rule": "fact_mismatch", "detail": "### Backend Engineer, Acme"})
+    assert "Backend Engineer, Acme" in detail and "###" not in detail
 
 
 def test_the_closing_message_hides_ledger_ids_in_both_languages():

@@ -145,12 +145,11 @@ def think_event(phase: str, seconds: float) -> dict[str, Any]:
 
 
 def cut_words(text: str, korean: int, latin: int) -> str:
-    """Hangul stays a hard slice. Latin stops on a word, then an ellipsis."""
-    if any("\uac00" <= char <= "\ud7a3" for char in text):
-        return text[:korean]
-    if len(text) <= latin:
+    """Stop on a word, then an ellipsis. Hangul uses the korean limit, Latin the latin one."""
+    limit = korean if any("\uac00" <= char <= "\ud7a3" for char in text) else latin
+    if len(text) <= limit:
         return text
-    at = text[:latin].rfind(" ")
+    at = text[:limit].rfind(" ")
     if at <= 0:
-        return text[:latin] + "…"
+        return text[:limit] + "…"
     return text[:at].rstrip(" ,.;:-") + "…"

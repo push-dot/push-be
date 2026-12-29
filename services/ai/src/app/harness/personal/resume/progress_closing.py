@@ -16,8 +16,35 @@ def without_ids(text: str) -> str:
     return _LEDGER.sub("", _LEDGER_START.sub("", text))
 
 
+# A code the Bot wrote, plus the words that only name it. A visa or a product code stays.
+_PLAIN_CODE = re.compile(
+    r"(?<![A-Za-z0-9])"
+    r"(?:(?:[Tt]he evidence|[Ee]vidence|[Ss]ources|[Ss]ource|근거) )?"
+    r"E\d{1,3}(?:(?:\s*,\s*and\s+|\s*,\s*|\s+and\s+|\s*및\s*|\s*·\s*|\s*와\s*|\s*과\s*)E\d{1,3})*"
+    r"(?![A-Za-z0-9])(?! visa)(?! 비자)"
+    r"(으로|은|이(?![라에])|을|과)?"
+)
+_PLAIN_PARTICLE = {"으로": "로", "은": "는", "이": "가", "을": "를", "과": "와"}
+
+
+def plain_ids(text: str) -> str:
+    """A ledger code in a sentence the Bot wrote becomes the material it stands for."""
+    text = without_ids(text)
+    word = "올려 주신 자료" if any("\uac00" <= char <= "\ud7a3" for char in text) else "your material"
+
+    def replace(match: re.Match[str]) -> str:
+        particle = _PLAIN_PARTICLE.get(match.group(1) or "", "")
+        if word != "your material":
+            return word + particle
+        before = text[: match.start()].rstrip(" \t")
+        named = not before or before[-1] in ".!?\n"
+        return ("Your material" if named else word) + particle
+
+    return _PLAIN_CODE.sub(replace, text)
+
+
 def done_summary(source: str, fit_from: float | None, fit_to: float | None, bullets: list[Any]) -> dict[str, Any]:
-    lines = [without_ids(str(item)) for item in bullets][:3]
+    lines = [plain_ids(str(item)) for item in bullets][:3]
     if fit_from is not None and fit_to is not None and float(fit_to) > float(fit_from):
         start, end = f"{float(fit_from):.1f}", f"{float(fit_to):.1f}"
         return {
@@ -31,7 +58,8 @@ def done_summary(source: str, fit_from: float | None, fit_to: float | None, bull
 
 
 def _verify_item(finding: dict[str, Any]) -> str:
-    rule, detail = finding.get("rule"), without_ids(str(finding.get("detail") or ""))
+    rule = finding.get("rule")
+    detail = re.sub(r"^\s*#{1,6}\s+", "", without_ids(str(finding.get("detail") or "")))
     if rule == "unknown_evidence":
         return "올려 주신 자료에서 근거를 찾지 못한 내용이 있어요."
     if rule == "fact_mismatch":
@@ -69,7 +97,7 @@ def craft_text(
     head = f"초안(v{version})을 다시 만들었어요."
     if version == 1:
         head = "첫 번째 초안(v1)을 만들었어요."
-    text = marked_text(head, [without_ids(item) for item in changes[:4]])
+    text = marked_text(head, [plain_ids(item) for item in changes[:4]])
     if document_id:
         text += "\n" + draft_link(document_id, f"{kind} 초안 v{version}") + " · 미리보기"
     return text
@@ -101,14 +129,14 @@ def strategy_plan(output: Any) -> dict[str, Any] | None:
         tag = _ACTION_TAG.get(str(item.get("action") or "").strip().lower())
         if tag is None:
             continue
-        label = without_ids(str(item.get("section") or "").strip())
+        label = plain_ids(str(item.get("section") or "").strip())
         if not label:
             continue
         reason = item.get("reason")
         if not isinstance(reason, str) or not reason.strip():
             focus = item.get("suggested_focus")
             reason = focus if isinstance(focus, str) else ""
-        note = cut_words(without_ids(str(reason).strip()), 60, 120)
+        note = cut_words(plain_ids(str(reason).strip()), 60, 120)
         rows.append({"tag": tag, "label": label, "note": note})
         words = item.get("suggested_keywords")
         if isinstance(words, str):
@@ -179,7 +207,7 @@ def blueprints_plan(projects: object, checked: dict[str, Any]) -> tuple[list[dic
         rows.append({
             "tag": "조건부" if verdict == "conditional" else "통과",
             "label": str(project.get("title") or project.get("name")).strip(),
-            "note": cut_words(note, 60, 120),
+            "note": cut_words(plain_ids(note), 60, 120),
         })
     if not rows:
         return kept, None
@@ -330,10 +358,10 @@ def feedback_plan(analysis: dict[str, Any]) -> dict[str, Any] | None:
             break
         if not isinstance(item, dict):
             continue
-        label = without_ids(str(item.get("problem") or "").strip())
+        label = plain_ids(str(item.get("problem") or "").strip())
         if not label:
             continue
-        note = cut_words(without_ids(str(item.get("fix") or "").strip()), 60, 120)
+        note = cut_words(plain_ids(str(item.get("fix") or "").strip()), 60, 120)
         rows.append({"tag": str(item.get("tag") or "").strip(), "label": label, "note": note})
     if not rows:
         return None
