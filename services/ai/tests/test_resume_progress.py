@@ -471,7 +471,8 @@ def test_think_event_rounds_to_nearest_at_least_one():
 
 
 def test_section_name_follows_the_language():
-    from app.harness.personal.resume.progress_closing import section_name, strategy_plan
+    from app.harness.personal.resume.progress_closing import strategy_plan
+    from app.harness.personal.resume.section_names import section_name
 
     assert section_name("summary", "ko") == "요약"
     assert section_name("summary", "en") == "Summary"
