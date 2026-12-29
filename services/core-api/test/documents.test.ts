@@ -636,6 +636,38 @@ test("sections skills replaces skills only", async () => {
   assert.match(update?.sql ?? "", /ELSE profiles\.skills/);
 });
 
+test("a square-bracket hint in the skills section is not a skill", async () => {
+  const { handle } = await import("../src/handler.ts");
+  const english = "[Add only the ones that are true for you: Spring Boot, PostgreSQL, English]";
+  const korean = "[해당하는 것만 적으세요: 스프링 부트, PostgreSQL, 영어]";
+  const content = {
+    type: "doc",
+    content: [
+      heading("h4", "기술"),
+      paragraph("p4", "Java, Spring"),
+      paragraph("p5", english),
+      paragraph("p6", korean),
+    ],
+  };
+  const { calls, query } = recorder((sql) => {
+    if (sql.includes("FROM documents WHERE id")) {return [profileDoc()];}
+    if (sql.includes("FROM document_versions")) {return [{
+      id: "d0000000-0000-4000-8000-000000000091",
+      content,
+      blocks: [],
+      created_at: "2026-10-01T00:00:00Z",
+    }];}
+    if (sql.includes("FROM profiles")) {return [{ skills: ["Go"] }];}
+    return null;
+  });
+  const res = await handle(postJson("/api/v1/documents/d0000000-0000-4000-8000-000000000090/profile", {
+    target: "hub", sections: ["skills"],
+  }, "00000000-0000-4000-8000-0000000000b1"), ENV, { query, now: () => NOW });
+  assert.equal(res.status, 200);
+  const update = profileWrite(calls);
+  assert.deepEqual(JSON.parse(String(update?.params[4])), ["Java", "Spring"]);
+});
+
 test("empty sections leaves the profile unchanged", async () => {
   const { handle } = await import("../src/handler.ts");
   const { calls, query } = recorder(profileQuery());

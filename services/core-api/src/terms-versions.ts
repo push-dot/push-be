@@ -68,10 +68,10 @@ export const legalDocuments = (env: CoreEnv, now: Date, lang: Lang) => {
     ({ version: release.version, effectiveOn: release.effectiveOn, url: pageUrl(env, path, release.version, lang) });
   // The paid terms did not change in 1.4.
   const paid = FIXED.at(-1) ?? FIXED[0];
-  // Of the published versions other than the current one that are 1.3 or newer and already in force, the newest.
-  // 1.1 has no page of its own, so when none of those is in force, 1.3 names no previous version.
-  const inForce = list.filter((release) => release !== current && compareVersions(release.version, TERMS_VERSION) >= 0 && startOf(release.effectiveOn) <= now.getTime());
-  const before = inForce.length > 0 ? newestOf(inForce) : list.find((release) => release.version === TERMS_VERSION);
+  // The newest published version that is 1.3 or newer, is not the current one, and takes effect before it.
+  // Today's day does not matter. 1.1 has no page of its own, so when none of those exists, 1.3 names no previous version.
+  const earlier = list.filter((release) => release !== current && compareVersions(release.version, TERMS_VERSION) >= 0 && startOf(release.effectiveOn) < startOf(current.effectiveOn));
+  const before = earlier.length > 0 ? newestOf(earlier) : list.find((release) => release.version === TERMS_VERSION);
   const previous = before && before !== current && startOf(current.effectiveOn) > now.getTime() ? {
     version: before.version,
     effectiveOn: before.effectiveOn,
