@@ -20,7 +20,7 @@ from app.framework.untrusted import DATA_RULE, as_data, strip_exfil
 from app.harness.evidence_loop.budget import Budget
 from app.harness.evidence_loop.stage import entry
 from app.harness.evidence_loop.workspace import load_json
-from app.harness.personal.resume.progress_closing import plain_ids
+from app.harness.personal.resume.progress_closing import evidence_kinds, plain_ids
 from app.harness.personal.resume.workspace import (
     Notes,
     add_evidence,
@@ -189,9 +189,10 @@ class _Run:
                 return {"error": "ASK_NEEDS_OPTIONS"}
             self.asked = True
             self.new_ask = True
+            kinds = evidence_kinds(self.notes)
             self.notes["ask"] = {
-                "question": plain_ids(args.claim),
-                "options": [plain_ids(option) for option in options],
+                "question": plain_ids(args.claim, kinds),
+                "options": [plain_ids(option, kinds) for option in options],
             }
             return {"ok": True}
         item = add_evidence(self.notes, args.kind, args.source, args.quote, args.claim,

@@ -787,6 +787,25 @@ def test_plain_ids_replaces_a_code_and_a_heading_stays_out():
     assert "Backend Engineer, Acme" in detail and "###" not in detail
 
 
+def test_plain_ids_names_the_source_of_a_code():
+    from app.harness.personal.resume.progress_closing import plain_ids, strategy_plan
+
+    kinds = {"E1": "resume", "E2": "posting"}
+    assert plain_ids("E2의 필수 항목이 E1에 없어요", kinds) == "공고의 필수 항목이 이력서에 없어요"
+    assert plain_ids("E2가 백엔드 개발자를 뽑고", kinds) == "공고가 백엔드 개발자를 뽑고"
+    assert plain_ids("공고 E2는 길어요", kinds) == "공고는 길어요"
+    assert plain_ids("what E1 actually proves", kinds) == "what your resume actually proves"
+    assert plain_ids("E1 and E2 agree.", kinds) == "Your resume and the posting agree."
+    assert plain_ids("from E9", kinds) == "from your material"
+    plan = strategy_plan(
+        {"sections": [{"section": "경력", "action": "expand", "reason": "E2의 필수 항목이 E1에 없어요"}]},
+        kinds,
+    )
+    assert plan is not None
+    assert plan["rows"][0]["note"] == "공고의 필수 항목이 이력서에 없어요"
+    assert "E1" not in plan["rows"][0]["label"] and "E2" not in plan["rows"][0]["note"]
+
+
 def test_the_closing_message_hides_ledger_ids_in_both_languages():
     from app.domain.ui_text import english_text
     from app.harness.personal.resume.closing import _reply, present_message
