@@ -77,6 +77,8 @@ export interface Deps {
   fetch?: typeof fetch;
   /** Sentry exception capture. Injected so tests can observe it; the Worker entry supplies the real one. */
   capture?: (error: unknown, tags: Record<string, string>) => void;
+  /** The request id the Worker entry logs. Unset in tests, which then get one from the request. */
+  rid?: string;
 }
 
 export interface User {

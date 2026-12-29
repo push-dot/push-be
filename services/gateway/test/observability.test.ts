@@ -222,3 +222,31 @@ test("an error event goes to Sentry without its message text and local variables
   assert.equal(JSON.stringify(event).includes(PRIVATE), false);
   assert.equal(event.exception?.values?.[0]?.stacktrace?.frames?.[0]?.function, "read", "the frames stay");
 });
+
+test("a request without an id has one id in the log, at core and in the answer", async (t) => {
+  const calls = stubFetch(t);
+  const pending: Array<Promise<unknown>> = [];
+  let coreRid = "";
+  const res = await worker.fetch(
+    new Request("https://push-be.example/api/v1/skills"),
+    {
+      APP_ENV: "production",
+      DD_API_KEY: "dd-key",
+      CORE: {
+        fetch: async (request: Request) => {
+          coreRid = request.headers.get("x-request-id") ?? "";
+          return new Response(JSON.stringify({ error: { code: "INTERNAL", message: "internal error" } }), {
+            status: 500,
+            headers: { "content-type": "application/json" },
+          });
+        },
+      },
+    },
+    { waitUntil: (promise) => pending.push(promise) },
+  );
+  await Promise.all(pending);
+  const [log] = jsonBody(calls[0]);
+  assert.equal(coreRid, log.request_id);
+  assert.equal(res.headers.get("x-request-id"), coreRid);
+  assert.match(coreRid, /^req_/);
+});

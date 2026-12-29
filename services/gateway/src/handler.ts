@@ -30,7 +30,7 @@ const SERVICE = "gateway";
 
 export async function handle(received: Request, env: FrontEnv, deps: Deps): Promise<Response> {
   const request = await fromEntrance(received, env);
-  const rid = requestIdOf(request);
+  const rid = deps.rid ?? requestIdOf(request);
   let url: URL;
   try {
     url = storableUrl(new URL(request.url));
