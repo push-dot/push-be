@@ -4121,7 +4121,7 @@ export interface paths {
         get: operations["getMeConsents"];
         /**
          * Update data consents
-         * @description Send referenceData, aiTransfer, conversationMemory, or any of them. aiTransfer true stores the AI overseas-transfer version and time; aiTransfer false clears both. referenceData false deletes the user's reference samples and leaves the AI transfer agreement alone. An older app that sends referenceData true without an aiTransfer key still grants the AI transfer. referenceData true turns the reference data on only with referenceDataVersion 2.0 and only while referenceConsent.available is true; otherwise it stays off. referenceData false needs no version, but only with the version it counts as an answer to the current question. Any other referenceDataVersion is 400 VALIDATION_ERROR. aiTransfer true without a version is stored as 1.0 and never replaces an agreement to the current notice. aiTransferVersion (1-64 characters) is accepted only with aiTransfer true, or with referenceData true when aiTransfer is absent, and stores the disclosure version and the time the user agreed to send data to third-party AI providers. conversationMemory is the optional Bot 대화 기억 consent: it stores the time and the consent wording version, and false deletes every stored conversation memory. conversationMemoryVersion names the wording the user saw (default 1.0). Bots save and recall past turns, saved memories and topic notes only while the consent is on. Turning it off keeps the saved memories, unused, until the user deletes them. marketing is the optional 제품 업데이트·광고 consent (same value as marketing on /me/consents/terms): it stores the choice and its time, and every choice from either endpoint is recorded in marketing_consent_events.
+         * @description Send referenceData, aiTransfer, conversationMemory, or any of them. aiTransfer true stores the AI overseas-transfer version and time; aiTransfer false clears both. referenceData false deletes the user's reference samples and leaves the AI transfer agreement alone. An older app that sends referenceData true without an aiTransfer key still grants the AI transfer. referenceData true turns the reference data on only with referenceDataVersion 2.0 and only while referenceConsent.available is true; otherwise it stays off. referenceData false needs no version, but only with the version it counts as an answer to the current question. Any other referenceDataVersion is 400 VALIDATION_ERROR. aiTransfer true without a version is stored as 1.0 and never replaces an agreement to the current notice. aiTransferVersion (1-64 characters) is accepted only with aiTransfer true, or with referenceData true when aiTransfer is absent, and stores the disclosure version and the time the user agreed to send data to third-party AI providers. A version older than the stored one that is still valid changes nothing. aiTransferDeclinedVersion 2.1 stores that the user keeps the agreement to 2.0; not together with aiTransfer or referenceData. Agreeing or withdrawing later clears it. conversationMemory is the optional Bot 대화 기억 consent: it stores the time and the consent wording version, and false deletes every stored conversation memory. conversationMemoryVersion names the wording the user saw (default 1.0). Bots save and recall past turns, saved memories and topic notes only while the consent is on. Turning it off keeps the saved memories, unused, until the user deletes them. marketing is the optional 제품 업데이트·광고 consent (same value as marketing on /me/consents/terms): it stores the choice and its time, and every choice from either endpoint is recorded in marketing_consent_events.
          */
         put: operations["putMeConsents"];
         post?: never;
@@ -8204,6 +8204,10 @@ export interface components {
                 /** @description True when the agreement covers the current notice (version 2.0 or newer, or web-employer-1.0). False with a version means: show the current notice. */
                 aiTransferValid: boolean;
                 at: string | null;
+                /** @description The text to show now: 2.1 for an account that terms 1.5 cover, else 2.0. Send it as aiTransferVersion. */
+                noticeVersion: string;
+                /** @description The user agreed to 2.0 and has neither agreed to 2.1 nor declined it. Ask once; 2.0 stays valid either way. */
+                updateOffered: boolean;
                 version: string | null;
             };
             conversationMemory: {
@@ -18399,6 +18403,8 @@ export interface operations {
             content: {
                 "application/json": {
                     aiTransfer?: boolean;
+                    /** @enum {string} */
+                    aiTransferDeclinedVersion?: "2.1";
                     aiTransferVersion?: string;
                     conversationMemory?: boolean;
                     /** @enum {string} */

@@ -27,10 +27,10 @@ type Terms = {
   marketingAt: string | null;
   termsValid: boolean;
 };
-type AiTransfer = { version: string | null; at: string | null; aiTransferValid: boolean };
+type AiTransfer = { version: string | null; at: string | null; aiTransferValid: boolean; noticeVersion: string; updateOffered: boolean };
 type Memory = { enabled: boolean; consentVersion: string; coversSavedMemories: boolean; version: string | null; at: string | null };
 type ConsentBody = { data: { referenceData: boolean; updatedAt: string | null; terms: Terms; aiTransfer: AiTransfer; conversationMemory: Memory } };
-const EMPTY_AI: AiTransfer = { version: null, at: null, aiTransferValid: false };
+const EMPTY_AI: AiTransfer = { version: null, at: null, aiTransferValid: false, noticeVersion: "2.0", updateOffered: false };
 const NO_REFERENCE = { available: false, version: null, at: null, askAgain: false };
 const NO_MEMORY: Memory = { enabled: false, consentVersion: "1.1", coversSavedMemories: false, version: null, at: null };
 const EMPTY_TERMS: Terms = {
@@ -133,7 +133,7 @@ test("an older app that sends only referenceData true agrees to the AI transfer 
     updatedAt: "2026-10-21T00:00:00Z",
     referenceConsent: NO_REFERENCE,
     terms: EMPTY_TERMS,
-    aiTransfer: { version: "1.0", at: "2026-10-21T00:00:00Z", aiTransferValid: false },
+    aiTransfer: { version: "1.0", at: "2026-10-21T00:00:00Z", aiTransferValid: false, noticeVersion: "2.0", updateOffered: false },
     conversationMemory: NO_MEMORY,
   });
   const upserts = seen.filter((call) => call.sql.includes("INSERT INTO user_consents"));
@@ -152,7 +152,7 @@ test("agreeing to the AI transfer stores the disclosure version and the time", a
   const res = await handle(put({ aiTransfer: true, aiTransferVersion: "1.0" }), env(), deps(authed(seen, stored)));
   assert.equal(res.status, 200);
   const body = await read(res);
-  assert.deepEqual(body.data.aiTransfer, { version: "1.0", at: "2026-10-21T00:00:00Z", aiTransferValid: false });
+  assert.deepEqual(body.data.aiTransfer, { version: "1.0", at: "2026-10-21T00:00:00Z", aiTransferValid: false, noticeVersion: "2.0", updateOffered: false });
   const upserts = seen.filter((call) => call.sql.includes("INSERT INTO user_consents"));
   assert.equal(upserts.length, 1);
   assert.equal(upserts[0].sql.includes("ai_transfer_at"), true);
@@ -281,7 +281,7 @@ test("turning reference data off deletes samples, stores false, and keeps the AI
     updatedAt: "2026-10-21T00:00:00Z",
     referenceConsent: NO_REFERENCE,
     terms: EMPTY_TERMS,
-    aiTransfer: { version: "1.0", at: "2026-10-21T03:04:05Z", aiTransferValid: false },
+    aiTransfer: { version: "1.0", at: "2026-10-21T03:04:05Z", aiTransferValid: false, noticeVersion: "2.0", updateOffered: false },
     conversationMemory: NO_MEMORY,
   });
   const deleted = seen.find((call) => call.sql.includes("reference_samples"));
