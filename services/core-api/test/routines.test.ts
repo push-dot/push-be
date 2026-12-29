@@ -3,6 +3,7 @@ import { test } from "node:test";
 
 import type { DbValue, QueryResult, Row } from "../src/db.ts";
 import { asJsonObject, isJsonObject } from "../src/json.ts";
+import type { JsonObject } from "../src/json.ts";
 import { runEventTriggers } from "../src/routes/event-wakeups.ts";
 import { routineJobOutcome } from "../src/routes/routine-outcomes.ts";
 import { runRoutines } from "../src/routes/routine-runs.ts";
@@ -270,6 +271,24 @@ test("an English account hears that the routine paused", async () => {
   const note = fifth.notifications.find((n) => n[3] === "Routine paused");
   assert.ok(note);
   assert.equal(note[4], "It failed several times in a row, so it's paused. You can turn it back on in Settings.");
+});
+
+const doneCheck = async (payload: JsonObject, cards: Array<Row> = []): Promise<boolean> => {
+  const query: Ctx["deps"]["query"] = async (sql) => {
+    if (sql.includes("FROM ai_jobs WHERE id")) {return result([{ payload, error: null }]);}
+    if (sql.includes("FROM chat_events") && sql.includes("'result'") && sql.includes("'choice'")) {return result(cards);}
+    if (sql.startsWith("UPDATE")) {return result([]);}
+    return result([]);
+  };
+  return routineJobOutcome(ctxFor(query), "job-1", "done");
+};
+
+test("a finished event check without a card is silent", async () => {
+  const event: JsonObject = { eventTrigger: { service: "GMAIL", eventType: "MESSAGE" } };
+  assert.equal(await doneCheck(event), true);
+  assert.equal(await doneCheck(event, [{ present: 1 }]), false);
+  assert.equal(await doneCheck({ ...event, resume: true }), false);
+  assert.equal(await doneCheck({}), false);
 });
 
 test("O-149 sends provider failures to ops only and O-148 credit failures do not count", async () => {

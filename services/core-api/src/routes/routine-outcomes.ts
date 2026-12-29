@@ -122,6 +122,7 @@ const notifyRoutineFailure = async (
 /**
  * F-27/O-148/O-149: called by the ai-done route when a routine/event turn ends.
  * Returns true when the generic AI-done notification must be suppressed.
+ * A check that suggested nothing is silent.
  */
 export const routineJobOutcome = async (
   ctx: Ctx,
@@ -158,7 +159,11 @@ export const routineJobOutcome = async (
         "UPDATE bot_routines SET consecutive_failures = 0, last_run_at = $2, updated_at = $2 WHERE id = $1",
         [routineId, ctx.now.toISOString()]);
     }
-    return false;
+    if (payload.resume) {return false;}
+    const card = await one(ctx.deps.query,
+      "SELECT 1 FROM chat_events WHERE job_id = $1 AND type IN ('result', 'choice') LIMIT 1",
+      [jobId]);
+    return !card;
   }
   const error = parseJsonObject(job.error);
   const code = failureCode(error);

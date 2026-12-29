@@ -246,6 +246,7 @@ const runRoute = async (
     briefingDeadlines?: (sql: string, params: Array<unknown>) => Array<Row>;
     briefingInterviews?: (sql: string, params: Array<unknown>) => Array<Row>;
     dueDeadlines?: (state: RunState, params: Array<unknown>) => Array<Row>;
+    zones?: Array<string>;
   } = {},
 ): Promise<Response> => handle(new Request("https://core.example/api/v1/internal/notifications/run", {
   method: "POST",
@@ -301,6 +302,10 @@ const runRoute = async (
     if (sql.includes("FROM user_devices")) {
       state.devices.push(params);
       return { rows: [{ token: "ExponentPushToken[brief]", app: "push-bot" }], rowCount: 1 };
+    }
+    if (sql.includes("DISTINCT time_zone_of(id)") && opts.zones) {
+      const rows = opts.zones.map((zone) => ({ zone }));
+      return { rows, rowCount: rows.length };
     }
     return empty;
   },
@@ -363,7 +368,7 @@ test("an English account gets the briefing card, message and push in English", a
     dueDeadlines: () => [],
   });
   assert.equal(res.status, 200);
-  assert.equal(state.messages[0][3], "Here's what's on for today.\n\nDue in 3 days\n- 백엔드 개발자\n\nInterview tomorrow\n- 10:00 AM 기술 면접");
+  assert.equal(state.messages[0][3], "Here's what's on for today.\n\nDue in 3 days\n- 백엔드 개발자\n\nInterview tomorrow\n- 10:00 AM Korean time, 기술 면접");
   assert.equal(state.notices[0][3], "For today");
   assert.equal(state.notices[0][4], "백엔드 개발자");
   const push = JSON.parse(state.pushes[0])[0];
@@ -373,7 +378,22 @@ test("an English account gets the briefing card, message and push in English", a
   assert.equal(card.heading, "For today");
   assert.equal(card.title, "For today");
   assert.equal(card.summary, "2 items");
-  assert.deepEqual(card.bullets, ["- 백엔드 개발자", "- 10:00 AM 기술 면접"]);
+  assert.deepEqual(card.bullets, ["- 백엔드 개발자", "- 10:00 AM Korean time, 기술 면접"]);
+});
+
+test("an English briefing in New York names no zone", async () => {
+  resetLimits();
+  const state = runState();
+  const res = await runRoute(state, {
+    zones: ["America/New_York"],
+    briefingInterviews: (_sql, params) => (
+      params.includes("America/New_York") ? [{ ...briefingInterviewRow(), locale: "en" }] : []
+    ),
+    dueDeadlines: () => [],
+  });
+  assert.equal(res.status, 200);
+  assert.equal(state.messages.length, 1);
+  assert.equal(state.messages[0][3], "Here's what's on for today.\n\nInterview tomorrow\n- 9:00 PM 기술 면접");
 });
 
 test("a second briefing run on the same Korea day sends nothing new", async () => {
