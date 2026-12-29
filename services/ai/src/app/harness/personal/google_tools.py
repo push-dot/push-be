@@ -5,11 +5,10 @@ from datetime import UTC, datetime, time, timedelta
 from typing import Any
 from urllib.parse import urlencode
 from uuid import UUID
-from zoneinfo import ZoneInfo
 
 from app.framework.untrusted import as_data
 from app.harness.approval import approval_id_for
-from app.harness.card_rows import kst_times
+from app.harness.card_rows import local_times
 from app.harness.core_client import CoreError, idempotency_key
 from app.harness.personal.terms import terms_apply
 from app.harness.personal.tool_args import (
@@ -22,9 +21,18 @@ from app.harness.personal.tool_args import (
 )
 from app.harness.personal.tool_core import _audit_read, _flag_on, _with_due_text
 from app.harness.tools import ToolContext
+from app.harness.turn_zone import SEOUL, turn_zone
 
-KST = ZoneInfo("Asia/Seoul")
 _WEEKDAYS = "월화수목금토일"
+
+
+def _shift_note(local: datetime) -> str:
+    """The next change of the clock (summer time), so that a later date gets its own offset."""
+    for ahead in range(1, 367):
+        day = local + timedelta(days=ahead)
+        if day.utcoffset() != local.utcoffset():
+            return f"{day.year}년 {day.month}월 {day.day}일부터는 {day:%:z}예요. "
+    return ""
 
 
 def _week_start(local: datetime) -> datetime:
@@ -35,9 +43,18 @@ def _week_start(local: datetime) -> datetime:
 
 def now_note(now: datetime) -> str:
     """Today's date, weekday and time in KST, for the agent prompt."""
-    local = now.astimezone(KST)
-    return (f"지금은 {local.year}년 {local.month}월 {local.day}일 {_WEEKDAYS[local.weekday()]}요일 "
-            f"{local:%H:%M}, 한국 시간(Asia/Seoul)이에요. "
+    zone = turn_zone.get()
+    local = now.astimezone(zone)
+    if zone is SEOUL:
+        return (f"지금은 {local.year}년 {local.month}월 {local.day}일 {_WEEKDAYS[local.weekday()]}요일 "
+                f"{local:%H:%M}, 한국 시간(Asia/Seoul)이에요. "
+                f"오늘·이번 주·내일 같은 말은 이 날짜로 계산해요. "
+                f"이번 주는 {_week_start(local):%Y-%m-%d}(월)부터예요. "
+                "답에 날짜를 쓸 때는 \"내일까지\", \"12월 26일까지\"처럼 말하듯 쓰고, "
+                "사용자가 말하지 않은 시각과 KST 같은 표기는 쓰지 않아요. "
+                "도구 결과에 due_text가 있으면 그 말을 써요.")
+    return (f"지금은 {local.year}년 {local.month}월 {local.day}일 {_WEEKDAYS[local.weekday()]}요일 {local:%H:%M}, 사용자의 시간대({zone.key}, UTC{local:%:z})예요. "
+            f"사용자가 말하는 시각은 모두 이 시간대예요. 도구에 넣는 시각에도 이 시간대의 오프셋({local:%:z})을 붙여요. {_shift_note(local.replace(hour=12))}"
             f"오늘·이번 주·내일 같은 말은 이 날짜로 계산해요. "
             f"이번 주는 {_week_start(local):%Y-%m-%d}(월)부터예요. "
             "답에 날짜를 쓸 때는 \"내일까지\", \"12월 26일까지\"처럼 말하듯 쓰고, "
@@ -46,6 +63,8 @@ def now_note(now: datetime) -> str:
 
 
 def calendar_window(start: str | None, end: str | None, now: datetime) -> tuple[str, str]:
+    zone = turn_zone.get()
+
     def parse(value: str | None) -> datetime | None:
         if value is None:
             return None
@@ -54,12 +73,12 @@ def calendar_window(start: str | None, end: str | None, now: datetime) -> tuple[
         except ValueError:
             return None
         if parsed.tzinfo is None:
-            parsed = parsed.replace(tzinfo=KST)
+            parsed = parsed.replace(tzinfo=zone)
         return parsed
 
     start_at = parse(start)
     if start_at is None:
-        start_at = _week_start(now.astimezone(KST))
+        start_at = _week_start(now.astimezone(zone))
     end_at = parse(end)
     if end_at is None:
         end_at = start_at + timedelta(days=14)
@@ -236,6 +255,7 @@ def free_slots(
     limit: int = 20,
 ) -> list[dict[str, str]]:
     """Working-hour gaps between busy events, in KST, at most `limit` slots."""
+    zone = turn_zone.get()
     start = start.astimezone(UTC)
     end = end.astimezone(UTC)
     if end <= start:
@@ -247,17 +267,17 @@ def free_slots(
         ends = _parse_iso(event.get("endsAt"))
         if starts is None or ends is None or ends <= starts:
             continue
-        busy.append((starts.astimezone(KST), ends.astimezone(KST)))
-    start_local = start.astimezone(KST)
-    end_local = end.astimezone(KST)
+        busy.append((starts.astimezone(zone), ends.astimezone(zone)))
+    start_local = start.astimezone(zone)
+    end_local = end.astimezone(zone)
     day = start_local.date()
     start_hour, start_minute = (int(part) for part in day_start.split(":"))
     end_hour, end_minute = (int(part) for part in day_end.split(":"))
     slots: list[dict[str, str]] = []
     while day <= end_local.date() and len(slots) < limit:
         if include_weekends or day.weekday() < 5:
-            work_start = datetime.combine(day, time(start_hour, start_minute), tzinfo=KST)
-            work_end = datetime.combine(day, time(end_hour, end_minute), tzinfo=KST)
+            work_start = datetime.combine(day, time(start_hour, start_minute), tzinfo=zone)
+            work_end = datetime.combine(day, time(end_hour, end_minute), tzinfo=zone)
             window_start = max(work_start, start_local)
             window_end = min(work_end, end_local)
             if window_start < window_end:
@@ -280,7 +300,7 @@ def free_slots(
 
 def _calendar_event_line(event: dict[str, Any]) -> str:
     # The times stand inside a longer text, so they are converted here.
-    starts, ends = kst_times(event.get("startsAt")), kst_times(event.get("endsAt"))
+    starts, ends = local_times(event.get("startsAt")), local_times(event.get("endsAt"))
     return (
         f"- id={event.get('id')} {starts or ''} ~ {ends or ''} "
         f"{event.get('title') or ''}"

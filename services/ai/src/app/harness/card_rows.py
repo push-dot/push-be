@@ -14,15 +14,15 @@ from contextvars import ContextVar
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
-from zoneinfo import ZoneInfo
 
 from app.harness.reply_lang import turn_lang
+from app.harness.turn_zone import SEOUL, turn_zone
 from app.infrastructure.posting_match import company_stays
 
 if TYPE_CHECKING:
     from app.db import DB
 
-KST = ZoneInfo("Asia/Seoul")
+KST = SEOUL
 VALUE_LIMIT = 2_000
 # When a dict is set here, the record names a card was built from are kept in it, whole.
 card_read: ContextVar[dict[str, str] | None] = ContextVar("card_read", default=None)
@@ -253,8 +253,9 @@ def _instant(value: Any) -> datetime | None:
         return None
     if at.tzinfo is None:
         return None
-    # Z is how a machine writes it; the same instant in Korea time is what a person checks.
-    return at.astimezone(KST) if at.utcoffset() == timedelta(0) else at
+    # Z is how a machine writes it; the same instant in the user's time is what a person checks.
+    zone = turn_zone.get()
+    return at if zone is SEOUL and at.utcoffset() != timedelta(0) else at.astimezone(zone)
 
 
 # A string that is one UTC instant and nothing else.
@@ -262,18 +263,18 @@ _UTC_INSTANT = re.compile(
     r"([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(\.[0-9]+)?(?:Z|\+00:00)")
 
 
-def kst_times(value: Any) -> Any:
-    """What the model reads of a tool result: each UTC instant as the same moment in Korea time.
+def local_times(value: Any) -> Any:
+    """What the model reads of a tool result: each UTC instant as the same moment in the time zone of the turn.
     The fraction stays: some tools compare a time the model gives back."""
     if isinstance(value, dict):
-        return {key: kst_times(item) for key, item in value.items()}
+        return {key: local_times(item) for key, item in value.items()}
     if isinstance(value, list):
-        return [kst_times(item) for item in value]
+        return [local_times(item) for item in value]
     found = _UTC_INSTANT.fullmatch(value) if isinstance(value, str) else None
     if found is None:
         return value
     try:
-        at = datetime.fromisoformat(found[1] + "+00:00").astimezone(KST)
+        at = datetime.fromisoformat(found[1] + "+00:00").astimezone(turn_zone.get())
     except (ValueError, OverflowError):
         return value
     return f"{at:%Y-%m-%dT%H:%M:%S}{found[2] or ''}{at:%:z}"
@@ -297,7 +298,8 @@ def due_text(at: datetime | str, now: datetime) -> str | None:
     instant = _instant(at)
     if instant is None:
         return None
-    due, today = instant.astimezone(KST), now.astimezone(KST).date()
+    zone = turn_zone.get()
+    due, today = instant.astimezone(zone), now.astimezone(zone).date()
     english = turn_lang.get() == "en"
     ahead = (due.date() - today).days
     if ahead in (0, 1):
@@ -326,9 +328,10 @@ def _zone(at: datetime) -> str:
         else f"UTC{offset[0]}{int(offset[1:3])}"
         + (f":{offset[3:5]}" if offset[3:5] != "00" else "")
     )
-    if utc != "UTC+9":
-        return utc
-    return "Korea time, UTC+9" if turn_lang.get() == "en" else "한국 시간, UTC+9"
+    name = at.strftime("%Z")
+    if utc == "UTC+9" and not (name.isalpha() and name != "KST"):
+        return "Korea time, UTC+9" if turn_lang.get() == "en" else "한국 시간, UTC+9"
+    return f"{name}, {utc}" if name.isalpha() and name != "UTC" and utc != "UTC" else utc
 
 
 def when_rows(starts: Any, ends: Any) -> list[dict[str, Any]]:

@@ -13,7 +13,7 @@ from langgraph.types import Command
 from app.framework.models import _content
 from app.framework.untrusted import as_data, ungrounded_mentions
 from app.harness.approvals import insert_chat_approval
-from app.harness.card_rows import kst_times
+from app.harness.card_rows import local_times
 from app.harness.policy import TRUSTED_READS, Decision, Exposure, Origin, Tier, decide
 from app.harness.status import waiting
 from app.harness.tool_events import _parts, _tool_command, _tool_event
@@ -47,7 +47,7 @@ def _origin(state: Mapping[str, Any]) -> Origin:
 
 def _result_text(result: Any) -> str:
     """A tool result as the text of its ToolMessage."""
-    return json.dumps(kst_times(result), ensure_ascii=False)
+    return json.dumps(local_times(result), ensure_ascii=False)
 
 
 def _after_card(result: dict[str, Any], name: str, done: bool | None) -> str:

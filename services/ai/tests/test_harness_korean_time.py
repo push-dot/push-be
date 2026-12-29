@@ -9,7 +9,7 @@ import pytest
 from langchain_core.messages import ToolMessage
 from langgraph.types import Command
 
-from app.harness.card_rows import kst_times
+from app.harness.card_rows import local_times
 from app.harness.personal import google_tools, memory_tools, tool_args
 from app.harness.personal import tools as personal_tools
 from app.harness.personal.tasks import list_tasks, upsert_task
@@ -82,7 +82,7 @@ async def test_utc_instants_reach_the_model_in_korean_time(tier, calls):
     ],
 )
 def test_the_offset_and_the_fraction(utc, korean):
-    assert kst_times(utc) == korean
+    assert local_times(utc) == korean
 
 
 @tasks_pg.pytestmark

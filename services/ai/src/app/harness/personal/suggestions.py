@@ -9,9 +9,9 @@ from typing import Any
 from uuid import uuid4
 
 from app.harness.approvals import insert_chat_approval
-from app.harness.card_rows import KST
 from app.harness.status import current_run
 from app.harness.tools import emit
+from app.harness.turn_zone import turn_zone
 
 _MAX_KEY = 200
 # Words true on one day only. Not the day of a date ("12월 24일 후속"), not "오늘의집",
@@ -50,7 +50,7 @@ async def create_suggestion(
     if not title.strip():
         return {"error": "TITLE_REQUIRED", "note": "[시스템] 제안 제목이 필요해요. 제목을 넣어 다시 불러요."}
     if _RELATIVE_DAY.search(title) or _RELATIVE_DAY.search(body):
-        today = datetime.now(KST)
+        today = datetime.now(turn_zone.get())
         tomorrow = today + timedelta(days=1)
         return {
             "error": "RELATIVE_DAY",

@@ -123,7 +123,7 @@ class CalendarRange(BaseModel):
     start: str | None = Field(
         default=None,
         description="조회 시작 시각, RFC3339 (예: 2026-12-14T00:00:00+09:00). "
-                    "없으면 이번 주 월요일 0시(한국 시간)")
+                    "없으면 이번 주 월요일 0시(사용자의 시간대)")
     end: str | None = Field(
         default=None,
         description="조회 끝 시각, RFC3339, start보다 뒤. "
@@ -345,7 +345,7 @@ class UpsertTaskArgs(_Camel):
     status: TaskStatus | None = None
     due_at: datetime | None = Field(
         default=None,
-        description="하루만 정하고 시각이 없으면 그 날 23:59(한국 시간)로 넣어요. "
+        description="하루만 정하고 시각이 없으면 그 날 23:59(사용자의 시간대)로 넣어요. "
                     "답에는 날짜만 말해요.")
     expected_revision: int | None = Field(default=None, ge=1)
     application_id: OptionalId = None
