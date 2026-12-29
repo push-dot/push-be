@@ -72,6 +72,9 @@ class FakeAdminDb:
     async def neon_stats(self):
         return {"dbSizeBytes": 10, "ragNodes": 2}
 
+    async def signup_stats(self, now):
+        return []
+
     async def open_billing_alerts(self):
         return 0
 
@@ -89,6 +92,10 @@ class FakeNoticeAdminDb(FakeAdminDb):
     def __init__(self):
         super().__init__()
         self.notices = {}
+        self.english = 0
+
+    async def notice_audience(self, user_ids, kind="notice"):
+        return {"personal": 0, "employer": 0, "emails": 0, "devices": 0, "english": self.english}
 
     async def schedule_notice(self, parsed, notice, now):
         if parsed.key in self.notices:
@@ -222,6 +229,7 @@ def test_stats_reports_oldest_age():
     assert body["streams"]["q:notify"] == {"length": 0, "oldestAgeSec": 0, "pending": 0}
     assert body["types"]["chat"]["runP95"] == 4.0
     assert body["neon"] == {"dbSizeBytes": 10, "ragNodes": 2}
+    assert body["signups"] == []
 
 
 def test_pause_resume_and_cancel_endpoints():

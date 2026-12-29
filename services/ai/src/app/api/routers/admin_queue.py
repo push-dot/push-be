@@ -22,6 +22,7 @@ from app.queue.notices import (
     edited_notice,
     in_quiet_hours,
     iso_instant,
+    needs_english,
     parse_notice,
     preview,
 )
@@ -152,11 +153,11 @@ def _ops_routes(router: APIRouter, dispatcher: Any) -> None:
         streams = {name: await dispatcher.queue.stream_stats(name, group, now)
                    for name, group in QUEUE_GROUPS.items()}
 
-        async def read(db: Any) -> tuple[Any, Any]:
-            return await db.type_stats(now), await db.neon_stats()
+        async def read(db: Any) -> tuple[Any, Any, Any]:
+            return await db.type_stats(now), await db.neon_stats(), await db.signup_stats(now)
 
-        types, neon = await _with_db(dispatcher, read)
-        return _ok({"streams": streams, "types": types, "neon": neon})
+        types, neon, signups = await _with_db(dispatcher, read)
+        return _ok({"streams": streams, "types": types, "neon": neon, "signups": signups})
 
 
 def _job_routes(router: APIRouter, dispatcher: Any) -> None:
@@ -213,6 +214,9 @@ def _notice_routes(router: APIRouter, dispatcher: Any) -> None:
             audience = await _with_db(
                 dispatcher, lambda db: db.notice_audience(notice.user_ids, notice.kind))
             return _ok(preview(notice, audience))
+        english = await _with_db(dispatcher, lambda db: needs_english(db, notice))
+        if english:
+            return _invalid("en", f"en: is required, {english} receiving accounts use English")
         if scheduled:
             revision = await _with_db(
                 dispatcher, lambda db: db.schedule_notice(parsed, notice, now))
@@ -254,6 +258,9 @@ def _notice_routes(router: APIRouter, dispatcher: Any) -> None:
             return _invalid("publishAt", "publishAt: must be an ISO timestamp")
         if notice.kind == "ad" and in_quiet_hours(parsed.publish_at):
             return _quiet_hours()
+        english = await _with_db(dispatcher, lambda db: needs_english(db, notice))
+        if english:
+            return _invalid("en", f"en: is required, {english} receiving accounts use English")
         updated = await _with_db(
             dispatcher, lambda db: db.patch_notice(key, revision, parsed, notice, now))
         if updated is None:

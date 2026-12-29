@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import time
+from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
@@ -58,6 +59,7 @@ _DROP_ROWS = "DELETE FROM chat_events WHERE id = ANY($1::bigint[])"
 
 # A notice goes to every account that is not being deleted, or only to the listed ones.
 _NOTICE_USERS = "u.deletion_requested_at IS NULL AND ($1::uuid[] IS NULL OR u.id = ANY($1::uuid[]))"
+_ENGLISH = "coalesce(u.locale, 'ko') LIKE 'en%'"
 _NOTICE_MARKETING_USERS = (
     _NOTICE_USERS + " AND EXISTS (SELECT 1 FROM user_consents c "
     "WHERE c.user_id = u.id AND c.marketing)"
@@ -71,6 +73,7 @@ _NOTICE_ADDRESS = (
 _NOTICE_AUDIENCE = (
     "SELECT count(*) FILTER (WHERE NOT u.is_employer)::int AS personal, "
     "count(*) FILTER (WHERE u.is_employer)::int AS employer, "
+    "count(*) FILTER (WHERE " + _ENGLISH + ")::int AS english, "
     "count(*) FILTER (WHERE " + _NOTICE_ADDRESS + " IS NOT NULL)::int AS emails, "
     "(SELECT count(*)::int FROM user_devices d JOIN users u ON u.id = d.user_id WHERE " + _NOTICE_USERS + ") AS devices "
     "FROM users u WHERE " + _NOTICE_USERS
@@ -78,6 +81,7 @@ _NOTICE_AUDIENCE = (
 _AD_NOTICE_AUDIENCE = (
     "SELECT count(*) FILTER (WHERE NOT u.is_employer)::int AS personal, "
     "count(*) FILTER (WHERE u.is_employer)::int AS employer, "
+    "count(*) FILTER (WHERE " + _ENGLISH + ")::int AS english, "
     "count(*) FILTER (WHERE u.email IS NOT NULL)::int AS emails, "
     "(SELECT count(*)::int FROM user_devices d JOIN users u ON u.id = d.user_id WHERE "
     + _NOTICE_MARKETING_USERS + ") AS devices "
@@ -88,28 +92,50 @@ _CLAIM_NOTICE = (
     "publish_at, payload) "
     "VALUES ($2, $3, $4, $5, $6, $1::uuid[], $7, $8, $9) ON CONFLICT (key) DO NOTHING RETURNING key"
 )
-_WRITE_NOTICES = (
-    "INSERT INTO notifications (id, user_id, type, title, body, target, read_at, created_at, "
-    "source) SELECT gen_random_uuid(), u.id, 'NOTICE', $2, $3, $4, NULL, $5, 'push' "
-    "FROM users u WHERE " + _NOTICE_USERS
-)
+def _notice_where(condition: str) -> str:
+    return _NOTICE_USERS if not condition else _NOTICE_USERS + " AND " + condition
+
+
+def _notice_write(condition: str) -> str:
+    return (
+        "INSERT INTO notifications (id, user_id, type, title, body, target, read_at, created_at, "
+        "source) SELECT gen_random_uuid(), u.id, 'NOTICE', $2, $3, $4, NULL, $5, 'push' "
+        "FROM users u WHERE " + _notice_where(condition)
+    )
+
+
+def _notice_devices(condition: str) -> str:
+    return (
+        "SELECT d.token, d.app FROM user_devices d JOIN users u ON u.id = d.user_id WHERE "
+        + _notice_where(condition)
+    )
+
+
+def _notice_emails(condition: str) -> str:
+    return (
+        "SELECT DISTINCT lower(" + _NOTICE_ADDRESS + ") AS email FROM users u WHERE " + _NOTICE_ADDRESS
+        + " IS NOT NULL AND " + _notice_where(condition) + " ORDER BY 1"
+    )
+
+
+_WRITE_NOTICES = _notice_write("")
+_WRITE_NOTICES_KO = _notice_write("NOT (" + _ENGLISH + ")")
+_WRITE_NOTICES_EN = _notice_write(_ENGLISH)
 _AD_WRITE_NOTICES = (
     "INSERT INTO notifications (id, user_id, type, title, body, target, read_at, created_at, "
     "source) SELECT gen_random_uuid(), u.id, 'NOTICE', $2, $3, $4, NULL, $5, 'push' "
     "FROM users u WHERE " + _NOTICE_MARKETING_USERS
 )
-_NOTICE_DEVICES = (
-    "SELECT d.token, d.app FROM user_devices d JOIN users u ON u.id = d.user_id WHERE "
-    + _NOTICE_USERS
-)
+_NOTICE_DEVICES = _notice_devices("")
+_NOTICE_DEVICES_KO = _notice_devices("NOT (" + _ENGLISH + ")")
+_NOTICE_DEVICES_EN = _notice_devices(_ENGLISH)
 _AD_NOTICE_DEVICES = (
     "SELECT d.token, d.app FROM user_devices d JOIN users u ON u.id = d.user_id WHERE "
     + _NOTICE_MARKETING_USERS
 )
-_NOTICE_EMAILS = (
-    "SELECT DISTINCT lower(" + _NOTICE_ADDRESS + ") AS email FROM users u WHERE " + _NOTICE_ADDRESS + " IS NOT NULL AND "
-    + _NOTICE_USERS + " ORDER BY 1"
-)
+_NOTICE_EMAILS = _notice_emails("")
+_NOTICE_EMAILS_KO = _notice_emails("NOT (" + _ENGLISH + ")")
+_NOTICE_EMAILS_EN = _notice_emails(_ENGLISH)
 _AD_NOTICE_EMAILS = (
     "SELECT u.email FROM users u WHERE u.email IS NOT NULL AND " + _NOTICE_MARKETING_USERS
 )
@@ -141,6 +167,14 @@ _PATCH_NOTICE = (
 _WITHDRAW_NOTICE = (
     "UPDATE notice_broadcasts SET withdrawn_at = COALESCE(withdrawn_at, $2) WHERE key = $1 "
     "RETURNING key, revision, withdrawn_at, finished_at"
+)
+_SIGNUPS = (
+    "SELECT gs.day::date AS day, count(u.id) FILTER (WHERE NOT u.is_employer AND u.phone IS NULL "
+    "AND u.country IS NOT NULL AND u.country <> 'KR')::int AS without_phone "
+    "FROM generate_series((($1::timestamptz AT TIME ZONE 'Asia/Seoul')::date - 6)::timestamp, "
+    "($1::timestamptz AT TIME ZONE 'Asia/Seoul')::date::timestamp, interval '1 day') AS gs(day) "
+    "LEFT JOIN users u ON (u.created_at AT TIME ZONE 'Asia/Seoul')::date = gs.day::date "
+    "GROUP BY gs.day ORDER BY gs.day DESC"
 )
 
 
@@ -222,6 +256,10 @@ class AdminJobs:
             "SELECT CASE WHEN to_regclass('rag_nodes') IS NULL THEN 0 ELSE "
             "(SELECT reltuples::bigint FROM pg_class WHERE oid = to_regclass('rag_nodes')) END")
         return {"dbSizeBytes": int(size or 0), "ragNodes": max(int(nodes or 0), 0)}
+
+    async def signup_stats(self, now: datetime) -> list[dict[str, Any]]:
+        rows = await self.conn.fetch(_SIGNUPS, now)
+        return [{"day": row["day"].isoformat(), "withoutPhone": int(row["without_phone"])} for row in rows]
 
     async def open_billing_alerts(self) -> int:
         # Before migration 0042 the table is missing; the other db conditions must still be evaluated.
@@ -334,8 +372,8 @@ class AdminJobs:
         query = _AD_NOTICE_AUDIENCE if kind == "ad" else _NOTICE_AUDIENCE
         return dict(await self.conn.fetchrow(query, user_ids))
 
-    async def claim_notice(self, notice: Notice, now: datetime) -> tuple[int, list[dict[str, Any]], list[str]] | None:
-        """(recipients, devices, emails) of a first send, None when the key was sent before."""
+    async def claim_notice(self, notice: Notice, now: datetime) -> tuple[list[tuple[Notice, list[dict[str, Any]], list[str]]], int] | None:
+        """The sends and the recipient count of a first send, None when the key was sent before."""
         async with self.conn.transaction():
             if await self.conn.fetchval(
                 _CLAIM_NOTICE, notice.user_ids, notice.key, notice.title, notice.body,
@@ -344,20 +382,40 @@ class AdminJobs:
                 return None
             return await self.write_notice(notice, now)
 
-    async def write_notice(self, notice: Notice, now: datetime) -> tuple[int, list[dict[str, Any]], list[str]]:
-        """Writes the NOTICE rows and reads the push devices and mail addresses of one send."""
-        ad = notice.kind == "ad"
-        write_notices = _AD_WRITE_NOTICES if ad else _WRITE_NOTICES
-        devices_query = _AD_NOTICE_DEVICES if ad else _NOTICE_DEVICES
-        emails_query = _AD_NOTICE_EMAILS if ad else _NOTICE_EMAILS
+    async def _read_send(self, notice: Notice, now: datetime, write_sql: str, devices_sql: str,
+                         emails_sql: str) -> tuple[int, list[dict[str, Any]], list[str]]:
         tag = await self.conn.execute(
-            write_notices, notice.user_ids, notice.title, notice.body, notice.target, now)
-        recipients = int(tag.split()[-1])
+            write_sql, notice.user_ids, notice.title, notice.body, notice.target, now)
+        devices = [dict(row) for row in await self.conn.fetch(devices_sql, notice.user_ids)]
+        emails = [row["email"] for row in await self.conn.fetch(emails_sql, notice.user_ids)]
+        return int(tag.split()[-1]), devices, emails
+
+    async def write_notice(self, notice: Notice, now: datetime) -> tuple[list[tuple[Notice, list[dict[str, Any]], list[str]]], int]:
+        """The sends (notice, devices, emails) and how many accounts got a row.
+
+        One send to everybody when the notice has no English text. With English text, the Korean
+        copy goes to accounts whose locale does not start with en, and the English copy to the rest.
+        An address in both groups is mailed only in Korean.
+        """
+        if notice.kind == "ad" or notice.en is None:
+            queries = (_AD_WRITE_NOTICES, _AD_NOTICE_DEVICES, _AD_NOTICE_EMAILS) if notice.kind == "ad" else (
+                _WRITE_NOTICES, _NOTICE_DEVICES, _NOTICE_EMAILS)
+            count, devices, emails = await self._read_send(notice, now, *queries)
+            sends = [(notice, devices, emails)]
+        else:
+            korean = replace(notice, en=None)
+            ko_count, ko_devices, ko_emails = await self._read_send(
+                korean, now, _WRITE_NOTICES_KO, _NOTICE_DEVICES_KO, _NOTICE_EMAILS_KO)
+            english = notice.in_english()
+            en_count, en_devices, en_emails = await self._read_send(
+                english, now, _WRITE_NOTICES_EN, _NOTICE_DEVICES_EN, _NOTICE_EMAILS_EN)
+            taken = set(ko_emails)
+            count = ko_count + en_count
+            sends = [(korean, ko_devices, ko_emails),
+                     (english, en_devices, [item for item in en_emails if item not in taken])]
         await self.conn.execute(
-            "UPDATE notice_broadcasts SET recipients = $2 WHERE key = $1", notice.key, recipients)
-        devices = [dict(row) for row in await self.conn.fetch(devices_query, notice.user_ids)]
-        emails = [row["email"] for row in await self.conn.fetch(emails_query, notice.user_ids)]
-        return recipients, devices, emails
+            "UPDATE notice_broadcasts SET recipients = $2 WHERE key = $1", notice.key, count)
+        return sends, count
 
     async def schedule_notice(self, parsed: Notice, notice: Notice, now: datetime) -> Any:
         """Stores a future notice without sending it. None when the key was used before."""

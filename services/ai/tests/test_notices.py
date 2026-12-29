@@ -1,4 +1,4 @@
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from uuid import uuid4
 
 import httpx
@@ -12,11 +12,13 @@ from app.queue.notices import (
     NoticeMail,
     broadcast,
     dated,
+    edited_notice,
     effective_on,
     in_quiet_hours,
     notice_from_row,
     notice_payload,
     parse_notice,
+    preview,
     resend_batch,
 )
 from app.queue.streams import StreamQueue
@@ -47,8 +49,9 @@ AD_BODY = {
 
 
 class FakeNoticeDb:
-    def __init__(self, sent=False):
+    def __init__(self, sent=False, english=0):
         self.sent = sent
+        self.english = english
         self.claimed = []
         self.finished = []
         self.audiences = []
@@ -58,14 +61,18 @@ class FakeNoticeDb:
 
     async def notice_audience(self, user_ids, kind="notice"):
         self.audiences.append(kind)
-        return {"personal": 2, "employer": 1, "emails": 1, "devices": 3}
+        return {"personal": 2, "employer": 1, "emails": 1, "devices": 3, "english": self.english}
 
     async def claim_notice(self, notice, now):
         if self.sent:
             return None
         self.claimed.append(notice)
         devices = [{"token": f"ExponentPushToken[{i}]", "app": "push" if i else "push-bot"} for i in range(150)]
-        return 3, devices, ["hr@company.example"]
+        if notice.en is None:
+            return [(notice, devices, ["hr@company.example"])], 3
+        english = notice.in_english()
+        return [(notice, devices[:100], ["hr@company.example"]),
+                (english, devices[100:], ["en@company.example"])], 3
 
     async def finish_notice(self, key, pushed, refused, emailed, now):
         self.finished.append((key, pushed, refused, emailed))
@@ -285,3 +292,118 @@ async def test_an_in_app_only_notice_pushes_no_device_now_or_when_it_was_schedul
     assert notice_from_row({"payload": notice_payload(notice)}).push is False
     with pytest.raises(NoticeError):
         parse_notice({**BODY, "push": "no"})
+
+
+EN = {
+    "title": "On {effectiveOn}",
+    "body": "From {effectiveOn}",
+    "mail": {"subject": "{effectiveOn}", "text": "t {effectiveOn}", "html": "<p>{effectiveOn}</p>"},
+}
+
+
+def test_dated_fills_the_english_copy_as_month_day_year():
+    when = datetime(2026, 12, 21, 0, 0, tzinfo=UTC)
+    notice = dated(parse_notice({**BODY, "en": EN}), when)
+    assert notice.effective_on == date(2027, 1, 20)
+    assert notice.en is not None and notice.en.title == "On January 20, 2027"
+    assert notice.en.body == "From January 20, 2027"
+    assert notice.en.url == BODY["url"]
+    assert notice.en.mail is not None and notice.en.mail.subject == "January 20, 2027"
+    assert notice.body.startswith("2027년 1월 20일")
+    shown = preview(notice, {"english": 1})
+    assert shown["en"]["title"] == "On January 20, 2027"
+    assert shown["en"]["mail"]["text"] == "t January 20, 2027"
+    assert shown["english"] == 1
+    assert notice.in_english().en is None
+    assert notice.in_english().target["url"] == BODY["url"]
+    own = dated(parse_notice({**BODY, "en": {**EN, "url": "https://push.example/en"}}), when)
+    assert own.in_english().target["url"] == "https://push.example/en"
+    stored = notice_payload(parse_notice({**BODY, "en": EN}))
+    assert notice_from_row({"payload": stored}).en is not None
+    assert notice_from_row({"payload": {key: value for key, value in stored.items() if key != "en"}}).en is None
+    assert notice_from_row({"payload": {**stored, "en": None}}).en is None
+    parsed, filled = edited_notice(
+        {"key": "terms-1.1", "payload": notice_payload(parse_notice({**BODY, "publishAt": "2026-12-20T00:00:00Z"}, NOW))},
+        {"en": None}, NOW)
+    assert parsed.en is None and filled.en is None
+
+
+@pytest.mark.parametrize(("en", "field"), [
+    ("nope", "en"),
+    ({"title": " ", "body": "Body", "mail": EN["mail"]}, "en.title"),
+    ({"title": "T", "body": " ", "mail": EN["mail"]}, "en.body"),
+    ({"title": "T", "body": "B", "url": "http://push.example", "mail": EN["mail"]}, "en.url"),
+    ({"title": "T", "body": "B"}, "en.mail"),
+    ({"title": "T", "body": "B", "mail": {"subject": "s"}}, "en.mail"),
+])
+def test_parse_rejects_each_bad_english_field(en, field):
+    with pytest.raises(NoticeError) as err:
+        parse_notice({**BODY, "en": en})
+    assert err.value.field == field
+
+
+def test_english_mail_is_refused_when_the_notice_has_none_and_an_ad_has_no_english_text():
+    raw = {key: value for key, value in BODY.items() if key != "mail"}
+    raw["en"] = {"title": "T", "body": "B", "mail": EN["mail"]}
+    with pytest.raises(NoticeError) as err:
+        parse_notice(raw)
+    assert err.value.field == "en.mail"
+    with pytest.raises(NoticeError) as ad:
+        parse_notice({**AD_BODY, "en": {"title": "T", "body": "B"}})
+    assert ad.value.field == "en" and str(ad.value) == "en: an ad has no English text"
+
+
+def test_everybody_notice_sql_is_the_query_it_was():
+    from app.queue import admin as jobs
+
+    users = "u.deletion_requested_at IS NULL AND ($1::uuid[] IS NULL OR u.id = ANY($1::uuid[]))"
+    assert (
+        "INSERT INTO notifications (id, user_id, type, title, body, target, read_at, created_at, "
+        "source) SELECT gen_random_uuid(), u.id, 'NOTICE', $2, $3, $4, NULL, $5, 'push' "
+        "FROM users u WHERE " + users) == jobs._WRITE_NOTICES
+    assert (
+        "SELECT d.token, d.app FROM user_devices d JOIN users u ON u.id = d.user_id WHERE " + users
+    ) == jobs._NOTICE_DEVICES
+    address = jobs._NOTICE_ADDRESS
+    assert (
+        "SELECT DISTINCT lower(" + address + ") AS email FROM users u WHERE " + address
+        + " IS NOT NULL AND " + users + " ORDER BY 1") == jobs._NOTICE_EMAILS
+    assert jobs._WRITE_NOTICES_KO == jobs._WRITE_NOTICES + " AND NOT (" + jobs._ENGLISH + ")"
+    assert jobs._WRITE_NOTICES_EN == jobs._WRITE_NOTICES + " AND " + jobs._ENGLISH
+    assert jobs._ENGLISH == "coalesce(u.locale, 'ko') LIKE 'en%'"
+
+
+async def test_an_english_send_mails_under_its_own_key():
+    db = FakeNoticeDb()
+    mails = []
+
+    async def push(messages, refused):
+        return len(messages)
+
+    async def mail(key, emails, notice_mail):
+        mails.append((key, emails, notice_mail.subject))
+        return len(emails)
+
+    notice = dated(parse_notice({**BODY, "en": {**EN, "url": "https://push.example/en"}}), NOW)
+    sent = await broadcast(db, notice, NOW, push, mail)
+    assert (sent["devices"], sent["emails"], sent["emailed"]) == (150, 2, 2)
+    assert mails == [
+        ("terms-1.1", ["hr@company.example"], "2027년 1월 6일 약관 변경 안내"),
+        ("terms-1.1-en", ["en@company.example"], "January 6, 2027"),
+    ]
+
+
+def test_send_and_schedule_refuse_a_notice_without_english_when_accounts_use_it():
+    db = FakeNoticeDb(english=4)
+    http = client(db, fake_mail)
+    refused = http.post("/admin/notices", headers=AUTH, json=BODY)
+    assert refused.status_code == 400
+    assert refused.json()["error"] == {
+        "code": "VALIDATION_ERROR", "field": "en",
+        "message": "en: is required, 4 receiving accounts use English"}
+    later = (NOW + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    assert http.post("/admin/notices", headers=AUTH, json={**BODY, "publishAt": later}).status_code == 400
+    dry = http.post("/admin/notices", headers=AUTH, json={**BODY, "dryRun": True})
+    assert dry.status_code == 200 and dry.json()["data"]["english"] == 4
+    assert dry.json()["data"]["en"] is None
+    assert db.claimed == []
