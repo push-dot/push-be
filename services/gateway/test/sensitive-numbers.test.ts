@@ -52,7 +52,7 @@ test("tokens, hashes and storage keys a program made arrive unchanged", async ()
 
 /** One case of the fixed list for every kind, and a resident number in full-width digits. */
 const SAMPLES = [
-  ...["RESIDENT_NUMBER", "PASSPORT", "DRIVER_LICENCE", "CARD", "CARD_CODE", "ACCOUNT", "HEALTH_INSURANCE"].map((kind) =>
+  ...["RESIDENT_NUMBER", "PASSPORT", "DRIVER_LICENCE", "CARD", "CARD_CODE", "ACCOUNT", "HEALTH_INSURANCE", "SSN"].map((kind) =>
     vectors.masked.find((item) => item.kinds.length === 1 && item.kinds[0] === kind)),
   vectors.masked.find((item) => /[０-９]/.test(item.text) && item.kinds[0] === "RESIDENT_NUMBER"),
 ];

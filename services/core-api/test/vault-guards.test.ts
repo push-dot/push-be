@@ -13,6 +13,8 @@ test("a 주민등록번호 is refused with and without the dash, and only with a
   assert.equal(hasRrn("900230-1234567"), false, "30 February");
   assert.equal(hasRrn("900101-9234567"), false, "gender digit 9");
   assert.equal(hasRrn("900101-12345678"), false, "one digit too many");
+  assert.equal(refusedValue("123-45-6789"), true);
+  assert.equal(asksForRefused("Social Security number"), true);
   assert.equal(refusedValue("hunter2-correct-horse"), false);
 });
 

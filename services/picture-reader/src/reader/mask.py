@@ -34,6 +34,7 @@ _WORDS = (
     ("CARD", common._CARD_WORD),
     ("ACCOUNT", common._ACCOUNT_WORD),
     ("HEALTH_INSURANCE", common._HEALTH_WORD),
+    ("SSN", common._SSN_WORD),
 )
 # How far before a run its word may stand.
 _BESIDE = 20

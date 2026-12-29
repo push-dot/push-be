@@ -23,6 +23,10 @@ def test_rrn_is_blocked(value):
     assert "rrn" in sensitive_kinds(Args(text=value))
 
 
+def test_an_ssn_is_reported_as_rrn():
+    assert sensitive_kinds("123-45-6789") == ["rrn"]
+
+
 @pytest.mark.parametrize("value", [
     "4111 1111 1111 1111",
     "4111-1111-1111-1111",

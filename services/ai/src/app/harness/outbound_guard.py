@@ -74,6 +74,9 @@ def _has_account(text: str) -> bool:
         digits = re.sub(r"\D", "", raw)
         if len(digits) == 13 and _has_rrn(raw):
             continue
+        # A Social Security number has this shape too; the number rule names it.
+        if re.fullmatch(r"\d{3}-\d{2}-\d{4}", raw) and "SSN" in mask_sensitive(raw)[1]:
+            continue
         if 13 <= len(digits) <= 19 and _luhn(digits):
             continue
         return True
@@ -86,7 +89,7 @@ def sensitive_kinds(value: Any) -> list[str]:
     # The one rule also reads full-width digits and other signs between them.
     ruled = mask_sensitive(text)[1]
     kinds = []
-    if _has_rrn(text) or "RESIDENT_NUMBER" in ruled:
+    if _has_rrn(text) or "RESIDENT_NUMBER" in ruled or "SSN" in ruled:
         kinds.append("rrn")
     if _has_card(text) or "CARD" in ruled:
         kinds.append("card")

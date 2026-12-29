@@ -5506,7 +5506,8 @@
                 "CARD",
                 "CARD_CODE",
                 "ACCOUNT",
-                "HEALTH_INSURANCE"
+                "HEALTH_INSURANCE",
+                "SSN"
               ],
               "type": "string"
             },
@@ -8741,7 +8742,8 @@
                 "CARD",
                 "CARD_CODE",
                 "ACCOUNT",
-                "HEALTH_INSURANCE"
+                "HEALTH_INSURANCE",
+                "SSN"
               ],
               "type": "string"
             },
@@ -9021,7 +9023,8 @@
                 "CARD",
                 "CARD_CODE",
                 "ACCOUNT",
-                "HEALTH_INSURANCE"
+                "HEALTH_INSURANCE",
+                "SSN"
               ],
               "type": "string"
             },
@@ -9950,7 +9953,8 @@
                     "CARD",
                     "CARD_CODE",
                     "ACCOUNT",
-                    "HEALTH_INSURANCE"
+                    "HEALTH_INSURANCE",
+                    "SSN"
                   ],
                   "type": "string"
                 },
@@ -13188,7 +13192,8 @@
                 "CARD",
                 "CARD_CODE",
                 "ACCOUNT",
-                "HEALTH_INSURANCE"
+                "HEALTH_INSURANCE",
+                "SSN"
               ],
               "type": "string"
             },
@@ -25511,7 +25516,8 @@
                               "CARD",
                               "CARD_CODE",
                               "ACCOUNT",
-                              "HEALTH_INSURANCE"
+                              "HEALTH_INSURANCE",
+                              "SSN"
                             ],
                             "type": "string"
                           },
@@ -44825,7 +44831,8 @@
                         "CARD",
                         "CARD_CODE",
                         "ACCOUNT",
-                        "HEALTH_INSURANCE"
+                        "HEALTH_INSURANCE",
+                        "SSN"
                       ],
                       "type": "string"
                     },

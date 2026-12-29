@@ -5,7 +5,7 @@ import {
 } from "./shared.ts";
 import { id, strictRevision } from "./documents.ts";
 
-const maskedKinds = { type: "array", items: enumOf("RESIDENT_NUMBER", "PASSPORT", "DRIVER_LICENCE", "CARD", "CARD_CODE", "ACCOUNT", "HEALTH_INSURANCE"), description: "What was hidden in the content; empty when nothing was." };
+const maskedKinds = { type: "array", items: enumOf("RESIDENT_NUMBER", "PASSPORT", "DRIVER_LICENCE", "CARD", "CARD_CODE", "ACCOUNT", "HEALTH_INSURANCE", "SSN"), description: "What was hidden in the content; empty when nothing was." };
 const evidenceKind =enumOf("RESUME", "GITHUB", "CAREER", "EDUCATION", "SKILL", "PROJECT");
 
 export const routes: Array<Route> = [
@@ -33,7 +33,7 @@ export const routes: Array<Route> = [
             fileName: { type: "string", minLength: 1, maxLength: 200 },
             pageCount: { type: "integer", minimum: 1, maximum: 20 },
             residentNumberFound: { ...enumOf("true", "false"), description: "true: the phone masked a sensitive number in the text; the original is not kept." },
-            maskedKinds: { type: "array", items: enumOf("RESIDENT_NUMBER", "PASSPORT", "DRIVER_LICENCE", "CARD", "CARD_CODE", "ACCOUNT", "HEALTH_INSURANCE"), description: "Only with residentNumberFound true: what the phone masked. Without it, a registration number." },
+            maskedKinds: { type: "array", items: enumOf("RESIDENT_NUMBER", "PASSPORT", "DRIVER_LICENCE", "CARD", "CARD_CODE", "ACCOUNT", "HEALTH_INSURANCE", "SSN"), description: "Only with residentNumberFound true: what the phone masked. Without it, a registration number." },
           }, ["kind"]),
         },
         "application/octet-stream": { schema: { type: "string", format: "binary" } },
