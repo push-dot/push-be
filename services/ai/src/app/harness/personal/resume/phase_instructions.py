@@ -27,7 +27,8 @@ _EXTERNAL_NOTE = (
 )
 _IMPROVEMENTS_NOTE = (
     "공고 분석은 jobs 객체 하나에 {company, title, required: [필수 요건], preferred: [우대 사항], "
-    "keywords: [핵심어]}로 넣는다. GitHub 분석은 github 객체에 넣는다. "
+    "keywords: [핵심어]}로 넣는다. 공고가 없으면 jobs는 빈 객체로 두고, 이력서 내용으로 채우지 않는다. "
+    "GitHub 분석은 github 객체에 넣는다. "
     "inputs.pages에 공고 본문이 있으면 그 본문으로 jobs를 채우고 read_error를 넣지 않는다. "
     "inputs.pages는 공고 요건일 뿐 이력서·경력 근거가 아니다. 이력서 근거는 resume_text에서만 가져온다. "
     "공고에만 있는 숫자·성과를 이력서에 쓰지 않는다. "
@@ -40,11 +41,13 @@ _IMPROVEMENTS_NOTE = (
     "open_page로 한두 개 열어 확인한다. "
     "GitHub은 explore_github로 공고와 맞는 저장소만 예산 안에서 고른 뒤, 저장소마다 read_github를 path 없이 "
     "불러 파일 목록을 보고 package.json 같은 설정 파일과 핵심 소스 파일 2~3개를 읽는다. "
-    "읽은 파일에서 확인한 기술과 구현만 github.evidence 배열({repo, path, finding})에 넣고 근거로 쓴다."
+    "읽은 파일에서 확인한 기술과 구현만 github.evidence 배열({repo, path, finding})에 넣고 근거로 쓴다. "
+    "E1 같은 근거 id는 정해진 id 칸에만 넣고, 사람이 읽는 문장에는 쓰지 않는다. "
 )
 _STRATEGY_NOTE = (
     "섹션별 전략을 sections 배열에 넣는다. 각 항목은 "
-    "{section, action(keep|modify|expand|add|condense|remove), reason, suggested_keywords}다."
+    "{section, action(keep|modify|expand|add|condense|remove), reason, suggested_keywords}다. "
+    "E1 같은 근거 id는 정해진 id 칸에만 넣고, 사람이 읽는 문장에는 쓰지 않는다. "
 )
 # Three generic stances; a plan runs the first `budget.reviewers` of them. They object, the main model decides.
 _REVIEWERS = (
@@ -78,7 +81,10 @@ _BODY_NOTE = (
     "근거 없는 수치는 쓰지 않는다. "
     "verify_feedback이 있으면 그 문제를 모두 고친다. "
     "서류 본문 전체를 마크다운으로 markdown 키에 넣는다. message에는 본문을 넣지 않고 한두 문장만 쓴다. "
-    "바꾼 점은 changes 배열에 짧은 문장으로 넣는다."
+    "바꾼 점은 changes 배열에 짧은 문장으로 넣는다. "
+    "E1 같은 근거 id는 정해진 id 칸에만 넣고, 사람이 읽는 문장에는 쓰지 않는다. "
+    "기술 섹션에는 확인된 기술 이름만 쉼표로 적고 안내 문장을 넣지 않는다. "
+    "사용자가 채울 자리는 [Project name]처럼 짧은 대괄호로 쓰고 그 안에 쉼표와 줄표를 넣지 않는다. "
 )
 _REVIEW_NOTE = (
     "바로 고친 것을 auto_fixes 배열({line, before, after})에, 추천 수정을 "

@@ -569,6 +569,26 @@ def test_fit_sentences_use_the_particle_of_the_number():
     assert _by_type(to_eight, "PushFit")["sentence"].startswith("적합도를 6.9 → 8.2로 올렸어요.")
 
 
+def test_a_fit_sentence_says_what_the_score_did():
+    from app.domain.a2ui_cards import _fit_sentence
+    from app.domain.ui_text import english_text
+
+    up = _fit_sentence({"score": 8.3, "from": 6.9, "note": "x", "delta": "+1.4"})
+    down = _fit_sentence({"score": 6.6, "from": 6.9, "note": "x", "delta": "-0.3"})
+    down_ro = _fit_sentence({"score": 8.2, "from": 8.5, "note": "x"})
+    same = _fit_sentence({"score": 6.9, "from": 6.9, "note": "x", "delta": "+0.0"})
+    assert up == "적합도를 6.9 → 8.3으로 올렸어요. (+1.4)"
+    assert down == "적합도가 6.9에서 6.6으로 바뀌었어요."
+    assert "(-0.3)" not in down and "(-0.3)" not in same
+    assert down_ro == "적합도가 8.5에서 8.2로 바뀌었어요."
+    assert same == "적합도는 6.9점 그대로예요."
+    assert english_text(up) == "Raised your fit score from 6.9 to 8.3. (+1.4)"
+    assert english_text(down) == "Your fit score went from 6.9 to 6.6."
+    assert english_text(down_ro) == "Your fit score went from 8.5 to 8.2."
+    assert english_text(same) == "Your fit score stayed at 6.9."
+    assert english_text("여기서 멈출게요.") == "I'll stop here."
+
+
 def test_a_free_plan_fit_is_locked_and_sends_no_real_bars():
     fit = _by_type(_project("fit-locked"), "PushFit")
     assert fit["locked"] is True and "items" not in fit

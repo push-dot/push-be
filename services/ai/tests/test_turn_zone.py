@@ -46,6 +46,28 @@ def test_now_note_in_seoul_is_the_text_of_today():
     assert now_note(NOW) == SEOUL_NOTE
 
 
+def test_an_unknown_zone_in_english_says_korean_time():
+    token = turn_lang.set("en")
+    try:
+        text = now_note(NOW)
+    finally:
+        turn_lang.reset(token)
+    assert text.startswith("지금은 2027년 1월 11일 월요일 05:00, 한국 시간(Asia/Seoul)이에요. ")
+    assert "사용자의 시간대는 몰라요." in text
+    assert "2:42 AM Korean time" in text
+    assert "사용자가 말하지 않은 시각과 KST 같은 표기는 쓰지 않아요." not in text
+
+
+def test_new_york_in_english_keeps_the_kst_sentence(new_york):
+    token = turn_lang.set("en")
+    try:
+        text = now_note(NOW)
+    finally:
+        turn_lang.reset(token)
+    assert "사용자가 말하지 않은 시각과 KST 같은 표기는 쓰지 않아요." in text
+    assert "Korean time" not in text
+
+
 def test_calendar_window_is_new_york(new_york):
     start, _end = calendar_window("2027-01-11T09:00:00", None, NOW)
     assert "-05:00" in start
@@ -75,7 +97,7 @@ def test_a_card_says_the_new_york_clock(new_york):
         shifted = when_rows("2027-07-01T15:00:00-05:00", "2027-07-01T16:00:00-05:00")
     finally:
         turn_lang.reset(token)
-    assert same[1]["value"] == "3:00 PM ~ 4:00 PM (EDT, UTC-4)"
+    assert same[1]["value"] == "3:00 PM – 4:00 PM (EDT, UTC-4)"
     assert "4:00 PM" in shifted[1]["value"]
 
 

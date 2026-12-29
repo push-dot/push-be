@@ -464,6 +464,13 @@ def test_normalize_analysis_fills_terms_from_what_we_hold():
     elsewhere = {"jobs": {"required": ["다른 공고 요건"]}, "posting_read": False}
     assert posting_unreadable(blank, elsewhere)
     assert not posting_unreadable({"pages": {"https://github.com/me": "코드"}}, {"posting_read": False})
+    invented = {
+        "jobs": {"company": "Acme", "title": "Backend Developer", "read_error": "none given"},
+        "posting_read": False,
+    }
+    assert posting_unreadable({"text": "I worked at Acme"}, invented) is False
+    page = {"pages": {"https://a.kr/1": "공고 본문"}}
+    assert posting_unreadable(page, invented) is True
     assert normalize_analysis({}, {"summary": "x"}) == {"summary": "x"}
 
 

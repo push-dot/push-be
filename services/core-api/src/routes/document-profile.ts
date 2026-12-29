@@ -121,7 +121,8 @@ const sectionsFrom = (content: unknown, blocks: unknown): ProfileSections => {
     else if (current !== "skip") {buckets[current].push(text);}
   }
   const introLines = sawHeading ? buckets.intro : blocksOf(blocks).map((block) => block.text).filter(Boolean);
-  const skills = buckets.skills.flatMap((line) => line.split(/[,·、]/)).map((item) => clip(item.trim(), 40)).filter(Boolean).slice(0, 50);
+  // A square-bracket hint is not a skill. A link [text](url) stays, because "]" is followed by "(".
+  const skills = buckets.skills.flatMap((line) => line.replaceAll(/\[[^\]]*\](?!\()/g, "").split(/[,·、]/)).map((item) => clip(item.trim(), 40)).filter(Boolean).slice(0, 50);
   return {
     headline: buckets.headline.join("\n"),
     intro: introLines.join("\n"),

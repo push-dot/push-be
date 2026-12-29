@@ -29,6 +29,11 @@ class StartDocumentArgs(BaseModel):
     experience_in_message: bool = Field(
         default=False,
         description="사용자가 이번 메시지에 자기 경력이나 경험을 직접 적었으면 true")
+    experience_quotes: list[str] = Field(
+        default_factory=list,
+        description="사용자가 앞선 메시지에 적은 자기 경력이나 경험. "
+                    "이번 서류의 재료인 문장만 고치지 않고 그대로 옮겨요. "
+                    "일정, 부탁, 다른 이야기는 넣지 않아요. 이번 메시지의 글은 넣지 않아요.")
     source_ids: list[UUID] = Field(
         default_factory=list,
         description="사용자가 자료로 고른 보관함 파일의 id. list_documents나 CHOOSE_FILE이 준 id만 넣어요. "
@@ -56,6 +61,13 @@ class StartDocumentArgs(BaseModel):
     @classmethod
     def _flag(cls, value: Any) -> bool:
         return value is True or str(value).strip().lower() == "true"
+
+    @field_validator("experience_quotes", mode="before")
+    @classmethod
+    def _quotes(cls, value: Any) -> list[str]:
+        if not isinstance(value, list) or any(not isinstance(item, str) for item in value):
+            return []
+        return value
 
 
 class PostingId(BaseModel):

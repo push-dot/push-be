@@ -31,13 +31,17 @@ _TOOL = next(item for item in tools.PERSONAL_TOOLS if item.name == "start_docume
 
 
 def test_empty_shells_add_no_step():
-    for analysis in (_SHELLS, {"jobs": {"required": [], "company": ""}, "github": {}}):
+    shells = (
+        _SHELLS,
+        {"jobs": {"required": [], "company": ""}, "github": {}},
+        {"jobs": [{"title": "백엔드"}]},
+    )
+    for analysis in shells:
         assert [key for key, _ in analyze_steps({}, analysis)[0]] == ["resume"]
 
 
 @pytest.mark.parametrize("analysis, step", [
     ({"jobs": {"required": ["Kotlin"]}}, "posting"),
-    ({"jobs": [{"title": "백엔드"}]}, "posting"),
     ({"github": {"username": "kim"}}, "github"),
     ({"github": {"repos_scanned": 3}}, "github"),
 ])
@@ -99,8 +103,7 @@ async def _start(db, args=None, text=_ASK, turn=None):
         user_id=str(USER), company_id=None, conversation_id=str(CONV),
         job_id="job-1", tool_call_id="call-1", db=db, core=None, user_text=text,
     )
-    if turn is not None:
-        ctx.turn = turn
+    ctx.turn = {"text": text} if turn is None else turn
     return await _TOOL.run(ctx, _TOOL.args_model.model_validate(args or {}))
 
 
@@ -202,12 +205,42 @@ async def test_experience_in_the_message_becomes_the_resume_source():
     assert await phase_model.resume_source_for(None, {"inputs": inputs}) == ("conversation", text)
 
 
+async def _source(user_text, turn_text, args):
+    result = await _start(_Materials(), args, user_text, turn={"text": turn_text})
+    inputs = result.update["resume"]["inputs"]
+    return await phase_model.resume_source_for(None, {"inputs": inputs})
+
+
+async def test_the_resume_uses_this_message_not_an_earlier_one():
+    earlier = "Add a mock interview to my calendar tomorrow at 3."
+    said = "Write my resume. I worked 3 years with Java at Acme."
+    source = await _source(f"{earlier}\n{said}", said, {"experience_in_message": True})
+    assert source == ("conversation", said)
+
+
+async def test_only_a_quote_that_was_said_is_resume_material():
+    said = "I worked 3 years with Java at Acme."
+    user = "Add a mock interview to my calendar tomorrow at 3.\n" + said
+    args = {"experience_quotes": [said, "I led a team of 20."]}
+    assert await _source(user, "Yes, please.", args) == ("conversation", said)
+
+
+async def test_a_korean_resume_uses_this_message_not_an_earlier_one():
+    earlier = "내일 오후 3시에 모의 면접을 일정에 넣어 줘."
+    said = "이력서를 써 줘. 에이씨엠에서 자바로 3년 일했어."
+    source = await _source(f"{earlier}\n{said}", said, {"experience_in_message": True})
+    assert source == ("conversation", said)
+
+
 def test_model_mistakes_in_the_args_do_not_break_the_call():
     args = _TOOL.args_model.model_validate(
         {"targets": ["cv", "cover_letter"], "experience_in_message": None})
     assert (args.targets, args.experience_in_message) == (["cover_letter"], False)
     assert _TOOL.args_model.model_validate({"targets": "resume"}).targets == ["resume"]
     assert _TOOL.args_model.model_validate({"targets": None}).targets == []
+    assert _TOOL.args_model.model_validate({}).experience_quotes == []
+    assert _TOOL.args_model.model_validate({"experience_quotes": "nope"}).experience_quotes == []
+    assert _TOOL.args_model.model_validate({"experience_quotes": ["ok", 1]}).experience_quotes == []
 
 
 async def test_said_targets_are_chosen_on_the_card():

@@ -102,7 +102,7 @@ async def _nothing_to_start_from(ctx: ToolContext) -> bool:
 
 
 async def _turn_start(
-    ctx: ToolContext, args: StartDocumentArgs, files: list[tuple[str, str]],
+    ctx: ToolContext, args: StartDocumentArgs, files: list[tuple[str, str]], experience: bool,
 ) -> dict[str, Any]:
     """The material of this turn, as the quick start takes it. A library file the person named, or the
     agent was told to use, counts as attached. With none of them and no experience typed, the person's
@@ -121,7 +121,7 @@ async def _turn_start(
     chosen = [str(item) for item in args.source_ids if str(item) in known]
     chosen += named_files(str(turn.get("text") or ""), files)
     material["attachments"] = list(dict.fromkeys([*material["attachments"], *chosen]))
-    if not (material["attachments"] or material.get("documentId") or args.experience_in_message):
+    if not (material["attachments"] or material.get("documentId") or experience):
         material["attachments"] = await uploaded_resume(ctx.db, ctx.user_id)
     stamped = await resolve_uploaded_source(ctx.db, {"user_id": ctx.user_id, "inputs": material})
     return stamped.get("inputs") or material
@@ -163,8 +163,14 @@ async def _start_document(ctx: ToolContext, args: StartDocumentArgs) -> dict[str
     from app.harness.personal.resume.material import library_files
 
     files = await library_files(ctx.db, ctx.user_id)
-    material = await _turn_start(ctx, args, files or [])
-    if (not args.experience_in_message and not any(material.get(key) for key in _TURN_MATERIAL)
+    said = str(ctx.turn.get("text") or "")
+    quotes = [
+        quote.strip() for quote in args.experience_quotes
+        if quote.strip() and quote.strip() in ctx.user_text
+    ]
+    experience = args.experience_in_message or bool(quotes)
+    material = await _turn_start(ctx, args, files or [], experience)
+    if (not experience and not any(material.get(key) for key in _TURN_MATERIAL)
             and files is not None and await _nothing_to_start_from(ctx)):
         if files:
             shown = [{"id": file_id, "fileName": name} for file_id, name in files[:_FILES_SHOWN]]
@@ -175,10 +181,11 @@ async def _start_document(ctx: ToolContext, args: StartDocumentArgs) -> dict[str
         state["inputs"] = material
     if args.targets:
         state["output_targets"] = [item for item in _DOCUMENT_TARGETS if item in args.targets]
-    if args.experience_in_message:
+    typed = "\n".join([*quotes, *([said] if args.experience_in_message else [])])
+    if typed.strip():
         from app.harness.personal.resume.posting_input import merge_inputs
 
-        state["inputs"] = merge_inputs(state.get("inputs") or {}, {"text": ctx.user_text})
+        state["inputs"] = merge_inputs(state.get("inputs") or {}, {"text": typed})
     await drop_flow_notes(ctx.db, ctx.conversation_id)
     await ctx.db.q().execute(
         "UPDATE conversations SET resume_state = $2::jsonb WHERE id = $1",

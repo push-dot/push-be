@@ -3,6 +3,7 @@ import { test } from "node:test";
 
 import { handle } from "../src/handler.ts";
 import { resetLimits } from "../src/ratelimit.ts";
+import { publication14, publication15 } from "../../code-api/src/terms.ts";
 import { agreedTermsVersion, compareVersions, legalDocuments, termsValid } from "../src/terms-versions.ts";
 import type { CoreEnv } from "../src/types.ts";
 import { readJson } from "../test-support/recorder.ts";
@@ -94,6 +95,35 @@ test("GET /api/v1/legal is public and names the current and the previous documen
   const named = (await readJson<{ data: { version: string; previous: { version: string } | null } }>(both)).data;
   assert.equal(named.version, "1.5");
   assert.equal(named.previous?.version, "1.4");
+});
+
+test("GET /api/v1/legal names the version that takes effect right before an announced one", async () => {
+  const production = { TERMS_1_4_PUBLISHED_ON: "2026-12-25" };
+  const day14 = publication14(production);
+  if (!day14) {throw new Error("1.4 publication");}
+  const v13 = legalDocuments({}, kst("2026-12-30"), "ko");
+  const live = await legalAt(kst("2026-12-30"), undefined, production);
+  assert.equal(live.version, "1.4");
+  assert.equal(live.effectiveOn, day14.effectiveOn);
+  assert.equal(live.previous?.version, "1.3");
+  assert.equal(live.previous?.effectiveOn, v13.effectiveOn);
+  assert.equal(live.previous?.termsOfServiceUrl, v13.documents.termsOfService.url);
+  assert.equal(live.previous?.privacyPolicyUrl, v13.documents.privacyPolicy.url);
+
+  const staging = { TERMS_1_4_PUBLISHED_ON: "2026-12-25", TERMS_1_5_PUBLISHED_ON: "2026-12-30" };
+  const day15 = publication15(staging);
+  if (!day15) {throw new Error("1.5 publication");}
+  const announced = await legalAt(kst("2026-12-30"), undefined, staging);
+  assert.equal(announced.version, "1.5");
+  assert.equal(announced.effectiveOn, day15.effectiveOn);
+  assert.equal(announced.previous?.version, "1.4");
+  assert.equal(announced.previous?.effectiveOn, day14.effectiveOn);
+  assert.equal(announced.previous?.termsOfServiceUrl, live.documents.termsOfService.url);
+  assert.equal(announced.previous?.privacyPolicyUrl, live.documents.privacyPolicy.url);
+
+  const started = await legalAt(kst(day15.effectiveOn), undefined, staging);
+  assert.equal(started.version, "1.5");
+  assert.equal(started.previous, null);
 });
 
 test("an English request names the English page, and LEGAL_SITE names the host", async () => {
