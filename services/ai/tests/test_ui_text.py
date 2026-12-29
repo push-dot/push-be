@@ -96,3 +96,53 @@ def test_text_outside_the_table_and_the_users_own_words_stay():
 )
 def test_message_language(text, lang):
     assert message_lang(text) == lang
+
+
+def test_the_remaining_server_lines_are_english():
+    from app.domain.ui_text import in_lang, text_lang
+    from app.harness.personal.site_submit import _SUBMIT_NOTES
+    from app.ingest.web_browser import RENDER_LIMIT_REASON
+    from app.ingest.web_robots import ROBOTS_REASON
+
+    lines = [
+        ("그만하기", "Stop"),
+        ("읽지 못했어요", "Couldn't read it"),
+        ("찾은 것 3개", "Found 3"),
+        ("경력 근거를 읽어요", "Read your experience"),
+        ("회사 자료를 읽어요", "Read the company material"),
+        ("면접 답변을 근거와 대조해요", "Check the interview answers against your documents"),
+        ("제출하지 않았어요.", "Not submitted."),
+        ("열린 사이트가 없어요.", "No site is open."),
+        ("누를 버튼을 찾지 못했어요.", "Couldn't find the button."),
+        ("이 버튼은 사용자가 사이트에서 직접 눌러야 해요.", "You need to press this button on the site yourself."),
+        ("승인 카드 뒤에 페이지나 입력값이 달라져서 누르지 않았어요.", "The page or the entries changed after you approved, so I didn't press it."),
+        ("사이트를 벗어나 있어서 누르지 않았어요.", "The page had left the site, so I didn't press it."),
+        ("보안문자나 추가 인증이 나와서 누르지 않았어요.", "The site asked for a CAPTCHA or another check, so I didn't press it."),
+        ("버튼을 누르려다 실패했어요.", "Pressing the button failed."),
+        ("이 사이트는 자동으로 읽는 것을 허용하지 않아요.", "This site doesn't allow automatic reading."),
+        ("공고 내용을 복사해 붙여 넣어 주세요.", "Copy the job posting and paste it here."),
+        ("이 페이지는 브라우저로 열어야 다 읽을 수 있는데, 이번 달 브라우저 사용 시간을 다 썼어요.", "This page needs a browser to read in full, and this month's browser time is used up."),
+        ("다음 달에 다시 열 수 있어요.", "It can be opened again next month."),
+        ("지금은 내용을 복사해 붙여 넣어 주세요.", "For now, copy the text and paste it here."),
+        ("지금은 Code를 쓸 수 없어요.", "Code isn't available right now."),
+        ("지금은 이 서버에서 Code를 실행할 수 없어요.", "Code can't run on this server right now."),
+        ("웹에서 지원해 주세요.", "Apply on the website."),
+        ("읽기 전용 모드라 실행하지 않았어요.", "Not run, because this is read-only mode."),
+        ("서류를 저장했어요", "Document saved"),
+        ("자료를 읽었어요", "Material read"),
+        ("서류가 준비됐어요", "Your document is ready"),
+        ("자료 수집이 끝났어요", "Your material is ready"),
+        ("서류", "Document"),
+        ("자료", "Material"),
+        ("새 서류", "A new document"),
+        ("기억 자동 정리를 멈췄어요", "Memory cleanup is off"),
+        ("정리 결과를 세 번 연속 읽지 못했어요.", "The cleanup result couldn't be read three times in a row."),
+        ("기억은 그대로 두고 자동 정리만 껐어요.", "Your memories stay as they are. Only the automatic cleanup is off."),
+        ("시간이 지나서 멈췄어요. 다시 시작해 주세요.", "This timed out. Please start again."),
+    ]
+    assert [(korean, english_text(korean)) for korean, english in lines if english_text(korean) != english] == []
+    joined = " ".join([*_SUBMIT_NOTES.values(), ROBOTS_REASON, RENDER_LIMIT_REASON])
+    assert HANGUL.search(english_text(joined)) is None
+    assert in_lang("서류를 저장했어요", "ko") == "서류를 저장했어요"
+    assert text_lang("Built the payments API") == "en"
+    assert text_lang("결제 API를 만들었어요") == "ko"

@@ -13,7 +13,7 @@ router = APIRouter()
 
 _PROFILE_SQL = (
     "SELECT u.display_name, p.headline, p.job_category, p.tenure_years, "
-    "p.career_status, p.intro, p.careers, p.skills, p.avatar_key "
+    "p.career_status, p.intro, p.careers, p.skills, p.avatar_key, u.locale "
     "FROM users u LEFT JOIN profiles p ON p.user_id = u.id WHERE u.id = $1")
 
 
@@ -29,9 +29,13 @@ async def export_my_profile(request: Request) -> Response:
     photo = None
     if request.query_params.get("photo") == "1" and row["avatar_key"]:
         photo = await image_bytes(db, row["avatar_key"])
+    locale = row.get("locale")
+    lang = "en" if isinstance(locale, str) and locale.startswith("en") else "ko"
     body = await asyncio.to_thread(
-        render_pdf, profile_lines(dict(row)), None, photo)
-    filename = quote(f"{row['display_name']} 프로필.pdf")
+        render_pdf, profile_lines(dict(row), lang), None, photo)
+    filename = quote(
+        f"{row['display_name']} Profile.pdf" if lang == "en"
+        else f"{row['display_name']} 프로필.pdf")
     return Response(
         content=body, media_type="application/pdf",
         headers={"Content-Disposition":

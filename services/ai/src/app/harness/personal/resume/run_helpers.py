@@ -193,9 +193,13 @@ async def explore(run: ResumeRun, chat: Any, current: dict[str, Any]) -> dict[st
             user_id = UUID(ctx.user_id)
         except ValueError:
             user_id = None
+        from app.harness.reply_lang import turn_lang
+
         posting = "\n\n".join(pages.values())
+        language = "영어" if turn_lang.get() == "en" else "한국어"
         return await gate.company_research(company, context=f"{posting}\n\n조사 초점: {focus}",
-                                           user_id=user_id, job_id=ctx.usage_job_id or None)
+                                           user_id=user_id, job_id=ctx.usage_job_id or None,
+                                           language=language)
 
     async def stage(documents: list[dict[str, Any]], only: list[str]) -> dict[str, Any]:
         light = light_model(chat)

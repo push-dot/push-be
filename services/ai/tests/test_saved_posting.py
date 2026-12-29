@@ -289,3 +289,18 @@ async def test_pasted_answer_to_read_failed_gate_is_saved_once():
     _, args = inserts[0]
     assert args[1] == UUID(user_id)
     assert args[2:7] == ("모아페이", "백엔드 엔지니어", "TEXT", None, _VALID_POSTING)
+
+
+async def test_posting_language_follows_the_text_on_an_english_turn():
+    from app.harness.reply_lang import turn_lang
+
+    token = turn_lang.set("en")
+    try:
+        db = _FakeDb()
+        await save_posting(
+            db, str(uuid4()), {"https://jobs.example/en": "Backend engineer"}, _body())
+        assert db.executed[-1][1][-1] == "en"
+        await save_posting(db, str(uuid4()), {"pasted": "백엔드 개발자"}, _body())
+        assert db.executed[-1][1][-1] == "ko"
+    finally:
+        turn_lang.reset(token)

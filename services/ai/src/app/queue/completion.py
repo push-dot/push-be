@@ -12,19 +12,20 @@ from typing import Any
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 from app.domain.a2ui import surfaces
+from app.domain.ui_text import in_lang, lang_of_user
 
 BACKGROUND_TYPES = frozenset({"document", "ingest"})
 
 
-def result_card(job: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
+def result_card(job: dict[str, Any], result: dict[str, Any], lang: str = "ko") -> dict[str, Any]:
     payload = job.get("payload") or {}
     document_id = result.get("documentId") or payload.get("documentId")
     if job["type"] == "document":
-        heading = "서류를 저장했어요"
-        title = result.get("title") or result.get("fileName") or "서류"
+        heading = in_lang("서류를 저장했어요", lang)
+        title = result.get("title") or result.get("fileName") or in_lang("서류", lang)
     else:
-        heading = "자료를 읽었어요"
-        title = result.get("title") or "자료"
+        heading = in_lang("자료를 읽었어요", lang)
+        title = result.get("title") or in_lang("자료", lang)
     card: dict[str, Any] = {
         "type": "result",
         "source": "document",
@@ -34,6 +35,8 @@ def result_card(job: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
     }
     if document_id:
         card["documentId"] = str(document_id)
+    if lang == "en":
+        card["lang"] = "en"
     projection = surfaces("result", card)
     if projection is not None:
         card["a2ui"] = projection
@@ -41,12 +44,13 @@ def result_card(job: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
 
 
 def doc_done_payload(
-    job: dict[str, Any], result: dict[str, Any], now: datetime
+    job: dict[str, Any], result: dict[str, Any], now: datetime, lang: str = "ko"
 ) -> tuple[UUID, dict[str, Any]]:
     job_id = str(job["id"])
     payload = job.get("payload") or {}
     document_id = result.get("documentId") or payload.get("documentId")
-    title = "서류가 준비됐어요" if job["type"] == "document" else "자료 수집이 끝났어요"
+    fixed = "서류가 준비됐어요" if job["type"] == "document" else "자료 수집이 끝났어요"
+    title = in_lang(fixed, lang)
     body = str(result.get("title") or result.get("fileName") or "")
     target = (
         {"kind": "document", "id": str(document_id)}
@@ -73,12 +77,13 @@ async def insert_completion(
     """Run inside the DONE transaction. The ai_jobs update is the idempotency gate."""
     if job["type"] not in BACKGROUND_TYPES:
         return
+    lang = await lang_of_user(conn, job["user_id"])
     await conn.execute(
         "INSERT INTO chat_events (job_id, type, payload) VALUES ($1, 'result', $2)",
         job["id"],
-        result_card(job, result),
+        result_card(job, result, lang),
     )
-    note_id, payload = doc_done_payload(job, result, now)
+    note_id, payload = doc_done_payload(job, result, now, lang)
     # Core sends the push for this row; the notify worker sees the existing id
     # and only delivers it, so there is one notification and one push.
     await conn.execute(

@@ -117,14 +117,16 @@ async def test_handover_input_finishes_and_ends_the_handover():
 class _Conn:
     """Records the one statement; applies it to the rows so the result is checkable."""
 
-    def __init__(self, ops):
+    def __init__(self, ops, locales=None):
         self.ops = ops
+        self.locales = locales or {}
         self.executed = []
         self.other = []
 
     async def execute(self, sql, *args):
         self.executed.append((sql, args))
-        now, raw_error = args
+        now, korean = args[0], args[1]
+        english = args[2] if len(args) > 2 else korean
         expired = 0
         for op in self.ops:
             if (op.type == ent.OP_BROWSER_HANDOVER
@@ -132,7 +134,9 @@ class _Conn:
                     and op.created_at < now - timedelta(minutes=ent.HANDOVER_MINUTES)):
                 op.status = ent.OP_FAILED
                 op.input_request = None
-                op.error = ent.OperationError(**json.loads(raw_error))
+                locale = self.locales.get(op.user_id, "")
+                chosen = english if isinstance(locale, str) and locale.startswith("en") else korean
+                op.error = ent.OperationError(**json.loads(chosen))
                 op.updated_at = now
                 expired += 1
         return f"UPDATE {expired}"
@@ -168,3 +172,20 @@ async def test_expire_handovers_fails_only_old_waiting_ops():
     assert "interval '10 minutes'" in sql
     assert args[0] == now
     assert conn.other == []
+
+
+async def test_expire_handovers_uses_english_for_an_english_account():
+    now = f.now()
+    old = _handover_op(A, created_at=now - timedelta(minutes=11))
+    conn = _Conn([old], {A: "en"})
+
+    expired = await AdminJobs(conn).expire_handovers(now)
+
+    assert expired == 1
+    assert old.error.message == "This timed out. Please start again."
+    sql, args = conn.executed[0]
+    assert "LIKE 'en%'" in sql
+    assert "THEN $3::jsonb" in sql
+    assert "ELSE $2::jsonb" in sql
+    assert json.loads(args[1])["message"] == "시간이 지나서 멈췄어요. 다시 시작해 주세요."
+    assert json.loads(args[2])["message"] == "This timed out. Please start again."

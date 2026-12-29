@@ -14,7 +14,12 @@ const MAX_TEXT = 200_000;
 type Rendered = { url: string; text: string };
 /** opened(): the browser is open from now on. lost(): it died under us, so its time is not the user's. */
 type Meter = { opened: () => void; lost: () => void };
-export type Renderer = (binding: BrowserBinding, url: string, meter: Meter) => Promise<Rendered>;
+export type Renderer = (
+  binding: BrowserBinding,
+  url: string,
+  meter: Meter,
+  locale: "ko-KR" | "en-US",
+) => Promise<Rendered>;
 export type RenderCaller = { userId: string; charge?: (input: BrowserUsageInput) => Promise<void> };
 
 const CHARGE_TRIES = 3;
@@ -43,10 +48,13 @@ export const mayLoad = (target: string, mainNavigation: boolean, host: string): 
 const READER_UA = "PushBot/1.0 (+https://push.devcyjoon.tech/bot)";
 
 /** A page of the reader, under its name. Sessions where a person signs in (driver.ts) do not use this. */
-export const readerPage = <P>(browser: { newPage: (options: { locale: string; userAgent: string }) => Promise<P> }): Promise<P> =>
-  browser.newPage({ locale: "ko-KR", userAgent: READER_UA });
+export const readerPage = <P>(
+  browser: { newPage: (options: { locale: string; userAgent: string }) => Promise<P> },
+  locale: "ko-KR" | "en-US",
+): Promise<P> =>
+  browser.newPage({ locale, userAgent: READER_UA });
 
-const renderPage: Renderer = async (binding, url, meter) => {
+const renderPage: Renderer = async (binding, url, meter, locale) => {
   const { launch } = await import("@cloudflare/playwright");
   // No keep_alive: Cloudflare ends an abandoned browser after 60 seconds.
   const browser = await launch(binding);
@@ -54,7 +62,7 @@ const renderPage: Renderer = async (binding, url, meter) => {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const read = async (): Promise<Rendered> => {
-      const page = await readerPage(browser);
+      const page = await readerPage(browser, locale);
       const host = new URL(url).hostname;
       await page.route("**/*", (route) => {
         const request = route.request();
@@ -123,7 +131,8 @@ export const handleRender = async (
   let openedAt: number | null = null;
   const meter: Meter = { opened: () => { openedAt = now(); }, lost: () => { openedAt = null; } };
   try {
-    return Response.json(await renderer(env.BROWSER, url.toString(), meter));
+    const locale = isRecord(input) && input.locale === "en-US" ? "en-US" : "ko-KR";
+    return Response.json(await renderer(env.BROWSER, url.toString(), meter, locale));
   } catch (error) {
     console.error("render failed", errorForLog(error));
     return refuse(502, "RENDER_FAILED");

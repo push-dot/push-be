@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 from app.domain.chat_turns import compaction
+from app.domain.ui_text import english_text
 from app.queue.credits import ShortBalance, available_micro, lock_owner, release_job, unless_busy
 from app.queue.notices import DUE_NOTICE_BATCH, notice_payload
 
@@ -270,15 +271,24 @@ class AdminJobs:
             now)
 
     async def expire_handovers(self, now: datetime) -> int:
+        message = "시간이 지나서 멈췄어요. 다시 시작해 주세요."
         error = json.dumps({
             "code": "HANDOVER_EXPIRED",
-            "message": "시간이 지나서 멈췄어요. 다시 시작해 주세요.",
+            "message": message,
+            "retryable": False,
+        }, ensure_ascii=False)
+        error_en = json.dumps({
+            "code": "HANDOVER_EXPIRED",
+            "message": english_text(message),
             "retryable": False,
         }, ensure_ascii=False)
         tag = await self.conn.execute(
-            "UPDATE operations SET status = 'FAILED', input_request = NULL, error = $2::jsonb, "
+            "UPDATE operations SET status = 'FAILED', input_request = NULL, "
+            "error = CASE WHEN (SELECT u.locale FROM users u WHERE u.id = operations.user_id) "
+            "LIKE 'en%' THEN $3::jsonb ELSE $2::jsonb END, "
             "updated_at = $1::timestamptz WHERE type = 'BROWSER_HANDOVER' AND status = 'NEEDS_INPUT' "
-            "AND created_at < $1::timestamptz - interval '10 minutes'", now, error)
+            "AND created_at < $1::timestamptz - interval '10 minutes'",
+            now, error, error_en)
         return int(tag.split()[-1])
 
     async def expire_syncs(self, now: datetime) -> int:

@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
 from app.clock import utcnow
+from app.domain.ui_text import in_lang, lang_of_user
 from app.framework.provider_failure import RATE_LIMIT, UPSTREAM, category_of
 from app.harness.personal.memories import LIMITS, TEXT_MAX, _uid
 from app.harness.personal.memory_consent import switch_on
@@ -291,13 +292,14 @@ async def _record_failure(db: DB, user_id: UUID | str | None, now: datetime, rea
         user_id,
         now,
     )
+    lang = await lang_of_user(db.q(), user_id)
     await db.q().execute(
         "INSERT INTO notifications (id, user_id, type, title, body, target, created_at, source) "
         "VALUES ($1, $2, 'NOTICE', $3, $4, '{}'::jsonb, $5, 'push')",
         uuid4(),
         user_id,
-        "기억 자동 정리를 멈췄어요",
-        "정리 결과를 세 번 연속 읽지 못했어요. 기억은 그대로 두고 자동 정리만 껐어요.",
+        in_lang("기억 자동 정리를 멈췄어요", lang),
+        in_lang("정리 결과를 세 번 연속 읽지 못했어요. 기억은 그대로 두고 자동 정리만 껐어요.", lang),
         now,
     )
     return {"status": "disabled", "failures": failures}

@@ -173,3 +173,31 @@ def test_photo_1_without_an_avatar_still_returns_the_pdf():
         "/api/v1/me/profile/pdf", params={"photo": "1"})
     assert res.status_code == 200
     assert b"/Subtype /Image" not in res.content
+
+
+def _hangul(text: str) -> str:
+    return "".join(ch for ch in text if "가" <= ch <= "힣")
+
+
+def test_profile_lines_in_english_keep_only_the_users_words():
+    lines = "\n".join(profile_lines(ROW, "en"))
+    assert "Engineering · 4 years · Open to work" in lines
+    assert "## About" in lines and "## Experience" in lines and "## Skills" in lines
+    assert "Mar 2022 – Present" in lines
+    assert "Jan 2021 – Feb 2022" in lines
+    assert _hangul(lines) == ""
+    assert "New grad" in "\n".join(profile_lines({**ROW, "tenure_years": 0}, "en"))
+    one_year = "\n".join(profile_lines({**ROW, "tenure_years": 1}, "en"))
+    assert "1 year" in one_year and "1 years" not in one_year
+    named = "\n".join(profile_lines({**ROW, "display_name": "김서준"}, "en"))
+    assert _hangul(named) == "김서준"
+
+
+def test_an_english_locale_exports_an_english_profile_pdf():
+    row = {**ROW, "locale": "en-US"}
+    res = _client(_Db({USER_ID: row})).get("/api/v1/me/profile/pdf")
+    assert res.status_code == 200
+    assert "Profile.pdf" in res.headers["content-disposition"]
+    text = _text(res.content)
+    assert "About" in text and "Experience" in text
+    assert "개발" not in text and "년차" not in text

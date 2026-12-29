@@ -15,6 +15,12 @@ _DOC_KINDS = (("career_statement", "CAREER_STATEMENT", "경력기술서"),
               ("cover_letter", "COVER_LETTER", "자기소개서"),
               ("portfolio", "PORTFOLIO", "포트폴리오"),
               ("resume", "RESUME", "이력서"))
+_EN_LABELS = {
+    "CAREER_STATEMENT": "Career statement",
+    "COVER_LETTER": "Cover letter",
+    "PORTFOLIO": "Portfolio",
+    "RESUME": "Resume",
+}
 _DOC_FILE = re.compile(r"^0[345]_.+\.md$")
 
 
@@ -230,13 +236,20 @@ async def _sync_documents_db(
         mapping = {}
     if getattr(svc, "document_svc", None) is None:
         return []
+    from app.domain.ui_text import text_lang
+    from app.harness.reply_lang import turn_lang
+
     docs = svc.document_svc
     changed = False
     synced: list[dict[str, Any]] = []
+    english = turn_lang.get() == "en"
+    empty = "New document" if english else "생성 문서"
     for name in saved:
         if not _DOC_FILE.match(name):
             continue
         kind, label = _kind_of(name)
+        if english:
+            label = _EN_LABELS[kind]
         body = await read_artifact(svc.db, conv.id, name)
         content, blocks = md_to_doc(body)
         doc_id = mapping.get(kind)
@@ -252,10 +265,10 @@ async def _sync_documents_db(
             else:
                 base = (conv.title or "").strip()
                 if base in ("", "새 채팅", "New chat"):
-                    base = await _company_label_db(svc.db, conv.id) or "생성 문서"
-                title = base + " " + label
+                    base = await _company_label_db(svc.db, conv.id) or empty
+                title = label if english and base == empty else base + " " + label
                 doc = await docs.create(
-                    user_id, None, title, kind, template or "CLASSIC", "ko")
+                    user_id, None, title, kind, template or "CLASSIC", text_lang(body))
                 _, v = await docs.create_version(
                     user_id, doc.id, doc.revision, content, blocks,
                     "chat " + name)

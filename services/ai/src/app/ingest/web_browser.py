@@ -193,8 +193,10 @@ async def _render_with_browser(
                                       "args": args}
             browser = await p.chromium.launch(**launch)
             try:
-                page = await browser.new_page(
-                    user_agent=_UA, locale="ko-KR")
+                from app.harness.reply_lang import turn_lang
+
+                locale = "en-US" if turn_lang.get() == "en" else "ko-KR"
+                page = await browser.new_page(user_agent=_UA, locale=locale)
                 await page.route("**/*", guard)
                 await page.goto(url, wait_until="domcontentloaded", timeout=30000)
                 try:

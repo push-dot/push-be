@@ -320,7 +320,9 @@ async def _holds(document_svc: DocumentService, user_id: UUID, doc: Any, content
 
 
 async def save_profile_document(state: dict[str, Any], title: str | None = None) -> str:
+    from app.domain.ui_text import in_lang, text_lang
     from app.harness.binding import bound_services
+    from app.harness.reply_lang import turn_lang
     from app.infrastructure.resume_workspace import md_to_doc
 
     svc = bound_services.get()
@@ -331,7 +333,7 @@ async def save_profile_document(state: dict[str, Any], title: str | None = None)
         user_id = UUID(str(state.get("user_id") or ""))
     except (TypeError, ValueError):
         return ""
-    label = title or _TITLE
+    label = title or in_lang(_TITLE, turn_lang.get())
     text = draft_text(state.get("drafts"))
     if not text and not title:
         return ""
@@ -350,7 +352,7 @@ async def save_profile_document(state: dict[str, Any], title: str | None = None)
                 return str(doc.id)
             if doc is None:
                 doc = await document_svc.create(
-                    user_id, None, label, "HUB_PROFILE", template, "ko", mine)
+                    user_id, None, label, "HUB_PROFILE", template, text_lang(text), mine)
             await stamp_created_by(getattr(svc, "db", None), doc.id, state.get("conversation_id"))
         await document_svc.create_version(
             user_id, doc.id, doc.revision, content, blocks, "resume flow")

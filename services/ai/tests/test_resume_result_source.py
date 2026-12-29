@@ -663,3 +663,54 @@ async def test_present_with_only_a_craft_document_streams_no_save_status():
     assert not _saves(events)
     assert not [event for event in events if event.get("type") == "status" and "저장" in event.get("text", "")]
     assert _one(events, "result")["source"] == "profile"
+
+
+def test_edited_pdf_name_in_english_uses_resume_and_edited():
+    from app.harness.personal.resume.file_names import edited_pdf_name
+    from app.harness.reply_lang import turn_lang
+
+    token = turn_lang.set("en")
+    try:
+        assert edited_pdf_name({"inputs": {}}, "Kim") == "Resume_edited.pdf"
+        named = {"inputs": {"fileName": "notes.pdf"}}
+        assert edited_pdf_name(named, "") == "notes_edited.pdf"
+    finally:
+        turn_lang.reset(token)
+
+
+async def test_an_english_turn_names_the_profile_and_stores_the_text_language():
+    from app.harness.personal.resume.profile_document import save_profile_document
+    from app.harness.reply_lang import turn_lang
+
+    seen: dict[str, str] = {}
+
+    class Docs:
+        async def create(self, user_id, application_id, title, kind, template, language, document_id=None):
+            seen["title"] = title
+            seen["language"] = language
+            return SimpleNamespace(id=uuid4(), revision=1, title=title)
+
+        async def create_version(self, *args):
+            return None, SimpleNamespace(id=uuid4())
+
+    class DB:
+        def q(self):
+            return self
+
+        async def execute(self, *args):
+            return "UPDATE 1"
+
+    token = bound_services.set(SimpleNamespace(document_svc=Docs(), db=DB()))
+    lang = turn_lang.set("en")
+    try:
+        made = await save_profile_document(
+            {"user_id": str(uuid4()), "drafts": {"markdown": "Built the payments API."}})
+        assert made
+        assert seen == {"title": "Push profile", "language": "en"}
+        await save_profile_document(
+            {"user_id": str(uuid4()), "drafts": {"markdown": "결제 API"}}, "내 제목")
+        assert seen["title"] == "내 제목"
+        assert seen["language"] == "ko"
+    finally:
+        turn_lang.reset(lang)
+        bound_services.reset(token)

@@ -5,6 +5,7 @@ import logging
 from typing import TYPE_CHECKING, Any, cast
 from uuid import UUID, uuid4
 
+from app.domain.ui_text import text_lang
 from app.infrastructure.store_jobs import stored_source_text
 
 if TYPE_CHECKING:
@@ -24,7 +25,7 @@ _INSERT_SQL = (
     "INSERT INTO jobs (id, user_id, revision, company, title, source_kind, source_url, "
     "source_text, requirements, preferred, keywords, risks, deadline, language, archived, "
     "created_at, updated_at) VALUES ($1, $2, 1, $3, $4, $5, $6, $7, $8::jsonb, $9::jsonb, "
-    "$10::jsonb, '[]'::jsonb, NULL, 'ko', false, now(), now())"
+    "$10::jsonb, '[]'::jsonb, NULL, $11, false, now(), now())"
 )
 
 
@@ -63,6 +64,7 @@ async def save_posting(db: DB | None, user_id: str, pages: dict[str, Any], body:
             json.dumps(body.get("required") or [], ensure_ascii=False),
             json.dumps(body.get("preferred") or [], ensure_ascii=False),
             json.dumps(body.get("keywords") or [], ensure_ascii=False),
+            text_lang(text),
         )
         return str(job_id)
     except Exception as exc:

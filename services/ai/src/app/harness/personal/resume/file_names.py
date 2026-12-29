@@ -58,11 +58,17 @@ def _file_part(value: str) -> str:
     return "".join(kept).strip("._")
 
 
+def _resume_word() -> str:
+    from app.harness.reply_lang import turn_lang
+
+    return "Resume" if turn_lang.get() == "en" else "이력서"
+
+
 def _cap_stem(stem: str) -> str:
     stem = stem.strip("._")
     if len(stem) > _NAME_CAP:
         stem = stem[:_NAME_CAP].rstrip("._")
-    return stem or "이력서"
+    return stem or _resume_word()
 
 
 def _role_word(text: str) -> str:
@@ -106,7 +112,7 @@ def _original_stem(state: dict[str, Any]) -> str:
         if raw:
             break
     if not raw:
-        raw = _file_label(inputs.get("fileName") or inputs.get("file_name")) or "이력서.pdf"
+        raw = _file_label(inputs.get("fileName") or inputs.get("file_name")) or _resume_word() + ".pdf"
     return raw.rsplit(".", 1)[0] if "." in raw else raw
 
 
@@ -115,11 +121,14 @@ def edited_pdf_name(state: dict[str, Any], display_name: str) -> str:
     if company:
         parts = [_file_part(display_name), company, _file_part(_target_role(state))]
         return _cap_stem("_".join(part for part in parts if part)) + ".pdf"
-    stem = _file_part(_original_stem(state)) or "이력서"
-    suffix = "_수정본"
+    from app.harness.reply_lang import turn_lang
+
+    english = turn_lang.get() == "en"
+    stem = _file_part(_original_stem(state)) or _resume_word()
+    suffix = "_edited" if english else "_수정본"
     room = _NAME_CAP - len(suffix)
     if len(stem) > room:
-        stem = stem[:room].rstrip("._") or "이력서"
+        stem = stem[:room].rstrip("._") or _resume_word()
     return _cap_stem(f"{stem}{suffix}") + ".pdf"
 
 
