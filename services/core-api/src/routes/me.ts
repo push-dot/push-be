@@ -348,7 +348,7 @@ async function patchSettings(ctx: Ctx): Promise<Response> {
   }
   if ("locale" in body) {
     if (body.locale !== "ko" && body.locale !== "en") {throw unprocessable("locale", "unsupported locale");}
-    if (body.locale !== current.locale) {await query(ctx.deps.query, "UPDATE users SET locale = $2 WHERE id = $1", [ctx.user.id, body.locale]);}
+    await query(ctx.deps.query, "UPDATE users SET locale = $2, locale_chosen = true WHERE id = $1", [ctx.user.id, body.locale]);
     next.locale = body.locale;
   }
   if ("aiAccessMode" in body) {

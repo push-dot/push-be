@@ -21,11 +21,11 @@ const CONSENTED_TERMS_U = "(SELECT c.terms_version FROM user_consents c WHERE c.
 
 export const USER_BY_ID_BASE = `SELECT id, display_name, locale, plan, subscription_status, stripe_customer_id, period_ends_at, created_at, is_employer, email, provider, ${CONSENTED_TERMS_USER} FROM users WHERE id = $1`;
 
-export const USER_BY_ID = `SELECT id, display_name, locale, plan, subscription_status, stripe_customer_id, period_ends_at, created_at, is_employer, email, provider, (SELECT company_id FROM company_members WHERE company_members.user_id = users.id) AS company_id, (SELECT role FROM company_members WHERE company_members.user_id = users.id) AS company_role, deletion_canceled_at, ${CONSENTED_TERMS_USER} FROM users WHERE id = $1`;
+export const USER_BY_ID = `SELECT id, display_name, locale, time_zone, plan, subscription_status, stripe_customer_id, period_ends_at, created_at, is_employer, email, provider, (SELECT company_id FROM company_members WHERE company_members.user_id = users.id) AS company_id, (SELECT role FROM company_members WHERE company_members.user_id = users.id) AS company_role, deletion_canceled_at, ${CONSENTED_TERMS_USER} FROM users WHERE id = $1`;
 
 const USER_BY_TOKEN_BASE = `SELECT u.id, u.display_name, u.locale, u.plan, u.subscription_status, u.stripe_customer_id, u.period_ends_at, u.created_at, u.is_employer, u.email, u.provider, t.expires_at AS token_expires_at, ${UNUSED}, ${CONSENTED_TERMS_U} FROM access_tokens t JOIN users u ON u.id = t.user_id WHERE t.token_hash = $1`;
 
-const USER_BY_TOKEN = `SELECT u.id, u.display_name, u.locale, u.plan, u.subscription_status, u.stripe_customer_id, u.period_ends_at, u.created_at, u.is_employer, u.email, u.provider, (SELECT company_id FROM company_members WHERE company_members.user_id = u.id) AS company_id, (SELECT role FROM company_members WHERE company_members.user_id = u.id) AS company_role, t.expires_at AS token_expires_at, ${UNUSED}, ${CONSENTED_TERMS_U} FROM access_tokens t JOIN users u ON u.id = t.user_id WHERE t.token_hash = $1`;
+const USER_BY_TOKEN = `SELECT u.id, u.display_name, u.locale, u.time_zone, u.plan, u.subscription_status, u.stripe_customer_id, u.period_ends_at, u.created_at, u.is_employer, u.email, u.provider, (SELECT company_id FROM company_members WHERE company_members.user_id = u.id) AS company_id, (SELECT role FROM company_members WHERE company_members.user_id = u.id) AS company_role, t.expires_at AS token_expires_at, ${UNUSED}, ${CONSENTED_TERMS_U} FROM access_tokens t JOIN users u ON u.id = t.user_id WHERE t.token_hash = $1`;
 
 export const userBy = async (ctx: Omit<Ctx, "user">, sql: string, fallback: string, params: Array<unknown>): Promise<Row | null> => {
   try {
@@ -47,6 +47,7 @@ export function userFrom(row: Row): UserRow {
     id: String(row.id),
     displayName: String(row.display_name ?? ""),
     locale: String(row.locale ?? "ko"),
+    timeZone: textOrNull(row.time_zone),
     email: (row.email === null || row.email === undefined) ? "" : String(row.email),
     provider: (row.provider === null || row.provider === undefined) ? "" : String(row.provider),
     plan: String(row.plan ?? "FREE"),

@@ -79,6 +79,10 @@ test("langOf picks English only when the request or the user locale asks for it"
   assert.equal(langOf("ko-KR", "en"), "ko");
   assert.equal(langOf(null, "en"), "en");
   assert.equal(langOf(null, "ko"), "ko");
-  assert.equal(langOf("fr-FR", null), "ko");
+  assert.equal(langOf("fr-FR", null), "en");
+  assert.equal(langOf("es-US,en;q=0.5", "ko"), "en");
+  assert.equal(langOf("*", "ko"), "ko");
+  assert.equal(langOf("*", "en"), "en");
+  assert.equal(langOf("", "ko"), "ko");
   assert.equal(langOf(null, null), "ko");
 });

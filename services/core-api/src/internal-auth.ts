@@ -6,7 +6,7 @@ import type { Query } from './db.ts';
 import { HttpError, parseUuid } from "./http.ts";
 import type { CoreEnv, UserRow } from "./types.ts";
 
-const ACT_AS_USER = `SELECT id, display_name, locale, plan, subscription_status, stripe_customer_id, period_ends_at, created_at, is_employer, email, provider,
+const ACT_AS_USER = `SELECT id, display_name, locale, time_zone, plan, subscription_status, stripe_customer_id, period_ends_at, created_at, is_employer, email, provider,
   (SELECT company_id FROM company_members WHERE company_members.user_id = users.id) AS company_id,
   (SELECT role FROM company_members WHERE company_members.user_id = users.id) AS company_role,
   (SELECT c.terms_version FROM user_consents c WHERE c.user_id = users.id AND c.age14_at IS NOT NULL) AS consented_terms_version
@@ -275,7 +275,7 @@ const isNil = (value: unknown): value is null | undefined => value === null || v
 const textOrNull = (value: unknown): string | null => (isNil(value) || value === "" ? null : String(value));
 
 type UserColumns = {
-  id?: unknown; display_name?: unknown; locale?: unknown; email?: unknown; provider?: unknown; plan?: unknown;
+  id?: unknown; display_name?: unknown; locale?: unknown; time_zone?: unknown; email?: unknown; provider?: unknown; plan?: unknown;
   subscription_status?: unknown; stripe_customer_id?: unknown; period_ends_at?: unknown; created_at?: unknown;
   is_employer?: unknown; company_id?: unknown; company_role?: unknown; consented_terms_version?: unknown;
 };
@@ -284,6 +284,7 @@ const userFrom = (row: UserColumns, companyId: string | null): UserRow => ({
   id: String(row.id),
   displayName: String(row.display_name ?? ""),
   locale: String(row.locale ?? "ko"),
+  timeZone: textOrNull(row.time_zone),
   email: isNil(row.email) ? "" : String(row.email),
   provider: isNil(row.provider) ? "" : String(row.provider),
   plan: String(row.plan ?? "FREE"),
