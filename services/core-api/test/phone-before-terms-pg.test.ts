@@ -5,6 +5,7 @@ import { after, before, test } from "node:test";
 
 import { handle } from "../src/handler.ts";
 import type { CoreEnv } from "../src/handler.ts";
+import { isJsonObject } from "../src/json.ts";
 import type { JsonObject } from "../src/json.ts";
 import { resetLimits } from "../src/ratelimit.ts";
 import { TERMS_VERSION } from "../src/terms-versions.ts";
@@ -14,7 +15,10 @@ import type { BotsPg } from "../test-support/bots-pg.ts";
 const URL_ = process.env.BILLING_PG_URL;
 const SKIP = { skip: URL_ ? false : "set BILLING_PG_URL to a migrated Postgres" };
 const ENV: CoreEnv = { APP_ENV: "production", AI_SHARED_SECRET: "test-secret" };
+const TODAY = new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10);
+const PUBLISHED: CoreEnv = { ...ENV, TERMS_1_5_PUBLISHED_ON: TODAY };
 const AGREE = { age14: true, serviceTerms: true, privacy: true, termsVersion: TERMS_VERSION };
+const FLAGS = { age14: true, serviceTerms: true, privacy: true };
 
 let db: BotsPg | undefined;
 const made: Array<string> = [];
@@ -85,6 +89,79 @@ const agree = async (token: string): Promise<void> => {
   assert.equal(res.status, 200, res.code);
   assert.equal((await call("GET", "/me/settings", { token })).status, 200);
 };
+
+const userRow = async (id: string) => (await db!.pg.query("SELECT country, phone FROM users WHERE id = $1", [id])).rows[0];
+const consentRows = async (id: string) => (await db!.pg.query("SELECT 1 FROM user_consents WHERE user_id = $1", [id])).rows;
+
+for (const provider of ["google", "apple"]) {
+  test(`${provider}: a country outside Korea opens the app with no phone`, SKIP, async () => {
+    const subject = randomUUID();
+    const { id, token } = await signIn(provider, subject);
+    const early = await call("PUT", "/me/contact/country", { token, env: PUBLISHED, body: { country: "US" } });
+    assert.deepEqual([early.status, early.code], [403, "TERMS_REQUIRED"]);
+    const saved = await call("PUT", "/me/consents/terms", {
+      token, env: PUBLISHED, body: { ...FLAGS, termsVersion: "1.5", country: "US", joinBot: true },
+    });
+    const botAccess = saved.data?.botAccess;
+    assert.equal(saved.status, 200, saved.code);
+    assert.equal(isJsonObject(botAccess) && botAccess.phoneVerified, true);
+    assert.equal(saved.data?.botAccessError, undefined);
+    assert.deepEqual([await userRow(id)].map((row) => [row?.country, row?.phone]), [["US", null]]);
+    const again = await signIn(provider, subject);
+    assert.equal(again.id, id);
+    assert.equal(await phoneVerified(again.token), true);
+  });
+}
+
+test("Korea still needs a phone, and a bad country code is rejected", SKIP, async () => {
+  const { token } = await signIn("google", randomUUID());
+  const agreed = await call("PUT", "/me/consents/terms", { token, env: PUBLISHED, body: { ...FLAGS, termsVersion: "1.5" } });
+  assert.equal(agreed.status, 200, agreed.code);
+  const korea = await call("PUT", "/me/contact/country", { token, env: PUBLISHED, body: { country: "KR" } });
+  assert.equal(korea.status, 200, korea.code);
+  assert.equal(await phoneVerified(token), false);
+  const bodies: Array<JsonObject> = [{ country: "us" }, { country: "XX" }, {}];
+  for (const body of bodies) {
+    const bad = await call("PUT", "/me/contact/country", { token, env: PUBLISHED, body });
+    assert.deepEqual([bad.status, bad.code], [400, "VALIDATION_ERROR"], JSON.stringify(body));
+  }
+});
+
+test("a country on terms 1.3, without 1.5, or from GitHub is not stored", SKIP, async () => {
+  const older = await signIn("google", randomUUID());
+  const held = await call("PUT", "/me/consents/terms", { token: older.token, env: PUBLISHED, body: { ...FLAGS, termsVersion: "1.3", country: "US" } });
+  assert.deepEqual([held.status, held.code], [403, "TERMS_REQUIRED"]);
+  assert.equal((await consentRows(older.id)).length, 0);
+  assert.equal((await userRow(older.id))?.country, null);
+
+  const unset = await signIn("google", randomUUID());
+  const blocked = await call("PUT", "/me/consents/terms", { token: unset.token, body: { ...FLAGS, termsVersion: "1.3", country: "US" } });
+  assert.deepEqual([blocked.status, blocked.code], [403, "PHONE_REQUIRED"]);
+  assert.equal((await consentRows(unset.id)).length, 0);
+  assert.equal((await userRow(unset.id))?.country, null);
+
+  const github = await signIn("github", randomUUID());
+  const refused = await call("PUT", "/me/consents/terms", { token: github.token, env: PUBLISHED, body: { ...FLAGS, termsVersion: "1.5", country: "US" } });
+  assert.deepEqual([refused.status, refused.code], [403, "PHONE_REQUIRED"]);
+  assert.equal((await consentRows(github.id)).length, 0);
+  assert.equal((await userRow(github.id))?.country, null);
+
+  const bare = await signIn("google", randomUUID());
+  const invalid = await call("PUT", "/me/consents/terms", { token: bare.token, env: PUBLISHED, body: { country: "US", marketing: true } });
+  assert.equal(invalid.status, 400, invalid.code);
+  assert.equal((await consentRows(bare.id)).length, 0);
+});
+
+test("an account that agreed to 1.5 can store the country next", SKIP, async () => {
+  const { id, token } = await signIn("google", randomUUID());
+  const agreed = await call("PUT", "/me/consents/terms", { token, env: PUBLISHED, body: { ...FLAGS, termsVersion: "1.5" } });
+  assert.equal(agreed.status, 200, agreed.code);
+  const saved = await call("PUT", "/me/contact/country", { token, env: PUBLISHED, body: { country: "US" } });
+  assert.equal(saved.status, 200, saved.code);
+  assert.equal(saved.data?.country, "US");
+  assert.equal((await userRow(id))?.country, "US");
+  assert.equal(await phoneVerified(token), true);
+});
 
 for (const provider of ["google", "apple", "github"]) {
   test(`${provider}: a new account verifies the phone, then agrees to the terms`, SKIP, async () => {

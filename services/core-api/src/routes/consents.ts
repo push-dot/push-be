@@ -7,6 +7,7 @@ import { agreedTermsVersion, compareVersions, termsValid } from "../terms-versio
 import type { Ctx } from "../types.ts";
 import { readObject } from "./recruiting-shared.ts";
 import { join } from "./bot-access.ts";
+import { countryOf, saveCountry } from "./country.ts";
 import { errorForLog } from "../error-log.ts";
 import { isJsonObject } from "../json.ts";
 
@@ -218,7 +219,7 @@ const joinWithTerms = async (ctx: Ctx, agreed: string | null) => {
 
 const putTerms = async (ctx: Ctx): Promise<Response> => {
   const body = await readObject(ctx.request);
-  const allowed = new Set(["age14", "serviceTerms", "privacy", "marketing", "termsVersion", "joinBot"]);
+  const allowed = new Set(["age14", "serviceTerms", "privacy", "marketing", "termsVersion", "joinBot", "country"]);
   for (const key of Object.keys(body)) {
     if (!allowed.has(key)) {throw new HttpError(400, "VALIDATION_ERROR", "invalid request body");}
   }
@@ -237,6 +238,8 @@ const putTerms = async (ctx: Ctx): Promise<Response> => {
   const marketingSet = "marketing" in body;
   if (marketingSet && typeof body.marketing !== "boolean") {throw fieldError("marketing", "must be a boolean");}
   if (body.joinBot !== undefined && typeof body.joinBot !== "boolean") {throw fieldError("joinBot", "must be a boolean");}
+  if ("country" in body && version === null) {throw fieldError("country", "send it with the required terms");}
+  const country = "country" in body ? await countryOf(ctx, body.country, version) : null;
   if (!agree && !marketingSet) {throw new HttpError(400, "VALIDATION_ERROR", "request body required");}
   const now = ctx.now.toISOString();
   const marketing = marketingSet ? body.marketing : false;
@@ -253,6 +256,7 @@ const putTerms = async (ctx: Ctx): Promise<Response> => {
   if (!replaced) {
     await query(ctx.deps.query, TERMS_UPSERT, [ctx.user.id, now, agree, version, marketingSet, marketing]);
   }
+  if (country !== null) {await saveCountry(ctx, country);}
   if (marketingSet) {
     await query(ctx.deps.query, MARKETING_EVENT, [crypto.randomUUID(), ctx.user.id, body.marketing, "terms", now]);
   }

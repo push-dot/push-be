@@ -267,6 +267,15 @@ test("send stores a hash, enforces cooldown, and refuses a bad phone", async () 
   assert.equal(sent.length, 1);
 });
 
+test("a number outside Korea gets no text", async () => {
+  const db = createDb();
+  const sent: Array<Sent> = [];
+  const res = await send(db, sent, "+14155550123");
+  assert.equal(res.status, 422);
+  assert.equal((await jsonOf<Err>(res)).error.code, "PHONE_COUNTRY_UNSUPPORTED");
+  assert.equal(sent.length, 0);
+});
+
 test("verify rejects a wrong code, an expired code, and too many attempts", async () => {
   const db = createDb();
   const sent: Array<Sent> = [];

@@ -81,4 +81,13 @@ test("GET /api/v1/legal is public and names the current and the previous documen
     },
   });
   assert.equal((await legalAt(kst("2027-04-01"))).previous, null);
+
+  resetLimits();
+  const both = await handle(new Request("https://core.example/api/v1/legal"), {
+    APP_ENV: "production", TERMS_1_4_PUBLISHED_ON: "2027-04-01", TERMS_1_5_PUBLISHED_ON: "2027-05-11",
+  }, { query: async (sql) => ({ rows: sql.includes("rate_limits") ? [{ hits: 1 }] : [], rowCount: 1 }), now: () => kst("2027-05-11") });
+  assert.equal(both.status, 200);
+  const named = (await readJson<{ data: { version: string; previous: { version: string } | null } }>(both)).data;
+  assert.equal(named.version, "1.5");
+  assert.equal(named.previous?.version, "1.4");
 });

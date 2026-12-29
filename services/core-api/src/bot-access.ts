@@ -34,8 +34,8 @@ export const isReviewLogin = async (env: CoreEnv, phone: string, code: string): 
 };
 
 /** Team and review accounts enter without an open seat or an invite. */
-export const isStaffPhone = (env: CoreEnv, phone: string): boolean =>
-  listOf(env.BOT_STAFF_PHONES).includes(phone) || isReviewPhone(env, phone);
+export const isStaffPhone = (env: CoreEnv, phone: string | null): boolean =>
+  phone !== null && (listOf(env.BOT_STAFF_PHONES).includes(phone) || isReviewPhone(env, phone));
 
 /** Plans that bill the user: the same tiers the bot limits table names, read from users.plan (expiry resets it to FREE). */
 export const isPaidPlan = (plan: unknown): boolean => ["PRO", "ULTRA"].includes(String(plan ?? "").trim().toUpperCase());
@@ -46,7 +46,7 @@ const isAccessOpen = (env: CoreEnv): boolean => env.BOT_ACCESS_OPEN?.trim().toLo
 export type DirectSource = "STAFF" | "PAID" | "PUBLIC";
 
 /** How an account enters with no open seat and no invite, or null when it has to take a seat or wait. Staff first, then paid, then the open switch. */
-export const directSource = (env: CoreEnv, phone: string, plan: unknown): DirectSource | null => {
+export const directSource = (env: CoreEnv, phone: string | null, plan: unknown): DirectSource | null => {
   if (isStaffPhone(env, phone)) {return "STAFF";}
   if (isPaidPlan(plan)) {return "PAID";}
   return isAccessOpen(env) ? "PUBLIC" : null;

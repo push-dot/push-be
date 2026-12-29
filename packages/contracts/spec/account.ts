@@ -100,6 +100,13 @@ export const routes: Array<Route> = [
     }, ["phone", "code"])),
     responses: { 200: ok(obj({ phone: str, moved: obj({ documents: int, files: int }), ...signedInState }, ["phone"])) },
   }),
+  put("core", "/api/v1/me/contact/country", {
+    tag: "auth",
+    summary: "Store the country of the person",
+    description: "For a person outside Korea, who gives no phone number. Needs an agreement to terms 1.5 or its effective day (403 TERMS_REQUIRED otherwise), and an Apple or Google login (403 PHONE_REQUIRED otherwise). While 1.5 is not published it is 403 PHONE_REQUIRED for everybody and nothing is stored. With a country other than KR, phoneVerified of GET /me/bot-access is true without a phone. KR is stored and the phone stays needed. The answer also has terms and botAccess, read after the country is saved. 400 VALIDATION_ERROR for anything but an ISO 3166 code. Personal accounts only (403 FORBIDDEN).",
+    body: body(closed({ country: { type: "string", pattern: "^[A-Z]{2}$" } }, ["country"])),
+    responses: { 200: ok(obj({ country: str, ...signedInState }, ["country"])) },
+  }),
   post("core", "/api/v1/me/contact/email/send", {
     tag: "auth",
     summary: "Send a contact email code",
@@ -132,13 +139,13 @@ export const routes: Array<Route> = [
   get("core", "/api/v1/me/bot-access", {
     tag: "auth",
     summary: "Read my push-bot entry",
-    description: "Entry to the push-bot app is separate from the account, and the Push app ignores it. status NONE (never joined), WAITLISTED or ADMITTED. source says how an admitted account got in: OPEN (one of the first 200 open seats), INVITE, STAFF (a phone listed in BOT_STAFF_PHONES, or the review phone), PAID (a PRO or ULTRA plan, no seat taken) or PUBLIC (BOT_ACCESS_OPEN=true). invitesLeft is how many people the account's invite link can still admit, 0 when it is not admitted. phoneVerified false means POST /me/bot-access and redeem answer 403 PHONE_REQUIRED. push-bot sends the header X-Client-App: push-bot; with it, every /api/v1/bots route (core, the AI service and the gateway alike; the gateway checks it first) answers 403 BOT_ACCESS_REQUIRED unless the account is ADMITTED. Requests without the header (the Push app) are not checked. Reading the state again admits a WAITLISTED account that now qualifies (PAID or PUBLIC). Open before the terms are agreed, for the phone step: then it only reads and admits nobody. Redeem admits a PAID or PUBLIC account without spending the invite. Personal accounts only (403 FORBIDDEN).",
+    description: "Entry to the push-bot app is separate from the account, and the Push app ignores it. status NONE (never joined), WAITLISTED or ADMITTED. source says how an admitted account got in: OPEN (one of the first 200 open seats), INVITE, STAFF (a phone listed in BOT_STAFF_PHONES, or the review phone), PAID (a PRO or ULTRA plan, no seat taken) or PUBLIC (BOT_ACCESS_OPEN=true). invitesLeft is how many people the account's invite link can still admit, 0 when it is not admitted. phoneVerified is true for a verified phone, or a country outside Korea (PUT /me/contact/country), and otherwise POST /me/bot-access and redeem answer 403 PHONE_REQUIRED. push-bot sends the header X-Client-App: push-bot; with it, every /api/v1/bots route (core, the AI service and the gateway alike; the gateway checks it first) answers 403 BOT_ACCESS_REQUIRED unless the account is ADMITTED. Requests without the header (the Push app) are not checked. Reading the state again admits a WAITLISTED account that now qualifies (PAID or PUBLIC). Open before the terms are agreed, for the phone step: then it only reads and admits nobody. Redeem admits a PAID or PUBLIC account without spending the invite. Personal accounts only (403 FORBIDDEN).",
     responses: { 200: ok(ref("BotAccess")) },
   }),
   post("core", "/api/v1/me/bot-access", {
     tag: "auth",
     summary: "Join push-bot",
-    description: "Needs a verified phone (403 PHONE_REQUIRED). A staff phone is admitted at once. Otherwise the account takes one of the 200 open seats while any are left, first come first served, and waits on the waitlist after that. Concurrent joins never hand out more than 200 seats. Safe to repeat: an admitted account stays as it is, and a waitlisted one takes a seat if one is free.",
+    description: "Needs a verified phone, or a country outside Korea (PUT /me/contact/country) (403 PHONE_REQUIRED). A staff phone is admitted at once. Otherwise the account takes one of the 200 open seats while any are left, first come first served, and waits on the waitlist after that. Concurrent joins never hand out more than 200 seats. Safe to repeat: an admitted account stays as it is, and a waitlisted one takes a seat if one is free.",
     responses: { 200: ok(ref("BotAccess")) },
   }),
   get("core", "/api/v1/me/bot-access/invites", {
@@ -156,7 +163,7 @@ export const routes: Array<Route> = [
   post("core", "/api/v1/me/bot-access/redeem", {
     tag: "auth",
     summary: "Enter push-bot with an invite",
-    description: "Needs a verified phone (403 PHONE_REQUIRED). The code is case-insensitive. Admits the caller with source INVITE and its own link with two uses, and spends one use of the link. An admitted caller spends nothing and gets its entry back. 404 NOT_FOUND for an unknown code, 409 INVITE_EXHAUSTED when both uses are gone; either way the caller stays on, or is put on, the waitlist. Five tries an hour per account, then 429 RATE_LIMITED (details.reason TOO_MANY_ATTEMPTS).",
+    description: "Needs a verified phone, or a country outside Korea (PUT /me/contact/country) (403 PHONE_REQUIRED). The code is case-insensitive. Admits the caller with source INVITE and its own link with two uses, and spends one use of the link. An admitted caller spends nothing and gets its entry back. 404 NOT_FOUND for an unknown code, 409 INVITE_EXHAUSTED when both uses are gone; either way the caller stays on, or is put on, the waitlist. Five tries an hour per account, then 429 RATE_LIMITED (details.reason TOO_MANY_ATTEMPTS).",
     body: body(obj({ code: { type: "string", pattern: "^[0-9A-Za-z]{8}$" } }, ["code"])),
     responses: { 200: ok(ref("BotAccess")) },
   }),
@@ -254,7 +261,7 @@ export const routes: Array<Route> = [
   put("core", "/api/v1/me/consents/terms", {
     tag: "consents",
     summary: "Store signup terms",
-    description: "Unknown keys are rejected. The body needs marketing, or all three of age14, serviceTerms, and privacy. Those three flags are accepted only as true and cannot be cleared. termsVersion is accepted only with those three, max 64 UTF-16 code units. It is stored on the first agreement. The same version again keeps the stored version and timestamps. A newer version copies the previous agreement into user_consent_history and then stores the new version and timestamps; an older one keeps the stored version and timestamps. 400 VALIDATION_ERROR (details.field termsVersion) for a version that cannot be agreed to now: not published yet, already replaced by a newer version in force, or unknown. Read GET /legal again then. Omitted version is 1.3. Each marketing value sent is recorded in marketing_consent_events. joinBot true: after the consent is saved the account joins push-bot as POST /me/bot-access does, and the answer also has botAccess. When the join is refused the consent stays, the answer is 200 with botAccess null and botAccessError.code (the code that route answers, such as PHONE_REQUIRED or TERMS_REQUIRED): send only the join again. Sending it twice takes one seat.",
+    description: "Unknown keys are rejected. The body needs marketing, or all three of age14, serviceTerms, and privacy. Those three flags are accepted only as true and cannot be cleared. termsVersion is accepted only with those three, max 64 UTF-16 code units. It is stored on the first agreement. The same version again keeps the stored version and timestamps. A newer version copies the previous agreement into user_consent_history and then stores the new version and timestamps; an older one keeps the stored version and timestamps. 400 VALIDATION_ERROR (details.field termsVersion) for a version that cannot be agreed to now: not published yet, already replaced by a newer version in force, or unknown. Read GET /legal again then. Omitted version is 1.3. Each marketing value sent is recorded in marketing_consent_events. joinBot true: after the consent is saved the account joins push-bot as POST /me/bot-access does, and the answer also has botAccess. When the join is refused the consent stays, the answer is 200 with botAccess null and botAccessError.code (the code that route answers, such as PHONE_REQUIRED or TERMS_REQUIRED): send only the join again. Sending it twice takes one seat. country, only with the three required flags and termsVersion 1.5 or newer: the country of a person who gives no phone number, saved before joinBot joins. It is refused as in PUT /me/contact/country, and then nothing of the request is saved.",
     body: body({
       ...obj({
         age14: bool,
@@ -263,6 +270,7 @@ export const routes: Array<Route> = [
         marketing: bool,
         termsVersion: { type: "string", minLength: 1, maxLength: 64 },
         joinBot: bool,
+        country: { type: "string", pattern: "^[A-Z]{2}$" },
       }, []),
       additionalProperties: false,
     }),

@@ -5,11 +5,13 @@ import type { Ctx } from "../types.ts";
 import { revokeAll, userById } from "./auth.ts";
 import { bindIdentity, checkPhoneCode, codeOf, consumePhoneCode, hasSocial, phoneOf, taken } from "./phone-auth.ts";
 import { MAIL_COOLDOWN_SEC, checkMailCode, emailOf, sendMailCode } from "./mail-code.ts";
+import { countryOf, saveCountry } from "./country.ts";
 import { readObject } from "./recruiting-shared.ts";
 import { signedInState } from "./signed-in-state.ts";
 
 // Where an employer reaches a personal applicant: a phone checked by SMS and an email checked by a mail code.
 const CONTACT_PATH = "/api/v1/me/contact";
+const COUNTRY_PATH = "/api/v1/me/contact/country";
 const PHONE_PATH = "/api/v1/me/contact/phone";
 const EMAIL_SEND_PATH = "/api/v1/me/contact/email/send";
 const EMAIL_PATH = "/api/v1/me/contact/email";
@@ -183,11 +185,19 @@ const deletePhone = async (ctx: Ctx): Promise<Response> => {
   return getContact(ctx);
 };
 
+const putCountry = async (ctx: Ctx): Promise<Response> => {
+  personal(ctx);
+  const country = await countryOf(ctx, (await readObject(ctx.request)).country, ctx.user.termsVersion ?? null);
+  await saveCountry(ctx, country);
+  return data(200, { country, ...await signedInState(ctx, ctx.user.id) }, ctx.rid);
+};
+
 export const dispatchContact = async (ctx: Ctx, path: string): Promise<Response | null> => {
   const method = ctx.request.method;
   if (path === CONTACT_PATH) {return method === "GET" ? getContact(ctx) : null;}
   if (method === "DELETE" && path === PHONE_PATH) {return deletePhone(ctx);}
   if (method === "DELETE" && path === EMAIL_PATH) {return deleteEmail(ctx);}
+  if (method === "PUT" && path === COUNTRY_PATH) {return putCountry(ctx);}
   if (method !== "POST") {return null;}
   if (path === PHONE_PATH) {return verifyPhone(ctx);}
   if (path === EMAIL_SEND_PATH) {return sendEmail(ctx);}
