@@ -60,6 +60,7 @@ import { dispatchMaterials } from "./routes/materials.ts";
 import { dispatchBotAccess } from "./routes/bot-access.ts";
 import { dispatchVault } from "./routes/vault.ts";
 import { dispatchBrowserPublic } from "./routes/browser.ts";
+import { langOf } from "./reply-lang.ts";
 import { legalDocuments } from "./terms-versions.ts";
 import type { Ctx } from "./types.ts";
 import { storableCtx } from "./storable.ts";
@@ -74,7 +75,7 @@ const PAYMENT_PATHS = new Set([
 export async function dispatch(received: Ctx, path: string): Promise<Response> {
   const ctx = await storableCtx(received, path);
   const method = ctx.request.method;
-  if (method === "GET" && path === LEGAL_PATH) {return data(200, legalDocuments(ctx.env, ctx.now), ctx.rid);}
+  if (method === "GET" && path === LEGAL_PATH) {return data(200, legalDocuments(ctx.env, ctx.now, langOf(ctx.request.headers.get("accept-language"), null)), ctx.rid);}
   refuseSwitchedOff(ctx, method, path);
   const authProvider = path.match(/^\/api\/v1\/auth\/([^/]+)\/(start|callback)$/);
   if (method === "GET" && authProvider?.[2] === "start") {return oauthStart(ctx);}

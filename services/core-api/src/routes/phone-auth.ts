@@ -148,6 +148,7 @@ const capSends = async (ctx: Ctx): Promise<void> => {
 
 /** Texts a new code and closes the older open one. 429 RATE_LIMITED inside the cooldown or past the per-IP daily cap, 503 NOT_CONFIGURED without SMS. */
 export const sendPhoneCode = async (ctx: Ctx, phone: string) => {
+  if (!phone.startsWith("+82")) {throw new HttpError(422, "PHONE_COUNTRY_UNSUPPORTED", "codes go to Korean numbers only");}
   const cooldown = envInt(ctx.env.PHONE_CODE_COOLDOWN_SEC, DEFAULT_COOLDOWN, 3600);
   const ttl = envInt(ctx.env.PHONE_CODE_TTL_SEC, DEFAULT_TTL, 3600);
   const latest = await one(ctx.deps.query, LATEST_SENT, [phone]);

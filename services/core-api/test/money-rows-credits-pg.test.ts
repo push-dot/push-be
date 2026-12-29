@@ -48,6 +48,31 @@ const used = async (user: Person, cost: number, status = "SETTLED", id = randomU
     [id, user.id, cost, status]);
 };
 
+test("a person with no phone who is made on the 31st gets the next month", skip, async () => {
+  const grant = (user: Person, now: Date) => db!.pg.transaction!((q) => ensureMonthlyGrant(q, { audience: "PERSONAL", plan: "FREE", ownerId: user.id, now }));
+  const born = await db!.person("FREE");
+  const jan31 = new Date("2027-01-31T06:00:00Z");
+  await sql("UPDATE users SET phone = NULL, created_at = $2 WHERE id = $1", [born.id, "2027-01-31T05:00:00Z"]);
+  await grant(born, jan31);
+  assert.deepEqual((await userRows(born)).map((row) => row.reference_id), ["monthly:2027-02"]);
+  assert.equal(await monthGranted(query, { audience: "PERSONAL", plan: "FREE", ownerId: born.id, now: jan31 }), true);
+  await grant(born, new Date("2027-02-01T00:00:00Z"));
+  assert.deepEqual((await userRows(born)).map((row) => row.reference_id), ["monthly:2027-02"]);
+  await sql("UPDATE users SET phone = '+' || translate($1::uuid::text, '-abcdef', '') WHERE id = $1", [born.id]);
+  await grant(born, jan31);
+  assert.deepEqual((await userRows(born)).map((row) => row.reference_id), ["monthly:2027-02", "monthly:2027-01"]);
+
+  const earlier = await db!.person("FREE");
+  await sql("UPDATE users SET phone = NULL, created_at = $2 WHERE id = $1", [earlier.id, "2027-01-30T05:00:00Z"]);
+  await grant(earlier, jan31);
+  assert.deepEqual((await userRows(earlier)).map((row) => row.reference_id), ["monthly:2027-01"]);
+
+  const december = await db!.person("FREE");
+  await sql("UPDATE users SET phone = NULL, created_at = $2 WHERE id = $1", [december.id, "2026-12-31T05:00:00Z"]);
+  await grant(december, new Date("2026-12-31T12:00:00Z"));
+  assert.deepEqual((await userRows(december)).map((row) => row.reference_id), ["monthly:2027-01"]);
+});
+
 test("a company's month grant and period level count its own rows only", skip, async () => {
   const [rich, other] = [await company(), await company()];
   const now = new Date();

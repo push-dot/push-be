@@ -10,7 +10,7 @@ export const aheadText = (lang: Lang, ahead: number): string =>
 
 export const langOf = (acceptLanguage: string | null, userLocale: string | null | undefined): Lang => {
   const first = (acceptLanguage ?? "").split(",")[0]?.trim().toLowerCase() ?? "";
-  if (first.startsWith("en")) {return "en";}
   if (first.startsWith("ko")) {return "ko";}
-  return (userLocale ?? "").toLowerCase().startsWith("en") ? "en" : "ko";
+  if (first === "" || first.startsWith("*")) {return (userLocale ?? "").toLowerCase().startsWith("en") ? "en" : "ko";}
+  return "en";
 };

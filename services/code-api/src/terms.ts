@@ -1,9 +1,10 @@
 // Whether terms 1.4 apply to a user. core-api (terms-versions.ts) and code-api both read this file, so it imports nothing.
 // The AI service has the same rule in app/harness/personal/terms.py; db/tests/terms-1-4-cases.json holds both to it.
 
-export type TermsEnv = { APP_ENV?: string; TERMS_1_4_PUBLISHED_ON?: string };
+export type TermsEnv = { APP_ENV?: string; TERMS_1_4_PUBLISHED_ON?: string; TERMS_1_5_PUBLISHED_ON?: string };
 
 export const TERMS_1_4 = "1.4";
+export const TERMS_1_5 = "1.5";
 const NOTICE_DAYS = 30;
 
 /** Dates are Korean dates: a day starts at 00:00 KST. */
@@ -24,10 +25,25 @@ const isDay = (day: string): boolean => {
   return /^\d{4}-\d{2}-\d{2}$/.test(day) && !Number.isNaN(time) && new Date(time).toISOString().startsWith(day);
 };
 
-/** The days of 1.4, or null when TERMS_1_4_PUBLISHED_ON is unset or not a date. */
-export const publication14 = (env: TermsEnv): { publishedOn: string; effectiveOn: string } | null => {
-  const day = (env.TERMS_1_4_PUBLISHED_ON ?? "").trim();
+const publicationOf = (value: string | undefined): { publishedOn: string; effectiveOn: string } | null => {
+  const day = (value ?? "").trim();
   return isDay(day) ? { publishedOn: day, effectiveOn: addDays(day, NOTICE_DAYS) } : null;
+};
+
+/** The days of 1.4, or null when TERMS_1_4_PUBLISHED_ON is unset or not a date. */
+export const publication14 = (env: TermsEnv): { publishedOn: string; effectiveOn: string } | null => publicationOf(env.TERMS_1_4_PUBLISHED_ON);
+/** The same for 1.5 and TERMS_1_5_PUBLISHED_ON. */
+export const publication15 = (env: TermsEnv): { publishedOn: string; effectiveOn: string } | null => publicationOf(env.TERMS_1_5_PUBLISHED_ON);
+
+/**
+ * True when 1.5 is published and the user agreed to it, or its effective day has started. 1.5 is the first version that
+ * names the country and the time zone of a person: without it neither is kept.
+ */
+export const terms15Apply = (termsVersion: string | null, env: TermsEnv, now: Date): boolean => {
+  const publication = publication15(env);
+  if (!publication || now.getTime() < startOf(publication.publishedOn)) {return false;}
+  if (termsVersion !== null && isVersion(termsVersion) && compareVersions(termsVersion, TERMS_1_5) >= 0) {return true;}
+  return now.getTime() >= startOf(publication.effectiveOn);
 };
 
 /**

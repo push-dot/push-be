@@ -104,6 +104,15 @@ test("no verified phone, no waitlist and no invite", { skip: SKIP }, async () =>
   assert.equal((await db!.pg.query("SELECT 1 FROM bot_access WHERE user_id = $1", [user.id])).rowCount, 0);
 });
 
+test("a country outside Korea redeems an unknown code without a phone", { skip: SKIP }, async () => {
+  const user = await db!.person("FREE");
+  await db!.pg.query("UPDATE users SET phone = NULL, country = 'US' WHERE id = $1", [user.id]);
+  const answer = await redeem(user, "ZZZZZZZZ");
+  assert.equal(answer.status, 404);
+  assert.equal(answer.error?.code, "NOT_FOUND");
+  assert.notEqual(answer.error?.code, "PHONE_REQUIRED");
+});
+
 test("a staff phone enters with every open seat taken", { skip: SKIP }, async () => {
   await seatsTaken(OPEN_SEATS);
   const user = await db!.person("FREE");

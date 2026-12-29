@@ -25,6 +25,7 @@ import { giveRefreshCookie, takeRefreshCookie } from "./web-session.ts";
 import { isPublic, isGuestRead, termsOpen } from "./routes/open-paths.ts";
 import { idempotent } from "./idempotency-answers.ts";
 import { dispatch } from "./dispatch.ts";
+import { rememberDevice } from "./device.ts";
 import { resolveUser } from "./routes/auth-session.ts";
 import { takesPictures } from "./routes/images.ts";
 
@@ -190,7 +191,7 @@ async function route(request: Request, env: CoreEnv, deps: Deps, rid: string): P
     if (!(await allow(deps.query, "user", user.id, 600, now.getTime(), USER_LEASE))) {
       return errorOf(rateLimited(now.getTime()), rid);
     }
-    const ctx = base(request, env, deps, rid, url, now, user);
+    const ctx = base(request, env, deps, rid, url, now, await rememberDevice(base(request, env, deps, rid, url, now, anonymous()), user));
     // The secret save holds the secret in its body: no body hash, no stored response. requestId dedupes it.
     // A refused picture goes to its route without the idempotency record, which would read the body first.
     const refusedPicture = path === "/api/v1/uploads/images" && !takesPictures(env, now);

@@ -43,7 +43,7 @@ test("preflight for the web client routes is 204 and names the headers the app s
     assert.match(methods, /\bPOST\b/, path);
     assert.match(methods, /\bOPTIONS\b/, path);
     const allow = res.headers.get("access-control-allow-headers") || "";
-    for (const name of ["authorization", "content-type", "idempotency-key", "last-event-id", "x-request-id", "x-client-app", "a2ui-version"]) {
+    for (const name of ["authorization", "content-type", "idempotency-key", "last-event-id", "x-request-id", "x-client-app", "x-time-zone", "a2ui-version"]) {
       assert.match(allow, new RegExp(`\\b${name}\\b`), `${path} ${name}`);
     }
     assert.equal(res.headers.get("access-control-expose-headers"), "x-request-id", path);

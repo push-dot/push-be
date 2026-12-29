@@ -163,7 +163,8 @@ export async function storeUpload(
   const sent = await readUpload(bytes, contentType);
   const type = classify(sent.content, sent.declared);
   if (!type) {throw new HttpError(415, "UNSUPPORTED_MEDIA_TYPE", "attach an image (png, jpeg, gif, webp), a PDF, or a text file");}
-  const language = acceptLanguage?.trim().toLowerCase().startsWith("en") ? "en" : "ko";
+  const first = acceptLanguage?.trim().toLowerCase() ?? "";
+  const language = first === "" || first.startsWith("ko") || first.startsWith("*") ? "ko" : "en";
   const upload = await checked({ name: maskSensitiveNumbers(sent.name), content: sent.content, ...type }, check, language, checkPicture);
   await store.deleteUnusedAttachments(userId, new Date(now.getTime() - UNUSED_TTL_MS).toISOString());
   const usage = await store.attachmentUsage(userId);

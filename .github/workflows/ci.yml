@@ -1184,6 +1184,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           TERMS_1_4_PUBLISHED_ON: ${{ vars.TERMS_1_4_PUBLISHED_ON }}
+          TERMS_1_5_PUBLISHED_ON: ${{ vars.TERMS_1_5_PUBLISHED_ON }}
           PICTURE_READER_FROM: ${{ vars.PICTURE_READER_FROM }}
         # AGENT_ORIGIN only when push-agent has a public host; without it a company conversation's AI routes go to AI_ORIGIN.
         run: |
@@ -1197,6 +1198,14 @@ jobs:
             fi
             terms=(--var "TERMS_1_4_PUBLISHED_ON:$TERMS_1_4_PUBLISHED_ON")
           fi
+          next=()
+          if [ -n "${TERMS_1_5_PUBLISHED_ON:-}" ]; then
+            if ! [[ "$TERMS_1_5_PUBLISHED_ON" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
+              echo "::error::the TERMS_1_5_PUBLISHED_ON variable must be a date, YYYY-MM-DD"
+              exit 1
+            fi
+            next=(--var "TERMS_1_5_PUBLISHED_ON:$TERMS_1_5_PUBLISHED_ON")
+          fi
           picture=()
           if [ -n "${PICTURE_READER_FROM:-}" ]; then
             if ! [[ "$PICTURE_READER_FROM" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
@@ -1205,7 +1214,7 @@ jobs:
             fi
             picture=(--var "PICTURE_READER_FROM:$PICTURE_READER_FROM")
           fi
-          npm exec --no-install -- wrangler deploy $WRANGLER_ENV --var AI_ORIGIN:https://${{ vars.AI_HOST }} ${{ vars.AGENT_HOST != '' && format('--var AGENT_ORIGIN:https://{0}', vars.AGENT_HOST) || '' }} ${{ vars.MEMORY_CONSENT_2_REQUIRED == 'true' && '--var MEMORY_CONSENT_2_REQUIRED:true' || '' }} --var SENTRY_RELEASE:${{ github.sha }} --var DD_SITE:${{ vars.DD_SITE || 'datadoghq.com' }} "${terms[@]}" "${picture[@]}"
+          npm exec --no-install -- wrangler deploy $WRANGLER_ENV --var AI_ORIGIN:https://${{ vars.AI_HOST }} ${{ vars.AGENT_HOST != '' && format('--var AGENT_ORIGIN:https://{0}', vars.AGENT_HOST) || '' }} ${{ vars.MEMORY_CONSENT_2_REQUIRED == 'true' && '--var MEMORY_CONSENT_2_REQUIRED:true' || '' }} --var SENTRY_RELEASE:${{ github.sha }} --var DD_SITE:${{ vars.DD_SITE || 'datadoghq.com' }} "${terms[@]}" "${picture[@]}" "${next[@]}"
       # Optional: uploads sourcemaps only when Sentry is configured.
       - name: Upload core sourcemaps to Sentry
         if: env.SENTRY_SOURCEMAPS == 'true'
@@ -1256,6 +1265,7 @@ jobs:
           # Optional: empty values are skipped below.
           SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
           DD_API_KEY: ${{ secrets.DD_API_KEY }}
+          LEGAL_SITE: ${{ secrets.LEGAL_SITE }}
         run: |
           set -euo pipefail
           umask 077
@@ -1268,7 +1278,7 @@ jobs:
                     NOTION_CLIENT_SECRET, NOTION_CLIENT_ID,
                     GITHUB_CLIENT_ID: .GH_OAUTH_CLIENT_ID,
                     DEV_AUTH_TOKEN, NTS_SERVICE_KEY, MAIL_FROM, ALERT_EMAIL_TO, BOT_STAFF_PHONES, STORE_SANDBOX_PHONES, BOT_REVIEW_PHONE, BOT_REVIEW_CODE,
-                    SENTRY_DSN, DD_API_KEY}
+                    SENTRY_DSN, DD_API_KEY, LEGAL_SITE}
                  | with_entries(select((.value // "") != ""))' >"$file"
           npm exec --no-install -- wrangler secret bulk "$file" $WRANGLER_ENV
           rm -f "$file"

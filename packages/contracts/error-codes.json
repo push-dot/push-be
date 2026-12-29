@@ -100,6 +100,7 @@
   "PASSWORD_IS_EMAIL": {"status":[400],"ko":"메일 주소와 다른 비밀번호를 입력해 주세요.","en":"Choose a password that is not your email address."},
   "PHONE_CODE_EXPIRED": {"status":[400],"ko":"문자로 보낸 번호가 만료됐어요. 번호를 다시 받아 주세요.","en":"The text message code expired. Request a new one."},
   "PHONE_CODE_INVALID": {"status":[400],"ko":"문자로 보낸 번호가 맞지 않아요. 번호를 다시 확인해 주세요.","en":"The text message code doesn't match. Check it and try again."},
+  "PHONE_COUNTRY_UNSUPPORTED": {"status":[422],"ko":"인증번호는 한국 번호로만 보낼 수 있어요. Apple이나 Google로 로그인해 주세요.","en":"We can only text Korean phone numbers. Sign in with Apple or Google instead."},
   "PHONE_IS_LOGIN": {"status":[409],"ko":"이 번호로만 로그인하고 있어서 지울 수 없어요. 다른 로그인 방법을 먼저 연결해 주세요.","en":"You sign in only with this number, so it can't be removed. Connect another sign-in method first."},
   "PHONE_REQUIRED": {"status":[403],"ko":"전화번호를 먼저 등록해야 해요. 등록한 뒤 다시 해 주세요.","en":"Add your phone number first."},
   "PHONE_TAKEN": {"status":[409],"ko":"이미 쓰고 있는 전화번호예요. 다른 번호로 해 주세요.","en":"This phone number is already in use. Use another one."},

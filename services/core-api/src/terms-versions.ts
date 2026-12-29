@@ -1,7 +1,8 @@
 // The one list of terms versions. termsValid, TERMS_REQUIRED, sign-ups, PUT me/consents/terms and GET /legal all read it.
 // Dates are Korean dates: a version starts at 00:00 KST. 1.4 is published on TERMS_1_4_PUBLISHED_ON (YYYY-MM-DD,
 // unset means not published) and takes effect 30 days later.
-import { TERMS_1_4, compareVersions, isVersion, publication14, startOf } from "../../code-api/src/terms.ts";
+import { TERMS_1_4, TERMS_1_5, compareVersions, isVersion, publication14, publication15, startOf } from "../../code-api/src/terms.ts";
+import type { Lang } from "./reply-lang.ts";
 import type { CoreEnv } from "./types.ts";
 
 export { compareVersions, terms14Apply } from "../../code-api/src/terms.ts";
@@ -10,7 +11,7 @@ type Release = { version: string; publishedOn: string; effectiveOn: string };
 
 /** What a request that names no version agreed to: the client did not say it showed anything newer. */
 export const TERMS_VERSION = "1.3";
-/** The newest version this code knows, published or not. */
+/** The version a row without the consent column counts as. */
 export const NEWEST_TERMS_VERSION = TERMS_1_4;
 const SITE = "https://push.devcyjoon.tech";
 
@@ -25,7 +26,8 @@ const FIXED: ReadonlyArray<Release> = [
 const releases = (env: CoreEnv): ReadonlyArray<Release> => {
   // A value that is not a date counts as unset: 1.3 stays the current text, and GET /legal shows it.
   const day = publication14(env);
-  return day ? [...FIXED, { version: NEWEST_TERMS_VERSION, ...day }] : FIXED;
+  const next = publication15(env);
+  return [...FIXED, ...(day ? [{ version: TERMS_1_4, ...day }] : []), ...(next ? [{ version: TERMS_1_5, ...next }] : [])];
 };
 
 const published = (env: CoreEnv, now: Date): ReadonlyArray<Release> =>
@@ -55,21 +57,26 @@ export const agreedTermsVersion = (sent: unknown, env: CoreEnv, now: Date): stri
   return typeof version === "string" && termsAcceptable(version, env, now) ? version : null;
 };
 
+const pageUrl = (env: CoreEnv, path: string, version: string, lang: Lang): string =>
+  `${(env.LEGAL_SITE || SITE).replace(/\/+$/, "")}/${path}/${version}${lang === "en" ? "?lang=en" : ""}`;
+
 /** The current documents for GET /api/v1/legal. */
-export const legalDocuments = (env: CoreEnv, now: Date) => {
+export const legalDocuments = (env: CoreEnv, now: Date, lang: Lang) => {
   const list = published(env, now);
   const current = newestOf(list);
   const document = (path: string, release: Release) =>
-    ({ version: release.version, effectiveOn: release.effectiveOn, url: `${SITE}/${path}/${release.version}` });
+    ({ version: release.version, effectiveOn: release.effectiveOn, url: pageUrl(env, path, release.version, lang) });
   // The paid terms did not change in 1.4.
   const paid = FIXED.at(-1) ?? FIXED[0];
-  // 1.1 has no page of its own, so 1.3 names no previous version.
-  const before = list.find((release) => release.version === TERMS_VERSION);
+  // Of the published versions other than the current one that are 1.3 or newer and already in force, the newest.
+  // 1.1 has no page of its own, so when none of those is in force, 1.3 names no previous version.
+  const inForce = list.filter((release) => release !== current && compareVersions(release.version, TERMS_VERSION) >= 0 && startOf(release.effectiveOn) <= now.getTime());
+  const before = inForce.length > 0 ? newestOf(inForce) : list.find((release) => release.version === TERMS_VERSION);
   const previous = before && before !== current && startOf(current.effectiveOn) > now.getTime() ? {
     version: before.version,
     effectiveOn: before.effectiveOn,
-    termsOfServiceUrl: `${SITE}/terms/${before.version}`,
-    privacyPolicyUrl: `${SITE}/privacy/${before.version}`,
+    termsOfServiceUrl: pageUrl(env, "terms", before.version, lang),
+    privacyPolicyUrl: pageUrl(env, "privacy", before.version, lang),
   } : null;
   return {
     version: current.version,

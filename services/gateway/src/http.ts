@@ -41,9 +41,9 @@ const userMessageOf = (code: string, details?: unknown): string => sentenceOf(co
 export type Lang = "ko" | "en";
 export const langOf = (acceptLanguage: string | null, userLocale: string | null | undefined): Lang => {
   const first = (acceptLanguage ?? "").split(",")[0]?.trim().toLowerCase() ?? "";
-  if (first.startsWith("en")) {return "en";}
   if (first.startsWith("ko")) {return "ko";}
-  return (userLocale ?? "").toLowerCase().startsWith("en") ? "en" : "ko";
+  if (first === "" || first.startsWith("*")) {return (userLocale ?? "").toLowerCase().startsWith("en") ? "en" : "ko";}
+  return "en";
 };
 const localeOfRequest = new WeakMap<Request, string>();
 export const rememberLocale = (request: Request, locale: string): void => { localeOfRequest.set(request, locale); };
@@ -80,11 +80,11 @@ const ALLOWED_ORIGINS = new Set([
 ]);
 const ALLOWED_HEADERS = new Set([
   "origin", "content-type", "accept", "authorization",
-  "idempotency-key", "last-event-id", "x-request-id", "x-csrf", "a2ui-version", "x-client-app",
+  "idempotency-key", "last-event-id", "x-request-id", "x-csrf", "a2ui-version", "x-client-app", "x-time-zone",
 ]);
 const PREFLIGHT_HEADERS = [
   "authorization", "content-type", "idempotency-key", "last-event-id", "x-request-id",
-  "x-client-app", "a2ui-version",
+  "x-client-app", "x-time-zone", "a2ui-version",
 ];
 
 export const USER_CACHE_CONTROL = "private, no-cache";

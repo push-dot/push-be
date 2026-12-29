@@ -3,10 +3,12 @@ import { HttpError, asBool, data, fieldError } from "../http.ts";
 import { enqueueIngestAfterSave } from "../jobs/ingest.ts";
 import { stopRuns } from "../stop-runs.ts";
 import { ts } from "../page.ts";
+import { isVersion, terms15Apply } from "../../../code-api/src/terms.ts";
 import { agreedTermsVersion, compareVersions, termsValid } from "../terms-versions.ts";
 import type { Ctx } from "../types.ts";
 import { readObject } from "./recruiting-shared.ts";
 import { join } from "./bot-access.ts";
+import { countryOf, saveCountry } from "./country.ts";
 import { errorForLog } from "../error-log.ts";
 import { isJsonObject } from "../json.ts";
 
@@ -21,12 +23,14 @@ export const CONVERSATION_MEMORY_VERSION = "1.0";
 const memory2Required = (env: Ctx["env"]): boolean => env.MEMORY_CONSENT_2_REQUIRED === "true";
 /** Stored when a client names no version: it did not say that it showed the current notice. The current one is ai_transfer_needs() in SQL. */
 const AI_TRANSFER_VERSION = "1.0";
+/** The notice that also names the time zone. It is shown to an account that terms 1.5 cover, and it is an offer: 2.0 stays good. */
+const AI_TRANSFER_2_1 = "2.1";
 /** The reference data text a client must have shown. */
 const REFERENCE_VERSION = "2.0";
 /** False means nobody is asked, nothing is turned on and an earlier agreement counts as off (AI: store_jobs.py). The 2.0 text promises that no sentence of a document is stored or used. */
 const REFERENCE_AVAILABLE: boolean = false;
 const REQUIRED = ["age14", "serviceTerms", "privacy"] as const;
-const SELECT = "SELECT reference_data, updated_at, terms_version, age14_at, service_terms_at, privacy_at, marketing, marketing_at, ai_transfer_version, ai_transfer_at, conversation_memory, conversation_memory_at, conversation_memory_version, ai_transfer_needs(ai_transfer_version) AS ai_transfer_needs, reference_version, reference_at, reference_cancelled_at FROM user_consents WHERE user_id = $1";
+const SELECT = "SELECT reference_data, updated_at, terms_version, age14_at, service_terms_at, privacy_at, marketing, marketing_at, ai_transfer_version, ai_transfer_at, ai_transfer_declined_version, conversation_memory, conversation_memory_at, conversation_memory_version, ai_transfer_needs(ai_transfer_version) AS ai_transfer_needs, reference_version, reference_at, reference_cancelled_at FROM user_consents WHERE user_id = $1";
 const MEMORY_UPSERT = "INSERT INTO user_consents (user_id, conversation_memory, conversation_memory_at, conversation_memory_version) "
   + "VALUES ($1, $2::boolean, $3::timestamptz, $4::text) ON CONFLICT (user_id) DO UPDATE SET "
   + "conversation_memory = EXCLUDED.conversation_memory, conversation_memory_at = EXCLUDED.conversation_memory_at, "
@@ -40,12 +44,17 @@ const REFERENCE_UPSERT = "INSERT INTO user_consents (user_id, reference_data, up
   + "reference_version = COALESCE(EXCLUDED.reference_version, user_consents.reference_version), "
   + "reference_at = COALESCE(EXCLUDED.reference_at, user_consents.reference_at)";
 const AI_TRANSFER_GRANT = "INSERT INTO user_consents (user_id, ai_transfer_version, ai_transfer_at) VALUES ($1,$2,$3) "
-  + "ON CONFLICT (user_id) DO UPDATE SET ai_transfer_version = EXCLUDED.ai_transfer_version, ai_transfer_at = EXCLUDED.ai_transfer_at "
+  + "ON CONFLICT (user_id) DO UPDATE SET ai_transfer_version = EXCLUDED.ai_transfer_version, ai_transfer_at = EXCLUDED.ai_transfer_at, "
+  + "ai_transfer_declined_version = NULL, ai_transfer_declined_at = NULL "
   // An older app never replaces an agreement to the current notice.
   + "WHERE user_consents.ai_transfer_at IS NULL OR ai_transfer_needs(user_consents.ai_transfer_version) IS NOT NULL "
   + "OR ai_transfer_needs(EXCLUDED.ai_transfer_version) IS NULL";
 const AI_TRANSFER_CLEAR = "INSERT INTO user_consents (user_id, ai_transfer_version, ai_transfer_at) VALUES ($1,NULL,NULL) "
-  + "ON CONFLICT (user_id) DO UPDATE SET ai_transfer_version = NULL, ai_transfer_at = NULL";
+  + "ON CONFLICT (user_id) DO UPDATE SET ai_transfer_version = NULL, ai_transfer_at = NULL, "
+  + "ai_transfer_declined_version = NULL, ai_transfer_declined_at = NULL";
+// Only an agreement in force can have a later text declined. The agreement itself is not touched.
+const AI_TRANSFER_DECLINE = "UPDATE user_consents SET ai_transfer_declined_version = $2, ai_transfer_declined_at = $3::timestamptz "
+  + "WHERE user_id = $1 AND ai_transfer_at IS NOT NULL";
 const MARKETING_UPSERT = "INSERT INTO user_consents (user_id, reference_data, updated_at, marketing, marketing_at) "
   + "VALUES ($1::uuid, false, $2::timestamptz, $3::boolean, $2::timestamptz) "
   + "ON CONFLICT (user_id) DO UPDATE SET marketing = $3::boolean, marketing_at = $2::timestamptz";
@@ -94,11 +103,22 @@ const textOrNull = (value: unknown): string | null => (value === null || value =
 /** Whether the user confirmed the current notice. */
 const transferValid = (row: Row | null): boolean => ts(row?.ai_transfer_at) !== null && row?.ai_transfer_needs === null;
 
-const aiTransferOf = (row: Row | null) => ({
-  version: textOrNull(row?.ai_transfer_version),
-  at: ts(row?.ai_transfer_at),
-  aiTransferValid: transferValid(row),
-});
+/** Whether the stored agreement is to an older text than this one. Employer texts have no number and are never older. */
+const agreedOlderThan = (row: Row | null, version: string): boolean => {
+  const stored = textOrNull(row?.ai_transfer_version);
+  return transferValid(row) && stored !== null && isVersion(stored) && compareVersions(stored, version) < 0;
+};
+
+const aiTransferOf = (row: Row | null, ctx: Ctx) => {
+  const covered = terms15Apply(textOrNull(row?.age14_at) === null ? null : textOrNull(row?.terms_version), ctx.env, ctx.now);
+  return {
+    version: textOrNull(row?.ai_transfer_version),
+    at: ts(row?.ai_transfer_at),
+    aiTransferValid: transferValid(row),
+    noticeVersion: covered ? AI_TRANSFER_2_1 : "2.0",
+    updateOffered: covered && agreedOlderThan(row, AI_TRANSFER_2_1) && textOrNull(row?.ai_transfer_declined_version) !== AI_TRANSFER_2_1,
+  };
+};
 
 const referenceOf = (row: Row | null) => ({
   available: REFERENCE_AVAILABLE,
@@ -122,7 +142,7 @@ const view = (row: Row | null, ctx: Ctx) => ({
   updatedAt: ts(row?.updated_at),
   referenceConsent: referenceOf(row),
   terms: termsOf(row, ctx),
-  aiTransfer: aiTransferOf(row),
+  aiTransfer: aiTransferOf(row, ctx),
   conversationMemory: memoryOf(ctx.env, row),
 });
 
@@ -151,7 +171,8 @@ const putConsents = async (ctx: Ctx): Promise<Response> => {
   const aiSet = "aiTransfer" in body;
   const memorySet = "conversationMemory" in body;
   const marketingSet = "marketing" in body;
-  if (!referenceSet && !aiSet && !memorySet && !marketingSet) {throw fieldError("referenceData", "must be a boolean");}
+  const declinedSet = "aiTransferDeclinedVersion" in body;
+  if (!referenceSet && !aiSet && !memorySet && !marketingSet && !declinedSet) {throw fieldError("referenceData", "must be a boolean");}
   if (referenceSet && typeof body.referenceData !== "boolean") {throw fieldError("referenceData", "must be a boolean");}
   if (aiSet && typeof body.aiTransfer !== "boolean") {throw fieldError("aiTransfer", "must be a boolean");}
   if (memorySet && typeof body.conversationMemory !== "boolean") {throw fieldError("conversationMemory", "must be a boolean");}
@@ -171,6 +192,9 @@ const putConsents = async (ctx: Ctx): Promise<Response> => {
   // An older app sends only referenceData: true for the AI overseas transfer, so it still grants it.
   const grantAi = aiSet ? body.aiTransfer === true : body.referenceData === true;
   if (aiVersion !== undefined && !grantAi) {throw fieldError("aiTransferVersion", "send it only with aiTransfer true");}
+  if (declinedSet && (body.aiTransferDeclinedVersion !== AI_TRANSFER_2_1 || aiSet || referenceSet)) {
+    throw fieldError("aiTransferDeclinedVersion", "must be 2.1, without aiTransfer or referenceData");
+  }
   const now = ctx.now.toISOString();
   // referenceData true without the version is an older app that means the AI transfer only.
   if (referenceSet && (body.referenceData !== true || (REFERENCE_AVAILABLE && referenceVersion === REFERENCE_VERSION))) {
@@ -181,12 +205,17 @@ const putConsents = async (ctx: Ctx): Promise<Response> => {
   }
   if (grantAi) {
     const before = await load(ctx);
-    await query(ctx.deps.query, AI_TRANSFER_GRANT, [ctx.user.id, typeof aiVersion === "string" ? aiVersion : AI_TRANSFER_VERSION, now]);
+    const sent = typeof aiVersion === "string" ? aiVersion : AI_TRANSFER_VERSION;
+    // An app with an older text never replaces an agreement to a newer one.
+    const stored = textOrNull(before?.ai_transfer_version);
+    const older = transferValid(before) && stored !== null && isVersion(stored) && isVersion(sent) && compareVersions(sent, stored) < 0;
+    if (!older) {await query(ctx.deps.query, AI_TRANSFER_GRANT, [ctx.user.id, sent, now]);}
     if (!transferValid(before) && transferValid(await load(ctx))) {await readScansNow(ctx);}
   } else if (aiSet) {
     await query(ctx.deps.query, AI_TRANSFER_CLEAR, [ctx.user.id]);
     await stopRuns(ctx);
   }
+  if (declinedSet) {await query(ctx.deps.query, AI_TRANSFER_DECLINE, [ctx.user.id, AI_TRANSFER_2_1, now]);}
   if (typeof body.conversationMemory === "boolean") {
     await query(ctx.deps.query, MEMORY_UPSERT, [ctx.user.id, body.conversationMemory, now, typeof memoryVersion === "string" ? memoryVersion : CONVERSATION_MEMORY_VERSION]);
     if (!body.conversationMemory) {await query(ctx.deps.query, MEMORY_CLEAR, [ctx.user.id]);}
@@ -218,7 +247,7 @@ const joinWithTerms = async (ctx: Ctx, agreed: string | null) => {
 
 const putTerms = async (ctx: Ctx): Promise<Response> => {
   const body = await readObject(ctx.request);
-  const allowed = new Set(["age14", "serviceTerms", "privacy", "marketing", "termsVersion", "joinBot"]);
+  const allowed = new Set(["age14", "serviceTerms", "privacy", "marketing", "termsVersion", "joinBot", "country"]);
   for (const key of Object.keys(body)) {
     if (!allowed.has(key)) {throw new HttpError(400, "VALIDATION_ERROR", "invalid request body");}
   }
@@ -237,6 +266,8 @@ const putTerms = async (ctx: Ctx): Promise<Response> => {
   const marketingSet = "marketing" in body;
   if (marketingSet && typeof body.marketing !== "boolean") {throw fieldError("marketing", "must be a boolean");}
   if (body.joinBot !== undefined && typeof body.joinBot !== "boolean") {throw fieldError("joinBot", "must be a boolean");}
+  if ("country" in body && version === null) {throw fieldError("country", "send it with the required terms");}
+  const country = "country" in body ? await countryOf(ctx, body.country, version) : null;
   if (!agree && !marketingSet) {throw new HttpError(400, "VALIDATION_ERROR", "request body required");}
   const now = ctx.now.toISOString();
   const marketing = marketingSet ? body.marketing : false;
@@ -253,6 +284,7 @@ const putTerms = async (ctx: Ctx): Promise<Response> => {
   if (!replaced) {
     await query(ctx.deps.query, TERMS_UPSERT, [ctx.user.id, now, agree, version, marketingSet, marketing]);
   }
+  if (country !== null) {await saveCountry(ctx, country);}
   if (marketingSet) {
     await query(ctx.deps.query, MARKETING_EVENT, [crypto.randomUUID(), ctx.user.id, body.marketing, "terms", now]);
   }

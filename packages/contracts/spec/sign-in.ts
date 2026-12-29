@@ -233,7 +233,7 @@ export const routes: Array<Route> = [
     tag: "auth",
     summary: "Send a personal phone code",
     auth: "optional",
-    description: "E.164 phone. Stores a hashed 6-digit code. Resend cooldown defaults to 168 seconds (429 RATE_LIMITED, details.retryAfterSec). 503 NOT_CONFIGURED unless PHONE_SMS_MODE=log and APP_ENV=development, or a test sender is injected. The code is never in the response. Employer sessions are 403.",
+    description: "E.164 phone. 422 PHONE_COUNTRY_UNSUPPORTED for a number outside +82. Stores a hashed 6-digit code. Resend cooldown defaults to 168 seconds (429 RATE_LIMITED, details.retryAfterSec). 503 NOT_CONFIGURED unless PHONE_SMS_MODE=log and APP_ENV=development, or a test sender is injected. The code is never in the response. Employer sessions are 403.",
     body: body(obj({ phone: { type: "string", pattern: String.raw`^\+[1-9]\d{7,14}$` } }, ["phone"])),
     responses: { 202: ok(obj({ cooldownSeconds: int, expiresAt: dateTime }), "Accepted") },
   }),

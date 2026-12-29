@@ -59,6 +59,16 @@ const COMPANY_GRANTS = "SELECT reference_id, amount_micro_credits FROM billing_l
 const EMPLOYER_TIERS = ["BASIC", "PRO", "ULTRA"];
 const tiersUpTo = (plan: string): Array<string> => EMPLOYER_TIERS.slice(0, EMPLOYER_TIERS.indexOf(plan) + 1);
 export const monthKey = (now: Date): string => "monthly:" + now.toISOString().slice(0, 7);
+
+// A deleted account is purged after 30 days, so one deleted on the 1st can sign up again on the 31st of the same month.
+// An account without a phone that is made on a 31st therefore starts with the credits of the next month.
+const freeMonth = async (q: Query, userId: string, now: Date): Promise<string> => {
+  if (now.getUTCDate() !== 31) {return monthKey(now);}
+  const made = await one(q, "SELECT 1 AS made FROM users WHERE id = $1 AND phone IS NULL AND created_at >= $2::timestamptz",
+    [userId, `${now.toISOString().slice(0, 10)}T00:00:00Z`]);
+  return made ? monthKey(new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1))) : monthKey(now);
+};
+
 export const periodKey = (subscriptionId: string, start: Date): string => `period:${subscriptionId}:${Math.floor(start.getTime() / 1000)}`;
 
 /**
@@ -75,7 +85,7 @@ export const ensureMonthlyGrant = async (
   const plan = input.plan?.trim() || (input.audience === "PERSONAL" ? "FREE" : "");
   const amount = grantMicro(input.audience, plan);
   if (amount <= 0) {return;}
-  const month = monthKey(input.now);
+  const month = input.audience === "PERSONAL" ? await freeMonth(q, input.ownerId, input.now) : monthKey(input.now);
   if (input.audience === "PERSONAL") {
     const store = await currentStore(q, input.ownerId, input.now);
     if (store?.live === true) {
@@ -169,7 +179,7 @@ export const monthGranted = async (
   const plan = input.plan?.trim() || (input.audience === "PERSONAL" ? "FREE" : "");
   const amount = grantMicro(input.audience, plan);
   if (amount <= 0) {return true;}
-  const month = monthKey(input.now);
+  const month = input.audience === "PERSONAL" ? await freeMonth(q, input.ownerId, input.now) : monthKey(input.now);
   if (input.audience === "PERSONAL") {
     const store = await currentStore(q, input.ownerId, input.now);
     if (store?.live === true) {

@@ -187,25 +187,34 @@ interface ConsentPut {
   referenceDataVersion?: string;
   aiTransfer?: boolean;
   aiTransferVersion?: string;
+  aiTransferDeclinedVersion?: string;
+}
+
+interface TransferView {
+  version: string | null;
+  at: string | null;
+  aiTransferValid: boolean;
+  noticeVersion: string;
+  updateOffered: boolean;
 }
 
 interface ConsentReply {
   data: {
     referenceData: boolean;
     referenceConsent: { available: boolean; version: string | null; askAgain: boolean };
-    aiTransfer: { version: string | null; aiTransferValid: boolean };
+    aiTransfer: TransferView;
   };
   error: { details: { field: string } };
 }
 
 /** Reads the consents of a user, or changes them first when a body is given. */
-const consents = async (user: string, body?: ConsentPut): Promise<{ status: number; body: ConsentReply }> => {
+const consents = async (user: string, body?: ConsentPut, settings: CoreEnv = env, now = NOW): Promise<{ status: number; body: ConsentReply }> => {
   resetLimits();
   const res = await handle(new Request("https://core.example/api/v1/me/consents", {
     method: body ? "PUT" : "GET",
     headers: { authorization: "Bearer consent-test", "content-type": "application/json" },
     body: body && JSON.stringify(body),
-  }), env, { query: dbFor(user), now: () => new Date(NOW), fetch: async () => new Response("{}") });
+  }), settings, { query: dbFor(user), now: () => new Date(now), fetch: async () => new Response("{}") });
   const reply: ConsentReply = await res.json();
   return { status: res.status, body: reply };
 };
@@ -307,4 +316,136 @@ test("every agreement and withdrawal keeps its version and time, and access read
 
   await pg.query("DELETE FROM users WHERE id = $1::uuid", [user]);
   assert.deepEqual(await events("AI_TRANSFER"), []);
+});
+
+const KOREAN_TODAY = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Asia/Seoul", year: "numeric", month: "2-digit", day: "2-digit",
+}).format(new Date());
+const COVERED: CoreEnv = { APP_ENV: "production", TERMS_1_5_PUBLISHED_ON: KOREAN_TODAY };
+const NOON = `${KOREAN_TODAY}T03:00:00.000Z`;
+
+const person = async (termsVersion: string): Promise<string> => {
+  const user = crypto.randomUUID();
+  await pg!.query(
+    "INSERT INTO users (id, provider, provider_subject, display_name, plan, created_at) VALUES ($1::uuid, 'test', $1::uuid::text, 'notice fixture', 'FREE', $2::timestamptz)",
+    [user, EARLIER]);
+  await pg!.query(
+    `INSERT INTO user_consents (user_id, reference_data, updated_at, terms_version, age14_at, service_terms_at, privacy_at)
+     VALUES ($1::uuid, false, $2::timestamptz, $3, $2::timestamptz, $2::timestamptz, $2::timestamptz)`,
+    [user, EARLIER, termsVersion]);
+  return user;
+};
+
+const show = async (user: string, settings: CoreEnv, body?: ConsentPut): Promise<TransferView> => {
+  const res = await consents(user, body, settings, NOON);
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  return res.body.data.aiTransfer;
+};
+
+const transferRow = async (user: string) => (await pg!.query(
+  "SELECT ai_transfer_version, ai_transfer_at, ai_transfer_declined_version FROM user_consents WHERE user_id = $1::uuid",
+  [user])).rows[0];
+
+const offerStaysOff = (seen: TransferView) => {
+  assert.equal(seen.noticeVersion, "2.0");
+  assert.equal(seen.updateOffered, false);
+};
+
+test("terms 1.5 offers the AI transfer text 2.1 once, and an older text never replaces it", async (t) => {
+  if (!pg) {return t.skip("set BILLING_PG_URL to a migrated Postgres");}
+  const made: Array<string> = [];
+  try {
+    const on14 = await person("1.4");
+    made.push(on14);
+    const oldTerms = await show(on14, COVERED, { aiTransfer: true, aiTransferVersion: "2.0" });
+    assert.equal(oldTerms.noticeVersion, "2.0");
+    assert.equal(oldTerms.updateOffered, false);
+
+    const user = await person("1.5");
+    made.push(user);
+    const offered = await show(user, COVERED, { aiTransfer: true, aiTransferVersion: "2.0" });
+    assert.equal(offered.noticeVersion, "2.1");
+    assert.equal(offered.updateOffered, true);
+    assert.equal(offered.aiTransferValid, true);
+    assert.equal(offered.version, "2.0");
+
+    const declined = await show(user, COVERED, { aiTransferDeclinedVersion: "2.1" });
+    assert.equal(declined.updateOffered, false);
+    assert.equal(declined.version, "2.0");
+    assert.equal(declined.aiTransferValid, true);
+    assert.equal(declined.at, offered.at);
+
+    const agreed = await show(user, COVERED, { aiTransfer: true, aiTransferVersion: "2.1" });
+    assert.equal(agreed.version, "2.1");
+    assert.equal(agreed.updateOffered, false);
+    assert.equal((await transferRow(user)).ai_transfer_declined_version, null);
+
+    const sentOld = await show(user, COVERED, { aiTransfer: true, aiTransferVersion: "2.0" });
+    const sentPlain = await show(user, COVERED, { aiTransfer: true });
+    assert.equal(sentOld.version, "2.1");
+    assert.equal(sentPlain.version, "2.1");
+    assert.equal(sentOld.at, agreed.at);
+    assert.equal(sentPlain.at, agreed.at);
+
+    await show(user, COVERED, { aiTransfer: false });
+    const renewed = await show(user, COVERED, { aiTransfer: true, aiTransferVersion: "2.0" });
+    assert.equal(renewed.version, "2.0");
+    assert.equal(renewed.updateOffered, true);
+
+    const held = await person("1.5");
+    made.push(held);
+    await show(held, COVERED, { aiTransfer: true, aiTransferVersion: "2.0" });
+    for (const body of [{ aiTransferDeclinedVersion: "3.0" }, { aiTransferDeclinedVersion: "2.1", aiTransfer: true }] as const) {
+      const before = await transferRow(held);
+      const res = await consents(held, body, COVERED, NOON);
+      assert.equal(res.status, 400, JSON.stringify(res.body));
+      assert.equal(res.body.error.details.field, "aiTransferDeclinedVersion");
+      assert.deepEqual(await transferRow(held), before);
+    }
+
+    const employer = await person("1.5");
+    made.push(employer);
+    const web = await show(employer, COVERED, { aiTransfer: true, aiTransferVersion: "web-employer-1.1" });
+    assert.equal(web.updateOffered, false);
+  } finally {
+    for (const user of made) {await pg.query("DELETE FROM users WHERE id = $1::uuid", [user]);}
+  }
+});
+
+test("without TERMS_1_5_PUBLISHED_ON the notice stays 2.0 and the update is not offered", async (t) => {
+  if (!pg) {return t.skip("set BILLING_PG_URL to a migrated Postgres");}
+  const made: Array<string> = [];
+  try {
+    const on14 = await person("1.4");
+    made.push(on14);
+    offerStaysOff(await show(on14, env, { aiTransfer: true, aiTransferVersion: "2.0" }));
+
+    const user = await person("1.5");
+    made.push(user);
+    const agreed20 = await show(user, env, { aiTransfer: true, aiTransferVersion: "2.0" });
+    offerStaysOff(agreed20);
+    offerStaysOff(await show(user, env, { aiTransferDeclinedVersion: "2.1" }));
+    const agreed21 = await show(user, env, { aiTransfer: true, aiTransferVersion: "2.1" });
+    offerStaysOff(agreed21);
+    offerStaysOff(await show(user, env, { aiTransfer: true, aiTransferVersion: "2.0" }));
+    offerStaysOff(await show(user, env, { aiTransfer: true }));
+    offerStaysOff(await show(user, env, { aiTransfer: false }));
+    offerStaysOff(await show(user, env, { aiTransfer: true, aiTransferVersion: "2.0" }));
+
+    const held = await person("1.5");
+    made.push(held);
+    await show(held, env, { aiTransfer: true, aiTransferVersion: "2.0" });
+    const refused = await consents(held, { aiTransferDeclinedVersion: "3.0" }, env, NOON);
+    assert.equal(refused.status, 400);
+    offerStaysOff((await consents(held, undefined, env, NOON)).body.data.aiTransfer);
+    const together = await consents(held, { aiTransferDeclinedVersion: "2.1", aiTransfer: true }, env, NOON);
+    assert.equal(together.status, 400);
+    offerStaysOff((await consents(held, undefined, env, NOON)).body.data.aiTransfer);
+
+    const employer = await person("1.5");
+    made.push(employer);
+    offerStaysOff(await show(employer, env, { aiTransfer: true, aiTransferVersion: "web-employer-1.1" }));
+  } finally {
+    for (const user of made) {await pg.query("DELETE FROM users WHERE id = $1::uuid", [user]);}
+  }
 });

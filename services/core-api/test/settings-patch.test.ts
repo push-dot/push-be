@@ -209,7 +209,7 @@ test("locale-only skips user_settings writes and an empty body returns current s
   assert.equal(settingsUpdates.length, 0);
 });
 
-test("an empty object, an unknown field and the stored values again write nothing", async () => {
+test("an empty object and an unknown field write nothing; the same locale is still saved", async () => {
   const writes: Array<string> = [];
   const query = authed([], async (sql) => {
     if (sql.includes("INSERT INTO user_settings")) {return empty;}
@@ -217,11 +217,15 @@ test("an empty object, an unknown field and the stored values again write nothin
     if (sql.includes("FROM user_settings s JOIN users")) {return { rows: [settingsRow(initialState())], rowCount: 1 };}
     return empty;
   });
-  for (const body of [{}, { somethingNew: true }, { notifyDeadline: true, locale: "ko", aiAccessMode: "AUTO" }]) {
+  const kept = () => writes.filter((sql) => !sql.includes("idempotency_keys") && !sql.includes("access_tokens"));
+  for (const body of [{}, { somethingNew: true }]) {
     resetLimits();
     assert.equal((await handle(patch(body), env(), deps(query))).status, 200, JSON.stringify(body));
   }
-  assert.deepEqual(writes.filter((sql) => !sql.includes("idempotency_keys") && !sql.includes("access_tokens")), []);
+  assert.deepEqual(kept(), []);
+  resetLimits();
+  assert.equal((await handle(patch({ notifyDeadline: true, locale: "ko", aiAccessMode: "AUTO" }), env(), deps(query))).status, 200);
+  assert.deepEqual(kept(), ["UPDATE users SET locale = $2, locale_chosen = true WHERE id = $1"]);
 });
 
 test("dynamic update drops legacy columns the schema does not have yet", async () => {
