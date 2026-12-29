@@ -45,7 +45,7 @@ def _outcome(result: object) -> str | None:
         return None
     if result.get("awaiting"):
         return "waiting"
-    return "done" if "operationId" in result else None
+    return "done" if "operationId" in result or result.get("silent") is True else None
 
 
 _notify_retries: set[asyncio.Task[object]] = set()
