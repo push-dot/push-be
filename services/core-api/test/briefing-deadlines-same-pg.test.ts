@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 
 import { BRIEFING_DEADLINES } from "../src/routes/notification-briefing.ts";
+import { SEOUL } from "../src/zone.ts";
 import { botsPg } from "../test-support/bots-pg.ts";
 import type { BotsPg, Person } from "../test-support/bots-pg.ts";
 
@@ -67,10 +68,11 @@ before(async () => {
 });
 after(async () => { await db?.close(); });
 
-const rows = async (sql: string): Promise<Array<string>> => (await db!.pg.query(sql, [DUE])).rows.map((row) => JSON.stringify(row)).sort();
+const rows = async (sql: string, params: Array<unknown>): Promise<Array<string>> =>
+  (await db!.pg.query(sql, params)).rows.map((row) => JSON.stringify(row)).sort();
 
 test("the deadline reminders are the rows the former statement gave", skip, async () => {
-  const [now, then] = [await rows(BRIEFING_DEADLINES), await rows(FORMER)];
+  const [now, then] = [await rows(BRIEFING_DEADLINES, [DUE, SEOUL]), await rows(FORMER, [DUE])];
   assert.ok(then.length > 15, `${then.length} rows`);
   assert.deepEqual(now, then);
 });

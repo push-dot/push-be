@@ -11,6 +11,7 @@ import { runEventTriggers } from "./event-wakeups.ts";
 import { routineJobOutcome } from "./routine-outcomes.ts";
 import { runProposedFollowups, runRoutines } from "./routine-runs.ts";
 import { switchedOff } from "../switches.ts";
+import { clockIn, SEOUL, zoneSql, zonesInUse } from "../zone.ts";
 import { claimedSend, CLAIM, runBriefings, utcDay, DAY_MS } from "./notification-briefing.ts";
 import { watchNotices, DUE_WATCH, runTaskReminders } from "./notification-watches.ts";
 
@@ -86,8 +87,10 @@ const claimed = (due: string): string => `WITH due AS (${due}), claimed AS (
 ) SELECT due.user_id, due.id, due.title FROM due JOIN claimed USING (dedupe_key)`;
 
 const DUE_DEADLINES = claimed(`SELECT b.user_id, p.id, p.title, 'deadline:' || b.user_id || ':' || p.id || ':' || $1 AS dedupe_key
-    FROM bookmarks b JOIN job_postings p ON p.id = b.posting_id LEFT JOIN user_settings s ON s.user_id = b.user_id
-    WHERE p.deadline = $1::date AND p.closed_at IS NULL AND ${companyStays("p.company_id")} AND COALESCE(s.notify_deadline, true)`);
+    FROM bookmarks b JOIN job_postings p ON p.id = b.posting_id JOIN users u ON u.id = b.user_id
+    LEFT JOIN user_settings s ON s.user_id = b.user_id
+    WHERE p.deadline = $1::date AND p.closed_at IS NULL AND ${companyStays("p.company_id")} AND COALESCE(s.notify_deadline, true)
+      AND ${zoneSql("u")} = $3`);
 
 const DUE_REMINDERS = claimed(`SELECT e.user_id, e.id, e.title, 'remind:' || e.id AS dedupe_key
     FROM calendar_events e LEFT JOIN user_settings s ON s.user_id = e.user_id
@@ -182,17 +185,24 @@ const runNotificationJobs = async (ctx: Ctx): Promise<Response> => {
   const nowIso = ctx.now.toISOString();
   // The briefing claims its postings' deadline keys first, so the deadline step below cannot push them again.
   let briefings = 0;
+  let zones = [SEOUL];
   try {
-    briefings = await runBriefings(ctx);
+    zones = await zonesInUse(ctx.deps.query);
+    briefings = await runBriefings(ctx, zones);
   } catch (error) {
     console.error(JSON.stringify({ briefingError: errorForLog(error) }));
   }
-  const deadlineDay = utcDay(ctx.now, 3);
   const lookback = new Date(ctx.now.getTime() - 2 * DAY_MS).toISOString();
-  const deadlines = await claimAndSend(ctx, async (q) => (await query(q, DUE_DEADLINES, [deadlineDay, nowIso])).rows.map((row) => {
-    const title = String(row.title ?? "");
-    return { userId: String(row.user_id), type: "DEADLINE", title, body: title, target: { kind: "posting", id: String(row.id) } };
-  }));
+  let deadlines = 0;
+  for (const zone of zones) {
+    const clock = clockIn(ctx.now, zone);
+    if (zone !== SEOUL && clock.getUTCHours() < 8) {continue;}
+    const deadlineDay = zone === SEOUL ? utcDay(ctx.now, 3) : utcDay(clock, 3);
+    deadlines += await claimAndSend(ctx, async (q) => (await query(q, DUE_DEADLINES, [deadlineDay, nowIso, zone])).rows.map((row) => {
+      const title = String(row.title ?? "");
+      return { userId: String(row.user_id), type: "DEADLINE", title, body: title, target: { kind: "posting", id: String(row.id) } };
+    }));
+  }
   const reminders = await claimAndSend(ctx, async (q) => (await query(q, DUE_REMINDERS, [nowIso, nowIso, lookback])).rows.map((row) => (
     { userId: String(row.user_id), type: "DEADLINE", title: String(row.title ?? ""), body: "", target: { kind: "calendar", id: String(row.id) } }
   )));

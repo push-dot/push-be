@@ -57,6 +57,17 @@ const routineRow = (overrides: Row = {}): Row => ({
 
 const slotAt = (iso: string) => routineSlot("look_around", 720, new Date(iso));
 
+test("a New York morning slot is 08:15 there, and a Kolkata slot is 08:45", () => {
+  const ny = new Date("2027-01-11T13:15:00Z");
+  const nySlot = routineSlot("look_around", 720, ny, "America/New_York");
+  assert.equal(nySlot?.slotKey, "2027-01-11T08:15");
+  assert.equal(nySlot?.scheduledFor.toISOString(), ny.toISOString());
+  const kolkata = new Date("2027-01-11T03:15:00Z");
+  const kolkataSlot = routineSlot("look_around", 720, kolkata, "Asia/Kolkata");
+  assert.equal(kolkataSlot?.slotKey, "2027-01-11T08:45");
+  assert.equal(kolkataSlot?.scheduledFor.toISOString(), kolkata.toISOString());
+});
+
 test("look_around only has the 08:15 and 13:15 KST slots", () => {
   const at = slotAt;
   assert.equal(at("2026-12-19T08:00:00+09:00")?.slotKey, "2026-12-19T08:15");

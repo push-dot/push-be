@@ -1,6 +1,8 @@
 import { one, query } from "../db.ts";
 import type { Query, Row } from "../db.ts";
+import { errorForLog } from "../error-log.ts";
 import { uuid5Url } from "../http.ts";
+import { clockIn, dayStart, SEOUL, zoneSql } from "../zone.ts";
 import { kickAfterCommit } from "../jobs/enqueue.ts";
 import { queued, sendNotification } from "../push/notify.ts";
 import type { Ctx } from "../types.ts";
@@ -30,7 +32,8 @@ export const BRIEFING_DEADLINES = `SELECT x.user_id, p.id, p.title, p.id::text A
     LEFT JOIN LATERAL (
       SELECT id FROM conversations WHERE bot_id = pb.id ORDER BY created_at LIMIT 1
     ) c ON true
-    WHERE p.deadline = $1::date AND p.closed_at IS NULL AND ${companyStays("p.company_id")} AND COALESCE(s.notify_deadline, true)`;
+    WHERE p.deadline = $1::date AND p.closed_at IS NULL AND ${companyStays("p.company_id")} AND COALESCE(s.notify_deadline, true)
+      AND ${zoneSql("u")} = $2`;
 
 const BRIEFING_INTERVIEWS = `SELECT e.user_id, e.id, e.title, e.starts_at, e.id::text AS source_id,
       'calendar_event' AS source_kind, pb.id AS bot_id, c.id AS conversation_id
@@ -44,13 +47,12 @@ const BRIEFING_INTERVIEWS = `SELECT e.user_id, e.id, e.title, e.starts_at, e.id:
       SELECT id FROM conversations WHERE bot_id = pb.id ORDER BY created_at LIMIT 1
     ) c ON true
     WHERE u.deletion_requested_at IS NULL AND COALESCE(s.notify_deadline, true)
-      AND EXISTS (SELECT 1 FROM calendar_events src WHERE src.id = e.id)`;
+      AND EXISTS (SELECT 1 FROM calendar_events src WHERE src.id = e.id)
+      AND ${zoneSql("u")} = $3`;
 
-const KST_OFFSET_MS = 9 * 60 * 60 * 1000;
-
-const kstClock = (value: unknown): string => {
+const kstClock = (value: unknown, zone: string): string => {
   const at = value instanceof Date ? value : new Date(String(value));
-  return new Date(at.getTime() + KST_OFFSET_MS).toISOString().slice(11, 16);
+  return clockIn(at, zone).toISOString().slice(11, 16);
 };
 
 type BriefingFact = {
@@ -109,16 +111,15 @@ const briefingResultCard = (facts: ReadonlyArray<BriefingFact>): BriefingCard =>
   };
 };
 
-export const runBriefings = async (ctx: Ctx): Promise<number> => {
-  const kstNow = new Date(ctx.now.getTime() + KST_OFFSET_MS);
-  if (kstNow.getUTCHours() < 8) {return 0;}
-  const kstDay = utcDay(kstNow, 0);
-  const deadlineDay = utcDay(kstNow, 3);
-  const tomorrow = new Date(`${kstDay}T00:00:00+09:00`).getTime() + DAY_MS;
+const briefZone = async (ctx: Ctx, zone: string): Promise<number> => {
+  const clock = clockIn(ctx.now, zone);
+  if (clock.getUTCHours() < 8) {return 0;}
+  const day = utcDay(clock, 0);
+  const deadlineDay = utcDay(clock, 3);
   const nowIso = ctx.now.toISOString();
   const [deadlines, interviews] = await Promise.all([
-    query(ctx.deps.query, BRIEFING_DEADLINES, [deadlineDay]),
-    query(ctx.deps.query, BRIEFING_INTERVIEWS, [new Date(tomorrow).toISOString(), new Date(tomorrow + DAY_MS).toISOString()]),
+    query(ctx.deps.query, BRIEFING_DEADLINES, [deadlineDay, zone]),
+    query(ctx.deps.query, BRIEFING_INTERVIEWS, [dayStart(ctx.now, zone, 1).toISOString(), dayStart(ctx.now, zone, 2).toISOString(), zone]),
   ]);
   const byUser = new Map<string, Briefing>();
   const bucketFor = (row: Row): Briefing => {
@@ -143,7 +144,7 @@ export const runBriefings = async (ctx: Ctx): Promise<number> => {
     });
   }
   for (const row of interviews.rows) {
-    const title = `${kstClock(row.starts_at)} ${plainLine(String(row.title ?? ""))}`;
+    const title = `${kstClock(row.starts_at, zone)} ${plainLine(String(row.title ?? ""))}`;
     bucketFor(row).facts.push({
       sourceKind: "calendar_event",
       sourceId: String(row.source_id ?? row.id),
@@ -156,7 +157,7 @@ export const runBriefings = async (ctx: Ctx): Promise<number> => {
     const q = scoped.deps.query;
     let sent = 0;
     for (const [userId, briefing] of byUser) {
-      const claim = await one(q, CLAIM, [`briefing:${userId}:${kstDay}`, nowIso]);
+      const claim = await one(q, CLAIM, [`briefing:${userId}:${day}`, nowIso]);
       if (!claim) {continue;}
       const facts = await verifyBriefingSources(q, briefing.facts);
       if (facts.length === 0) {continue;}
@@ -175,7 +176,7 @@ export const runBriefings = async (ctx: Ctx): Promise<number> => {
       const items = facts.map((fact) => fact.title);
       const first = items[0] ?? "";
       if (briefing.conversationId) {
-        const jobId = await uuid5Url(`briefing:${userId}:${kstDay}`);
+        const jobId = await uuid5Url(`briefing:${userId}:${day}`);
         const messageId = await uuid5Url(`push:chat:${jobId}:assistant`);
         const card = briefingResultCard(facts);
         await query(q,
@@ -204,6 +205,18 @@ export const runBriefings = async (ctx: Ctx): Promise<number> => {
     }
     return sent;
   });
+};
+
+export const runBriefings = async (ctx: Ctx, zones: ReadonlyArray<string> = [SEOUL]): Promise<number> => {
+  let sent = 0;
+  for (const zone of zones) {
+    try {
+      sent += await briefZone(ctx, zone);
+    } catch (error) {
+      console.error(JSON.stringify({ briefingError: errorForLog(error) }));
+    }
+  }
+  return sent;
 };
 
 export const utcDay = (moment: Date, shiftDays: number): string => {

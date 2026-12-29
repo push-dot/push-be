@@ -325,7 +325,7 @@ test("the daily briefing groups a D-3 bookmark and tomorrow's interview into one
   assert.match(deadlineQuery.sql, /a\.stage IN \('DISCOVERED', 'PREPARING', 'READY'\)/);
   const interviewQuery = state.seen.find((call) => call.sql.includes("JOIN calendar_events"));
   assert.ok(interviewQuery);
-  assert.deepEqual(interviewQuery.params, ["2026-10-21T15:00:00.000Z", "2026-10-22T15:00:00.000Z"]);
+  assert.deepEqual(interviewQuery.params, ["2026-10-21T15:00:00.000Z", "2026-10-22T15:00:00.000Z", "Asia/Seoul"]);
   assert.match(interviewQuery.sql, /e\.type = 'INTERVIEW'/);
 });
 

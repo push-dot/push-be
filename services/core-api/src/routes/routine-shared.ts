@@ -2,6 +2,7 @@ import { recordAuditEvent } from "../audit.ts";
 import { one } from "../db.ts";
 import { HttpError, uuid5Url } from "../http.ts";
 import type { Ctx } from "../types.ts";
+import { clockIn, momentOf, SEOUL } from "../zone.ts";
 
 const ROUTINE_INTERVALS = [240, 720, 1440] as const;
 export const ROUTINE_KINDS = ["look_around", "check"] as const;
@@ -27,25 +28,22 @@ export const routineKindOf = (value: string): RoutineKind => {
 export const isInterval = (value: number): value is Interval =>
   (ROUTINE_INTERVALS as ReadonlyArray<number>).includes(value);
 export const kstDay = (now: Date): string => new Date(now.getTime() + KST_OFFSET_MS).toISOString().slice(0, 10);
-const kstMinutes = (now: Date): number => {
-  const kst = new Date(now.getTime() + KST_OFFSET_MS);
-  return kst.getUTCHours() * 60 + kst.getUTCMinutes();
-};
 
 type Slot = { slotKey: string; scheduledFor: Date };
 
 /** Slots are anchored to the hourly cron's minute, so a :15 run is never late. */
-export const routineSlot = (kind: RoutineKind, intervalMinutes: number, now: Date): Slot | null => {
-  const kst = new Date(now.getTime() + KST_OFFSET_MS);
-  const minutes = kstMinutes(now);
+export const routineSlot = (kind: RoutineKind, intervalMinutes: number, now: Date, zone = SEOUL): Slot | null => {
+  const clock = clockIn(now, zone);
+  const minutes = clock.getUTCHours() * 60 + clock.getUTCMinutes();
+  const slotMinute = (CRON_MINUTE + clock.getUTCMinutes() - now.getUTCMinutes() + 60) % 60;
   let slots: Array<number>;
   if (kind === "look_around") {
     // O-141: only 08:00 and 13:00 KST. The cron fires at :15.
-    slots = [8 * 60 + CRON_MINUTE, 13 * 60 + CRON_MINUTE];
+    slots = [8 * 60 + slotMinute, 13 * 60 + slotMinute];
   } else {
     const interval = isInterval(intervalMinutes) ? intervalMinutes : 1440;
     slots = [];
-    for (let at = CRON_MINUTE; at < 24 * 60; at += interval) {slots.push(at);}
+    for (let at = slotMinute; at < 24 * 60; at += interval) {slots.push(at);}
   }
   const due = slots.filter((at) => at <= minutes).pop();
   // A caller may run at the top of the hour (08:00) before the cron's :15 slot.
@@ -54,12 +52,12 @@ export const routineSlot = (kind: RoutineKind, intervalMinutes: number, now: Dat
   const upcoming = slots.find((at) => at > minutes);
   const picked = upcoming !== undefined && upcoming - minutes <= CRON_MINUTE ? upcoming : due;
   if (picked === undefined) {return null;}
-  const day = kst.toISOString().slice(0, 10);
+  const day = clock.toISOString().slice(0, 10);
   const hour = Math.floor(picked / 60);
   const minute = picked % 60;
-  const scheduledFor = new Date(Date.UTC(
-    kst.getUTCFullYear(), kst.getUTCMonth(), kst.getUTCDate(), hour, minute,
-  ) - KST_OFFSET_MS);
+  const scheduledFor = momentOf(new Date(Date.UTC(
+    clock.getUTCFullYear(), clock.getUTCMonth(), clock.getUTCDate(), hour, minute,
+  )), zone);
   const slotKey = `${day}T${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
   return { slotKey, scheduledFor };
 };

@@ -11,6 +11,7 @@ import type { EventService } from "./event-triggers.ts";
 import { serviceConnected, serviceFeature, serviceState } from "./service-registry.ts";
 import type { ServiceState } from "./service-registry.ts";
 import { outside } from "../outside.ts";
+import { dayStart, zoneOf } from "../zone.ts";
 import {
   consumeCheckBudget,
   enqueueRoutineTurn,
@@ -83,9 +84,9 @@ const eventCandidates = async (
     }));
   }
   if (service === "INTERNAL" && eventType === "INTERVIEW") {
-    const kst = new Date(ctx.now.getTime() + KST_OFFSET_MS);
-    const start = new Date(Date.parse(`${kst.toISOString().slice(0, 10)}T00:00:00+09:00`) + DAY_MS);
-    const end = new Date(start.getTime() + DAY_MS);
+    const zone = await zoneOf(ctx.deps.query, userId);
+    const start = dayStart(ctx.now, zone, 1);
+    const end = dayStart(ctx.now, zone, 2);
     const rows = await query(ctx.deps.query,
       `SELECT id, title, starts_at FROM calendar_events
        WHERE user_id = $1 AND type = 'INTERVIEW'

@@ -5,6 +5,7 @@ import { termsSql } from "../switches.ts";
 import type { Ctx } from "../types.ts";
 import { asJsonObject } from "../json.ts";
 import { errorForLog } from "../error-log.ts";
+import { SEOUL, zoneSql } from "../zone.ts";
 import { routineKindOf, routineSlot } from "./routine-shared.ts";
 import { insertWakeup, threadFor, consumeCheckBudget, enqueueRoutineTurn, refundCheckBudget, dbNow } from "./routine-turns.ts";
 import { candidatesFor, recentLines, routinePrompt } from "./routine-prompt.ts";
@@ -19,7 +20,8 @@ const runRoutine = async (
   dbTime: Date,
 ): Promise<boolean> => {
   const kind = routineKindOf(String(routine.kind));
-  const slot = routineSlot(kind, Number(routine.interval_minutes), now);
+  const zone = String(routine.zone ?? SEOUL);
+  const slot = routineSlot(kind, Number(routine.interval_minutes), now, zone);
   if (!slot) {return false;}
   const routineId = String(routine.id);
   const userId = String(routine.user_id);
@@ -39,7 +41,7 @@ const runRoutine = async (
     });
     return false;
   }
-  const candidates = await candidatesFor(ctx, userId, now);
+  const candidates = await candidatesFor(ctx, userId, now, zone);
   if (candidates.length === 0) {
     await insertWakeup(ctx, {
       ...base, status: "SKIPPED", reason: "no_candidates", modelCalled: false,
@@ -95,7 +97,7 @@ export const runRoutines = async (ctx: Ctx): Promise<number> => {
   const now = ctx.now;
   const dbTime = await dbNow(ctx);
   const rows = await query(ctx.deps.query,
-    `SELECT r.*, u.plan AS plan FROM bot_routines r
+    `SELECT r.*, u.plan AS plan, ${zoneSql("u")} AS zone FROM bot_routines r
      JOIN users u ON u.id = r.user_id AND u.deletion_requested_at IS NULL
      WHERE r.enabled AND ${termsSql(ctx.env, ctx.now, "r.user_id")}`, []);
   let queued = 0;

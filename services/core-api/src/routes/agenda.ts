@@ -9,6 +9,7 @@ import { VAULT_KINDS } from "../vault/guards.ts";
 import { vaultFrame } from "./vault-requests.ts";
 import { langOf } from "../reply-lang.ts";
 import type { Lang } from "../reply-lang.ts";
+import { dayStart, SEOUL, zoneOf } from "../zone.ts";
 import { companyStays } from "./recruiting-shared.ts";
 
 const SECTIONS = ["needs_me", "in_progress", "done_today"] as const;
@@ -19,8 +20,6 @@ type Cursor = { createdAt: string; id: string } | null;
 
 const PREVIEW = 5;
 const LIMIT_DEFAULT = 20;
-const KST_OFFSET_MS = 9 * 3_600_000;
-const DAY_MS = 24 * 3_600_000;
 
 const OUTCOMES = new Map([
   ["SUCCEEDED", "succeeded"],
@@ -91,7 +90,7 @@ const UNCHECKED_CHECKS = `SELECT a.id, k.key, a.updated_at
 // casts source_id, after a form check, so that it can use the primary key of job_postings.
 const SUGGESTION_OPEN = `NOT COALESCE(
       (bot_suggestions.item_key ~ ':[0-9]{4}-[0-9]{2}-[0-9]{2}$'
-        AND right(bot_suggestions.item_key, 10) < to_char($3::timestamptz AT TIME ZONE 'Asia/Seoul', 'YYYY-MM-DD'))
+        AND right(bot_suggestions.item_key, 10) < to_char(($3::timestamptz AT TIME ZONE 'Asia/Seoul') - CASE WHEN bot_suggestions.item_key LIKE 'interview:%' THEN interval '1 day' ELSE interval '0 days' END, 'YYYY-MM-DD'))
       OR (bot_suggestions.source_kind = 'calendar_event' AND NOT EXISTS (SELECT 1 FROM calendar_events e
         WHERE e.user_id = bot_suggestions.user_id AND e.id::text = bot_suggestions.source_id
           AND COALESCE(e.ends_at, e.starts_at) > $3::timestamptz))
@@ -157,11 +156,10 @@ const COUNTS = `SELECT
      + (SELECT count(*) FROM operations WHERE user_id = $1 AND status = 'SUCCEEDED'
         AND updated_at >= $4::timestamptz AND updated_at < $5::timestamptz AND type <> 'CHAT_MESSAGE'))::int AS done_today`;
 
-export const kstDayBounds = (now: Date) => {
-  const kst = new Date(now.getTime() + KST_OFFSET_MS);
-  const startMs = Date.UTC(kst.getUTCFullYear(), kst.getUTCMonth(), kst.getUTCDate()) - KST_OFFSET_MS;
-  return { start: new Date(startMs), end: new Date(startMs + DAY_MS) };
-};
+export const dayBounds = (now: Date, zone = SEOUL) => ({
+  start: dayStart(now, zone),
+  end: dayStart(now, zone, 1),
+});
 
 const isSection = (value: string): value is Section => (SECTIONS as ReadonlyArray<string>).includes(value);
 
@@ -387,7 +385,8 @@ const listAgenda = async (ctx: Ctx): Promise<Response> => {
   const tab = tabOf(params.get("tab") ?? "all");
   const page = pageOfSection(ctx.url, tab);
   const limit = params.has("limit") ? page.limit : LIMIT_DEFAULT;
-  const day = kstDayBounds(ctx.now);
+  const zone = await zoneOf(ctx.deps.query, ctx.user.id);
+  const day = dayBounds(ctx.now, zone);
   const lang = langOf(ctx.request.headers.get("accept-language"), ctx.user.locale);
   const bounds: Bounds = {
     now: ctx.now.toISOString(),

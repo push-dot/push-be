@@ -3,7 +3,7 @@ import { after, before, test } from "node:test";
 
 import { isJsonObject } from "../src/json.ts";
 import type { JsonObject } from "../src/json.ts";
-import { kstDayBounds } from "../src/routes/agenda.ts";
+import { dayBounds } from "../src/routes/agenda.ts";
 import { encodeCursor } from "../src/time.ts";
 import { botsPg } from "../test-support/bots-pg.ts";
 import type { BotsPg } from "../test-support/bots-pg.ts";
@@ -41,7 +41,7 @@ test("the agenda lists what needs me, what runs and what finished today", async 
   const user = await db.person("PRO");
   const other = await db.person("FREE");
   const now = new Date();
-  const { start } = kstDayBounds(now);
+  const { start } = dayBounds(now);
   const today = (hours: number): string => new Date(start.getTime() + hours * 3_600_000).toISOString();
   const yesterday = new Date(start.getTime() - 3_600_000).toISOString();
   const expiresAt = new Date(now.getTime() + 3_600_000).toISOString();
@@ -159,7 +159,7 @@ test("chat message operations never appear in the agenda or change its counts", 
   const pg = db.pg;
   const user = await db.person("PRO");
   const now = new Date();
-  const { start } = kstDayBounds(now);
+  const { start } = dayBounds(now);
   const today = (hours: number): string => new Date(start.getTime() + hours * 3_600_000).toISOString();
   await pg.query(
     "INSERT INTO operations (id, user_id, type, status, created_at, updated_at) VALUES ($1, $2, 'JOB_ANALYSIS', 'RUNNING', $3, $3)",
