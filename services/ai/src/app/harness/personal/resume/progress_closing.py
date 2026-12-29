@@ -178,7 +178,8 @@ _SECTION_KEYS: list[tuple[str, str, str]] = sorted(
     key=lambda item: len(item[0]),
     reverse=True,
 )
-_KO_NAMES: tuple[str, ...] = tuple(sorted({row[1] for row in _SECTION_ROWS}, key=len, reverse=True))
+_EXACT_KEYS = {key for key, _ko, _en in _SECTION_KEYS}
+_HANGUL = re.compile(r"[\uac00-\ud7a3]")
 
 
 def _section_key(label: str) -> str:
@@ -209,19 +210,9 @@ def _section_tail(raw: str, key: str) -> str:
     return raw[index:].strip()
 
 
-def _mixed_korean(folded: str) -> bool:
-    """A Korean display name plus other words, such as 경력 요약. An exact name is not mixed."""
-    for name in _KO_NAMES:
-        if folded == name or not (
-            folded.startswith(name + " ") or folded.endswith(" " + name) or f" {name} " in f" {folded} "
-        ):
-            continue
-        return True
-    return False
-
-
 def section_name(label: str, lang: str) -> str:
-    """The name a person reads. A field id such as experience_acme becomes 경력 · Acme."""
+    """The name a person reads. A field id such as experience_acme becomes 경력 · Acme.
+    A name the person wrote, such as Skills list, stays."""
     raw = str(label or "").strip()
     if not raw:
         return raw
@@ -229,16 +220,18 @@ def section_name(label: str, lang: str) -> str:
     for key, ko, en in _SECTION_KEYS:
         if folded == key:
             return en if lang == "en" else ko
-    if lang != "en" and _mixed_korean(folded):
-        return raw.replace("_", " ")
-    for key, ko, en in _SECTION_KEYS:
-        if not folded.startswith(key + " "):
-            continue
-        name = en if lang == "en" else ko
-        rest = _section_tail(raw, key)
-        if rest.islower():
-            rest = rest[:1].upper() + rest[1:]
-        return f"{name} · {rest}" if rest else name
+    # Only a field id is taken apart: one with "_", or a Korean answer that is still Latin.
+    if "_" in raw or (lang == "ko" and _HANGUL.search(raw) is None):
+        for key, ko, en in _SECTION_KEYS:
+            if not folded.startswith(key + " "):
+                continue
+            name = en if lang == "en" else ko
+            rest = _section_tail(raw, key)
+            if _section_key(rest) in _EXACT_KEYS:
+                return name
+            if rest.islower():
+                rest = rest[:1].upper() + rest[1:]
+            return f"{name} · {rest}" if rest else name
     return raw.replace("_", " ")
 
 

@@ -480,7 +480,13 @@ def test_section_name_follows_the_language():
     assert section_name("Database work", "ko") == "Database work"
     assert section_name("Database work", "en") == "Database work"
     assert section_name("경력 요약", "ko") == "경력 요약"
-    assert section_name("경력 요약", "en") == "Experience · 요약"
+    assert section_name("경력 요약", "en") == "경력 요약"
+    assert section_name("Skills list", "en") == "Skills list"
+    assert section_name("Project experience", "en") == "Project experience"
+    assert section_name("Contact details", "en") == "Contact details"
+    assert section_name("profile_summary", "en") == "Summary"
+    assert section_name("profile summary", "ko") == "요약"
+    assert section_name("Work experience", "ko") == "경력"
     plan = strategy_plan(
         {"sections": [{"section": "experience_acme", "action": "modify", "reason": "회사"}]},
     )
