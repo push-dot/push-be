@@ -139,6 +139,14 @@ def test_the_remaining_server_lines_are_english():
         ("정리 결과를 세 번 연속 읽지 못했어요.", "The cleanup result couldn't be read three times in a row."),
         ("기억은 그대로 두고 자동 정리만 껐어요.", "Your memories stay as they are. Only the automatic cleanup is off."),
         ("시간이 지나서 멈췄어요. 다시 시작해 주세요.", "This timed out. Please start again."),
+        ("서류를 근거와 대조해요", "Check the document against the evidence"),
+        ("서류를 근거와 대조했어요", "Check the document against the evidence"),
+        ("7점 이상인 공고가 2개예요.", "2 job postings score 7 or higher."),
+        ("A4 2쪽 · 120KB", "A4, 2 pages · 120KB"),
+        ("acme/api · 커밋 목록 (kim)", "acme/api · Commit list (kim)"),
+        ("acme/api · 커밋 abc1234", "acme/api · Commit abc1234"),
+        ("커밋 3개", "3 commits"),
+        ("커밋 내역을 살펴봐요", "Look through the commit history"),
     ]
     assert [(korean, english_text(korean)) for korean, english in lines if english_text(korean) != english] == []
     joined = " ".join([*_SUBMIT_NOTES.values(), ROBOTS_REASON, RENDER_LIMIT_REASON])
