@@ -15,7 +15,7 @@ const skip = { skip: URL_ ? false : "set BILLING_PG_URL to a migrated Postgres" 
 const DUE = "2099-03-14";
 
 const FORMER = `SELECT x.user_id, p.id, p.title, p.id::text AS source_id, 'posting' AS source_kind,
-      pb.id AS bot_id, c.id AS conversation_id
+      pb.id AS bot_id, c.id AS conversation_id, u.locale
     FROM (
       SELECT bk.user_id, bk.posting_id FROM users u0 JOIN bookmarks bk ON bk.user_id = u0.id
       UNION

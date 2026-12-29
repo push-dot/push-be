@@ -4,6 +4,7 @@ import type { TestContext } from "node:test";
 
 import { appForTarget, deliverPush, navigateOf } from "../src/push/notifier.ts";
 import { sendNotification } from "../src/push/notify.ts";
+import { watchNotices } from "../src/routes/notification-watches.ts";
 import { ctxFor, parseJson } from "../test-support/recorder.ts";
 
 type Message = { to: string; data: { kind: string; id: string; navigate?: string } };
@@ -114,4 +115,71 @@ test("direct sendNotification passes app push-bot to deliverPush for a Bot targe
   seen.length = 0;
   await sendNotification(ctx, { userId: "u", type: "AI_DONE", title: "t", body: "b", target: { kind: "conversation", id: "c1" } });
   assert.equal(seen.find((call) => call.sql.includes("FROM user_devices"))?.params[2], "push");
+});
+
+test("the same notice is the receiver's language, and a plain string does not read locale", async () => {
+  const seen: Array<Call> = [];
+  const pushes: Array<string> = [];
+  const ctx = ctxFor({
+    query: async (sql, params = []) => {
+      seen.push({ sql, params });
+      if (sql.includes("SELECT locale FROM users")) {
+        const id = String(params[0]);
+        const locale = id === "en-user" ? "en" : id === "ko-user" ? "ko" : undefined;
+        return { rows: locale ? [{ locale }] : [], rowCount: locale ? 1 : 0 };
+      }
+      if (sql.includes("INSERT INTO notifications")) {return { rows: [], rowCount: 1 };}
+      if (sql.includes("FROM user_devices")) {return { rows: [{ token: "ExponentPushToken[x]", app: "push" }], rowCount: 1 };}
+      return { rows: [], rowCount: 0 };
+    },
+    fetch: async (_input, init) => {
+      pushes.push(String(init?.body ?? ""));
+      return new Response("{}");
+    },
+  }, { APP_ENV: "production", EXPO_ACCESS_TOKEN: "expo-secret", QUEUE_BACKEND: "postgres" });
+  const notice = {
+    userId: "en-user", type: "COMMENT",
+    title: { ko: "새 댓글", en: "New comment" },
+    body: { ko: "안녕", en: "Hi" },
+    pushBody: { ko: "안녕", en: "Hi" },
+    target: { kind: "post", id: "p1" },
+  };
+  await sendNotification(ctx, notice);
+  await sendNotification(ctx, { ...notice, userId: "ko-user" });
+  const notes = seen.filter((call) => call.sql.includes("INSERT INTO notifications"));
+  assert.equal(notes[0]?.params[3], "New comment");
+  assert.equal(notes[0]?.params[4], "Hi");
+  assert.equal(notes[1]?.params[3], "새 댓글");
+  assert.equal(notes[1]?.params[4], "안녕");
+  assert.equal(JSON.parse(pushes[0])[0].title, "New comment");
+  assert.equal(JSON.parse(pushes[0])[0].body, "Hi");
+  assert.equal(JSON.parse(pushes[1])[0].title, "새 댓글");
+  assert.equal(JSON.parse(pushes[1])[0].body, "안녕");
+  const before = seen.filter((call) => call.sql.includes("SELECT locale FROM users")).length;
+  await sendNotification(ctx, { userId: "en-user", type: "COMMENT", title: "t", body: "b", target: { kind: "post", id: "p1" } });
+  assert.equal(seen.filter((call) => call.sql.includes("SELECT locale FROM users")).length, before);
+});
+
+test("a closed posting tells an English watcher in English", async () => {
+  const seen: Array<Call> = [];
+  const pushes: Array<string> = [];
+  const ctx = ctxFor({
+    query: async (sql, params = []) => {
+      seen.push({ sql, params });
+      if (sql.includes("SELECT locale FROM users")) {return { rows: [{ locale: "en" }], rowCount: 1 };}
+      if (sql.includes("INSERT INTO notifications")) {return { rows: [], rowCount: 1 };}
+      if (sql.includes("FROM user_devices")) {return { rows: [{ token: "ExponentPushToken[x]", app: "push" }], rowCount: 1 };}
+      return { rows: [], rowCount: 0 };
+    },
+    fetch: async (_input, init) => {
+      pushes.push(String(init?.body ?? ""));
+      return new Response("{}");
+    },
+  }, { APP_ENV: "production", EXPO_ACCESS_TOKEN: "expo-secret", QUEUE_BACKEND: "postgres" });
+  const notice = watchNotices([{ user_id: "en-user", bot_id: "b-1", display_name: "모아페이", id: "p-closed", title: "백엔드 개발자", change: "closed", n: 1 }])[0];
+  await sendNotification(ctx, notice);
+  const row = seen.find((call) => call.sql.includes("INSERT INTO notifications"));
+  assert.equal(row?.params[3], "Job posting closed");
+  assert.equal(row?.params[4], "백엔드 개발자");
+  assert.equal(JSON.parse(pushes[0])[0].body, "백엔드 개발자 is closed");
 });

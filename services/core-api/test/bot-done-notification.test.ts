@@ -26,6 +26,7 @@ type Thread = {
   card_title?: string | null;
   unread: boolean | null;
   allowed: boolean;
+  company_id?: string | null;
 };
 
 const text = (value: unknown): string | null => (typeof value === "string" ? value : null);
@@ -45,7 +46,7 @@ const done = (body: JsonObject) => new Request("https://core.example/api/v1/inte
   body: JSON.stringify({ userId: USER, conversationId: CONV, jobId: JOB, ...body }),
 });
 
-const recording = (thread: Thread | null) => {
+const recording = (thread: Thread | null, locale: string | null = null) => {
   const seen: Array<Call> = [];
   const claimed = new Set<string>();
   const pushed: Array<string> = [];
@@ -60,6 +61,7 @@ const recording = (thread: Thread | null) => {
     }
     if (sql.includes("FROM conversations")) {return { rows: thread ? [thread] : [], rowCount: thread ? 1 : 0 };}
     if (sql.includes("user_devices")) {return { rows: [{ token: "ExponentPushToken[abc]", app: "push" }], rowCount: 1 };}
+    if (locale && sql.includes("SELECT locale FROM users")) {return { rows: [{ locale }], rowCount: 1 };}
     return { rows: [], rowCount: 0 };
   };
   const fetchImpl: typeof fetch = async (_input, init) => {
@@ -294,5 +296,38 @@ test("an unknown outcome is a field error", async () => {
   resetLimits();
   const rec = recording(bot());
   const res = await handle(done({ outcome: "maybe" }), env(), { query: rec.query, now: () => NOW, fetch: rec.fetchImpl });
+  assert.equal(res.status, 400);
+});
+
+const englishTitle = async (thread: Thread, body: JsonObject = {}): Promise<string> => {
+  resetLimits();
+  const rec = recording(thread, "en");
+  const res = await handle(done(body), env(), { query: rec.query, now: () => NOW, fetch: rec.fetchImpl });
+  assert.equal(res.status, 201);
+  return String(payloadOf(rec.seen).title);
+};
+
+test("an English account gets the four bot titles in English", async () => {
+  assert.equal(await englishTitle(bot()), "Push Bot replied");
+  assert.equal(await englishTitle(bot(), { outcome: "waiting" }), "Something needs your approval");
+  assert.equal(await englishTitle(bot({ unread: false }), { outcome: "failed" }), "Couldn't finish the reply");
+  assert.equal(await englishTitle({ ...web, company_id: "co" }, { outcome: "waiting" }), "The agent is waiting for you");
+  assert.equal(await englishTitle({ ...web, company_id: "co" }, { outcome: "failed" }), "The agent couldn't finish");
+  assert.equal(await englishTitle(web), "AI task finished");
+});
+
+test("a title taken from the body stays as written and does not read locale", async () => {
+  resetLimits();
+  const rec = recording(web);
+  const res = await handle(done({ title: "Custom title" }), env(), { query: rec.query, now: () => NOW, fetch: rec.fetchImpl });
+  assert.equal(res.status, 201);
+  assert.equal(payloadOf(rec.seen).title, "Custom title");
+  assert.equal(rec.seen.some((call) => call.sql.includes("SELECT locale FROM users")), false);
+});
+
+test("a title over 200 characters in either language is refused", async () => {
+  resetLimits();
+  const rec = recording(bot({ display_name: `${"x".repeat(190)}Bot` }));
+  const res = await handle(done({}), env(), { query: rec.query, now: () => NOW, fetch: rec.fetchImpl });
   assert.equal(res.status, 400);
 });

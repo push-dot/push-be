@@ -4,6 +4,8 @@ import { asBool, data, HttpError, noContent, pageBody, requireUuid } from "../ht
 import { pageOf, pageResult, ts } from "../page.ts";
 import type { Row } from "../db.ts";
 import type { Ctx } from "../types.ts";
+import { requestLang, said } from "../reply-lang.ts";
+import type { Lang } from "../reply-lang.ts";
 import { notFound, readObject, textOf, notify } from "./recruiting-shared.ts";
 import { authorDto, editedAtOf, AUTHOR_COLS, AUTHOR_JOINS, queryPosts, inTransactionOf, lockPost, authorRowOf, requireReadable, BLANK_NOTIFY_JOBS } from "./posts-shared.ts";
 
@@ -17,12 +19,12 @@ const readableBelow = (reader: string): string => `EXISTS (
   SELECT 1 FROM under WHERE under.deleted_at IS NULL AND ${readable(reader, "under")})`;
 
 // A deleted comment with replies stays as a place for them; nothing about who wrote it leaves the server.
-function commentDto(row: Row) {
+function commentDto(row: Row, lang: Lang) {
   const deleted = (row.deleted_at !== null && row.deleted_at !== undefined) || asBool(row.unreadable);
   return {
     id: String(row.id),
     author: authorDto(deleted ? {} : row),
-    body: deleted ? "삭제된 댓글이에요" : String(row.body ?? ""),
+    body: deleted ? said({ ko: "삭제된 댓글이에요", en: "This comment was deleted" }, lang) : String(row.body ?? ""),
     parentId: (row.parent_id === null || row.parent_id === undefined) || row.parent_id === "" ? null : String(row.parent_id),
     createdAt: ts(row.created_at),
     editedAt: deleted ? null : editedAtOf(row),
@@ -49,7 +51,7 @@ export async function listComments(ctx: Ctx, idRaw: string): Promise<Response> {
   sql += ` ORDER BY c.created_at DESC, c.id DESC LIMIT $${params.length}`;
   const rows = await queryPosts(ctx, sql, params);
   const mapped = rows.rows.map((row) => ({
-    item: commentDto(row),
+    item: commentDto(row, requestLang(ctx)),
     createdAt: row.created_at,
     id: String(row.id),
   }));
@@ -85,8 +87,8 @@ export async function createComment(ctx: Ctx, idRaw: string): Promise<Response> 
       [commentId, id, ctx.user.id, text, now, parentId]);
     return author;
   });
-  await notify(ctx, String(post.user_id), "COMMENT", "새 댓글", text, { kind: "post", id, commentId });
-  if (parentAuthor && !asBool(post.hidden)) {await notify(ctx, parentAuthor, "COMMENT", "답글을 남겼어요", text, { kind: "post", id, commentId });}
+  await notify(ctx, String(post.user_id), "COMMENT", { ko: "새 댓글", en: "New comment" }, text, { kind: "post", id, commentId });
+  if (parentAuthor && !asBool(post.hidden)) {await notify(ctx, parentAuthor, "COMMENT", { ko: "답글을 남겼어요", en: "New reply to your comment" }, text, { kind: "post", id, commentId });}
   return data(201, {
     id: commentId,
     author: authorDto(await authorRowOf(ctx)),
@@ -182,5 +184,5 @@ export async function editComment(ctx: Ctx, idRaw: string, commentRaw: string): 
     await query(q, ONE_COMMENT_ANSWER, [`/api/v1/posts/${id}/comments`, ctx.user.id, commentId]);
     return { ...comment, body: text, edited_at: ctx.now.toISOString() };
   });
-  return data(200, commentDto(row), ctx.rid);
+  return data(200, commentDto(row, requestLang(ctx)), ctx.rid);
 }

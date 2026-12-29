@@ -11,6 +11,7 @@ import { allow, ipLimitKey } from "../ratelimit.ts";
 import { noteSignup } from "../signup-risk.ts";
 import type { JsonObject } from "../json.ts";
 import type { Ctx } from "../types.ts";
+import { requestLang } from "../reply-lang.ts";
 import { finishSignInStep } from "../sign-in-repeat.ts";
 import { revokeAll } from "./auth.ts";
 import { COMMON_PASSWORDS } from "../mail/common-passwords.ts";
@@ -32,7 +33,7 @@ const MAIL_PER_MINUTE = 3;
 const SIGNUP_IP_PER_MINUTE = 10;
 const SIGNUP_CODE_IP_PER_MINUTE = 20;
 const RESET_LIMITS: ReadonlyArray<MailLimit> = [{ by: "address", kinds: ["RESET"], max: 5, hours: 1, reason: "MAIL_ADDRESS" }];
-const SIGNUP_CODE_SUBJECT = "[Push] 이메일 인증 코드";
+const SIGNUP_CODE_SUBJECT = { ko: "[Push] 이메일 인증 코드", en: "[Push] Your email code" };
 
 let decoy: string | null = null;
 const decoyHash = async (): Promise<string> => (decoy ??= await hashPassword(crypto.randomUUID()));
@@ -99,9 +100,15 @@ const originOf = (ctx: Ctx): string => (ctx.env.APP_WEB_ORIGIN || "http://localh
 
 const sendResetLink = async (ctx: Ctx, to: string, token: string): Promise<void> => {
   const url = `${originOf(ctx)}/auth/reset?token=${encodeURIComponent(token)}`;
-  const text = `비밀번호를 다시 설정하려면 아래 링크를 열어 주세요.\n${url}\n\n요청하지 않았다면 이 메일은 무시해도 돼요.`;
-  const html = `<p>비밀번호를 다시 설정하려면 아래 링크를 열어 주세요.</p><p><a href="${url}">${url}</a></p><p>요청하지 않았다면 이 메일은 무시해도 돼요.</p>`;
-  await mailerOf(ctx).send({ to, subject: "[Push] 비밀번호 재설정", text, html, idempotencyKey: await sha256Hex(token) });
+  const lang = requestLang(ctx);
+  const text = lang === "en"
+    ? `Open the link below to reset your password.\n${url}\n\nIf you didn't ask for this, you can ignore this email.`
+    : `비밀번호를 다시 설정하려면 아래 링크를 열어 주세요.\n${url}\n\n요청하지 않았다면 이 메일은 무시해도 돼요.`;
+  const html = lang === "en"
+    ? `<p>Open the link below to reset your password.</p><p><a href="${url}">${url}</a></p><p>If you didn't ask for this, you can ignore this email.</p>`
+    : `<p>비밀번호를 다시 설정하려면 아래 링크를 열어 주세요.</p><p><a href="${url}">${url}</a></p><p>요청하지 않았다면 이 메일은 무시해도 돼요.</p>`;
+  const subject = lang === "en" ? "[Push] Reset your password" : "[Push] 비밀번호 재설정";
+  await mailerOf(ctx).send({ to, subject, text, html, idempotencyKey: await sha256Hex(token) });
 };
 
 // Issuing a link revokes the owner's unused links of the same kind, so only the newest one works.

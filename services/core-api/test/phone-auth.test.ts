@@ -26,7 +26,7 @@ const param = (value: unknown): Param =>
   (typeof value === "string" || typeof value === "number" || typeof value === "boolean" || value === null || value instanceof Date ? value : null);
 type Err = { error: { code: string; message: string; details: { field?: string; retryAfterSec?: number; existingProviders?: Array<string>; attemptsLeft?: number; reason?: string; maxAttempts?: number; provider?: string } | null } };
 type Session = { data: { created?: boolean; linked?: boolean; provider?: string; accessToken?: string; user: { id: string; accountType: string } } };
-type Sent = { phone: string; code: string };
+type Sent = { phone: string; code: string; lang?: string };
 
 const env = (extra: Partial<CoreEnv> = {}): CoreEnv => ({
   APP_ENV: "production",
@@ -222,7 +222,7 @@ const createDb = () => {
 const deps = (db: ReturnType<typeof createDb>, sent: Array<Sent>): Deps => ({
   query: db.query,
   now: () => db.now,
-  sms: { send: async (phone, code) => { sent.push({ phone, code }); } },
+  sms: { send: async (phone, code, _sendId, lang) => { sent.push({ phone, code, lang }); } },
 });
 
 const send = async (db: ReturnType<typeof createDb>, sent: Array<Sent>, phone = PHONE, headers?: HeadersInit) => {
@@ -257,6 +257,7 @@ test("send stores a hash, enforces cooldown, and refuses a bad phone", async () 
   assert.equal(sent.length, 1);
   assert.equal(sent[0].phone, PHONE);
   assert.match(sent[0].code, /^\d{6}$/);
+  assert.equal(sent[0].lang, "ko");
   const stored = db.codes[0];
   assert.equal(stored.code_hash, await sha256Hex(`${stored.id}:${sent[0].code}`));
   assert.notEqual(stored.code_hash, sent[0].code);
@@ -265,6 +266,34 @@ test("send stores a hash, enforces cooldown, and refuses a bad phone", async () 
   assert.equal(again.status, 429);
   assert.equal((await jsonOf<Err>(again)).error.details?.retryAfterSec, 168);
   assert.equal(sent.length, 1);
+});
+
+test("an English request texts the code in English", async () => {
+  const db = createDb();
+  const sent: Array<Sent> = [];
+  const res = await send(db, sent, PHONE, { "accept-language": "en" });
+  assert.equal(res.status, 202);
+  assert.equal(sent[0].lang, "en");
+});
+
+test("a made-up number on staging keeps the English code as mail", async () => {
+  const db = createDb();
+  const kept: Array<Array<unknown>> = [];
+  const inner = db.query;
+  db.query = async (sql, params = []) => {
+    if (sql.includes("INSERT INTO test_mails")) {kept.push(params);}
+    return inner(sql, params);
+  };
+  const sent: Array<Sent> = [];
+  const res = await handle(
+    post("/api/v1/auth/phone/send", { phone: "+821000001234" }, { "accept-language": "en" }),
+    env({ APP_ENV: "development", TEST_MAIL_KEEP: "true" }),
+    deps(db, sent),
+  );
+  assert.equal(res.status, 202);
+  assert.equal(sent.length, 0);
+  assert.equal(kept[0][2], "[Push] Your code");
+  assert.match(String(kept[0][3]), /^\[Push\] Your code is \d{6}$/);
 });
 
 test("a number outside Korea gets no text", async () => {

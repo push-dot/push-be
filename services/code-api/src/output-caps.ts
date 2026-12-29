@@ -9,6 +9,7 @@ import type { EventKind } from "./types.ts";
 export const MAX_EVENT_BYTES = 64 * 1024;
 export const MAX_RUN_BYTES = 4 * 1024 * 1024;
 const TRUNCATED_NOTE = "출력이 너무 많아 이후 내용은 저장하지 않았어요. 작업은 계속돼요.";
+const TRUNCATED_NOTE_EN = "There was too much output, so the rest isn't saved. The work goes on.";
 
 /** Always delivered, whatever the run total: they are small and end or steer a run. */
 const CONTROL: ReadonlySet<EventKind> = new Set<EventKind>(["status", "done", "error", "cancelled", "publish_pending", "action_pending"]);
@@ -77,9 +78,11 @@ export class RunOutputCap {
   private noted = false;
   private readonly maxRunBytes: number;
   private readonly maxEventBytes: number;
-  constructor(maxRunBytes = MAX_RUN_BYTES, maxEventBytes = MAX_EVENT_BYTES) {
+  private readonly english: boolean;
+  constructor(maxRunBytes = MAX_RUN_BYTES, maxEventBytes = MAX_EVENT_BYTES, english = false) {
     this.maxRunBytes = maxRunBytes;
     this.maxEventBytes = maxEventBytes;
+    this.english = english;
   }
 
   admit(kind: EventKind, payload: JsonObject): Array<{ kind: EventKind; payload: JsonObject }> {
@@ -97,7 +100,7 @@ export class RunOutputCap {
     }
     if (this.noted) {return [];}
     this.noted = true;
-    const note = { phase: "output_truncated", limitBytes: this.maxRunBytes, message: TRUNCATED_NOTE };
+    const note = { phase: "output_truncated", limitBytes: this.maxRunBytes, message: this.english ? TRUNCATED_NOTE_EN : TRUNCATED_NOTE };
     this.used += jsonBytes(note);
     return [{ kind: "status", payload: note }];
   }

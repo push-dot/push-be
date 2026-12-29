@@ -331,6 +331,6 @@ export const patchApplicant = async (ctx: Ctx, postingRaw: string, applicationRa
   }
   if (!updated && expected !== null) {throw revisionConflict(Number((await loadApplicant(ctx, postingId, applicationId)).revision));}
   if (!updated) {throw notFound();}
-  await notify(ctx, String(current.user_id), "APPLICATION_STAGE", "지원 상태가 바뀌었어요", "", { kind: "activity", id: applicationId });
+  await notify(ctx, String(current.user_id), "APPLICATION_STAGE", { ko: "지원 상태가 바뀌었어요", en: "Your application status changed" }, "", { kind: "activity", id: applicationId });
   return data(200, companyApplicationDto(updated), ctx.rid);
 };

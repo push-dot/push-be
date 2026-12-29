@@ -1,7 +1,9 @@
 import { isBlockedBetween } from "../blocks.ts";
-import { query } from "../db.ts";
+import { one, query } from "../db.ts";
 import type { JsonObject } from "../json.ts";
 import { enqueueJob, kickDispatcher, withDispatcher } from "../jobs/enqueue.ts";
+import { langOf, said } from "../reply-lang.ts";
+import type { Lang, Text } from "../reply-lang.ts";
 import type { Ctx } from "../types.ts";
 import { appForTarget, deliverPush } from "./notifier.ts";
 
@@ -16,11 +18,11 @@ export type Notice = {
   id?: string;
   userId: string;
   type: string;
-  title: string;
-  body: string;
+  title: Text;
+  body: Text;
   target: JsonObject;
   conversationId?: string;
-  pushBody?: string;
+  pushBody?: Text;
   source?: NotificationSource;
   /** Push only this app's devices (user_devices.app). Unset: every device the source allows. */
   app?: string;
@@ -45,15 +47,30 @@ interface NotifyPayload {
 
 export const queued = (ctx: Ctx): boolean => (ctx.env.QUEUE_BACKEND || "").trim().toLowerCase() === "redis";
 
+const isObjectText = (value: Text | null | undefined): value is { ko: string; en: string } =>
+  typeof value === "object" && value !== null;
+
+const receiverLang = async (ctx: Ctx, userId: string): Promise<Lang> => {
+  const row = await one(ctx.deps.query, "SELECT locale FROM users WHERE id = $1", [userId]);
+  const locale = row?.locale;
+  return langOf(null, locale === null || locale === undefined ? null : String(locale));
+};
+
 export const sendNotification = async (ctx: Ctx, notice: Notice): Promise<string> => {
   const id = notice.id ?? crypto.randomUUID();
   if (notice.actorId && await isBlockedBetween(ctx.deps.query, notice.userId, notice.actorId)) {return id;}
+  const lang = isObjectText(notice.title) || isObjectText(notice.body) || isObjectText(notice.pushBody)
+    ? await receiverLang(ctx, notice.userId)
+    : "ko";
+  const title = said(notice.title, lang);
+  const body = said(notice.body, lang);
+  const pushBody = notice.pushBody === null || notice.pushBody === undefined ? undefined : said(notice.pushBody, lang);
   const payload: NotifyPayload = {
     notificationId: id,
     userId: notice.userId,
     kind: notice.type,
-    title: notice.title,
-    body: notice.body,
+    title,
+    body,
     target: notice.target,
     createdAt: ctx.now.toISOString(),
     source: sourceOf(notice),
@@ -61,7 +78,7 @@ export const sendNotification = async (ctx: Ctx, notice: Notice): Promise<string
   const app = notice.app ?? appForTarget(notice.target);
   if (app) {payload.app = app;}
   if (notice.actorId) {payload.actorId = notice.actorId;}
-  if (notice.pushBody !== null && notice.pushBody !== undefined) {payload.pushBody = notice.pushBody;}
+  if (pushBody !== undefined) {payload.pushBody = pushBody;}
   if (notice.conversationId !== null && notice.conversationId !== undefined) {payload.conversationId = notice.conversationId;}
   if (queued(ctx)) {
     await enqueueJob(ctx.deps.query, {
@@ -77,7 +94,7 @@ export const sendNotification = async (ctx: Ctx, notice: Notice): Promise<string
   }
   await query(ctx.deps.query,
     "INSERT INTO notifications (id, user_id, type, title, body, target, read_at, created_at, conversation_id, source) VALUES ($1,$2,$3,$4,$5,$6::jsonb,NULL,$7,$8,$9) ON CONFLICT (id) DO NOTHING",
-    [id, notice.userId, notice.type, notice.title, notice.body, JSON.stringify(notice.target), ctx.now.toISOString(), notice.conversationId ?? null, payload.source]);
-  await deliverPush(ctx, notice.userId, notice.title, notice.pushBody ?? notice.body, notice.target, payload.source, app);
+    [id, notice.userId, notice.type, title, body, JSON.stringify(notice.target), ctx.now.toISOString(), notice.conversationId ?? null, payload.source]);
+  await deliverPush(ctx, notice.userId, title, pushBody ?? body, notice.target, payload.source, app);
   return id;
 };

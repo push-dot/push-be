@@ -79,11 +79,14 @@ test("a mail limit says in Korean time when it opens again", async (t) => {
   const nextDay = "2026-12-27T06:20:00Z";
 
   assert.equal(await limitSentence("ko", { reason: "INVITE_COMPANY", retryAt: sameDay }), "초대 메일을 많이 보냈어요. 오후 11:20부터 다시 보낼 수 있어요.");
-  assert.equal(await limitSentence("en", { reason: "INVITE_COMPANY", retryAt: sameDay }), "You've sent many invitations. You can send more from 11:20 PM (KST).");
+  assert.equal(await limitSentence("en", { reason: "INVITE_COMPANY", retryAt: sameDay }), "You've sent many invitations. You can send more in 20 minutes.");
   assert.equal(await limitSentence("ko", { reason: "MAIL_ADDRESS", retryAt: nextDay }), "이 주소로 메일을 많이 보냈어요. 내일 오후 3:20부터 다시 보낼 수 있어요.");
-  assert.equal(await limitSentence("en", { reason: "MAIL_ADDRESS", retryAt: nextDay }), "Many emails went to this address. You can send again from tomorrow at 3:20 PM (KST).");
+  assert.equal(await limitSentence("en", { reason: "MAIL_ADDRESS", retryAt: nextDay }), "Many emails went to this address. You can send again in 17 hours.");
   assert.equal(await limitSentence("ko", { reason: "MAIL_ACCOUNT", retryAt: "2026-12-26T15:00:00Z" }), "인증 메일을 많이 요청했어요. 내일 오전 12:00부터 다시 받을 수 있어요.");
-  assert.equal(await limitSentence("en", { reason: "MAIL_ACCOUNT", retryAt: sameDay }), "You've asked for many codes. You can ask again from 11:20 PM (KST).");
+  assert.equal(await limitSentence("en", { reason: "MAIL_ACCOUNT", retryAt: sameDay }), "You've asked for many codes. You can ask again in 20 minutes.");
+  assert.equal(await limitSentence("en", { reason: "INVITE_COMPANY", retryAt: "2026-12-26T14:25:00Z" }), "You've sent many invitations. You can send more in 25 minutes.");
+  assert.equal(await limitSentence("en", { reason: "MAIL_ACCOUNT", retryAt: "2026-12-26T14:00:30Z" }), "You've asked for many codes. You can ask again in 1 minute.");
+  assert.equal(await limitSentence("en", { reason: "MAIL_ADDRESS", retryAt: "2026-12-27T04:00:00Z" }), "Many emails went to this address. You can send again in 14 hours.");
   for (const lang of ["ko", "en"] as const) {
     assert.equal(await limitSentence(lang, { reason: "MAIL_ACCOUNT" }), CODES.RATE_LIMITED[lang]);
     assert.equal(await limitSentence(lang, { reason: "MAIL_ACCOUNT", retryAt: "soon" }), CODES.RATE_LIMITED[lang]);

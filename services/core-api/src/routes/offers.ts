@@ -86,7 +86,7 @@ async function decideOffer(ctx: Ctx, idRaw: string, status: "ACCEPTED" | "DECLIN
     }
   }, async (scoped) => {
     if (status === "ACCEPTED" && asBool(row.sender_acts)) {
-      await notify(scoped, String(row.sender_id), "OFFER", "제안을 수락했어요", "", { kind: "offer", id: String(row.id) });
+      await notify(scoped, String(row.sender_id), "OFFER", { ko: "제안을 수락했어요", en: "Your offer was accepted" }, "", { kind: "offer", id: String(row.id) });
     }
   });
   try {
@@ -169,7 +169,7 @@ async function postOfferMessage(ctx: Ctx, idRaw: string): Promise<Response> {
     await query(q,
       "INSERT INTO offer_messages (id, offer_id, sender_id, body, created_at) VALUES ($1,$2,$3,$4,$5)",
       [id, offer.id, ctx.user.id, text, now]);
-  }, (scoped) => notify(scoped, other, "OFFER", "새 메시지", text, { kind: "offer", id: String(offer.id) }));
+  }, (scoped) => notify(scoped, other, "OFFER", { ko: "새 메시지", en: "New message" }, text, { kind: "offer", id: String(offer.id) }));
   return data(201, {
     id, offerId: String(offer.id), sender: { id: ctx.user.id, displayName: ctx.user.displayName }, body: text, createdAt: ts(now),
   }, ctx.rid);

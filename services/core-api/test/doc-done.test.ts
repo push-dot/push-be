@@ -32,7 +32,7 @@ const request = () => new Request("https://core.example/api/v1/internal/notifica
   }),
 });
 
-const recording = (jobStatus?: string) => {
+const recording = (jobStatus?: string, stored?: { title: string; body: string }) => {
   const claimed = new Set<string>();
   const jobs: Array<Array<unknown>> = [];
   const query: Deps["query"] = async (sql, params = []) => {
@@ -46,6 +46,7 @@ const recording = (jobStatus?: string) => {
       jobs.push(params);
       return { rows: [{ id: String(params[0]), queue: String(params[2]) }], rowCount: 1 };
     }
+    if (stored && sql.includes("SELECT title, body FROM notifications")) {return { rows: [stored], rowCount: 1 };}
     if (jobStatus && sql.includes("FROM ai_jobs")) {return { rows: [{ status: jobStatus }], rowCount: 1 };}
     return { rows: [], rowCount: 0 };
   };
@@ -81,4 +82,15 @@ test("doc-done for a job its user stopped claims and sends nothing", async () =>
   assert.equal((await jsonOf<{ data: { id: string | null } }>(res)).data.id, null);
   assert.equal(rec.claimed.size, 0);
   assert.equal(rec.jobs.length, 0);
+});
+
+test("doc-done sends the title and body already stored for an English reader", async () => {
+  resetLimits();
+  const rec = recording(undefined, { title: "The document is ready", body: "Resume" });
+  const deps: Deps = { query: rec.query, now: () => NOW, fetch: async () => new Response("{}", { status: 200 }) };
+  const res = await handle(request(), env(), deps);
+  assert.equal(res.status, 201);
+  const payload = JSON.parse(String(rec.jobs[0][7]));
+  assert.equal(payload.title, "The document is ready");
+  assert.equal(payload.body, "Resume");
 });

@@ -5,6 +5,8 @@ import type { MailLimit } from "../mail/mail-limit.ts";
 import { createMailer } from "../mail/mailer.ts";
 import { ts } from "../page.ts";
 import { ipLimitKey } from "../ratelimit.ts";
+import { langOf, requestLang, said } from "../reply-lang.ts";
+import type { Text } from "../reply-lang.ts";
 import type { Ctx } from "../types.ts";
 
 // A 6-digit code mailed to an address the caller types. Each purpose keeps its own cooldown and open code.
@@ -54,7 +56,7 @@ const six = (): string => {
  * Mails a new code and closes the older open one. 429 RATE_LIMITED inside the cooldown (details.retryAfterSec) or at
  * a mail limit (also retryAt and reason). The wait, the limits and the new code are read and written under one lock.
  */
-export const sendMailCode = async (ctx: Ctx, purpose: MailPurpose, email: string, subject: string, id: string = crypto.randomUUID()) => {
+export const sendMailCode = async (ctx: Ctx, purpose: MailPurpose, email: string, subject: Text, id: string = crypto.randomUUID()) => {
   const owner = ownerOf(ctx, purpose, email);
   const asker = purpose === "SIGNUP" ? await ipLimitKey(ctx.env.AI_SHARED_SECRET, clientIp(ctx.request)) : ctx.user.id;
   const code = six();
@@ -76,11 +78,16 @@ export const sendMailCode = async (ctx: Ctx, purpose: MailPurpose, email: string
     return claimed;
   });
   const mailer = ctx.deps.mailer ?? createMailer(ctx.env, ctx.deps);
+  const lang = purpose === "SIGNUP" ? langOf(ctx.request.headers.get("accept-language"), null) : requestLang(ctx);
+  const text = lang === "en" ? `Your code: ${code}\nEnter it within 10 minutes.` : `인증 코드: ${code}\n10분 안에 입력해 주세요.`;
+  const html = lang === "en"
+    ? `<p>Your code: <strong>${code}</strong></p><p>Enter it within 10 minutes.</p>`
+    : `<p>인증 코드: <strong>${code}</strong></p><p>10분 안에 입력해 주세요.</p>`;
   await mailer.send({
     to: email,
-    subject,
-    text: `인증 코드: ${code}\n10분 안에 입력해 주세요.`,
-    html: `<p>인증 코드: <strong>${code}</strong></p><p>10분 안에 입력해 주세요.</p>`,
+    subject: said(subject, lang),
+    text,
+    html,
     idempotencyKey: id,
   }).catch(async (error: unknown) => {
     // A mail that did not go out must not hold back the next try.

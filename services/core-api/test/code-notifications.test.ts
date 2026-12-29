@@ -18,7 +18,7 @@ const ENV: CoreEnv = { APP_ENV: "production", INTERNAL_API_SECRET: SECRET, EXPO_
 const SIGNED = { "x-push-internal-secret": SECRET, "x-push-act-as": USER };
 
 type Call = { sql: string; params: Array<unknown> };
-type World = { session?: { title: string; allowed: boolean } | null };
+type World = { session?: { title: string; allowed: boolean } | null; locale?: string };
 
 const rows = (list: QueryResult["rows"]): QueryResult => ({ rows: list, rowCount: list.length });
 
@@ -41,6 +41,7 @@ const send = async (body: Record<string, string>, world: World = {}, headers: Re
       return rows([{ dedupe_key: key }]);
     }
     if (sql.includes("user_devices")) {return rows([{ token: "ExponentPushToken[abc]", app: "push-bot" }]);}
+    if (world.locale && sql.includes("SELECT locale FROM users")) {return rows([{ locale: world.locale }]);}
     return rows([]);
   };
   const fetchImpl: typeof fetch = async (_input, init) => {
@@ -144,6 +145,12 @@ test("auth is required", async () => {
     assert.ok(run.first.status === 401 || run.first.status === 403, String(run.first.status));
     assert.equal(run.pushed.length, 0);
   }
+});
+
+test("an English account hears that code is done in English", async () => {
+  const run = await send({ outcome: "done" }, { locale: "en" });
+  assert.equal(message(run).title, "Code is done");
+  assert.equal(message(run).body, "로그인 고치기 · Review the changes and publish them");
 });
 
 test("withSubject picks 이 or 가 by the last syllable", () => {

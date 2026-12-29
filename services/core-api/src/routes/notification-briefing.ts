@@ -2,6 +2,8 @@ import { one, query } from "../db.ts";
 import type { Query, Row } from "../db.ts";
 import { errorForLog } from "../error-log.ts";
 import { uuid5Url } from "../http.ts";
+import { langOf } from "../reply-lang.ts";
+import type { Lang } from "../reply-lang.ts";
 import { clockIn, dayStart, SEOUL, zoneSql } from "../zone.ts";
 import { kickAfterCommit } from "../jobs/enqueue.ts";
 import { queued, sendNotification } from "../push/notify.ts";
@@ -18,7 +20,7 @@ export const CLAIM = `INSERT INTO notification_dedupes (dedupe_key, created_at) 
 // the delivery target, so its mute and the user's deadline setting decide whether the row leaves the query.
 // Starts from the postings due that day: the lateral part reads only their bookmarks and applications.
 export const BRIEFING_DEADLINES = `SELECT x.user_id, p.id, p.title, p.id::text AS source_id, 'posting' AS source_kind,
-      pb.id AS bot_id, c.id AS conversation_id
+      pb.id AS bot_id, c.id AS conversation_id, u.locale
     FROM job_postings p
     CROSS JOIN LATERAL (
       SELECT bk.user_id FROM users u0 JOIN bookmarks bk ON bk.user_id = u0.id WHERE bk.posting_id = p.id
@@ -36,7 +38,7 @@ export const BRIEFING_DEADLINES = `SELECT x.user_id, p.id, p.title, p.id::text A
       AND ${zoneSql("u")} = $2`;
 
 const BRIEFING_INTERVIEWS = `SELECT e.user_id, e.id, e.title, e.starts_at, e.id::text AS source_id,
-      'calendar_event' AS source_kind, pb.id AS bot_id, c.id AS conversation_id
+      'calendar_event' AS source_kind, pb.id AS bot_id, c.id AS conversation_id, u.locale
     FROM users u
     JOIN calendar_events e ON e.user_id = u.id AND e.type = 'INTERVIEW'
       AND e.starts_at >= $1::timestamptz AND e.starts_at < $2::timestamptz
@@ -55,6 +57,21 @@ const kstClock = (value: unknown, zone: string): string => {
   return clockIn(at, zone).toISOString().slice(11, 16);
 };
 
+const clockLabel = (value: unknown, zone: string, lang: Lang): string => {
+  if (lang !== "en") {return kstClock(value, zone);}
+  const at = value instanceof Date ? value : new Date(String(value));
+  const clock = clockIn(at, zone);
+  const hour = clock.getUTCHours();
+  const minute = String(clock.getUTCMinutes()).padStart(2, "0");
+  const hour12 = hour % 12 === 0 ? 12 : hour % 12;
+  return `${hour12}:${minute} ${hour < 12 ? "AM" : "PM"}`;
+};
+
+const localeOf = (row: Row): Lang => {
+  const locale = row.locale;
+  return langOf(null, locale === null || locale === undefined ? null : String(locale));
+};
+
 type BriefingFact = {
   sourceKind: "posting" | "calendar_event";
   sourceId: string;
@@ -66,6 +83,7 @@ type Briefing = {
   botId: string;
   conversationId: string | null;
   facts: Array<BriefingFact>;
+  lang: Lang;
 };
 
 const sourceKey = (kind: string, id: string): string => `${kind}:${id}`;
@@ -97,14 +115,15 @@ type BriefingCard = {
   sources: Array<{ kind: string; id: string }>;
 };
 
-const briefingResultCard = (facts: ReadonlyArray<BriefingFact>): BriefingCard => {
+const briefingResultCard = (facts: ReadonlyArray<BriefingFact>, lang: Lang): BriefingCard => {
   const first = facts[0]?.title ?? "";
+  const count = facts.length;
   return {
     type: "result",
     source: "briefing",
-    heading: "오늘 챙길 일이 있어요",
-    title: first,
-    summary: `${facts.length}건`,
+    heading: lang === "en" ? "For today" : "오늘 챙길 일이 있어요",
+    title: lang === "en" ? "For today" : first,
+    summary: lang === "en" ? (count === 1 ? "1 item" : `${count} items`) : `${count}건`,
     bullets: facts.map((fact) => fact.line),
     sid: crypto.randomUUID(),
     sources: facts.map((fact) => ({ kind: fact.sourceKind, id: fact.sourceId })),
@@ -130,6 +149,7 @@ const briefZone = async (ctx: Ctx, zone: string): Promise<number> => {
       botId: String(row.bot_id),
       conversationId: row.conversation_id === null || row.conversation_id === undefined ? null : String(row.conversation_id),
       facts: [],
+      lang: localeOf(row),
     };
     byUser.set(userId, created);
     return created;
@@ -144,8 +164,9 @@ const briefZone = async (ctx: Ctx, zone: string): Promise<number> => {
     });
   }
   for (const row of interviews.rows) {
-    const title = `${kstClock(row.starts_at, zone)} ${plainLine(String(row.title ?? ""))}`;
-    bucketFor(row).facts.push({
+    const briefing = bucketFor(row);
+    const title = `${clockLabel(row.starts_at, zone, briefing.lang)} ${plainLine(String(row.title ?? ""))}`;
+    briefing.facts.push({
       sourceKind: "calendar_event",
       sourceId: String(row.source_id ?? row.id),
       title,
@@ -166,19 +187,27 @@ const briefZone = async (ctx: Ctx, zone: string): Promise<number> => {
       for (const fact of deadlineFacts) {
         await one(q, CLAIM, [`deadline:${userId}:${fact.sourceId}:${deadlineDay}`, nowIso]);
       }
+      const lang = briefing.lang;
       const parts: Array<string> = [];
       if (deadlineFacts.length) {
-        parts.push(["마감 3일 전", ...deadlineFacts.map((fact) => fact.line)].join("\n"));
+        parts.push([lang === "en" ? "Due in 3 days" : "마감 3일 전", ...deadlineFacts.map((fact) => fact.line)].join("\n"));
       }
       if (interviewFacts.length) {
-        parts.push(["내일 면접", ...interviewFacts.map((fact) => fact.line)].join("\n"));
+        const interviewsHeading = lang === "en"
+          ? (interviewFacts.length === 1 ? "Interview tomorrow" : "Interviews tomorrow")
+          : "내일 면접";
+        parts.push([interviewsHeading, ...interviewFacts.map((fact) => fact.line)].join("\n"));
       }
       const items = facts.map((fact) => fact.title);
       const first = items[0] ?? "";
+      const intro = lang === "en" ? "Here's what's on for today." : "오늘 챙길 일이에요.";
+      const pushBody = lang === "en"
+        ? (items.length <= 1 ? first : `${first} and ${items.length - 1} more`)
+        : `${items.length}건: ${first} 외`;
       if (briefing.conversationId) {
         const jobId = await uuid5Url(`briefing:${userId}:${day}`);
         const messageId = await uuid5Url(`push:chat:${jobId}:assistant`);
-        const card = briefingResultCard(facts);
+        const card = briefingResultCard(facts, lang);
         await query(q,
           `INSERT INTO chat_jobs (id, user_id, conversation_id, payload, status, created_at, updated_at)
            VALUES ($1, $2, $3, $4::jsonb, 'DONE', $5, $5)`,
@@ -189,14 +218,14 @@ const briefZone = async (ctx: Ctx, zone: string): Promise<number> => {
           [jobId, JSON.stringify(card), nowIso]);
         await query(q,
           "INSERT INTO messages (id, user_id, conversation_id, role, text, attachments, operation_id, created_at) VALUES ($1, $2, $3, 'ASSISTANT', $4, '[]'::jsonb, NULL, $5::timestamptz)",
-          [messageId, userId, briefing.conversationId, `오늘 챙길 일이에요.\n\n${parts.join("\n\n")}`, nowIso]);
+          [messageId, userId, briefing.conversationId, `${intro}\n\n${parts.join("\n\n")}`, nowIso]);
       }
       await sendNotification(scoped, {
         userId,
         type: "AI_DONE",
-        title: "오늘 챙길 일이 있어요",
+        title: lang === "en" ? "For today" : "오늘 챙길 일이 있어요",
         body: first,
-        pushBody: `${items.length}건: ${first} 외`,
+        pushBody,
         target: { kind: "bot", id: briefing.botId },
         app: "push-bot",
         source: "bot",

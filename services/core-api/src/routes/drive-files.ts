@@ -12,6 +12,7 @@ import { enqueueIngest } from "../jobs/ingest.ts";
 import { ts } from "../page.ts";
 import { formatJsonTimestamp } from "../time.ts";
 import { open, seal } from "../token-seal.ts";
+import { requestLang, said } from "../reply-lang.ts";
 import type { Ctx } from "../types.ts";
 
 const DRIVE_API = "https://www.googleapis.com/drive/v3/files/";
@@ -156,7 +157,8 @@ export const importOneDriveFile = async (ctx: Ctx, fileId: string): Promise<Impo
       throw new HttpError(413, "PAYLOAD_TOO_LARGE", "the Drive file is too large to import");
     }
     const text = await readText(ctx, token, fileId, mimeType);
-    const title = name.trim() || "Drive 파일";
+    const lang = requestLang(ctx);
+    const title = name.trim() || said({ ko: "Drive 파일", en: "Drive file" }, lang);
     const url = typeof meta.webViewLink === "string" ? meta.webViewLink : null;
     const work = async (q: Query): Promise<string | null> => {
       const picked = await one(q,
@@ -171,6 +173,7 @@ export const importOneDriveFile = async (ctx: Ctx, fileId: string): Promise<Impo
         text,
         url,
         now: ctx.now,
+        untitled: said({ ko: "제목 없음", en: "Untitled" }, lang),
       });
       // sources has no UPDATE trigger for ocr_text: drop the old index rows so ingest rebuilds them.
       await query(q, "DELETE FROM rag_nodes WHERE source_type = 'source' AND source_id = $1", [sourceId]);

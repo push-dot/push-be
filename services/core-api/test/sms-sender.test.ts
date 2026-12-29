@@ -53,6 +53,12 @@ test("send posts the number and text to sms-api with the secret", async () => {
   assert.deepEqual(JSON.parse(String(calls[0].init.body)), { to: "+821012345678", text: "[Push] 인증번호 123456", id: "send-1" });
 });
 
+test("send writes an English code when asked", async () => {
+  const { calls, fetchImpl } = recorder();
+  await createSmsSender(API, fetchImpl).send("+821012345678", "123456", "send-1", "en");
+  assert.deepEqual(JSON.parse(String(calls[0].init.body)), { to: "+821012345678", text: "[Push] Your code is 123456", id: "send-1" });
+});
+
 test("send rejects every sms-api failure status", async () => {
   for (const status of [400, 401, 404, 502, 503, 504]) {
     const lines = await silenced(() => assert.rejects(createSmsSender(API, recorder(status).fetchImpl).send("+821012345678", "123456", "send-1")));

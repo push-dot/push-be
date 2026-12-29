@@ -26,7 +26,10 @@ const retryTime = (details: unknown, lang: "ko" | "en", nowMs: number): string |
   const hour = time.getUTCHours();
   const clock = `${hour % 12 || 12}:${String(time.getUTCMinutes()).padStart(2, "0")}`;
   if (lang === "ko") {return `${days ? "내일 " : ""}${hour < 12 ? "오전" : "오후"} ${clock}`;}
-  return `${days ? "tomorrow at " : ""}${clock} ${hour < 12 ? "AM" : "PM"} (KST)`;
+  const minutes = Math.max(1, Math.ceil((Date.parse(details.retryAt) - nowMs) / 60_000));
+  if (minutes < 60) {return minutes === 1 ? "in 1 minute" : `in ${minutes} minutes`;}
+  const hours = Math.ceil(minutes / 60);
+  return hours === 1 ? "in 1 hour" : `in ${hours} hours`;
 };
 /** A reason's own sentence with its time filled in, or the sentence of the code. */
 const sentenceOf = (code: string, details: unknown, lang: "ko" | "en", nowMs = Date.now()): string => {

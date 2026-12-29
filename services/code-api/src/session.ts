@@ -5,7 +5,7 @@
  * mid-run replays from Postgres (or the memory store) and then follows live.
  */
 
-import { RunOutputCap } from "./output-caps.ts";
+import { MAX_EVENT_BYTES, MAX_RUN_BYTES, RunOutputCap } from "./output-caps.ts";
 import { attachmentIds, readAttachments, usableAttachments } from "./attachments.ts";
 import type { BlobBucket } from "./blobs.ts";
 import { bucketCheckpoint } from "./checkpoint.ts";
@@ -16,7 +16,7 @@ import { resolveEnabled } from "./plugins.ts";
 import type { ResolvedPlugin } from "./plugins.ts";
 import type { AgentRunner, RunInput, RunOutcome } from "./runner.ts";
 import { coreRuns } from "./core-runs.ts";
-import { runLost } from "./run-lost.ts";
+import { isEnglish, runLost } from "./run-lost.ts";
 import type { LostReason } from "./run-lost.ts";
 import type { EventKind, Session, SessionStore } from "./types.ts";
 import { DEFAULT_CAPS, newParagraph, payField, terminalEnd, textField } from "./session-values.ts";
@@ -251,7 +251,7 @@ export class SessionRuntime {
         }
         input.attachments = files;
       }
-      const cap = new RunOutputCap();
+      const cap = new RunOutputCap(MAX_RUN_BYTES, MAX_EVENT_BYTES, isEnglish(input.prompt));
       let afterTool = false;
       const outcome = await this.runner.run(input, async (event) => {
         let { payload } = event;

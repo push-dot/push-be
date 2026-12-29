@@ -13,6 +13,7 @@ export type ImportedSourceInput = {
   text: string;
   url?: string | null;
   now: Date;
+  untitled?: string;
 };
 
 /**
@@ -21,7 +22,7 @@ export type ImportedSourceInput = {
  */
 export const storeImportedSource = async (q: Query, input: ImportedSourceInput): Promise<string> => {
   const text = maskSensitiveNumbers(input.text).slice(0, 1_000_000);
-  const title = (maskSensitiveNumbers(input.title).trim() || "제목 없음").slice(0, 200);
+  const title = (maskSensitiveNumbers(input.title).trim() || input.untitled || "제목 없음").slice(0, 200);
   const sha = await sha256Hex(text);
   const size = new TextEncoder().encode(text).length;
   const url = input.url?.trim() || null;

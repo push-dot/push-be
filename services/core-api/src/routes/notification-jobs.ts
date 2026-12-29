@@ -4,6 +4,7 @@ import { HttpError, asBool, data, fieldError, requireUuid, sha256Hex } from "../
 import { errorForLog } from "../error-log.ts";
 import { sendNotification } from "../push/notify.ts";
 import type { Notice } from "../push/notify.ts";
+import type { Text } from "../reply-lang.ts";
 import type { Ctx } from "../types.ts";
 import { plainLine } from "./bots.ts";
 import { isJsonObject, readObject, companyStays } from "./recruiting-shared.ts";
@@ -45,14 +46,14 @@ const THREAD = `SELECT c.bot_id, c.company_id, b.notifications_muted, COALESCE(b
 type Outcome = "done" | "waiting" | "failed";
 
 // A Bot's done title names the Bot (see botDoneTitle).
-const BOT_TITLES: Record<Exclude<Outcome, "done">, string> = {
-  waiting: "승인할 작업이 있어요",
-  failed: "답을 만들지 못했어요",
+const BOT_TITLES: Record<Exclude<Outcome, "done">, Text> = {
+  waiting: { ko: "승인할 작업이 있어요", en: "Something needs your approval" },
+  failed: { ko: "답을 만들지 못했어요", en: "Couldn't finish the reply" },
 };
 
-const AGENT_TITLES: Record<Exclude<Outcome, "done">, string> = {
-  waiting: "에이전트가 확인을 기다려요",
-  failed: "에이전트가 작업을 마치지 못했어요",
+const AGENT_TITLES: Record<Exclude<Outcome, "done">, Text> = {
+  waiting: { ko: "에이전트가 확인을 기다려요", en: "The agent is waiting for you" },
+  failed: { ko: "에이전트가 작업을 마치지 못했어요", en: "The agent couldn't finish" },
 };
 
 const outcomeOf = (value: unknown): Outcome => {
@@ -73,11 +74,14 @@ export const withSubject = (name: string): string => {
 };
 
 /** "<name> Bot이 답했어요": a name already ending in 봇 or Bot is not given a second one. */
-const botDoneTitle = (name: unknown): string => {
+const botDoneTitle = (name: unknown): Text => {
   const text = String(name ?? "").trim();
   const label = !text ? "Bot" : text.endsWith("봇") || text.endsWith("Bot") ? text : `${text} Bot`;
-  return `${withSubject(label)} 답했어요`;
+  return { ko: `${withSubject(label)} 답했어요`, en: `${label} replied` };
 };
+
+const over200 = (title: Text): boolean =>
+  typeof title === "string" ? title.length > 200 : title.ko.length > 200 || title.en.length > 200;
 
 const alreadyRead = (value: unknown): boolean => value === false || value === "f" || value === "false";
 
@@ -121,10 +125,12 @@ const recordAiDone = async (ctx: Ctx): Promise<Response> => {
   const company = row.company_id !== null && row.company_id !== undefined;
   if (!botId && !company && outcome !== "done") {return data(201, { id: null }, ctx.rid);}
   const key = outcome === "done" ? `ai-done:${jobId}` : `ai-${outcome}:${jobId}`;
-  const title = botId ? (outcome === "done" ? botDoneTitle(row.display_name) : BOT_TITLES[outcome])
+  const title: Text = botId ? (outcome === "done" ? botDoneTitle(row.display_name) : BOT_TITLES[outcome])
     : outcome !== "done" ? AGENT_TITLES[outcome]
-    : ((body.title === null || body.title === undefined) || body.title === "" ? "AI 작업이 끝났어요" : String(body.title));
-  if (title.length > 200) {throw fieldError("title", "must be at most 200 characters");}
+    : ((body.title === null || body.title === undefined) || body.title === ""
+      ? { ko: "AI 작업이 끝났어요", en: "AI task finished" }
+      : String(body.title));
+  if (over200(title)) {throw fieldError("title", "must be at most 200 characters");}
   const notice: Notice = {
     userId,
     type: "AI_DONE",
@@ -152,13 +158,16 @@ const recordDocDone = async (ctx: Ctx): Promise<Response> => {
   const userId = requireUuid(String(body.userId ?? ""), "userId");
   const jobId = requireUuid(String(body.jobId ?? ""), "jobId");
   const notificationId = requireUuid(String(body.notificationId ?? ""), "notificationId");
-  const title = String(body.title ?? "").trim();
-  if (!title || title.length > 200) {throw fieldError("title", "must be 1 to 200 characters");}
-  const text = String(body.body ?? "");
-  if (text.length > 1000) {throw fieldError("body", "must be at most 1000 characters");}
   const target = body.target;
   if (!isJsonObject(target)) {throw fieldError("target", "must be an object");}
   if (await stoppedByUser(ctx, jobId)) {return data(201, { id: null }, ctx.rid);}
+  const stored = await one(ctx.deps.query, "SELECT title, body FROM notifications WHERE id = $1 AND user_id = $2", [notificationId, userId]);
+  const title = stored ? String(stored.title ?? "") : String(body.title ?? "").trim();
+  const text = stored ? String(stored.body ?? "") : String(body.body ?? "");
+  if (!stored) {
+    if (!title || title.length > 200) {throw fieldError("title", "must be 1 to 200 characters");}
+    if (text.length > 1000) {throw fieldError("body", "must be at most 1000 characters");}
+  }
   const id = await claimedSend(ctx, async (scoped) => {
     const claim = await one(scoped.deps.query, CLAIM, [`doc-done:${jobId}`, ctx.now.toISOString()]);
     if (!claim) {return null;}

@@ -7,7 +7,7 @@ import { test } from "node:test";
 
 import { ContainerRunner } from "../src/agent.ts";
 import { CHECKPOINT, CHECKPOINT_FILE, RESTORE, branchOf } from "../src/agent-git.ts";
-import { ACTION_RULES, PUSH_ACTION, REPLY_RULES, actionDraftOf } from "../src/agent-actions.ts";
+import { ACTION_RULES, PUSH_ACTION, actionDraftOf, replyRules } from "../src/agent-actions.ts";
 import { TOKEN_ENV, ownKeyConfig, INSTALL_PLUGINS, OPENROUTER_MODEL, PROXIED_KEY, opencodeConfig, pluginFiles } from "../src/agent-config.ts";
 import { diffEvents, lastLines, maskDiff, parseAgentLine, redactor } from "../src/agent-output.ts";
 import { RunError, failureOf as runFailureOf } from "../src/agent-error.ts";
@@ -1255,7 +1255,7 @@ test("with a repository the agent gets push-action; what it proposed becomes pen
   // The tool is installed before the agent starts, reaches the agent through PATH, and carries no secret.
   const install = sandbox.execs.find((exec) => exec.argv[0] === "node" && String(exec.options.stdin ?? "").includes("push-action"));
   assert.ok(install, "push-action is installed");
-  assert.deepEqual(JSON.parse(String(install.options.stdin)), { tool: PUSH_ACTION, rules: `${REPLY_RULES}\n${ACTION_RULES}` });
+  assert.deepEqual(JSON.parse(String(install.options.stdin)), { tool: PUSH_ACTION, rules: `${replyRules(true)}\n${ACTION_RULES}` });
   assert.ok(sandbox.execs.indexOf(install) < sandbox.execs.findIndex((exec) => exec.argv[0] === "opencode"));
   const agentEnv = sandbox.envOf("opencode");
   assert.ok(agentEnv.PATH?.startsWith("/workspace/.push/bin:"));
@@ -1282,7 +1282,16 @@ test("without a repository the agent still gets the reply rules in AGENTS.md", a
   assert.equal(outcome, "completed");
   const install = sandbox.execs.find((exec) => exec.argv[0] === "node" && exec.argv.join(" ").includes("AGENTS.md"));
   assert.ok(install, "AGENTS.md is written");
-  assert.deepEqual(JSON.parse(String(install.options.stdin)), { tool: PUSH_ACTION, rules: REPLY_RULES });
+  assert.deepEqual(JSON.parse(String(install.options.stdin)), { tool: PUSH_ACTION, rules: replyRules(true) });
+});
+
+test("a Korean prompt keeps the Korean reply rules", async () => {
+  const sandbox = new FakeSandbox([text("Done.")]);
+  const { outcome } = await run(sandbox, new FakeCore(), { repoFullName: null, prompt: "플래그 이름을 바꿔 줘" });
+  assert.equal(outcome, "completed");
+  const install = sandbox.execs.find((exec) => exec.argv[0] === "node" && exec.argv.join(" ").includes("AGENTS.md"));
+  assert.ok(install, "AGENTS.md is written");
+  assert.deepEqual(JSON.parse(String(install.options.stdin)), { tool: PUSH_ACTION, rules: replyRules(false) });
 });
 
 test("proposal lines become drafts only when push-action could have written them", () => {
@@ -1830,7 +1839,7 @@ test("networkBlocked: one network_blocked status per distinct host per run, none
   });
   const runner = new ContainerRunner({ sandbox, core: () => new FakeCore() });
   made.push(runner);
-  await runner.run(input({ savePublish: keep([]) }), async (event) => { events.push(event); }, new AbortController().signal);
+  await runner.run(input({ savePublish: keep([]), prompt: "이름을 바꿔 줘" }), async (event) => { events.push(event); }, new AbortController().signal);
   const blocked = events.filter((event) => event.payload.phase === "network_blocked");
   assert.deepEqual(blocked.map((event) => event.payload), [
     { phase: "network_blocked", host: "evil.example", message: "evil.example에 접속하지 못했어요. 허용된 주소가 아니에요." },
@@ -1839,6 +1848,22 @@ test("networkBlocked: one network_blocked status per distinct host per run, none
   assert.ok(blocked.every((event) => event.kind === "status"));
   await runner.networkBlocked("late.example");
   assert.equal(events.filter((event) => event.payload.phase === "network_blocked").length, 2);
+});
+
+test("networkBlocked speaks English when the prompt is English", async () => {
+  const events: Array<RunnerEvent> = [];
+  const made: Array<ContainerRunner> = [];
+  const sandbox = new FakeSandbox(async function* () {
+    await made[0]?.networkBlocked("evil.example");
+    yield* [text("Done."), step(1, 1)];
+  });
+  const runner = new ContainerRunner({ sandbox, core: () => new FakeCore() });
+  made.push(runner);
+  await runner.run(input({ savePublish: keep([]), prompt: "Rename the old flag" }), async (event) => { events.push(event); }, new AbortController().signal);
+  const blocked = events.flatMap((event) => (event.payload.phase === "network_blocked" ? [event.payload] : []));
+  assert.deepEqual(blocked, [
+    { phase: "network_blocked", host: "evil.example", message: "Couldn't reach evil.example. This address isn't allowed." },
+  ]);
 });
 
 const answer = (status: number, body: string, headers: Record<string, string> = {}) => () => new Response(body, { status, headers });

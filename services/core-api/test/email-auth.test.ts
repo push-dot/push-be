@@ -35,7 +35,7 @@ const env = (extra: Partial<CoreEnv> = {}): CoreEnv => ({
   ...extra,
 });
 
-const post = (path: string, body: unknown, headers?: { "cf-connecting-ip": string }): Request => new Request("https://core.example" + path, {
+const post = (path: string, body: unknown, headers?: Record<string, string>): Request => new Request("https://core.example" + path, {
   method: "POST",
   headers: { "content-type": "application/json", ...headers },
   body: JSON.stringify(body),
@@ -699,6 +699,32 @@ test("password reset does not reveal unknown emails", async () => {
   assert.equal(reset.params[1], db.users[0].id);
   assert.equal(reset.params[2], null);
   assert.equal(reset.params[5], "2026-10-21T01:00:00.000Z");
+});
+
+test("an English request gets the signup code and the reset mail in English", async () => {
+  resetLimits();
+  const sent: Array<Mail> = [];
+  const db = createDb();
+  const mailer = { send: async (mail: Mail) => { sent.push(mail); } };
+  const headers = { "accept-language": "en" };
+  const signup = await handle(post("/api/v1/auth/email/signup", signupBody(), headers), env(), deps(db, mailer));
+  assert.equal(signup.status, 202);
+  const code = codeFrom(sent[0]);
+  assert.equal(sent[0].subject, "[Push] Your email code");
+  assert.equal(sent[0].text, `Your code: ${code}\nEnter it within 10 minutes.`);
+  assert.equal(sent[0].html, `<p>Your code: <strong>${code}</strong></p><p>Enter it within 10 minutes.</p>`);
+  resetLimits();
+  await handle(post("/api/v1/auth/email/verify", { token: await ready(db, sent[0]), password: PASSWORD }), env(), deps(db, mailer));
+  resetLimits();
+  const reset = await handle(
+    post("/api/v1/auth/email/password-reset", { email: EMAIL }, headers),
+    env({ APP_WEB_ORIGIN: "https://company.push.devcyjoon.tech" }),
+    deps(db, mailer),
+  );
+  assert.equal(reset.status, 202);
+  assert.equal(sent[1].subject, "[Push] Reset your password");
+  assert.match(sent[1].text, /^Open the link below to reset your password\./);
+  assert.match(sent[1].text, /If you didn't ask for this, you can ignore this email\./);
 });
 
 test("password reset confirm changes the password and revokes refresh tokens", async () => {

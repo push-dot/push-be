@@ -298,7 +298,8 @@ const offerRow = (extra: Row = {}) => ({
   created_at: "2026-10-22T00:00:00Z", sender_headline: null, sender_avatar: "me.png", sender_company: "", ...extra,
 });
 
-const offerWorld = (opts: { posting?: boolean; profile?: Row | null; insert?: Error; pref?: boolean; verified?: boolean } = {}) => world((sql) => {
+const offerWorld = (opts: { posting?: boolean; profile?: Row | null; insert?: Error; pref?: boolean; verified?: boolean; locale?: string } = {}) => world((sql) => {
+  if (opts.locale && sql.includes("SELECT locale FROM users")) {return [{ locale: opts.locale }];}
   if (sql.includes("FROM personal_company_verifications")) {return opts.verified === false ? [] : [{ verified: 1 }];}
   if (sql.startsWith("SELECT p.id FROM job_postings p JOIN company_members")) {return opts.posting === false ? [] : [{ id: POSTING }];}
   if (sql.includes("FROM profiles p LEFT JOIN user_settings")) {return opts.profile === null ? [] : [opts.profile ?? { user_id: OTHER, open_to_offers: true, profile_public: true }];}
@@ -325,6 +326,14 @@ test("offers: sending an offer stores it, notifies the recipient and returns the
   assert.deepEqual(insert.params.slice(1, 5), [ME, OTHER, "join us", POSTING]);
   const note = w.seen.find((c) => c.sql.startsWith("INSERT INTO notifications"))!;
   assert.deepEqual(note.params.slice(1, 5), [OTHER, "OFFER", "새 제안", "join us"]);
+});
+
+test("offers: an English recipient is told about a new offer in English", async () => {
+  const w = offerWorld({ locale: "en" });
+  const res = await w.call("POST", `/api/v1/profiles/${OTHER}/offer`, { message: "join us", postingId: POSTING });
+  assert.equal(res.status, 201);
+  const note = w.seen.find((c) => c.sql.startsWith("INSERT INTO notifications"))!;
+  assert.deepEqual(note.params.slice(1, 5), [OTHER, "OFFER", "New offer", "join us"]);
 });
 
 test("offers: a sender that belongs to a company is a COMPANY party", async () => {
