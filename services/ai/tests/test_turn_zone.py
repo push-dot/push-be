@@ -56,6 +56,9 @@ def test_an_unknown_zone_in_english_says_korean_time():
     assert "사용자의 시간대는 몰라요." in text
     assert "2:42 AM Korean time" in text
     assert "사용자가 말하지 않은 시각과 KST 같은 표기는 쓰지 않아요." not in text
+    assert "December 26" in text
+    assert "January 11" in text
+    assert "12월 26일" not in text
 
 
 def test_new_york_in_english_keeps_the_kst_sentence(new_york):
@@ -66,6 +69,9 @@ def test_new_york_in_english_keeps_the_kst_sentence(new_york):
         turn_lang.reset(token)
     assert "사용자가 말하지 않은 시각과 KST 같은 표기는 쓰지 않아요." in text
     assert "Korean time" not in text
+    assert "December 26" in text
+    assert "January 10" in text
+    assert "12월 26일" not in text
 
 
 def test_calendar_window_is_new_york(new_york):

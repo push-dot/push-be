@@ -11,6 +11,7 @@ from app.harness.personal.suggestions import (
     normalize_suggestion_key,
     offer_check,
 )
+from app.harness.reply_lang import turn_lang
 
 
 class FakeDB:
@@ -109,6 +110,17 @@ async def test_suggest_refuses_a_day_word(monkeypatch, words):
             "날짜로 바꿔서 다시 불러요.",
         }
         assert db.inserts == []
+
+
+async def test_suggest_names_the_day_in_english(monkeypatch):
+    monkeypatch.setattr(suggestions, "datetime", AfterMidnightInSeoul)
+    token = turn_lang.set("en")
+    try:
+        result = await create_suggestion(ctx(FakeDB()), item_key="k", title="내일 면접")
+    finally:
+        turn_lang.reset(token)
+    assert "January" in result["note"]
+    assert "월" not in result["note"]
 
 
 @pytest.mark.parametrize("words", [
