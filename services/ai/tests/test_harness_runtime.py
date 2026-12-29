@@ -1902,10 +1902,10 @@ def _scripted_read_graph(model):
 class _BlankGraph:
     """A turn whose last assistant message is blank, with optional streamed tokens/cards."""
 
-    def __init__(self, *, tokens=(), cards=(), resume=None):
+    def __init__(self, *, tokens=(), cards=(), resume=None, content=""):
         self.tokens = tokens
         self.cards = cards
-        self.values = {"messages": [AIMessage(content="")], "resume": resume or {}}
+        self.values = {"messages": [AIMessage(content=content)], "resume": resume or {}}
 
     async def aget_state(self, config, subgraphs=False):
         return SimpleNamespace(values=self.values, tasks=(), next=())
@@ -2016,6 +2016,45 @@ async def test_a_blank_background_run_is_silent_logged_and_waived(monkeypatch, c
     assert svc.messages == []
     assert svc.ops_created == []
     assert "turn.empty_reply" in caplog.text
+
+
+async def test_a_routine_with_text_and_no_card_saves_nothing(monkeypatch):
+    graph = _BlankGraph(content="Nothing new to flag there.")
+    svc, runtime = _blank_runtime(monkeypatch, graph)
+    ctx = _blank_ctx("오늘 할 일을 확인해요")
+    ctx.job["payload"].update(origin="routine", system_note=True)
+
+    result = await jobs.run_queue_turn(SimpleNamespace(graph=runtime), ctx, _not_cancelled)
+
+    assert result == {}
+    assert svc.messages == []
+    assert svc.ops_created == []
+    assert [kind for kind, _ in ctx.events][-1] == "done"
+    assert "cause" not in [payload for kind, payload in ctx.events if kind == "done"][-1]
+
+
+async def test_a_routine_with_a_card_still_saves_the_reply(monkeypatch):
+    graph = _BlankGraph(content="Nothing new to flag there.", cards=[{"type": "plan", "id": "plan-1"}])
+    svc, runtime = _blank_runtime(monkeypatch, graph)
+    ctx = _blank_ctx("오늘 할 일을 확인해요")
+    ctx.job["payload"].update(origin="routine", system_note=True)
+
+    result = await jobs.run_queue_turn(SimpleNamespace(graph=runtime), ctx, _not_cancelled)
+
+    assert result.get("operationId")
+    assert [m.text for m in svc.messages if m.role == "ASSISTANT"] == ["Nothing new to flag there."]
+
+
+async def test_a_check_with_text_and_no_card_still_saves(monkeypatch):
+    graph = _BlankGraph(content="Nothing new to flag there.")
+    svc, runtime = _blank_runtime(monkeypatch, graph)
+    ctx = _blank_ctx("오늘 할 일을 확인해요")
+    ctx.job["payload"].update(origin="check", system_note=True)
+
+    result = await jobs.run_queue_turn(SimpleNamespace(graph=runtime), ctx, _not_cancelled)
+
+    assert result.get("operationId")
+    assert [m.text for m in svc.messages if m.role == "ASSISTANT"] == ["Nothing new to flag there."]
 
 
 @pytest.mark.parametrize(("error", "attempts", "retried"), [

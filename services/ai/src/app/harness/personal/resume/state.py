@@ -99,6 +99,7 @@ class ResumeGraphState(TypedDict, total=False):
     boost_parts: dict[str, Any]
     boost_rounds: dict[str, Any]
     boost_stopped: str
+    boost_kept: bool
     profile_document_id: str
     profile_unsaved: bool
     attachment_left_out: bool

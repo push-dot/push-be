@@ -158,8 +158,91 @@ _ACTION_TAG = {
     "remove": "축소",
 }
 
+# Lookup key, Korean name, English name. Longer keys win, so "work experience" beats "experience".
+_SECTION_ROWS: tuple[tuple[tuple[str, ...], str, str], ...] = (
+    (("summary", "profile", "about", "intro", "요약", "소개"), "요약", "Summary"),
+    (("technical skills", "tech stack", "skills", "skill", "기술 스택", "기술"), "기술", "Skills"),
+    (("work experience", "experience", "career", "employment", "경력"), "경력", "Experience"),
+    (("projects", "project", "프로젝트"), "프로젝트", "Projects"),
+    (("education", "학력"), "학력", "Education"),
+    (("certifications", "certification", "certificates", "certificate", "자격증"), "자격증", "Certifications"),
+    (("awards", "award", "수상"), "수상", "Awards"),
+    (("languages", "language", "english", "어학"), "어학", "Languages"),
+    (("result metrics", "achievements", "achievement", "metrics", "results", "성과"), "성과", "Impact"),
+    (("contact info", "contact", "links", "연락처"), "연락처", "Contact"),
+    (("cover letter", "자기소개서"), "자기소개서", "Cover letter"),
+    (("portfolio", "포트폴리오"), "포트폴리오", "Portfolio"),
+)
+_SECTION_KEYS: list[tuple[str, str, str]] = sorted(
+    ((key, ko, en) for keys, ko, en in _SECTION_ROWS for key in keys),
+    key=lambda item: len(item[0]),
+    reverse=True,
+)
+_KO_NAMES: tuple[str, ...] = tuple(sorted({row[1] for row in _SECTION_ROWS}, key=len, reverse=True))
 
-def strategy_plan(output: Any, kinds: Mapping[str, str] | None = None) -> dict[str, Any] | None:
+
+def _section_key(label: str) -> str:
+    return " ".join(label.casefold().replace("_", " ").replace("-", " ").split())
+
+
+def _section_tail(raw: str, key: str) -> str:
+    """The part of `raw` after `key`, with "_" and "-" read as spaces while matching."""
+    folded = raw.casefold()
+    index = 0
+    cursor = 0
+    while cursor < len(key) and index < len(raw):
+        char = " " if raw[index] in "_-" else folded[index]
+        if key[cursor] == " ":
+            if char != " ":
+                break
+            while index < len(raw) and raw[index] in " _-":
+                index += 1
+            while cursor < len(key) and key[cursor] == " ":
+                cursor += 1
+            continue
+        if char != key[cursor]:
+            break
+        index += 1
+        cursor += 1
+    while index < len(raw) and raw[index] in " _-":
+        index += 1
+    return raw[index:].strip()
+
+
+def _mixed_korean(folded: str) -> bool:
+    """A Korean display name plus other words, such as 경력 요약. An exact name is not mixed."""
+    for name in _KO_NAMES:
+        if folded == name or not (
+            folded.startswith(name + " ") or folded.endswith(" " + name) or f" {name} " in f" {folded} "
+        ):
+            continue
+        return True
+    return False
+
+
+def section_name(label: str, lang: str) -> str:
+    """The name a person reads. A field id such as experience_acme becomes 경력 · Acme."""
+    raw = str(label or "").strip()
+    if not raw:
+        return raw
+    folded = _section_key(raw)
+    for key, ko, en in _SECTION_KEYS:
+        if folded == key:
+            return en if lang == "en" else ko
+    if lang != "en" and _mixed_korean(folded):
+        return raw.replace("_", " ")
+    for key, ko, en in _SECTION_KEYS:
+        if not folded.startswith(key + " "):
+            continue
+        name = en if lang == "en" else ko
+        rest = _section_tail(raw, key)
+        if rest.islower():
+            rest = rest[:1].upper() + rest[1:]
+        return f"{name} · {rest}" if rest else name
+    return raw.replace("_", " ")
+
+
+def strategy_plan(output: Any, kinds: Mapping[str, str] | None = None, lang: str = "ko") -> dict[str, Any] | None:
     if not isinstance(output, dict):
         return None
     sections = output.get("sections")
@@ -176,7 +259,7 @@ def strategy_plan(output: Any, kinds: Mapping[str, str] | None = None) -> dict[s
         tag = _ACTION_TAG.get(str(item.get("action") or "").strip().lower())
         if tag is None:
             continue
-        label = plain_ids(str(item.get("section") or "").strip(), kinds)
+        label = section_name(plain_ids(str(item.get("section") or "").strip(), kinds), lang)
         if not label:
             continue
         reason = item.get("reason")

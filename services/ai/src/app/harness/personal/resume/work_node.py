@@ -71,6 +71,9 @@ from app.harness.personal.resume.state import (
 from app.harness.personal.resume.workspace import (
     load_notes,
 )
+from app.harness.reply_lang import (
+    turn_lang,
+)
 from app.harness.status import (
     SAVE_DOCUMENT,
     running_job,
@@ -134,7 +137,7 @@ async def work_node(run: ResumeRun, phase: str, state: ResumeGraphState) -> dict
         stored["drafts"] = {**(current.get("drafts") or {}), "verify_left": findings}
     kinds = evidence_kinds(await load_notes(_context(run.db, current)))
     if phase == "strategy" and output.get("valid") is not False:
-        plan = strategy_plan(output, kinds)
+        plan = strategy_plan(output, kinds, turn_lang.get())
         if plan is not None:
             emit(strategy_line(plan))
             emit(plan)

@@ -348,6 +348,11 @@ async def _close_turn(
     stored = _saved_resume((after.values or {}).get("resume"))
     if spec.id == "personal" and stored.get("status"):
         await _save_resume_state(runtime.svc.db, payload["conversation_id"], stored)
+    # A routine check nobody asked for, with no card, is not a chat message. No cause, so it is still billed.
+    if (unasked and str(payload.get("origin") or "") == "routine" and not sent.card
+            and _final_text(after.values or {}).strip()):
+        yield "custom", {"type": "done"}
+        return
     operation, reply, seen, failed_said = await _store_reply(
         runtime, payload, after, ai, turn, sent)
     if failed_said is not None and unasked:

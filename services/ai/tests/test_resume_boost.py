@@ -228,6 +228,109 @@ async def test_boost_loop_stops_on_stall(monkeypatch):
         bound_services.reset(token)
 
 
+def _kept_start(**extra):
+    state = _base(
+        phase="craft",
+        goto="p3c_boost",
+        user_id=str(_USER),
+        drafts={"text": "이력서"},
+        draft_version=1,
+        artifacts={"keep": "a"},
+        boost_parts={"old": 1},
+        inputs={"fit_posting": {"required": ["Python"], "preferred": [], "keywords": []}},
+    )
+    state.update(extra)
+    return state
+
+
+def _draft_files(db):
+    return [name for name in db.files if name.startswith("03_draft_")]
+
+
+async def test_a_worse_boost_keeps_the_draft_and_says_only_that(monkeypatch):
+    from app.domain.ui_text import english_text
+    from app.harness.personal.resume.scoring import _KEPT
+
+    db = _Approvals()
+    _seen, token = _script(monkeypatch, [5.0, 4.0, 9.0], object())
+    graph = _graph(db, model=_PhaseModel())
+    config = _config()
+    try:
+        snap, events = await _pull(graph, _kept_start(), config)
+        assert snap.values["drafts"] == {"text": "이력서"}
+        assert snap.values["draft_version"] == 1
+        assert snap.values["artifacts"] == {"keep": "a"}
+        assert snap.values["boost_parts"] == {"old": 1}
+        assert snap.values["boost_kept"] is True
+        assert _score(_cycle(snap)) == {"cycle": 1, "before": 5.0, "after": 5.0, "gain": 0.0}
+        choice = next(event for event in events if event.get("type") == "choice")
+        assert choice["detail"] == _KEPT
+        assert not any(event.get("type") in {"paper", "fit"} for event in events)
+        assert not any("적합도" in str(event.get("token") or "") for event in events)
+        assert _draft_files(db) == []
+        assert english_text(_KEPT) == "The earlier version was better, so I kept it."
+    finally:
+        bound_services.reset(token)
+
+
+async def test_a_worse_boost_stalls_and_caps_on_the_kept_sentence(monkeypatch):
+    from app.harness.personal.resume.scoring import _KEPT
+
+    db = _Approvals()
+    _seen, token = _script(monkeypatch, [5.0, 4.0, 3.0, 9.0], object())
+    graph = _graph(db, model=_PhaseModel())
+    config = _config()
+    try:
+        snap, events = await _pull(graph, _kept_start(access_mode="BYPASS"), config)
+        assert snap.values["boost_stopped"] == "stall"
+        assert snap.values["drafts"] == {"text": "이력서"}
+        assert snap.values["draft_version"] == 1
+        assert snap.values["artifacts"]["keep"] == "a"
+        assert "03_draft_resume_v2.md" not in snap.values["artifacts"]
+        assert snap.values["boost_kept"] is False
+        assert [event.get("token") for event in events if event.get("token") == _KEPT]
+        assert not any(event.get("type") in {"paper", "fit"} for event in events)
+        assert not any("적합도" in str(event.get("token") or "") for event in events)
+        assert _draft_files(db) == []
+    finally:
+        bound_services.reset(token)
+
+
+async def test_a_worse_boost_on_auto_stops_with_only_the_kept_sentence(monkeypatch):
+    from app.harness.personal.resume.scoring import _KEPT
+
+    db = _Approvals()
+    _seen, token = _script(monkeypatch, [5.0, 4.0, 9.0], object())
+    graph = _graph(db, model=_PhaseModel())
+    config = _config()
+    try:
+        snap, events = await _pull(graph, _kept_start(access_mode="AUTO"), config)
+        assert snap.values["boost_stopped"] == "budget"
+        assert snap.values["drafts"] == {"text": "이력서"}
+        assert snap.values["draft_version"] == 1
+        assert [event.get("token") for event in events if event.get("token")] == [_KEPT]
+        assert not any(event.get("type") in {"paper", "fit"} for event in events)
+        assert _draft_files(db) == []
+    finally:
+        bound_services.reset(token)
+
+
+async def test_an_equal_score_is_stored_as_before(monkeypatch):
+    _seen, token = _script(monkeypatch, [4.0, 4.0, 9.0], object())
+    graph = _graph(_Approvals(), model=_PhaseModel())
+    config = _config()
+    try:
+        snap, events = await _pull(graph, _kept_start(), config)
+        choice = next(event for event in events if event.get("type") == "choice")
+        assert choice["detail"] == "적합도 4.0 → 4.0 (+0.0)"
+        assert any(event.get("type") == "fit" for event in events)
+        assert snap.values["draft_version"] == 2
+        assert snap.values["boost_kept"] is False
+        assert snap.values["drafts"]["text"] == "이력서"
+    finally:
+        bound_services.reset(token)
+
+
 async def test_cancel_at_the_cycle_gate_returns_to_the_agent(monkeypatch):
     _seen, token = _script(monkeypatch, [1.0, 2.0, 9.0], SimpleNamespace(_reserve=object()))
     tool = next(tool for tool in REGISTRY["personal"].tools if tool.name == "start_document")

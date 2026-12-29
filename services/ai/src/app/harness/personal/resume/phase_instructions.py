@@ -48,6 +48,7 @@ _STRATEGY_NOTE = (
     "섹션별 전략을 sections 배열에 넣는다. 각 항목은 "
     "{section, action(keep|modify|expand|add|condense|remove), reason, suggested_keywords}다. "
     "E1 같은 근거 id는 정해진 id 칸에만 넣고, 사람이 읽는 문장에는 근거 id도 jobs, company, ledger 같은 내부 이름도 쓰지 않고, 사용자를 'the user'나 '사용자'라고 부르지 않는다. "
+    "section에는 사람이 읽는 이름을 답하는 언어로 쓴다. 한국어 답이면 요약, 경력, 기술처럼, 영어 답이면 Summary, Experience, Skills처럼 쓰고 summary나 experience_acme 같은 칸 이름은 쓰지 않는다. "
 )
 # Three generic stances; a plan runs the first `budget.reviewers` of them. They object, the main model decides.
 _REVIEWERS = (

@@ -4,9 +4,11 @@ import pytest
 
 from app.harness.evidence_loop.ledger import add_evidence, empty_notes
 from app.harness.evidence_loop.verify import (
+    confirm_mismatches,
     fact_check,
     finding,
     fix_once,
+    label_only,
     unknown_ids,
     unsupported_numbers,
 )
@@ -120,3 +122,53 @@ async def test_a_failed_fact_check_call_closes_its_line():
     with pytest.raises(RuntimeError):
         await fact_check(RoleModel({_FACT: down}), "5년 일했다.", "3년", events.append)
     assert [event["state"] for event in events] == ["run", "err"]
+
+
+async def test_a_claim_the_sources_support_is_dropped_and_one_they_do_not_stays():
+    draft = "I used Java at Acme. I led 40 people."
+    sources = "Java at Acme for the payments service"
+    model = RoleModel({_FACT: [{"mismatches": [
+        {"sentence": "I used Java at Acme.", "claim": "Java at Acme", "problem": "stack"},
+        {"sentence": "I led 40 people.", "claim": "40 people", "problem": "headcount"},
+        {"sentence": "I led 40 people.", "problem": "no claim"},
+        {"sentence": "I used Java at Acme.", "claim": "invented award", "problem": "not in the sentence"},
+    ]}]})
+    found = await fact_check(model, draft, sources, [].append)
+    assert found == [
+        {"sentence": "I led 40 people.", "problem": "headcount"},
+        {"sentence": "I led 40 people.", "problem": "no claim"},
+    ]
+
+
+_CONFIRM = "너는 문장이 근거에 있는지 다시 확인하는"
+
+
+async def test_confirm_mismatches_drops_only_a_quote_that_is_in_the_sources():
+    sources = "Worked with Java and Spring on the payments service"
+    found = ["Used Java and Spring.", "Led a team of forty."]
+    model = RoleModel({_CONFIRM: [{"supported": [
+        {"sentence": "Used Java and Spring.", "quote": "Java and Spring"},
+        {"sentence": "Led a team of forty.", "quote": "a team of forty people"},
+    ]}]})
+    assert await confirm_mismatches(model, found, sources) == ["Led a team of forty."]
+
+
+async def test_confirm_mismatches_keeps_the_list_when_the_model_fails():
+    async def down(_messages):
+        raise RuntimeError("provider down")
+
+    found = ["Used Java and Spring."]
+    assert await confirm_mismatches(RoleModel({_CONFIRM: down}), found, "Java and Spring") == found
+
+
+async def test_confirm_mismatches_keeps_the_list_when_the_answer_is_unreadable():
+    found = ["Used Java and Spring."]
+    left = await confirm_mismatches(RoleModel({_CONFIRM: ["not json at all"]}), found, "Java and Spring")
+    assert left == found
+
+
+def test_a_heading_or_an_empty_label_is_not_a_claim():
+    assert label_only("### Backend Engineer, Acme")
+    assert label_only("Skills: [Python] [ ]")
+    assert not label_only("Led the Java service at Acme.")
+    assert not label_only("2020-2024: led the team")

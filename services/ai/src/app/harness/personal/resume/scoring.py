@@ -90,6 +90,9 @@ def _boost_detail(step: dict[str, Any]) -> str:
     return f"적합도 {step['before']:.1f} → {step['after']:.1f} ({signed})"
 
 
+_KEPT = "이전 버전이 더 좋아서 그대로 뒀어요."
+
+
 _NO_POSTING_ASK = "공고 링크와 이력서를 보내 주시면 이 초안을 공고에 맞춰 더 다듬어 드릴게요."
 
 
@@ -198,10 +201,12 @@ async def boost(run: ResumeRun, state: ResumeGraphState) -> dict[str, Any]:
             "goto": "end",
         }
     drafts = dict(state.get("drafts") or {})
+    from_resume = False
     if not draft_text(drafts):
         body = await resume_text_for(run.db, cast("dict[str, Any]", state))
         if body:
             drafts = {"markdown": body}
+            from_resume = True
     view_state: dict[str, Any] = {**state, "drafts": drafts}
     scores = [float(item) for item in (view_state.get("scores") or [])]
     parts = view_state.get("boost_parts") or {}
@@ -218,10 +223,19 @@ async def boost(run: ResumeRun, state: ResumeGraphState) -> dict[str, Any]:
     if chat is not None:
         output, _left = await verified_craft(run, chat, current, output)
         emit(think_event("craft", time.monotonic() - started))
+    tried = {**drafts, **output}
+    view = await score_draft(run, {**view_state, "drafts": tried})
+    new_score = float(view["fitScore"])
+    if new_score < scores[-1]:
+        # The new draft scored lower. Keep the text we had, and count the round with no gain.
+        kept: dict[str, Any] = {}
+        if from_resume:
+            kept = await _store_output(run.db, view_state, "craft", drafts)
+        scores.append(scores[-1])
+        return {**kept, "scores": scores, "boost_kept": True}
     stored = await _store_output(run.db, current, "craft", output)
     await _emit_papers(run.db, current, stored)
-    view = await score_draft(run, {**view_state, **stored})
-    scores.append(float(view["fitScore"]))
+    scores.append(new_score)
     terms, _description = _posting(view_state)
     line = boost_line(
         len(scores) - 1,
@@ -241,6 +255,7 @@ async def boost(run: ResumeRun, state: ResumeGraphState) -> dict[str, Any]:
         "boost_parts": view.get("parts") or {},
         "boost_rounds": rounds,
         "draft_version": version,
+        "boost_kept": False,
     }
 
 
@@ -263,6 +278,7 @@ async def _finish_boost(run: ResumeRun, state: ResumeGraphState, outcome: dict[s
         "boost_parts": {},
         "boost_acked": 0,
         "boost_stopped": stopped,
+        "boost_kept": False,
         "artifacts": artifacts,
         "status": "active",
         "goto": "end",
@@ -292,7 +308,8 @@ async def boost_gate(run: ResumeRun, state: ResumeGraphState) -> dict[str, Any]:
         if stopped == "continue":
             stopped = "max"
         return await _finish_boost(run, state, outcome, stopped)
-    detail = _boost_detail(pending)
+    kept = bool(state.get("boost_kept"))
+    detail = _KEPT if kept else _boost_detail(pending)
     stopped = outcome["stopped"]
     if stopped in {"stall", "max"}:
         if stopped == "stall":
@@ -301,16 +318,18 @@ async def boost_gate(run: ResumeRun, state: ResumeGraphState) -> dict[str, Any]:
             note = "여기서 멈출게요."
         else:
             note = "최대 5번까지 올렸어요."
-        emit({"token": f"{detail}. {note}"})
+        emit({"token": _KEPT if kept else f"{detail}. {note}"})
         return await _finish_boost(run, state, outcome, stopped)
     auto = not _must_stop(state, "boost")
     capped = auto and (state.get("access_mode") or "AUTO") == "AUTO"
     budget = budget_for(await user_plan(run, state))
     if capped and pending["cycle"] >= max(1, budget.boost_cycles):
         note = "여기서 멈출게요." if pending["gain"] < 0 else "이번에는 여기까지 올렸어요."
-        emit({"token": f"{detail}. {note}"})
+        emit({"token": _KEPT if kept else f"{detail}. {note}"})
         return await _finish_boost(run, state, outcome, "budget")
     if auto:
+        if kept:
+            emit({"token": _KEPT})
         _emit_auto(_choice(state, "boost", auto=True, cycle=pending["cycle"], detail=detail))
         answer: dict[str, Any] = {"option_id": "continue"}
     else:
