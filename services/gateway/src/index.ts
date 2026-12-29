@@ -44,7 +44,7 @@ const worker = {
           throw new Error("DATABASE_URL is not configured");
         };
       const slots = env.DATABASE_URL ? neonSlots(query) : undefined;
-      response = await handle(request, env, { query, slots, waitUntil: later });
+      response = await handle(request, env, { query, slots, waitUntil: later, rid });
     } catch (error) {
       reportError(error, config, request, rid, { waitUntil: later });
       response = new Response(

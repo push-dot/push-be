@@ -43,6 +43,9 @@ const THREAD = `SELECT c.bot_id, c.company_id, b.notifications_muted, COALESCE(b
   WHERE c.id = $1 AND ((c.company_id IS NULL AND c.user_id = $2) OR (c.company_id IS NOT NULL
     AND EXISTS (SELECT 1 FROM company_members m WHERE m.company_id = c.company_id AND m.user_id = $2)))`;
 
+// The lock keeps the account until the job row that names it is written.
+const ACCOUNT = "SELECT id FROM users WHERE id = $1 FOR KEY SHARE";
+
 type Outcome = "done" | "waiting" | "failed";
 
 // A Bot's done title names the Bot (see botDoneTitle).
@@ -169,6 +172,7 @@ const recordDocDone = async (ctx: Ctx): Promise<Response> => {
     if (text.length > 1000) {throw fieldError("body", "must be at most 1000 characters");}
   }
   const id = await claimedSend(ctx, async (scoped) => {
+    if (!(await one(scoped.deps.query, ACCOUNT, [userId]))) {return null;}
     const claim = await one(scoped.deps.query, CLAIM, [`doc-done:${jobId}`, ctx.now.toISOString()]);
     if (!claim) {return null;}
     return sendNotification(scoped, {

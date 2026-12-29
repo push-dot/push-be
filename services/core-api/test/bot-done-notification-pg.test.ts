@@ -258,3 +258,43 @@ test("the list names the conversation of a finished job, page by page, until the
   const left = parseJson<{ data: Array<{ target: unknown }> }>(JSON.stringify(after.body));
   assert.deepEqual(left.data.map((item) => item.target), [{ kind: "job", id: "x1" }]);
 });
+
+test("a document notice for a deleted account is answered without a job", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const docDone = async (userId: string, jobId: string, notificationId: string): Promise<Response> => handle(
+    new Request("https://core.example/api/v1/internal/notifications/doc-done", {
+      method: "POST",
+      headers: { authorization: "Bearer job-secret", "content-type": "application/json" },
+      body: JSON.stringify({
+        userId,
+        jobId,
+        notificationId,
+        title: "자료 수집이 끝났어요",
+        body: "",
+        target: { kind: "job", id: jobId },
+      }),
+    }),
+    env("redis"),
+    {
+      query: db!.pg.query,
+      transaction: db!.pg.transaction,
+      now: () => new Date("2026-11-13T00:00:00.000Z"),
+      fetch: async () => new Response("{}", { status: 200 }),
+    },
+  );
+  const jobId = crypto.randomUUID();
+  const notificationId = crypto.randomUUID();
+  const gone = await docDone(crypto.randomUUID(), jobId, notificationId);
+  assert.equal(gone.status, 201);
+  assert.equal((await readJson<{ data: { id: string | null } }>(gone)).data.id, null);
+  assert.equal(Number((await db.pg.query(
+    "SELECT count(*)::int AS n FROM notification_dedupes WHERE dedupe_key = $1", [`doc-done:${jobId}`])).rows[0].n), 0);
+  const user = await db.person("FREE");
+  const liveJob = crypto.randomUUID();
+  const liveNote = crypto.randomUUID();
+  const kept = await docDone(user.id, liveJob, liveNote);
+  assert.equal(kept.status, 201);
+  assert.equal((await readJson<{ data: { id: string | null } }>(kept)).data.id, liveNote);
+  assert.equal(Number((await db.pg.query(
+    "SELECT count(*)::int AS n FROM ai_jobs WHERE user_id = $1::uuid AND type = 'notify'", [user.id])).rows[0].n), 1);
+});
