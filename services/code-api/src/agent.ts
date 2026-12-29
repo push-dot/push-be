@@ -37,7 +37,7 @@ import { pluginSnapshot } from "./runner.ts";
 import type { AgentRunner, PublishJob, PublishResult, RunInput, RunOutcome, RunnerEvent } from "./runner.ts";
 import { CA_ENV, CA_SOURCE, SandboxError } from "./sandbox.ts";
 import type { ReadyTiming, Sandbox, StartWhy } from "./sandbox.ts";
-import { ACTION_BIN, ACTION_RULES, REPLY_RULES, placeActionTool } from "./agent-actions.ts";
+import { ACTION_BIN, ACTION_RULES, placeActionTool, replyRules } from "./agent-actions.ts";
 import { PROXIED_KEY, TOKEN_ENV, OPENROUTER_MODEL, opencodeConfig, companyModel, ownKeyConfig, installPlugins } from "./agent-config.ts";
 import { RunError, codeOf, failureOf } from "./agent-error.ts";
 import { promptWithAttachments, placeAttachments } from "./agent-files.ts";
@@ -91,7 +91,7 @@ export class ContainerRunner implements AgentRunner {
   /** OpenCode's own session in this container, so a follow-up message keeps the conversation. */
   private agentSession: string | null = null;
   /** The running run's event sink and the hosts it already reported as blocked. Null between runs. */
-  private blocks: { emit: (event: RunnerEvent) => Promise<void>; hosts: Set<string> } | null = null;
+  private blocks: { emit: (event: RunnerEvent) => Promise<void>; hosts: Set<string>; english: boolean } | null = null;
 
   /** The running run on the user's own key. Null between runs and for a run on credits. */
   private own: { runId: string; company: KeyCompany; stop: AbortController } | null = null;
@@ -114,7 +114,10 @@ export class ContainerRunner implements AgentRunner {
     blocks.hosts.add(host);
     // The container picks the name, so it can carry a number.
     const shown = maskSensitiveNumbers(host);
-    await blocks.emit({ kind: "status", payload: { phase: "network_blocked", host: shown, message: `${shown}에 접속하지 못했어요. 허용된 주소가 아니에요.` } });
+    const message = blocks.english
+      ? `Couldn't reach ${shown}. This address isn't allowed.`
+      : `${shown}에 접속하지 못했어요. 허용된 주소가 아니에요.`;
+    await blocks.emit({ kind: "status", payload: { phase: "network_blocked", host: shown, message } });
   }
 
   modelAnswer(runId: string, answered: boolean): void {
@@ -160,7 +163,7 @@ export class ContainerRunner implements AgentRunner {
     const stop = AbortSignal.any([signal, wall, keyStop.signal]);
     const state: RunState = { scrub: redactor([]), started: false, proxied: false, waive: false, hasChanges: false, settled: false };
     const began = this.nowMs();
-    this.blocks = { emit, hosts: new Set() };
+    this.blocks = { emit, hosts: new Set(), english: isEnglish(input.prompt) };
     this.outOfRoom = false;
     /** Ends the run at core. True when core made a lost run free. */
     const settle = async (lost: boolean): Promise<boolean> => {
@@ -341,7 +344,8 @@ export class ContainerRunner implements AgentRunner {
     ms.clone = cloned - cloning;
     if (prepared.exitCode !== 0) {throw new RunError("REPO_CHECKOUT_FAILED", lastLines(prepared.lines));}
     await installPlugins(this.sandbox, input.plugins, stop, scrub);
-    await placeActionTool(this.sandbox, stop, scrub, repo ? `${REPLY_RULES}\n${ACTION_RULES}` : REPLY_RULES);
+    const rules = replyRules(isEnglish(input.prompt));
+    await placeActionTool(this.sandbox, stop, scrub, repo ? `${rules}\n${ACTION_RULES}` : rules);
     if (repo && input.checkpoint) {await restore(this.sandbox, input.checkpoint, valueOf(prepared.lines, "head"), run.cwd, stop, scrub, emit);}
     if (input.plugins.length) {await emit({ kind: "status", payload: { phase: "plugins", plugins: pluginSnapshot(input.plugins) } });}
     const files = await placeAttachments(this.sandbox, input.attachments ?? [], run.cwd, stop, scrub);

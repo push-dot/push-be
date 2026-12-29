@@ -1,6 +1,7 @@
 import { query } from "../db.ts";
 import type { Row } from "../db.ts";
 import type { Ctx } from "../types.ts";
+import { clockIn, dayStart, SEOUL } from "../zone.ts";
 import { KST_OFFSET_MS, DAY_MS } from "./routine-shared.ts";
 import type { RoutineKind } from "./routine-shared.ts";
 import { companyStays } from "./recruiting-shared.ts";
@@ -22,7 +23,7 @@ const CANDIDATES = `SELECT item_key, title, source_kind, source_id FROM (
                    WHERE j.source_posting_id = p.id AND a.user_id = $1
                      AND a.stage IN ('DISCOVERED', 'PREPARING', 'READY')))
     UNION ALL
-    SELECT 'interview:' || e.id || ':' || ($3::timestamptz AT TIME ZONE 'Asia/Seoul')::date,
+    SELECT 'interview:' || e.id || ':' || $6::date,
            e.title, 'calendar_event', e.id::text, e.starts_at
     FROM calendar_events e
     WHERE e.user_id = $1 AND e.type = 'INTERVIEW'
@@ -59,14 +60,15 @@ const RECENT = `SELECT kind, item_key, title, action, at FROM (
 
 type Candidate = { itemKey: string; title: string; sourceKind: string; sourceId: string };
 
-export const candidatesFor = async (ctx: Ctx, userId: string, now: Date): Promise<Array<Candidate>> => {
+export const candidatesFor = async (ctx: Ctx, userId: string, now: Date, zone = SEOUL): Promise<Array<Candidate>> => {
   const kst = new Date(now.getTime() + KST_OFFSET_MS);
   const day = kst.toISOString().slice(0, 10);
   const deadlineDay = new Date(Date.parse(`${day}T00:00:00Z`) + 3 * DAY_MS).toISOString().slice(0, 10);
-  const tomorrow = new Date(Date.parse(`${day}T00:00:00+09:00`) + DAY_MS);
-  const dayAfter = new Date(tomorrow.getTime() + DAY_MS);
+  const tomorrow = dayStart(now, zone, 1);
+  const dayAfter = dayStart(now, zone, 2);
   const rows = await query(ctx.deps.query, CANDIDATES, [
     userId, deadlineDay, tomorrow.toISOString(), dayAfter.toISOString(), now.toISOString(),
+    clockIn(tomorrow, zone).toISOString().slice(0, 10),
   ]);
   return rows.rows.map((row) => ({
     itemKey: String(row.item_key), title: lineOf(row),

@@ -144,6 +144,21 @@ test("a render charges the time from open to close once: also a page that timed 
 
 test("the page reader goes by the name the AI service reads with", async () => {
   const asked: Array<object> = [];
-  await readerPage({ newPage: async (options) => {asked.push(options);} });
+  await readerPage({ newPage: async (options) => {asked.push(options);} }, "ko-KR");
   assert.deepEqual(asked, [{ locale: "ko-KR", userAgent: "PushBot/1.0 (+https://push.devcyjoon.tech/bot)" }]);
+});
+
+test("en-US is passed on, and any other locale value stays ko-KR", async () => {
+  const seen: Array<string> = [];
+  const renderer: Renderer = async (_binding, url, _meter, locale) => {
+    seen.push(locale);
+    return { url, text: "hi" };
+  };
+  const caller = { userId: USER, charge: () => Promise.resolve() };
+  const read = (body: string) => handleRender(body, envWith(budgetAt({ now: START })), caller, renderer);
+  await read(JSON.stringify({ url: "https://example.com/", locale: "en-US" }));
+  await read(JSON.stringify({ url: "https://example.com/", locale: "en" }));
+  await read(JSON.stringify({ url: "https://example.com/", locale: "ko-KR" }));
+  await read(JSON.stringify({ url: "https://example.com/" }));
+  assert.deepEqual(seen, ["en-US", "ko-KR", "ko-KR", "ko-KR"]);
 });

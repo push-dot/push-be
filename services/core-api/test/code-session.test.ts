@@ -68,9 +68,9 @@ function fake(plan: string) {
   return { query, state };
 }
 
-const request = (optionId = "start_code"): Request => new Request(`https://core.example/api/v1/conversations/${CONV}/approvals/${APPROVAL}`, {
+const request = (optionId = "start_code", headers: Record<string, string> = {}): Request => new Request(`https://core.example/api/v1/conversations/${CONV}/approvals/${APPROVAL}`, {
   method: "POST",
-  headers: { authorization: "Bearer t", "content-type": "application/json", "idempotency-key": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee" },
+  headers: { authorization: "Bearer t", "content-type": "application/json", "idempotency-key": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee", ...headers },
   body: JSON.stringify({ optionId }),
 });
 
@@ -112,6 +112,36 @@ test("start_code opens a signed code session and does not resume the bot", async
   assert.equal(verified.audience, "internal");
   assert.equal(verified.userId, USER);
   assert.equal(verified.plan, "PRO");
+  assert.equal(JSON.parse(verified.rawBody).prompt, "Code 세션에서 진행");
+});
+
+test("an English request continues in Code", async () => {
+  resetLimits();
+  const db = fake("PRO");
+  const seen: Array<Request> = [];
+  const env: CoreEnv = {
+    APP_ENV: "production",
+    CODE_ENABLED: "true",
+    OPENROUTER_PROVISIONING_KEY: "made-up",
+    CODE_HMAC_SECRET: SECRET,
+    CODE: {
+      fetch: async (input) => {
+        seen.push(input);
+        return new Response(JSON.stringify({ data: { id: "99999999-9999-4999-8999-999999999999", path: "/code/99999999-9999-4999-8999-999999999999" } }), {
+          status: 201,
+          headers: { "content-type": "application/json" },
+        });
+      },
+    },
+  };
+  const res = await handle(request("start_code", { "accept-language": "en" }), env, { query: db.query, now: () => NOW });
+  assert.equal(res.status, 200);
+  const forwarded = seen[0];
+  if (!forwarded) {throw new Error("code-api was not called");}
+  const verified = await verifyCodeRequest(forwarded, SECRET, NOW.getTime());
+  assert.ok(!(verified instanceof Response));
+  if (verified instanceof Response) {return;}
+  assert.equal(JSON.parse(verified.rawBody).prompt, "Continue in Code");
 });
 
 test("FREE cannot start a code session and the card stays pending", async () => {

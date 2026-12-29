@@ -1,6 +1,7 @@
 """The notice broadcast SQL on a migrated Postgres (CI job test-db sets BILLING_PG_URL). Each test rolls back."""
 
 import asyncio
+import logging
 import os
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -10,7 +11,7 @@ import pytest
 
 from app.queue.admin import AdminJobs
 from app.queue.dispatcher import Dispatcher, kick_app
-from app.queue.notices import dated, parse_notice, send_due_notices
+from app.queue.notices import broadcast, dated, parse_notice, send_due_notices
 from app.queue.pg_jobs import PgJobs
 from app.queue.streams import StreamQueue
 from tests.queue_redis import GroupCheckedRedis as FakeRedis
@@ -65,12 +66,14 @@ async def db():
 
 
 async def user(db, *, employer=False, email=None, contact=None, deleting=False, token=None, app="push",
-               marketing=None):
+               marketing=None, locale="ko", phone=None, country=None, created_at=None):
     user_id = uuid.uuid4()
     await db.execute(
-        "INSERT INTO users (id, provider, provider_subject, display_name, is_employer, email, contact_email, deletion_requested_at) "
-        "VALUES ($1, 'test', md5(random()::text), 'u', $2, $3, $4, CASE WHEN $5 THEN now() END)",
-        user_id, employer, email, contact, deleting)
+        "INSERT INTO users (id, provider, provider_subject, display_name, is_employer, email, contact_email, "
+        "deletion_requested_at, locale, phone, country, created_at) "
+        "VALUES ($1, 'test', md5(random()::text), 'u', $2, $3, $4, CASE WHEN $5 THEN now() END, $6, $7, $8, "
+        "coalesce($9, now()))",
+        user_id, employer, email, contact, deleting, locale, phone, country, created_at)
     if marketing is not None:
         await db.execute(
             "INSERT INTO user_consents (user_id, marketing) VALUES ($1, $2)", user_id, marketing)
@@ -111,8 +114,11 @@ async def test_claim_writes_one_notice_per_live_account_once(db):
     everyone = [person, employer, leaving, phone, reserved]
     jobs, sent = AdminJobs(db), notice(everyone)
 
-    assert await jobs.notice_audience(sent.user_ids) == {"personal": 3, "employer": 1, "emails": 2, "devices": 2}
-    recipients, devices, emails = await jobs.claim_notice(sent, NOW)
+    assert await jobs.notice_audience(sent.user_ids) == {
+        "personal": 3, "employer": 1, "english": 0, "emails": 2, "devices": 2}
+    sends, recipients = await jobs.claim_notice(sent, NOW)
+    assert len(sends) == 1
+    _, devices, emails = sends[0]
     assert recipients == 4
     assert sorted(d["app"] for d in devices) == ["push", "push-bot"]
     assert emails == ["hr@company.kr", "person@mail.example.kr"]
@@ -141,9 +147,11 @@ async def test_ad_reaches_only_marketing_consent_accounts(db):
     ad = ad_notice([consenting, other])
 
     assert await jobs.notice_audience(ad.user_ids, "ad") == {
-        "personal": 1, "employer": 0, "emails": 1, "devices": 1,
+        "personal": 1, "employer": 0, "english": 0, "emails": 1, "devices": 1,
     }
-    recipients, devices, emails = await jobs.claim_notice(ad, NOW)
+    sends, recipients = await jobs.claim_notice(ad, NOW)
+    assert len(sends) == 1
+    _, devices, emails = sends[0]
     assert recipients == 1
     assert [d["token"] for d in devices] == ["ExponentPushToken[ad]"]
     assert emails == ["person@example.com"]
@@ -152,9 +160,11 @@ async def test_ad_reaches_only_marketing_consent_accounts(db):
 
     regular = notice([consenting, other])
     assert await jobs.notice_audience(regular.user_ids) == {
-        "personal": 1, "employer": 1, "emails": 1, "devices": 2,
+        "personal": 1, "employer": 1, "english": 0, "emails": 1, "devices": 2,
     }
-    recipients, devices, emails = await jobs.claim_notice(regular, NOW)
+    sends, recipients = await jobs.claim_notice(regular, NOW)
+    assert len(sends) == 1
+    _, devices, emails = sends[0]
     assert recipients == 2
     assert sorted(d["token"] for d in devices) == [
         "ExponentPushToken[ad]", "ExponentPushToken[notice]"]
@@ -291,3 +301,163 @@ async def test_notice_routes_audit_every_change(db):
         "SELECT detail FROM admin_access_log WHERE detail->>'key' = $1", immediate_key)
     assert [r["detail"]["action"] for r in sent_rows] == ["send"]
     assert sent_rows[0]["detail"]["revision"] == 1
+
+
+EN_COPY = {
+    "title": "Terms on {effectiveOn}",
+    "body": "From {effectiveOn}.",
+    "url": "https://push.example/en",
+    "mail": {"subject": "Terms {effectiveOn}", "text": "Hello {effectiveOn}", "html": "<p>{effectiveOn}</p>"},
+}
+
+
+def bilingual(user_ids):
+    raw = {
+        "key": f"test-{uuid.uuid4().hex[:8]}",
+        "title": "약관이 바뀌어요",
+        "body": "{effectiveOn}부터 적용돼요",
+        "url": "https://push.example/ko",
+        "userIds": [str(user_id) for user_id in user_ids],
+        "mail": {"subject": "{effectiveOn} 안내", "text": "{effectiveOn}부터", "html": "<p>{effectiveOn}</p>"},
+        "en": EN_COPY,
+    }
+    return dated(parse_notice(raw), NOW)
+
+
+async def test_english_accounts_get_the_english_copy(db):
+    korean = await user(db, locale="ko", email="ko@company.kr", token="ExponentPushToken[ko]")
+    english = await user(db, locale="en-US", email="en@company.kr", token="ExponentPushToken[en]")
+    sent = bilingual([korean, english])
+    pushes, mails = [], []
+
+    async def push(messages, refused):
+        pushes.extend(messages)
+        return len(messages)
+
+    async def mail(key, emails, notice_mail):
+        mails.append((key, emails, notice_mail.subject))
+        return len(emails)
+
+    result = await broadcast_notice(sent, db, push, mail)
+    assert (result["recipients"], result["devices"], result["emails"]) == (2, 2, 2)
+    rows = await db.fetch(
+        "SELECT user_id, title, body, target FROM notifications WHERE target->>'id' = $1", sent.key)
+    by_user = {row["user_id"]: row for row in rows}
+    assert (by_user[korean]["title"], by_user[korean]["body"], by_user[korean]["target"]["url"]) == (
+        "약관이 바뀌어요", "2027년 1월 5일부터 적용돼요", "https://push.example/ko")
+    assert (by_user[english]["title"], by_user[english]["body"], by_user[english]["target"]["url"]) == (
+        "Terms on January 5, 2027", "From January 5, 2027.", "https://push.example/en")
+    by_token = {message["to"]: message["data"]["url"] for message in pushes}
+    assert by_token == {
+        "ExponentPushToken[ko]": "https://push.example/ko",
+        "ExponentPushToken[en]": "https://push.example/en",
+    }
+    assert mails == [
+        (sent.key, ["ko@company.kr"], "2027년 1월 5일 안내"),
+        (f"{sent.key}-en", ["en@company.kr"], "Terms January 5, 2027"),
+    ]
+    stored = await db.fetchrow("SELECT title, body FROM notice_broadcasts WHERE key = $1", sent.key)
+    assert (stored["title"], stored["body"]) == ("약관이 바뀌어요", "2027년 1월 5일부터 적용돼요")
+
+
+async def test_an_address_in_both_groups_is_mailed_only_in_korean(db):
+    korean = await user(db, locale="ko", email="Same@company.kr")
+    english = await user(db, locale="en", contact="same@company.kr")
+    sent = bilingual([korean, english])
+    mails = []
+
+    async def mail(key, emails, notice_mail):
+        mails.append((key, emails))
+        return len(emails)
+
+    await broadcast_notice(sent, db, None, mail)
+    assert mails == [(sent.key, ["same@company.kr"]), (f"{sent.key}-en", [])]
+
+
+def _notice_body(key, user_ids, en=None):
+    raw = {
+        "key": key,
+        "title": "약관이 바뀌어요",
+        "body": "적용돼요",
+        "url": "https://push.example/terms",
+        "userIds": [str(user_id) for user_id in user_ids],
+    }
+    if en is not None:
+        raw["en"] = en
+    return raw
+
+
+async def test_send_schedule_and_patch_refuse_a_notice_without_english(db):
+    korean = await user(db, locale="ko")
+    english = await user(db, locale="en")
+    transport = httpx.ASGITransport(app=kick_app(dispatcher_for(db)))
+    message = "en: is required, 1 receiving accounts use English"
+    later = (NOW + timedelta(hours=1)).isoformat()
+    async with httpx.AsyncClient(transport=transport, base_url="http://dispatch") as http:
+        sent = await http.post("/admin/notices", headers=AUTH, json=_notice_body(
+            f"test-{uuid.uuid4().hex[:8]}", [korean, english]))
+        assert sent.status_code == 400 and sent.json()["error"]["message"] == message
+        scheduled_res = await http.post("/admin/notices", headers=AUTH, json={
+            **_notice_body(f"test-{uuid.uuid4().hex[:8]}", [korean, english]), "publishAt": later})
+        assert scheduled_res.status_code == 400 and scheduled_res.json()["error"]["message"] == message
+        dry = await http.post("/admin/notices", headers=AUTH, json={
+            **_notice_body(f"test-{uuid.uuid4().hex[:8]}", [korean, english]), "dryRun": True})
+        assert dry.status_code == 200
+        assert dry.json()["data"]["english"] == 1 and dry.json()["data"]["en"] is None
+        only_korean = await http.post("/admin/notices", headers=AUTH, json=_notice_body(
+            f"test-{uuid.uuid4().hex[:8]}", [korean]))
+        assert only_korean.status_code == 201
+        key = f"test-{uuid.uuid4().hex[:8]}"
+        both = await http.post("/admin/notices", headers=AUTH, json={
+            **_notice_body(key, [korean, english], {"title": "Terms", "body": "From then."}),
+            "publishAt": later})
+        assert both.status_code == 202
+        cleared = await http.patch(f"/admin/notices/{key}", headers=AUTH, json={"revision": 1, "en": None})
+        assert cleared.status_code == 400 and cleared.json()["error"]["message"] == message
+    payload = await db.fetchval("SELECT payload FROM notice_broadcasts WHERE key = $1", key)
+    assert payload["en"]["title"] == "Terms"
+    assert payload["userIds"] == [str(korean), str(english)]
+
+
+async def test_a_due_notice_without_english_is_sent_in_korean(db, caplog):
+    person = await user(db, token="ExponentPushToken[due-en]")
+    parsed, notice = scheduled([person], NOW + timedelta(hours=2))
+    jobs = NoticeDb(db)
+    assert await jobs.schedule_notice(parsed, notice, NOW) == 1
+    await db.execute("UPDATE users SET locale = 'en' WHERE id = $1", person)
+    await db.execute(
+        "UPDATE notice_broadcasts SET publish_at = $2 WHERE key = $1",
+        parsed.key, NOW - timedelta(minutes=1))
+    with caplog.at_level(logging.WARNING, logger="app.queue.notices"):
+        sent = await send_due_notices(jobs, NOW, None, None)
+    assert len(sent) == 1
+    row = await db.fetchrow(
+        "SELECT title, body FROM notifications WHERE user_id = $1 AND target->>'id' = $2",
+        person, parsed.key)
+    assert (row["title"], row["body"]) == ("약관이 바뀌어요", "2027년 1월 5일부터 적용돼요")
+    warnings = [record for record in caplog.records if record.name == "app.queue.notices"]
+    assert len(warnings) == 1 and warnings[0].getMessage() == f"notice {parsed.key} has no English text, sent in Korean; accounts that use English: 1"
+    assert str(person) not in warnings[0].getMessage()
+
+
+async def test_signup_stats_counts_new_accounts_without_a_phone(db):
+    yesterday = datetime(2026, 12, 5, 3, 0, tzinfo=UTC)
+    await user(db, country="US", created_at=yesterday)
+    await user(db, country="JP", created_at=yesterday)
+    await user(db, country="US", phone="8210" + uuid.uuid4().hex[:8], created_at=yesterday)
+    await user(db, country="KR", created_at=yesterday)
+    rows = await AdminJobs(db).signup_stats(NOW)
+    assert [row["day"] for row in rows] == [
+        "2026-12-06", "2026-12-05", "2026-12-04", "2026-12-03",
+        "2026-12-02", "2026-12-01", "2026-11-30"]
+    assert rows[1] == {"day": "2026-12-05", "withoutPhone": 2}
+    assert all(set(row) == {"day", "withoutPhone"} for row in rows)
+    assert all(row["withoutPhone"] == 0 for row in rows if row["day"] != "2026-12-05")
+    transport = httpx.ASGITransport(app=kick_app(dispatcher_for(db)))
+    async with httpx.AsyncClient(transport=transport, base_url="http://dispatch") as http:
+        stats = await http.get("/admin/queue/stats", headers=AUTH)
+    assert stats.status_code == 200 and stats.json()["data"]["signups"] == rows
+
+
+async def broadcast_notice(notice, db, push, mail):
+    return await broadcast(AdminJobs(db), notice, NOW, push, mail)

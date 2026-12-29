@@ -93,6 +93,19 @@ def english_text(text: str) -> str:
     return text
 
 
+def in_lang(text: str, lang: str) -> str:
+    return english_text(text) if lang == "en" else text
+
+
+def text_lang(text: str) -> str:
+    return "ko" if _HANGUL.search(text) else "en"
+
+
+async def lang_of_user(q: Any, user_id: Any) -> str:
+    locale = await q.fetchval("SELECT locale FROM users WHERE id = $1", user_id)
+    return "en" if isinstance(locale, str) and locale.startswith("en") else "ko"
+
+
 def english(value: Any) -> Any:
     """`value` with every fixed Korean string in English, except under the user's own keys."""
     if isinstance(value, Verbatim):

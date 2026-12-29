@@ -59,7 +59,7 @@ export const hasCardNumber = (text: string): boolean => {
 /** A field value the vault never stores. */
 export const refusedValue = (value: string): boolean => hasRrn(value) || hasCardNumber(value)
   // The one rule also reads full-width digits and other signs between them.
-  || maskSensitive(value).kinds.some((kind) => kind === "RESIDENT_NUMBER" || kind === "CARD");
+  || maskSensitive(value).kinds.some((kind) => kind === "RESIDENT_NUMBER" || kind === "CARD" || kind === "SSN");
 
 const REFUSED_LABEL = /주민\s*(등록)?\s*번호|주민\s*등록|주민\s*증|resident\s*registration|\brrn\b|social\s*security|\bssn\b|카드\s*번호|신용\s*카드|체크\s*카드|카드\s*(유효|비밀|cvc|cvv)|card\s*(number|no\b|num\b)|credit\s*card|debit\s*card|\bcvc\b|\bcvv\b/i;
 

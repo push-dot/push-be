@@ -1537,6 +1537,147 @@
    ],
    "text": "No. 1-900101-1234567",
    "masked": "No. 1-900101-1******"
+  },
+  {
+   "kinds": [
+    "SSN"
+   ],
+   "text": "123-45-6789",
+   "masked": "***-**-****"
+  },
+  {
+   "kinds": [
+    "SSN"
+   ],
+   "text": "My SSN is 123456789.",
+   "masked": "My SSN is *********."
+  },
+  {
+   "kinds": [
+    "SSN"
+   ],
+   "text": "SSN: 123 45 6789",
+   "masked": "SSN: *** ** ****"
+  },
+  {
+   "kinds": [
+    "SSN"
+   ],
+   "text": "social security number is 078-05-1120",
+   "masked": "social security number is ***-**-****"
+  },
+  {
+   "kinds": [
+    "SSN"
+   ],
+   "text": "Social Security Number (SSN): 219099999",
+   "masked": "Social Security Number (SSN): *********"
+  },
+  {
+   "kinds": [
+    "SSN"
+   ],
+   "text": "ITIN 912-70-1234",
+   "masked": "ITIN ***-**-****"
+  },
+  {
+   "kinds": [
+    "SSN"
+   ],
+   "text": "123–45–6789",
+   "masked": "***–**–****"
+  },
+  {
+   "kinds": [
+    "SSN"
+   ],
+   "text": "１２３-４５-６７８９",
+   "masked": "***-**-****"
+  },
+  {
+   "kinds": [
+    "SSN"
+   ],
+   "text": "사회보장번호 123456789",
+   "masked": "사회보장번호 *********"
+  },
+  {
+   "kinds": [
+    "ACCOUNT"
+   ],
+   "text": "account number 12345678",
+   "masked": "account number *****678"
+  },
+  {
+   "kinds": [
+    "ACCOUNT"
+   ],
+   "text": "acct 123456789",
+   "masked": "acct ******789"
+  },
+  {
+   "kinds": [
+    "ACCOUNT"
+   ],
+   "text": "Acct. no. 1234-5678",
+   "masked": "Acct. no. ****-*678"
+  },
+  {
+   "kinds": [
+    "ACCOUNT"
+   ],
+   "text": "routing number: 021000021",
+   "masked": "routing number: ******021"
+  },
+  {
+   "kinds": [
+    "DRIVER_LICENCE"
+   ],
+   "text": "Driver's license D1234567",
+   "masked": "Driver's license D*******"
+  },
+  {
+   "kinds": [
+    "DRIVER_LICENCE"
+   ],
+   "text": "driver license number: F255-921-50-094-0",
+   "masked": "driver license number: F***-***-**-***-*"
+  },
+  {
+   "kinds": [
+    "DRIVER_LICENCE"
+   ],
+   "text": "DL# 12345678",
+   "masked": "DL# ********"
+  },
+  {
+   "kinds": [
+    "CARD",
+    "CARD_CODE"
+   ],
+   "text": "card 4111 1111 1111 1111 exp 12/28",
+   "masked": "card **** **** **** 1111 exp **/**"
+  },
+  {
+   "kinds": [
+    "HEALTH_INSURANCE"
+   ],
+   "text": "Medicare 1EG4-TE5-MK73",
+   "masked": "Medicare ****-***-****"
+  },
+  {
+   "kinds": [
+    "HEALTH_INSURANCE"
+   ],
+   "text": "insurance member ID: XYZ123456789",
+   "masked": "insurance member ID: ************"
+  },
+  {
+   "kinds": [
+    "SSN"
+   ],
+   "text": "https://example.com/f?ssn=123456789",
+   "masked": "https://example.com/f?ssn=*********"
   }
  ],
  "kept": [
@@ -1675,6 +1816,27 @@
   "1-901301-1234567",
   "1-900101-9234567",
   "123456-900101-1234567",
-  "1-900101-12345678"
+  "1-900101-12345678",
+  "415-555-0123",
+  "(415) 555-0123",
+  "+1 415 555 0123",
+  "ZIP 94103-1234",
+  "EIN 12-3456789",
+  "Taxpayer ID 12-3456789",
+  "order 123456789",
+  "employee no 12345678",
+  "5 years exp 10-12",
+  "exp. 01-20",
+  "driver's license expires 12/31/2028",
+  "driver's license 2028-12-31",
+  "acct 415-555-0123",
+  "GitHub account 1234567",
+  "insurance cost 1500000",
+  "000-12-3456",
+  "666-12-3456",
+  "123-00-4567",
+  "123-45-0000",
+  "123 45 6789",
+  "https://example.com/?className=123456789"
  ]
 }

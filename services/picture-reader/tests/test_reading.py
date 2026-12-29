@@ -88,6 +88,14 @@ def test_a_clean_page_is_read_and_masked(reader: Reader) -> None:
     }
 
 
+def test_a_social_security_number_is_hidden(reader: Reader) -> None:
+    answer = read_picture(reader, packed(page(["SSN 536-22-8145"], 34)))
+    text = answer["text"]
+    assert "536-22-8145" not in text
+    assert stays("536-22-8145", text) is False
+    assert answer["maskedKinds"] == ["SSN"]
+
+
 def test_phone_and_dates_stay(reader: Reader) -> None:
     call = "연락처 010-2345-6789"
     answer = read_picture(reader, packed(page([call, TAIL[0], TAIL[2], "사업자 124-81-00998"], 34)))

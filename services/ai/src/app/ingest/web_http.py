@@ -20,6 +20,14 @@ from app.ingest.web_text import _MAX_TEXT, _html_to_text
 
 # identity: a gzip bomb can inflate one 64 KB chunk far past _MAX_BYTES.
 _HEADERS = {"User-Agent": _UA, "Accept-Language": "ko,en;q=0.8", "Accept-Encoding": "identity"}
+
+
+def page_headers() -> dict[str, str]:
+    from app.harness.reply_lang import turn_lang
+
+    if turn_lang.get() == "en":
+        return {**_HEADERS, "Accept-Language": "en,ko;q=0.8"}
+    return _HEADERS
 _MAX_BYTES = 1_000_000
 _MAX_HOPS = 6
 _HTTP_TIMEOUT = 15

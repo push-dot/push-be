@@ -89,3 +89,41 @@ async def test_proxy_pipes_to_validated_ip(monkeypatch):
                 await asyncio.wait_for(open_server.wait_closed(), timeout=2)
 
         await asyncio.gather(_wait(server), _wait(echo_server))
+
+
+def test_page_headers_follow_the_turn_language():
+    from app.harness.reply_lang import turn_lang
+    from app.ingest.web_http import _HEADERS, page_headers
+
+    assert page_headers() == _HEADERS
+    assert page_headers()["Accept-Language"] == "ko,en;q=0.8"
+    token = turn_lang.set("en")
+    try:
+        headers = page_headers()
+        assert headers["Accept-Language"] == "en,ko;q=0.8"
+        assert headers["User-Agent"] == _HEADERS["User-Agent"]
+        assert _HEADERS["Accept-Language"] == "ko,en;q=0.8"
+    finally:
+        turn_lang.reset(token)
+
+
+async def test_an_english_turn_asks_the_worker_to_read_in_english():
+    import httpx
+
+    from app.browser import worker_client
+    from app.harness.reply_lang import turn_lang
+
+    seen = []
+
+    def handler(request):
+        seen.append(request.read().decode())
+        return httpx.Response(200, json={})
+
+    client = worker_client.BrowserWorkerClient(
+        "https://browser.test", "s", transport=httpx.MockTransport(handler))
+    token = turn_lang.set("en")
+    try:
+        await client.render("https://jobs.example/job")
+    finally:
+        turn_lang.reset(token)
+    assert seen == ['{"url":"https://jobs.example/job","locale":"en-US"}']

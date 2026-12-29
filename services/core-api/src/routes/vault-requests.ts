@@ -5,6 +5,7 @@ import type { Query, Row } from "../db.ts";
 import { HttpError, data, fieldError, parseUuid, requireUuid, sha256Hex, uuid5Url } from "../http.ts";
 import type { JsonObject } from "../json.ts";
 import { ts } from "../page.ts";
+import { langOf } from "../reply-lang.ts";
 import type { Ctx } from "../types.ts";
 import { VAULT_KINDS, payloadAsksForRefused } from "../vault/guards.ts";
 import { forbidExtra } from "./conversation-shared.ts";
@@ -120,7 +121,14 @@ const OPTIONS: Record<(typeof AI_KINDS)[number], Array<JsonObject>> = {
   SECRET_USE: [{ id: "approved", label: "허용" }, { id: "denied", label: "거부" }],
 };
 
+const OPTIONS_EN: Record<(typeof AI_KINDS)[number], Array<JsonObject>> = {
+  SECURE_INPUT: [{ id: "done", label: "Done" }, { id: "canceled", label: "Cancel" }],
+  SECRET_USE: [{ id: "approved", label: "Allow" }, { id: "denied", label: "Don't allow" }],
+};
+
 const CARD_TITLES: Record<(typeof AI_KINDS)[number], string> = { SECURE_INPUT: "보안 입력", SECRET_USE: "저장한 정보 사용" };
+
+const CARD_TITLES_EN: Record<(typeof AI_KINDS)[number], string> = { SECURE_INPUT: "Secure input", SECRET_USE: "Use saved information" };
 
 const OWN_SECRET = `SELECT s.id, s.kind, s.label, s.site_domain, s.mode, s.expires_at, l.name AS site_name
   FROM vault_secrets s LEFT JOIN site_logins l ON l.user_id = s.user_id AND l.domain = s.site_domain
@@ -163,12 +171,14 @@ export const createRequest = async (ctx: Ctx): Promise<Response> => {
   const retryKey = parseUuid(ctx.request.headers.get("idempotency-key") || "");
   const requestId = retryKey ? await uuid5Url(`push:vault:request:${ctx.user.id}:${retryKey}`) : crypto.randomUUID();
   const expiresAt = new Date(ctx.now.getTime() + REQUEST_MS).toISOString();
-  const options = JSON.stringify(OPTIONS[kind]);
+  const lang = langOf(null, ctx.user.locale);
+  const options = JSON.stringify(lang === "en" ? OPTIONS_EN[kind] : OPTIONS[kind]);
+  const fallback = lang === "en" ? CARD_TITLES_EN[kind] : CARD_TITLES[kind];
   const made = await one(ctx.deps.query,
     `INSERT INTO approvals (id, user_id, kind, target_id, payload_hash, status, expires_at, conversation_id, title, options, tool_args, job_id, created_at, updated_at)
      VALUES ($1, $2, $3, $1, $4, 'PENDING', $5::timestamptz, $6, $7, $8::jsonb, $9::jsonb, $10, $11::timestamptz, $11::timestamptz)
      ON CONFLICT (id) DO NOTHING RETURNING id`,
-    [requestId, ctx.user.id, kind, await sha256Hex(options), expiresAt, conversationId, typeof payload.label === "string" ? payload.label : CARD_TITLES[kind], options, JSON.stringify(payload), jobId, ctx.now.toISOString()]);
+    [requestId, ctx.user.id, kind, await sha256Hex(options), expiresAt, conversationId, typeof payload.label === "string" ? payload.label : fallback, options, JSON.stringify(payload), jobId, ctx.now.toISOString()]);
   if (!made) {
     const same = await one(ctx.deps.query, "SELECT expires_at FROM approvals WHERE id = $1 AND user_id = $2", [requestId, ctx.user.id]);
     if (!same) {throw new HttpError(409, "CONFLICT", "request conflict");}

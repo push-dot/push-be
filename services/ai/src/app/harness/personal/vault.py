@@ -32,7 +32,7 @@ _IDENTITY_NOT_ACCEPTED = (
 # Never asked for, in any form: 주민등록번호 and card numbers. Spaces and hyphens inside a word do
 # not hide it ("주민 등록 번호", "card-number").
 _REFUSED_LABEL = re.compile(
-    r"주민\s*(등록)?\s*(번호|증)|주민번호|resident\s*registration|\brrn\b|"
+    r"주민\s*(등록)?\s*(번호|증)|주민번호|social\s*security|\bssn\b|resident\s*registration|\brrn\b|"
     r"(신용|체크|결제|법인)?\s*카드\s*(번호|비밀번호|비번|유효|cvc|cvv)|카드\s*번호|"
     r"(credit|debit|payment|bank)?[\s_-]*card[\s_-]*(number|no\b|num\b|#)|\bcvc\b|\bcvv\b|"
     r"\bcard\s*details\b|cardnumber|"

@@ -149,7 +149,7 @@ const sendEmail = async (ctx: Ctx): Promise<Response> => {
     await query(ctx.deps.query, SET_EMAIL, [ctx.user.id, email, ctx.now.toISOString()]);
     return data(200, { email, verified: true }, ctx.rid);
   }
-  return data(202, await sendMailCode(ctx, "CONTACT", email, "[Push] 이메일 인증 코드"), ctx.rid);
+  return data(202, await sendMailCode(ctx, "CONTACT", email, { ko: "[Push] 이메일 인증 코드", en: "[Push] Your email code" }), ctx.rid);
 };
 
 const verifyEmail = async (ctx: Ctx): Promise<Response> => {

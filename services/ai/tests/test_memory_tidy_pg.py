@@ -18,13 +18,14 @@ URL = os.environ.get("BILLING_PG_URL", "")
 pytestmark = pytest.mark.skipif(not URL, reason="BILLING_PG_URL is not set")
 
 
-async def person(tx_db):
+async def person(tx_db, locale="ko"):
     user = uuid4()
     await tx_db.q().execute(
-        "INSERT INTO users (id, provider, provider_subject, display_name) "
-        "VALUES ($1, 'test', $2, 'tidy')",
+        "INSERT INTO users (id, provider, provider_subject, display_name, locale) "
+        "VALUES ($1, 'test', $2, 'tidy', $3)",
         user,
         str(user),
+        locale,
     )
     await tx_db.q().execute(
         "INSERT INTO user_consents (user_id, conversation_memory, ai_transfer_version, ai_transfer_at) "
@@ -191,6 +192,30 @@ async def test_three_bad_outputs_disable_tidy_and_leave_a_notice(tx_db):
         "SELECT archived_at, pinned, kind FROM user_memories WHERE id = $1", rule["memory_id"]
     )
     assert still["archived_at"] is None and still["pinned"] is True
+
+
+async def test_three_bad_outputs_tell_an_english_account_in_english(tx_db):
+    user = await person(tx_db, "en")
+    bot = await company_bot(tx_db, user)
+    rule = await memories.remember(
+        tx_db, user, "이직 제안은 항상 먼저 물어봐", bot_id=bot, kind="rule", pinned=True
+    )
+
+    async def propose(_brief):
+        return {"operations": [{"op": "archive", "ids": [rule["memory_id"]]}]}
+
+    third = None
+    for _ in range(3):
+        third = await memory_tidy.run_for_user(tx_db, user, propose=propose)
+    assert third["status"] == "disabled"
+    notice = await tx_db.q().fetchrow(
+        "SELECT title, body FROM notifications WHERE user_id = $1", user
+    )
+    assert notice["title"] == "Memory cleanup is off"
+    assert notice["body"] == (
+        "The cleanup result couldn't be read three times in a row. "
+        "Your memories stay as they are. Only the automatic cleanup is off."
+    )
 
 
 async def test_provider_5xx_does_not_count_as_a_bad_output(tx_db):

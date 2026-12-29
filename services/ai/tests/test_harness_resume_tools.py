@@ -376,8 +376,8 @@ class _Researcher:
         self.text = text
         self.seen = []
 
-    async def company_research(self, company, **kwargs):
-        self.seen.append({"company": company, **kwargs})
+    async def company_research(self, company, language="한국어", **kwargs):
+        self.seen.append({"company": company, "language": language, **kwargs})
         return self.text
 
 

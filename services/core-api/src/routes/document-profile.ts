@@ -8,6 +8,7 @@ import type { Block } from "../document-content.ts";
 import { HttpError, data, fieldError, requireUuid } from "../http.ts";
 import { enqueueIngest } from "../jobs/ingest.ts";
 import { ts } from "../page.ts";
+import { requestLang, said } from "../reply-lang.ts";
 import { httpsUrl, unprocessable } from "./recruiting-shared.ts";
 import type { Ctx } from "../types.ts";
 import {
@@ -274,7 +275,7 @@ const convertOwnedSource = async (ctx: Ctx, id: string): Promise<Response> => {
     throw new HttpError(422, "UNREADABLE_SOURCE", "the source has no readable text",
       { field: "sourceId", textQuality: "UNREADABLE" });
   }
-  const title = clip(String(source.file_name || "프로필"), 300);
+  const title = clip(String(source.file_name || said({ ko: "프로필", en: "Profile" }, requestLang(ctx))), 300);
   const mime = String(source.mime_type || "");
   if (TEXT_SOURCE.has(mime)) {
     const key = objectKeyOf(source.object_key);

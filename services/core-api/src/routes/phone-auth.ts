@@ -3,7 +3,8 @@ import { isUnique, one, query } from "../db.ts";
 import { HttpError, clientIp, data, fieldError, rateLimited, sha256Hex } from "../http.ts";
 import { ts } from "../page.ts";
 import { allow, ipLimitKey } from "../ratelimit.ts";
-import { createSmsSender, smsConfigured } from "../sms/sender.ts";
+import { langOf } from "../reply-lang.ts";
+import { createSmsSender, smsConfigured, smsText } from "../sms/sender.ts";
 import { noteSignup } from "../signup-risk.ts";
 import { isMadeUpPhone, keepTestMail, keepsTestMail } from "../mail/test-mail.ts";
 import type { Ctx, UserRow } from "../types.ts";
@@ -147,7 +148,7 @@ const capSends = async (ctx: Ctx): Promise<void> => {
 };
 
 /** Texts a new code and closes the older open one. 429 RATE_LIMITED inside the cooldown or past the per-IP daily cap, 503 NOT_CONFIGURED without SMS. */
-export const sendPhoneCode = async (ctx: Ctx, phone: string) => {
+export const sendPhoneCode = async (ctx: Ctx, phone: string, accountLocale: string | null = null) => {
   if (!phone.startsWith("+82")) {throw new HttpError(422, "PHONE_COUNTRY_UNSUPPORTED", "codes go to Korean numbers only");}
   const cooldown = envInt(ctx.env.PHONE_CODE_COOLDOWN_SEC, DEFAULT_COOLDOWN, 3600);
   const ttl = envInt(ctx.env.PHONE_CODE_TTL_SEC, DEFAULT_TTL, 3600);
@@ -167,11 +168,12 @@ export const sendPhoneCode = async (ctx: Ctx, phone: string) => {
   await query(ctx.deps.query, CONSUME_OPEN, [phone, now]);
   await query(ctx.deps.query, INSERT_CODE, [id, phone, await sha256Hex(`${id}:${code}`), expires.toISOString(), now]);
   const sender = ctx.deps.sms ?? createSmsSender(ctx.env);
+  const lang = langOf(ctx.request.headers.get("accept-language"), accountLocale);
   try {
     if (keepsTestMail(ctx.env) && isMadeUpPhone(phone)) {
-      await keepTestMail(ctx.deps.query, { to: phone, subject: "[Push] 인증번호", text: `[Push] 인증번호 ${code}` });
+      await keepTestMail(ctx.deps.query, { to: phone, subject: lang === "en" ? "[Push] Your code" : "[Push] 인증번호", text: smsText(code, lang) });
     } else {
-      await sender.send(phone, code, id);
+      await sender.send(phone, code, id, lang);
     }
   } catch (error) {
     // A code nobody received must not hold the resend cooldown.
@@ -190,9 +192,9 @@ const reviewSend = (ctx: Ctx) => ({
 
 const sendPhone = async (ctx: Ctx): Promise<Response> => {
   const phone = phoneOf(await readObject(ctx.request));
-  await callerOf(ctx);
+  const caller = await callerOf(ctx);
   if (isReviewPhone(ctx.env, phone)) {return data(202, reviewSend(ctx), ctx.rid);}
-  return data(202, await sendPhoneCode(ctx, phone), ctx.rid);
+  return data(202, await sendPhoneCode(ctx, phone, caller?.locale ?? null), ctx.rid);
 };
 
 const insertSocial = async (ctx: Ctx, userId: string, social: Pick<Social, "provider" | "subject" | "name">, phone: string | null, email: string | null, profilePublic?: boolean): Promise<void> => {

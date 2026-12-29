@@ -4,16 +4,16 @@ import logging
 from datetime import UTC, date, datetime, time, timedelta
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
-from zoneinfo import ZoneInfo
 
 from app.framework.untrusted import as_data
 from app.harness.personal.tasks import other_active_jobs
+from app.harness.turn_zone import SEOUL as KST
+from app.harness.turn_zone import turn_zone
 from app.infrastructure.posting_match import company_stays
 
 if TYPE_CHECKING:
     from app.db import DB
 
-KST = ZoneInfo("Asia/Seoul")
 WEEKDAYS = "월화수목금토일"
 UPCOMING_NOTE = "해당 항목이 있으면 답 첫머리에 한 문장만 먼저 언급해요"
 
@@ -82,7 +82,7 @@ def _as_date(value: object) -> date | None:
 
 
 def _format_datetime(value: datetime) -> str:
-    local = value.astimezone(KST)
+    local = value.astimezone(turn_zone.get())
     return f"{local.month}월 {local.day}일({WEEKDAYS[local.weekday()]}) {local:%H:%M}"
 
 
@@ -185,16 +185,17 @@ async def upcoming_context(db: DB | None, user_id: UUID | str | None, conversati
     now = now or datetime.now(UTC)
     if now.tzinfo is None:
         now = now.replace(tzinfo=UTC)
-    kst_now = now.astimezone(KST)
-    kst_start = datetime.combine(kst_now.date(), time.min, tzinfo=KST).astimezone(UTC)
+    zone = turn_zone.get()
+    local_now = now.astimezone(zone)
+    day_start = datetime.combine(local_now.date(), time.min, tzinfo=zone).astimezone(UTC)
     try:
-        seen = await db.q().fetchrow(_FIRST_TURN, cid, kst_start)
+        seen = await db.q().fetchrow(_FIRST_TURN, cid, day_start)
     except Exception as exc:
         logging.getLogger(__name__).warning("first turn not read: %s", type(exc).__name__)
         return None
     if seen:
         return None
-    today = kst_now.date()
+    today = now.astimezone(KST).date()
     events, deadlines, applications = (
         await _rows(db, _EVENTS, uid, now, now + timedelta(hours=48)),
         await _rows(db, _DEADLINES, uid, today, today + timedelta(days=3)),
@@ -240,7 +241,7 @@ SELECT kind, line FROM (
     UNION ALL
     SELECT 'interview' AS kind,
            '면접: ' || c.title || ' (' ||
-               to_char(c.starts_at AT TIME ZONE 'Asia/Seoul', 'MM-DD HH24:MI') || ')' AS line,
+               to_char(c.starts_at AT TIME ZONE $8, 'MM-DD HH24:MI') || ')' AS line,
            c.starts_at AS sort_at
     FROM calendar_events c
     WHERE c.user_id = $1 AND c.type = 'INTERVIEW'
@@ -288,6 +289,7 @@ async def active_work_lines(
         now + timedelta(days=7),
         now - timedelta(hours=24),
         _uuid(job_id),
+        turn_zone.get().key,
     )
     lines = [
         f"- {line}"

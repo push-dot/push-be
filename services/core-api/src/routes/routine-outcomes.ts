@@ -101,14 +101,16 @@ const notifyRoutineFailure = async (
     const notice: Notice = {
       userId,
       type: "AI_DONE",
-      title: disabled ? "루틴을 멈췄어요" : "점검을 마치지 못했어요",
+      title: disabled
+        ? { ko: "루틴을 멈췄어요", en: "Routine paused" }
+        : { ko: "점검을 마치지 못했어요", en: "Couldn't finish the check" },
       body: disabled
-        ? "연속으로 실패해서 잠시 멈췄어요. 설정에서 다시 켤 수 있어요."
-        : "다음에 다시 시도할게요.",
+        ? { ko: "연속으로 실패해서 잠시 멈췄어요. 설정에서 다시 켤 수 있어요.", en: "It failed several times in a row, so it's paused. You can turn it back on in Settings." }
+        : { ko: "다음에 다시 시도할게요.", en: "I'll try again next time." },
       target: { kind: "bot", id: botId },
       source: "bot",
     };
-    if (!disabled) {notice.pushBody = "다음에 다시 시도할게요.";}
+    if (!disabled) {notice.pushBody = { ko: "다음에 다시 시도할게요.", en: "I'll try again next time." };}
     await sendNotification(ctx, notice);
   } catch (error) {
     console.error(JSON.stringify({

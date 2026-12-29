@@ -153,7 +153,12 @@ class BrowserWorkerClient:
 
     async def render(self, url: str) -> dict[str, Any]:
         """{url, text} of one public page. The user of the running turn pays for the browser time."""
-        return await self.call("/render", user_id=_running()[0] or _PAGE_READER, payload={"url": url})
+        from app.harness.reply_lang import turn_lang
+
+        payload = {"url": url}
+        if turn_lang.get() == "en":
+            payload["locale"] = "en-US"
+        return await self.call("/render", user_id=_running()[0] or _PAGE_READER, payload=payload)
 
 
 def _flatten(result: dict[str, Any]) -> dict[str, Any]:

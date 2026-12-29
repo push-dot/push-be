@@ -423,6 +423,24 @@ test("a stage jump to OFFER notifies the applicant", async () => {
   assert.equal(update.params.includes("OFFER"), true);
 });
 
+test("a stage jump tells an English applicant in English", async () => {
+  resetLimits();
+  const seen: Array<Call> = [];
+  const res = await handle(patch(`/api/v1/postings/${POSTING}/applicants/${APP}`, { stage: "OFFER" }), env(), deps(authed(seen, true, async (sql) => {
+    if (sql.includes("SELECT locale FROM users")) {return { rows: [{ locale: "en" }], rowCount: 1 };}
+    const member = await memberPosting(sql);
+    if (member) {return member;}
+    if (sql.includes("UPDATE") && sql.includes("applications")) {
+      return { rows: [{ ...applicationRow("OFFER"), revision: 2 }], rowCount: 1 };
+    }
+    if (sql.includes("applications")) {return { rows: [applicationRow("APPLIED")], rowCount: 1 };}
+    return empty;
+  })));
+  assert.equal(res.status, 200);
+  const note = seen.find((call) => call.sql.includes("INSERT INTO notifications"));
+  assert.equal(note?.params.includes("Your application status changed"), true);
+});
+
 test("employer stage update falls back when stage_entered_at is missing", async () => {
   resetLimits();
   const seen: Array<Call> = [];

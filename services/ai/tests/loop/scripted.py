@@ -47,7 +47,7 @@ class LoopRows(hf.Rows):
 
 
 class LoopGate(hf.Gate):
-    async def company_research(self, name, **kwargs):
+    async def company_research(self, name, language="한국어", **kwargs):
         return ""
 
 

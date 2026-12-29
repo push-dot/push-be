@@ -1,6 +1,8 @@
 import { blockedBetween, readable } from "../blocks.ts";
 import { errorInfo, isUndefinedColumn, one, query } from "../db.ts";
-import type { Row } from "../db.ts";
+import type { DbValue, Row } from "../db.ts";
+import { isJsonObject } from "../json.ts";
+import { langOf } from "../reply-lang.ts";
 import { asBool, data, fieldError, noContent, pageBody, requireUuid } from "../http.ts";
 import { pageOf, pageResult, ts } from "../page.ts";
 import type { Ctx } from "../types.ts";
@@ -220,15 +222,39 @@ async function listNotifications(ctx: Ctx): Promise<Response> {
   return pageBody(paged.items.map((row) => row.item), paged.nextCursor, paged.hasMore, ctx.rid);
 }
 
-const CURRENT_NOTICE = `SELECT key, title, body, target->>'url' AS url, effective_on::text AS effective_on FROM notice_broadcasts
+const CURRENT_NOTICE = `SELECT key, title, body, target->>'url' AS url, effective_on::text AS effective_on, payload->'en' AS en FROM notice_broadcasts
   WHERE effective_on > ($2::timestamptz AT TIME ZONE 'Asia/Seoul')::date AND (user_ids IS NULL OR $1::uuid = ANY(user_ids))
     AND publish_at <= $2::timestamptz AND withdrawn_at IS NULL
   ORDER BY created_at DESC LIMIT 1`;
 
+const englishDay = (iso: string): string => {
+  const [year, month, day] = iso.split("-").map(Number);
+  return new Intl.DateTimeFormat("en-US", {
+    month: "long", day: "numeric", year: "numeric", timeZone: "UTC",
+  }).format(new Date(Date.UTC(year, month - 1, day)));
+};
+
+const withEnglishDay = (text: string, day: string): string => text.replaceAll("{effectiveOn}", day);
+
+const englishCopy = (value: DbValue | undefined): { title: string; body: string; url: string | null } | null => {
+  if (!isJsonObject(value) || typeof value.title !== "string" || typeof value.body !== "string") {return null;}
+  return { title: value.title, body: value.body, url: typeof value.url === "string" ? value.url : null };
+};
+
 const currentNotice = async (ctx: Ctx): Promise<Response> => {
   const row = await one(ctx.deps.query, CURRENT_NOTICE, [ctx.user.id, ctx.now.toISOString()]);
-  const notice = row ? { key: String(row.key), title: String(row.title), body: String(row.body), url: String(row.url ?? ""), effectiveOn: String(row.effective_on) } : null;
-  return data(200, notice, ctx.rid);
+  if (!row) {return data(200, null, ctx.rid);}
+  let title = String(row.title);
+  let body = String(row.body);
+  let url = String(row.url ?? "");
+  const copy = langOf(ctx.request.headers.get("accept-language"), ctx.user.locale) === "en" ? englishCopy(row.en) : null;
+  if (copy) {
+    const day = englishDay(String(row.effective_on));
+    title = withEnglishDay(copy.title, day);
+    body = withEnglishDay(copy.body, day);
+    url = withEnglishDay(copy.url ?? url, day);
+  }
+  return data(200, { key: String(row.key), title, body, url, effectiveOn: String(row.effective_on) }, ctx.rid);
 };
 
 async function readNotifications(ctx: Ctx): Promise<Response> {

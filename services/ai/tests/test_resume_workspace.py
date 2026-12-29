@@ -84,3 +84,34 @@ def test_ledger_lists_verified_first_and_caps_length():
     assert "미확인" in text.splitlines()[1]
     assert ledger_text(notes, limit=len(text.splitlines()[0]) + 1) == text.splitlines()[0]
     assert ledger_text(empty_notes()) == ""
+
+
+async def test_an_english_turn_names_documents_in_english_and_stores_the_text_language():
+    from types import SimpleNamespace
+
+    from app.harness.reply_lang import turn_lang
+    from app.infrastructure import resume_workspace as ws
+    from tests.test_cov_workspace import _DB, CONV, USER, _Docs
+
+    async def titled(body, name, title="", analyses=None):
+        db = _DB()
+        db.files[(CONV, name)] = {"body": body, "content": None}
+        if analyses is not None:
+            db.files[(CONV, "01_job_analyses.json")] = {"body": analyses, "content": None}
+        docs = _Docs()
+        out = await ws._sync_documents_db(
+            SimpleNamespace(db=db, document_svc=docs), USER,
+            SimpleNamespace(id=CONV, title=title), [name])
+        return out[0]["title"], docs.created[0][3]
+
+    company = json.dumps([{"company": {"name": "Acme"}}])
+    token = turn_lang.set("en")
+    try:
+        assert await titled("Built the API.\n", "03_resume.md") == ("Resume", "en")
+        assert await titled("경력 요약\n", "03_resume.md") == ("Resume", "ko")
+        assert await titled("Built the API.\n", "03_resume.md", "New chat", company) == ("Acme Resume", "en")
+        assert await titled("Letter\n", "04_cover_letter.md") == ("Cover letter", "en")
+        assert await titled("Career\n", "05_career_statement.md") == ("Career statement", "en")
+        assert await titled("Work\n", "03_portfolio.md") == ("Portfolio", "en")
+    finally:
+        turn_lang.reset(token)

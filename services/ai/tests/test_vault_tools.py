@@ -150,7 +150,7 @@ async def test_otp_secure_input_sends_ephemeral_payload(monkeypatch, frames):
 
 
 @pytest.mark.parametrize("label", [
-    "주민등록번호", "주민 등록 번호", "주민번호 뒷자리", "RRN", "resident registration number",
+    "주민등록번호", "주민 등록 번호", "주민번호 뒷자리", "RRN", "resident registration number", "Social Security number",
     "카드번호", "신용카드 번호", "체크카드 비밀번호", "card number", "Credit-Card Number", "CVC",
     "cvv"])
 async def test_forbidden_labels_refused_without_core_or_frame(monkeypatch, frames, label):

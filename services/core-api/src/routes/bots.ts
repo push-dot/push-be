@@ -4,6 +4,8 @@ import type { Query, Transaction } from '../db.ts';
 import type { JsonObject } from '../json.ts';
 import { HttpError, asBool, data, fieldError, jsonResponse, noContent, requireUuid, } from "../http.ts";
 import { pageOf, pageResult, revisionUpdate, ts } from "../page.ts";
+import { requestLang } from "../reply-lang.ts";
+import type { Lang } from "../reply-lang.ts";
 import type { Ctx } from "../types.ts";
 import { readObject, rejectFields, textOf, httpsUrl, companyStays } from "./recruiting-shared.ts";
 import { requireAgentConsent } from "../agent-consent.ts";
@@ -105,18 +107,18 @@ const textOrNull = (value: unknown): string | null => ((value === null || value 
 const ASK_EDIT = "이 변경을 이력서에 반영할까요?";
 const ASK_PAGE = "이 사이트를 열어도 될까요?";
 // Another card keeps its own title; only edit and page cards get a fixed question.
-const askOf = (row: BotRow): string => {
-  if (row.card_kind === "DOCUMENT_EDIT") {return ASK_EDIT;}
-  if (row.card_kind === "TOOL_ACTION" && row.card_tool === "read_page") {return ASK_PAGE;}
+const askOf = (row: BotRow, lang: Lang = "ko"): string => {
+  if (row.card_kind === "DOCUMENT_EDIT") {return lang === "en" ? "Apply this change to your resume?" : ASK_EDIT;}
+  if (row.card_kind === "TOOL_ACTION" && row.card_tool === "read_page") {return lang === "en" ? "Open this site?" : ASK_PAGE;}
   return String(row.card_title ?? "");
 };
 
 // An open card comes before a run: the run that asked it has ended, and the next one starts with the answer.
-const activityOf = (row: BotRow): JsonObject | null => {
+const activityOf = (row: BotRow, lang: Lang = "ko"): JsonObject | null => {
   if ((row.card_id !== null && row.card_id !== undefined)) {
     return {
       phase: "waiting", since: ts(row.card_at), for: String(row.card_for), cardId: String(row.card_id),
-      cardTitle: askOf(row), expiresAt: ts(row.card_expires_at),
+      cardTitle: askOf(row, lang), expiresAt: ts(row.card_expires_at),
     };
   }
   const since = ts(row.job_at);
@@ -128,8 +130,8 @@ const activityOf = (row: BotRow): JsonObject | null => {
   }
 };
 
-const botDto = (row: BotRow): JsonObject => {
-  const activity = activityOf(row);
+const botDto = (row: BotRow, lang: Lang = "ko"): JsonObject => {
+  const activity = activityOf(row, lang);
   const lastMessage = (row.last_message_at === null || row.last_message_at === undefined) ? null : {
     preview: plainLine(String(row.last_message_preview ?? "")), at: ts(row.last_message_at), fromBot: asBool(row.last_message_from_bot),
   };
@@ -156,8 +158,8 @@ const botDto = (row: BotRow): JsonObject => {
   };
 };
 
-const botDetailDto = (row: BotRow): JsonObject => ({
-  ...botDto(row),
+const botDetailDto = (row: BotRow, lang: Lang = "ko"): JsonObject => ({
+  ...botDto(row, lang),
   posting: (row.posting_title === null || row.posting_title === undefined) ? null : {
     id: String(row.posting_id), title: String(row.posting_title), deadline: textOrNull(row.posting_deadline), closed: asBool(row.posting_closed),
   },
@@ -176,7 +178,7 @@ const BOT_ORDER = " ORDER BY (s.kind = 'push') DESC, s.last_activity_at DESC, s.
 const readBot = async (ctx: Ctx, id: string): Promise<JsonObject> => {
   const row = await one(ctx.deps.query, BOT_SELECT + " AND s.bot_id = $2", [ctx.user.id, id]);
   if (!row) {throw notFound();}
-  return botDto(row);
+  return botDto(row, requestLang(ctx));
 };
 
 const POSTING_SELECT = "SELECT p.id, p.company, p.title, p.deadline::text AS deadline, p.career_min, p.career_max, p.location FROM job_postings p WHERE p.status <> 'DRAFT'";
@@ -200,12 +202,13 @@ const companyBotId = async (q: Query, userId: string, company: string): Promise<
 
 const listBots = async (ctx: Ctx): Promise<Response> => {
   const q = ctx.deps.query;
+  const lang = requestLang(ctx);
   const postingId = ctx.url.searchParams.get("postingId");
   if ((postingId !== null && postingId !== undefined)) {
     const posting = await botPosting(q, "p.id = $1", [requireUuid(postingId, "postingId")]);
     const id = posting && await companyBotId(q, ctx.user.id, String(posting.company));
     const found = id ? (await query(q, BOT_SELECT + " AND s.bot_id = $2", [ctx.user.id, id])).rows : [];
-    return jsonResponse(200, { data: found.map(botDto) }, ctx.rid);
+    return jsonResponse(200, { data: found.map((row) => botDto(row, lang)) }, ctx.rid);
   }
   const read = async () => (await query(q, BOT_SELECT + BOT_ORDER, [ctx.user.id])).rows;
   let rows = await read();
@@ -215,7 +218,7 @@ const listBots = async (ctx: Ctx): Promise<Response> => {
   }
   const plan = planOf(ctx.user.plan);
   const limit = { plan, max: COMPANY_LIMIT[plan], used: rows.filter((row) => row.kind === "company").length, table: COMPANY_LIMIT };
-  return jsonResponse(200, { data: rows.map(botDto), limit }, ctx.rid);
+  return jsonResponse(200, { data: rows.map((row) => botDto(row, lang)), limit }, ctx.rid);
 };
 
 const inTransactionOf = (ctx: Ctx): Transaction =>
@@ -279,7 +282,7 @@ const getBot = async (ctx: Ctx, idRaw: string): Promise<Response> => {
   const allowedSites = grants.rows.map((grant) => ({
     id: String(grant.host), host: String(grant.host), kind: String(grant.kind), allowedAt: ts(grant.created_at),
   }));
-  return data(200, { ...botDetailDto(row), materialCount, allowedSites }, ctx.rid);
+  return data(200, { ...botDetailDto(row, requestLang(ctx)), materialCount, allowedSites }, ctx.rid);
 };
 
 // shortcut: a scan of every message of the caller's bot chats, add a pg_trgm index on messages.text when one user holds about 50,000 messages.
@@ -312,8 +315,9 @@ const searchBots = async (ctx: Ctx): Promise<Response> => {
       [ctx.user.id, pattern]),
     query(ctx.deps.query, messageSearch(fold), [ctx.user.id, pattern, page.cursor?.createdAt ?? null, page.cursor?.id ?? null, limit + 1]),
   ]);
+  const lang = requestLang(ctx);
   const bots = named.rows.map((row) => ({
-    ...botDto(row),
+    ...botDto(row, lang),
     line: (row.posting_title === null || row.posting_title === undefined) ? String(row.display_name ?? "") : `${row.company_name} · ${row.posting_title}`,
   }));
   const hits = pageResult(said.rows.filter((row) => (row.id !== null && row.id !== undefined)), limit, (row) => ({ createdAt: row.created_at, id: String(row.id) }));

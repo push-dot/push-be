@@ -7879,7 +7879,7 @@ export interface components {
             /** @enum {string} */
             kind: "image" | "pdf" | "text";
             /** @description What was hidden in the content; empty when nothing was. */
-            maskedKinds: ("RESIDENT_NUMBER" | "PASSPORT" | "DRIVER_LICENCE" | "CARD" | "CARD_CODE" | "ACCOUNT" | "HEALTH_INSURANCE")[];
+            maskedKinds: ("RESIDENT_NUMBER" | "PASSPORT" | "DRIVER_LICENCE" | "CARD" | "CARD_CODE" | "ACCOUNT" | "HEALTH_INSURANCE" | "SSN")[];
             mediaType: string;
             name: string;
             /** @description The PDF held a sensitive number, so only its masked text is kept: RESIDENT_NUMBER for registration numbers alone, else SENSITIVE_NUMBER. HOLDS_FILES: no number, but a file attached inside the PDF could not be read. */
@@ -8667,7 +8667,7 @@ export interface components {
             /** @description Document kind given at upload, or the document kind for an AI row. Null when that kind was not stored. */
             kind: string | null;
             /** @description What was hidden in the content; empty when nothing was. */
-            maskedKinds: ("RESIDENT_NUMBER" | "PASSPORT" | "DRIVER_LICENCE" | "CARD" | "CARD_CODE" | "ACCOUNT" | "HEALTH_INSURANCE")[];
+            maskedKinds: ("RESIDENT_NUMBER" | "PASSPORT" | "DRIVER_LICENCE" | "CARD" | "CARD_CODE" | "ACCOUNT" | "HEALTH_INSURANCE" | "SSN")[];
             mimeType: string;
             /** @description UPLOAD, AI, or the stored source origin */
             origin: string;
@@ -8721,7 +8721,7 @@ export interface components {
             /** Format: uuid */
             jobId: string;
             /** @description What was hidden in the content; empty when nothing was. */
-            maskedKinds: ("RESIDENT_NUMBER" | "PASSPORT" | "DRIVER_LICENCE" | "CARD" | "CARD_CODE" | "ACCOUNT" | "HEALTH_INSURANCE")[];
+            maskedKinds: ("RESIDENT_NUMBER" | "PASSPORT" | "DRIVER_LICENCE" | "CARD" | "CARD_CODE" | "ACCOUNT" | "HEALTH_INSURANCE" | "SSN")[];
             mimeType: string;
             /** @description As on GET /sources. */
             originalRemovedReason: ("RESIDENT_NUMBER" | "SENSITIVE_NUMBER" | "HOLDS_FILES") | null;
@@ -8940,7 +8940,7 @@ export interface components {
             /** @constant */
             kind: "file";
             /** @description What was hidden in the content; empty when nothing was. */
-            maskedKinds: ("RESIDENT_NUMBER" | "PASSPORT" | "DRIVER_LICENCE" | "CARD" | "CARD_CODE" | "ACCOUNT" | "HEALTH_INSURANCE")[];
+            maskedKinds: ("RESIDENT_NUMBER" | "PASSPORT" | "DRIVER_LICENCE" | "CARD" | "CARD_CODE" | "ACCOUNT" | "HEALTH_INSURANCE" | "SSN")[];
             mimeType: string;
             /** @enum {string} */
             origin: "UPLOAD" | "AI";
@@ -9595,7 +9595,7 @@ export interface components {
             /** Format: uuid */
             id: string;
             /** @description What was hidden in the content; empty when nothing was. */
-            maskedKinds: ("RESIDENT_NUMBER" | "PASSPORT" | "DRIVER_LICENCE" | "CARD" | "CARD_CODE" | "ACCOUNT" | "HEALTH_INSURANCE")[];
+            maskedKinds: ("RESIDENT_NUMBER" | "PASSPORT" | "DRIVER_LICENCE" | "CARD" | "CARD_CODE" | "ACCOUNT" | "HEALTH_INSURANCE" | "SSN")[];
             mimeType: string;
             /** @description The text read from the upload held a sensitive number, so the original was deleted: RESIDENT_NUMBER when only resident or foreigner registration numbers were found, else SENSITIVE_NUMBER. HOLDS_FILES: no number was found, but a file inside it could not be read. The file now is its masked text: same id, mimeType text/plain, a name ending in .txt. Known once textQuality is no longer UNKNOWN. Such a file cannot be sent with an application. */
             originalRemovedReason: ("RESIDENT_NUMBER" | "SENSITIVE_NUMBER" | "HOLDS_FILES") | null;
@@ -14428,7 +14428,7 @@ export interface operations {
                             /** Format: uuid */
                             id: string;
                             /** @description What was hidden in the content; empty when nothing was. */
-                            maskedKinds?: ("RESIDENT_NUMBER" | "PASSPORT" | "DRIVER_LICENCE" | "CARD" | "CARD_CODE" | "ACCOUNT" | "HEALTH_INSURANCE")[];
+                            maskedKinds?: ("RESIDENT_NUMBER" | "PASSPORT" | "DRIVER_LICENCE" | "CARD" | "CARD_CODE" | "ACCOUNT" | "HEALTH_INSURANCE" | "SSN")[];
                             /** @enum {string} */
                             mimeType: "application/pdf" | "text/plain";
                             /** @description As on GET /sources. */
@@ -22630,7 +22630,7 @@ export interface operations {
                     fileName?: string;
                     kind: string;
                     /** @description Only with residentNumberFound true: what the phone masked. Without it, a registration number. */
-                    maskedKinds?: ("RESIDENT_NUMBER" | "PASSPORT" | "DRIVER_LICENCE" | "CARD" | "CARD_CODE" | "ACCOUNT" | "HEALTH_INSURANCE")[];
+                    maskedKinds?: ("RESIDENT_NUMBER" | "PASSPORT" | "DRIVER_LICENCE" | "CARD" | "CARD_CODE" | "ACCOUNT" | "HEALTH_INSURANCE" | "SSN")[];
                     pageCount?: number;
                     /**
                      * @description true: the phone masked a sensitive number in the text; the original is not kept.

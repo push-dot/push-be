@@ -31,11 +31,26 @@ const outcomeOf = (value: unknown): CodeOutcome => {
   return found;
 };
 
-/** The words of one push. `name` is the session title, or 코드 작업 when it has none. */
-const codeCopy = (outcome: CodeOutcome, name: string, actionType = "") => {
-  if (outcome === "done") {return { title: "코드 작업이 끝났어요", body: `${name} · 바뀐 내용을 확인하고 올려 주세요` };}
-  if (outcome === "action") {return { title: "승인할 작업이 있어요", body: `${name} · ${ACTION_WORDS.get(actionType)} 확인해 주세요` };}
-  return { title: "코드 작업이 멈췄어요", body: `${name} · 무엇이 멈췄는지 확인해 주세요` };
+/** The words of one push. `title` is the session title; an empty one is 코드 작업 / Code task. */
+const codeCopy = (outcome: CodeOutcome, title: string, actionType = "") => {
+  const name = { ko: title || "코드 작업", en: title || "Code task" };
+  if (outcome === "done") {
+    return {
+      title: { ko: "코드 작업이 끝났어요", en: "Code is done" },
+      body: { ko: `${name.ko} · 바뀐 내용을 확인하고 올려 주세요`, en: `${name.en} · Review the changes and publish them` },
+    };
+  }
+  if (outcome === "action") {
+    const review = actionType === "merge" ? "Review the merge" : actionType === "issue" ? "Review the new issue" : "Review the comment";
+    return {
+      title: { ko: "승인할 작업이 있어요", en: "Code needs your approval" },
+      body: { ko: `${name.ko} · ${ACTION_WORDS.get(actionType)} 확인해 주세요`, en: `${name.en} · ${review}` },
+    };
+  }
+  return {
+    title: { ko: "코드 작업이 멈췄어요", en: "Code stopped" },
+    body: { ko: `${name.ko} · 무엇이 멈췄는지 확인해 주세요`, en: `${name.en} · See what stopped it` },
+  };
 };
 
 const recordCodeNotification = async (ctx: Ctx): Promise<Response> => {
@@ -54,7 +69,7 @@ const recordCodeNotification = async (ctx: Ctx): Promise<Response> => {
   }
   const row = await one(ctx.deps.query, SESSION, [sessionId, userId]);
   if (!row || !asBool(row.allowed)) {return data(201, { id: null }, ctx.rid);}
-  const name = String(row.title ?? "").trim() || "코드 작업";
+  const name = String(row.title ?? "").trim();
   const key = outcome === "action" ? `code-action:${actionId}` : `code-${outcome}:${runId}`;
   const code: JsonObject = outcome === "action" ? { outcome, actionId, actionType } : { outcome };
   const copy = codeCopy(outcome, name, actionType);

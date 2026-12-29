@@ -2,6 +2,7 @@ import { one, query } from "../db.ts";
 import type { Query } from "../db.ts";
 import { HttpError, data, fieldError, requireUuid, sha256Hex } from "../http.ts";
 import type { Json, JsonObject } from "../json.ts";
+import { langOf } from "../reply-lang.ts";
 import type { Ctx } from "../types.ts";
 import { readObject } from "./recruiting-shared.ts";
 
@@ -9,11 +10,16 @@ export const CODE_SESSIONS = "/api/v1/internal/code-sessions";
 
 const PUBLISHED = /^\/api\/v1\/internal\/code-sessions\/([^/]+)\/published$/;
 const REPO = /^[\w.-]+\/[\w.-]+$/;
-const TITLE = "프로젝트를 경력에 넣을까요?";
+const TITLE = { ko: "프로젝트를 경력에 넣을까요?", en: "Add this project to your career?" };
 const OPTIONS = [
   { id: "add", label: "넣기" },
   { id: "edit", label: "고치기" },
   { id: "skip", label: "안 넣기" },
+];
+const OPTIONS_EN = [
+  { id: "add", label: "Add" },
+  { id: "edit", label: "Edit" },
+  { id: "skip", label: "Don't add" },
 ];
 
 const text = (value: Json | undefined): string => (typeof value === "string" ? value : "");
@@ -66,9 +72,13 @@ const recordPublishedProject = async (ctx: Ctx, sessionIdRaw: string): Promise<R
   const summary = text(body.summary).trim();
   const files = stringList(body.files);
   const sessionTitle = typeof session.title === "string" ? session.title.trim() : "";
-  const title = (text(body.title).trim() || sessionTitle || "코드 프로젝트").slice(0, 200);
-  const fileFacts = files.length > 0 ? `바뀐 파일 ${files.length}개: ${files.join(", ")}` : "바뀐 파일 없음";
-  const sourceText = [summary, `저장소: ${repo}`, prUrl ? `PR: ${prUrl}` : "", fileFacts].filter(Boolean).join("\n");
+  const lang = langOf(null, ctx.user.locale);
+  const title = (text(body.title).trim() || sessionTitle || (lang === "en" ? "Code project" : "코드 프로젝트")).slice(0, 200);
+  const fileFacts = files.length > 0
+    ? (lang === "en" ? `${files.length} changed files: ${files.join(", ")}` : `바뀐 파일 ${files.length}개: ${files.join(", ")}`)
+    : (lang === "en" ? "No changed files" : "바뀐 파일 없음");
+  const repoLine = lang === "en" ? `Repository: ${repo}` : `저장소: ${repo}`;
+  const sourceText = [summary, repoLine, prUrl ? `PR: ${prUrl}` : "", fileFacts].filter(Boolean).join("\n");
   const sourceUrl = prUrl ?? `https://github.com/${repo}`;
   const provenance = { codeSessionId: sessionId, publishId, repo, prUrl };
   const now = ctx.now.toISOString();
@@ -89,21 +99,23 @@ const recordPublishedProject = async (ctx: Ctx, sessionIdRaw: string): Promise<R
     if (!conversationId || !botId) {return { status: 201, body: { evidenceId, approvalId: null } };}
     const approvalId = crypto.randomUUID();
     const jobId = crypto.randomUUID();
-    const options = JSON.stringify(OPTIONS);
+    const cardOptions = lang === "en" ? OPTIONS_EN : OPTIONS;
+    const cardTitle = TITLE[lang];
+    const options = JSON.stringify(cardOptions);
     const toolArgs = JSON.stringify({ evidenceId, summary: sourceText });
     const choice = JSON.stringify({
       type: "choice",
       id: approvalId,
       kind: "EVIDENCE_DRAFT",
-      title: TITLE,
-      options: OPTIONS,
+      title: cardTitle,
+      options: cardOptions,
       evidenceId,
       summary: sourceText,
     });
     await query(q,
       `INSERT INTO approvals (id, user_id, kind, target_id, payload_hash, status, conversation_id, title, options, tool_args)
        VALUES ($1, $2, 'EVIDENCE_DRAFT', $3, $4, 'PENDING', $5, $6, $7::jsonb, $8::jsonb)`,
-      [approvalId, userId, evidenceId, await sha256Hex(options), conversationId, TITLE, options, toolArgs]);
+      [approvalId, userId, evidenceId, await sha256Hex(options), conversationId, cardTitle, options, toolArgs]);
     await query(q,
       `INSERT INTO chat_jobs (id, user_id, conversation_id, payload, status, created_at, updated_at)
        VALUES ($1, $2, $3, '{}'::jsonb, 'DONE', $4, $4)`,

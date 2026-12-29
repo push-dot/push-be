@@ -76,7 +76,7 @@ const sendCode = async (ctx: Ctx): Promise<Response> => {
   personal(ctx);
   const email = companyEmailOf((await readObject(ctx.request)).email);
   if (await one(ctx.deps.query, HELD_BY_OTHER, [email, ctx.user.id, ctx.now.toISOString()])) {throw emailInUse();}
-  return data(202, await sendMailCode(ctx, "COMPANY", email, "[Push] 회사 메일 인증 코드"), ctx.rid);
+  return data(202, await sendMailCode(ctx, "COMPANY", email, { ko: "[Push] 회사 메일 인증 코드", en: "[Push] Your company email code" }), ctx.rid);
 };
 
 const verify = async (ctx: Ctx): Promise<Response> => {

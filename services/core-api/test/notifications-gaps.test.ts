@@ -99,6 +99,26 @@ test("a reply stores parentId and tells the parent author", async () => {
   assert.equal(titles(seen).includes("새 댓글"), true);
 });
 
+test("a reply tells an English reader in English", async () => {
+  resetLimits();
+  const seen: Array<Call> = [];
+  const res = await handle(
+    post(`/api/v1/posts/${POST}/comments`, { body: "동의해요", parentId: PARENT }),
+    env(),
+    deps(authed(seen, async (sql) => {
+      if (sql.includes("SELECT locale FROM users")) {return { rows: [{ locale: "en" }], rowCount: 1 };}
+      if (sql.includes("FROM posts")) {return { rows: [{ id: POST, user_id: OTHER, title: "글" }], rowCount: 1 };}
+      if (sql.includes("FROM post_comments")) {
+        return { rows: [{ id: PARENT, user_id: "99999999-9999-4999-8999-999999999999" }], rowCount: 1 };
+      }
+      return empty;
+    })),
+  );
+  assert.equal(res.status, 201);
+  assert.equal(titles(seen).includes("New reply to your comment"), true);
+  assert.equal(titles(seen).includes("New comment"), true);
+});
+
 test("ai-done is a job route and pushes with or without an Expo access token", async () => {
   resetLimits();
   const missing = await handle(new Request("https://core.example/api/v1/internal/notifications/ai-done", {
@@ -211,12 +231,13 @@ type RunState = {
   claimed: Set<string>;
   messages: Array<Array<unknown>>;
   notices: Array<Array<unknown>>;
+  cards: Array<Array<unknown>>;
   devices: Array<Array<unknown>>;
   pushes: Array<string>;
   seen: Array<Call>;
 };
 
-const runState = (): RunState => ({ claimed: new Set(), messages: [], notices: [], devices: [], pushes: [], seen: [] });
+const runState = (): RunState => ({ claimed: new Set(), messages: [], notices: [], cards: [], devices: [], pushes: [], seen: [] });
 
 const runRoute = async (
   state: RunState,
@@ -267,6 +288,10 @@ const runRoute = async (
     }
     if (sql.includes("INSERT INTO messages")) {
       state.messages.push(params);
+      return { rows: [], rowCount: 1 };
+    }
+    if (sql.includes("INSERT INTO chat_events")) {
+      state.cards.push(params);
       return { rows: [], rowCount: 1 };
     }
     if (sql.startsWith("INSERT INTO notifications")) {
@@ -325,8 +350,30 @@ test("the daily briefing groups a D-3 bookmark and tomorrow's interview into one
   assert.match(deadlineQuery.sql, /a\.stage IN \('DISCOVERED', 'PREPARING', 'READY'\)/);
   const interviewQuery = state.seen.find((call) => call.sql.includes("JOIN calendar_events"));
   assert.ok(interviewQuery);
-  assert.deepEqual(interviewQuery.params, ["2026-10-21T15:00:00.000Z", "2026-10-22T15:00:00.000Z"]);
+  assert.deepEqual(interviewQuery.params, ["2026-10-21T15:00:00.000Z", "2026-10-22T15:00:00.000Z", "Asia/Seoul"]);
   assert.match(interviewQuery.sql, /e\.type = 'INTERVIEW'/);
+});
+
+test("an English account gets the briefing card, message and push in English", async () => {
+  resetLimits();
+  const state = runState();
+  const res = await runRoute(state, {
+    briefingDeadlines: () => [{ ...briefingDeadlineRow(), locale: "en" }],
+    briefingInterviews: () => [{ ...briefingInterviewRow(), locale: "en" }],
+    dueDeadlines: () => [],
+  });
+  assert.equal(res.status, 200);
+  assert.equal(state.messages[0][3], "Here's what's on for today.\n\nDue in 3 days\n- 백엔드 개발자\n\nInterview tomorrow\n- 10:00 AM 기술 면접");
+  assert.equal(state.notices[0][3], "For today");
+  assert.equal(state.notices[0][4], "백엔드 개발자");
+  const push = JSON.parse(state.pushes[0])[0];
+  assert.equal(push.title, "For today");
+  assert.equal(push.body, "백엔드 개발자 and 1 more");
+  const card = JSON.parse(String(state.cards[0][1]));
+  assert.equal(card.heading, "For today");
+  assert.equal(card.title, "For today");
+  assert.equal(card.summary, "2 items");
+  assert.deepEqual(card.bullets, ["- 백엔드 개발자", "- 10:00 AM 기술 면접"]);
 });
 
 test("a second briefing run on the same Korea day sends nothing new", async () => {
@@ -629,7 +676,8 @@ test("a company bot pushes once when its posting closes or its company opens a n
   assert.ok(closed?.includes("공고가 마감됐어요") && closed.includes("p-closed"));
   assert.ok(opened?.includes("새 공고가 올라왔어요") && opened.includes("p-new"));
   assert.deepEqual(watchNotices(watched).map((notice) => notice.pushBody), [
-    "백엔드 개발자 공고가 마감됐어요", "모아페이에 새 공고가 올라왔어요: 데이터 엔지니어",
+    { ko: "백엔드 개발자 공고가 마감됐어요", en: "백엔드 개발자 is closed" },
+    { ko: "모아페이에 새 공고가 올라왔어요: 데이터 엔지니어", en: "New at 모아페이: 데이터 엔지니어" },
   ]);
 });
 
@@ -639,8 +687,11 @@ test("a company that opens many postings sends each user one push with the count
     { user_id: "u-2", bot_id: "b-2", display_name: "모아페이", id: "p-0", title: "공고 0", change: "new", n: 1 },
   ]);
   assert.deepEqual(notices[0], {
-    userId: OTHER, type: "AI_DONE", title: "새 공고가 올라왔어요", body: "모아페이에 새 공고 40개가 올라왔어요",
-    pushBody: "모아페이에 새 공고 40개가 올라왔어요", target: { kind: "bot", id: "b-1" },
+    userId: OTHER, type: "AI_DONE",
+    title: { ko: "새 공고가 올라왔어요", en: "New job posting" },
+    body: { ko: "모아페이에 새 공고 40개가 올라왔어요", en: "40 new job postings at 모아페이" },
+    pushBody: { ko: "모아페이에 새 공고 40개가 올라왔어요", en: "40 new job postings at 모아페이" },
+    target: { kind: "bot", id: "b-1" },
   });
   assert.equal(notices[1]?.target.id, "p-0", "a single new posting still opens the posting");
 });

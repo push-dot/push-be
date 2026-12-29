@@ -70,6 +70,7 @@ type World = {
   consent?: boolean; posting?: JsonObject | false; existing?: string; count?: number;
   bot?: JsonObject | null; state?: JsonObject; insertWins?: boolean; hits?: Rows;
   pushMissing?: boolean;
+  lang?: string;
 };
 
 const POSTING_ROW = { id: POSTING, company: "Acme", title: "Backend", deadline: "2026-11-20", career_min: 3, career_max: null, location: "Seoul" };
@@ -96,20 +97,24 @@ const world = (w: World = {}) => {
   };
 };
 
-const request = (method: string, path: string, body?: unknown): Request => new Request("https://core.example" + path, {
-  method,
-  headers: {
+const request = (method: string, path: string, body?: unknown, lang?: string): Request => {
+  const headers = new Headers({
     authorization: "Bearer secret-token",
     "content-type": "application/json",
-    ...(method === "POST" ? { "idempotency-key": crypto.randomUUID() } : undefined),
-  },
-  body: body === undefined ? undefined : JSON.stringify(body),
-});
+  });
+  if (lang) {headers.set("accept-language", lang);}
+  if (method === "POST") {headers.set("idempotency-key", crypto.randomUUID());}
+  return new Request("https://core.example" + path, {
+    method,
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+};
 
 const call = async (method: string, path: string, body: unknown, w: World = {}, plan = "PRO", extra: Partial<Deps> = {}) => {
   resetLimits();
   const seen: Array<Call> = [];
-  const res = await handle(request(method, path, body), env(), { ...deps(authed(seen, plan, world(w))), ...extra });
+  const res = await handle(request(method, path, body, w.lang), env(), { ...deps(authed(seen, plan, world(w))), ...extra });
   const json = res.status === 204 ? null : await jsonOf<{
     data?: JsonObject & Array<JsonObject>;
     limit?: JsonObject;
@@ -183,6 +188,23 @@ test("a bot's activity is its open card, else what its run is doing, else nothin
     assert.deepEqual(json!.data!.activity, activity, name);
     assert.equal(json!.data!.status, status, name);
   }
+});
+
+const cardTitleOf = (activity: unknown): string | undefined => {
+  if (typeof activity !== "object" || activity === null || !("cardTitle" in activity)) {return undefined;}
+  return typeof activity.cardTitle === "string" ? activity.cardTitle : undefined;
+};
+
+test("an English reader sees the edit and page cards in English", async () => {
+  const at = "2026-10-18T00:01:00Z";
+  const card = { card_id: POSTING, card_title: "수정 적용", card_kind: "DOCUMENT_EDIT", card_for: "confirm", card_at: at, card_expires_at: null };
+  const edit = await call("GET", `/api/v1/bots/${BOT}`, undefined, { lang: "en", state: card });
+  assert.equal(cardTitleOf(edit.json?.data?.activity), "Apply this change to your resume?");
+  const page = await call("GET", `/api/v1/bots/${BOT}`, undefined, {
+    lang: "en",
+    state: { ...card, card_title: "채용 페이지 열기", card_kind: "TOOL_ACTION", card_tool: "read_page" },
+  });
+  assert.equal(cardTitleOf(page.json?.data?.activity), "Open this site?");
 });
 
 test("a bot carries its last message, unread flag and last activity", async () => {

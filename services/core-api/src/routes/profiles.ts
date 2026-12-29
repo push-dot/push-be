@@ -389,7 +389,7 @@ async function offerProfile(ctx: Ctx, idRaw: string): Promise<Response> {
       if (isUnique(error)) {throw new HttpError(409, "CONFLICT", "offer already sent");}
       throw error;
     }
-  }, (scoped) => notify(scoped, id, "OFFER", "새 제안", message, { kind: "offer", id: offerId }));
+  }, (scoped) => notify(scoped, id, "OFFER", { ko: "새 제안", en: "New offer" }, message, { kind: "offer", id: offerId }));
   const row = await one(ctx.deps.query, "SELECT " + OFFER_SQL + " WHERE o.id = $1", [offerId]);
   if (!row) {throw notFound();}
   return data(201, offerDto(row), ctx.rid);

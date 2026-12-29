@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 
 import { botsPg } from "../test-support/bots-pg.ts";
@@ -82,4 +83,69 @@ test("a scheduled banner appears at publish_at only for its audience and hides w
   await db.pg.query("UPDATE notice_broadcasts SET withdrawn_at = now() WHERE key = 'scheduled'");
   assert.equal(await notice(), null);
   assert.equal((await notice(other))?.key, "scheduled-other");
+});
+
+type EnglishBanner = { title: string; body: string; url?: string };
+
+test("an English reader sees the English banner and a Korean reader sees the Korean one", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const user = await db.person("FREE");
+  const sent = `en-${randomUUID().slice(0, 8)}`;
+  const scheduledKey = `en-${randomUUID().slice(0, 8)}`;
+  const plain = `ko-${randomUUID().slice(0, 8)}`;
+  const fallback = `en-${randomUUID().slice(0, 8)}`;
+  t.after(async () => {
+    await db!.pg.query("DELETE FROM notice_broadcasts WHERE key = ANY($1::text[])", [[sent, scheduledKey, plain, fallback]]);
+  });
+  const read = async (language: string) => parseJson<{
+    key: string; title: string; body: string; url: string; effectiveOn: string;
+  } | null>(JSON.stringify((await db!.call(user, "GET", "/me/notice", undefined, {}, {
+    headers: { "accept-language": language },
+  })).body.data));
+  const insert = async (key: string, title: string, body: string, url: string, en: EnglishBanner | null, publishAt: string) => {
+    await db!.pg.query(
+      `INSERT INTO notice_broadcasts (key, title, body, target, effective_on, publish_at, payload, created_at)
+       VALUES ($1, $2, $3, jsonb_build_object('kind', 'notice', 'id', $1::text, 'url', $4::text), '2027-01-20'::date, ${publishAt}, $5::jsonb, '9999-01-01')`,
+      [key, title, body, url, JSON.stringify(en === null ? {} : { en })]);
+  };
+  await insert(sent, "약관이 바뀌어요", "2027년 1월 20일부터 적용돼요", "https://push.example/ko", {
+    title: "Terms on {effectiveOn}", body: "From {effectiveOn}.", url: "https://push.example/en",
+  }, "now() - interval '1 second'");
+  assert.deepEqual(await read("ko"), {
+    key: sent, title: "약관이 바뀌어요", body: "2027년 1월 20일부터 적용돼요",
+    url: "https://push.example/ko", effectiveOn: "2027-01-20",
+  });
+  assert.deepEqual(await read("en"), {
+    key: sent, title: "Terms on January 20, 2027", body: "From January 20, 2027.",
+    url: "https://push.example/en", effectiveOn: "2027-01-20",
+  });
+
+  await insert(scheduledKey, "예약 제목", "예약 본문", "https://push.example/ko", {
+    title: "Scheduled {effectiveOn}", body: "Opens {effectiveOn}.", url: "https://push.example/en",
+  }, "now() + interval '1 hour'");
+  await db.pg.query("UPDATE notice_broadcasts SET publish_at = now() + interval '1 hour' WHERE key = $1", [sent]);
+  assert.equal(await read("ko"), null);
+  assert.equal(await read("en"), null);
+  await db.pg.query("UPDATE notice_broadcasts SET publish_at = now() - interval '1 second' WHERE key = $1", [scheduledKey]);
+  assert.deepEqual(await read("ko"), {
+    key: scheduledKey, title: "예약 제목", body: "예약 본문",
+    url: "https://push.example/ko", effectiveOn: "2027-01-20",
+  });
+  assert.deepEqual(await read("en"), {
+    key: scheduledKey, title: "Scheduled January 20, 2027", body: "Opens January 20, 2027.",
+    url: "https://push.example/en", effectiveOn: "2027-01-20",
+  });
+
+  await db.pg.query("DELETE FROM notice_broadcasts WHERE key = $1", [scheduledKey]);
+  await insert(plain, "한국어만", "본문", "https://push.example/ko", null, "now() - interval '1 second'");
+  assert.deepEqual(await read("en"), {
+    key: plain, title: "한국어만", body: "본문", url: "https://push.example/ko", effectiveOn: "2027-01-20",
+  });
+
+  await db.pg.query("DELETE FROM notice_broadcasts WHERE key = $1", [plain]);
+  await insert(fallback, "행 제목", "행 본문", "https://push.example/ko", {
+    title: "Fallback title", body: "Fallback body",
+  }, "now() - interval '1 second'");
+  assert.equal((await read("en"))?.url, "https://push.example/ko");
+  assert.equal((await read("en"))?.title, "Fallback title");
 });

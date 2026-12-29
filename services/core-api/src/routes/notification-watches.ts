@@ -64,19 +64,24 @@ export const watchNotices = (rows: ReadonlyArray<Row>): Array<Notice> => rows.ma
   const count = Number(row.n ?? 1);
   if (row.change === "closed") {
     return {
-      userId: String(row.user_id), type: "AI_DONE", title: "공고가 마감됐어요", body: title,
-      pushBody: `${title} 공고가 마감됐어요`, target: { kind: "posting", id: String(row.id) },
+      userId: String(row.user_id), type: "AI_DONE",
+      title: { ko: "공고가 마감됐어요", en: "Job posting closed" }, body: title,
+      pushBody: { ko: `${title} 공고가 마감됐어요`, en: `${title} is closed` },
+      target: { kind: "posting", id: String(row.id) },
     };
   }
   if (count <= 1) {
     return {
-      userId: String(row.user_id), type: "AI_DONE", title: "새 공고가 올라왔어요", body: title,
-      pushBody: `${name}에 새 공고가 올라왔어요: ${title}`, target: { kind: "posting", id: String(row.id) },
+      userId: String(row.user_id), type: "AI_DONE",
+      title: { ko: "새 공고가 올라왔어요", en: "New job posting" }, body: title,
+      pushBody: { ko: `${name}에 새 공고가 올라왔어요: ${title}`, en: `New at ${name}: ${title}` },
+      target: { kind: "posting", id: String(row.id) },
     };
   }
-  const line = `${name}에 새 공고 ${count}개가 올라왔어요`;
+  const line = { ko: `${name}에 새 공고 ${count}개가 올라왔어요`, en: `${count} new job postings at ${name}` };
   return {
-    userId: String(row.user_id), type: "AI_DONE", title: "새 공고가 올라왔어요", body: line,
+    userId: String(row.user_id), type: "AI_DONE",
+    title: { ko: "새 공고가 올라왔어요", en: "New job posting" }, body: line,
     pushBody: line, target: { kind: "bot", id: String(row.bot_id) },
   };
 });
@@ -103,7 +108,7 @@ export const runTaskReminders = async (ctx: Ctx): Promise<number> => {
       return sendNotification(scoped, {
         userId: String(row.user_id),
         type: "AI_DONE",
-        title: "할 일을 확인해 주세요",
+        title: { ko: "할 일을 확인해 주세요", en: "Check your to-do" },
         body: String(row.title ?? ""),
         target: { kind: "bot_task", id: String(row.id) },
       });

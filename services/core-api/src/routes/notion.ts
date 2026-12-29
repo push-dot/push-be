@@ -17,7 +17,7 @@ import type { Ctx } from "../types.ts";
 import { consentStatus, requireConnectionConsent, withdrawConnectionConsent } from "./connection-consents.ts";
 import { API, enabled, featureOff, configured, notConfigured, addMs, switchedOn, unauthenticated, TOKEN_URL, TOKEN_PURPOSE, notionFetch, blockText, normalizePageId, loadConnection, titleOf, needsReauth, pageTitle } from "./notion-client.ts";
 import type { NotionConnection } from "./notion-client.ts";
-import { langOf } from "../reply-lang.ts";
+import { langOf, requestLang, said } from "../reply-lang.ts";
 
 const AUTHORIZE_URL = API + "/oauth/authorize";
 const CALLBACK_PATH = "/api/v1/integrations/notion/callback";
@@ -182,7 +182,8 @@ const importNotionPage = async (ctx: Ctx): Promise<Response> => {
   const budget: BlockBudget = { left: MAX_BLOCK_REQUESTS - 1 };
   const lines = await readBlockLines(ctx, connection, pageId, 1, budget);
   const text = lines.join("\n").slice(0, MAX_TEXT);
-  const title = titleOf(page);
+  const lang = requestLang(ctx);
+  const title = titleOf(page, lang);
   const url = typeof page.url === "string" ? page.url : null;
   const work = async (q: Query): Promise<string> => {
     const sourceId = await storeImportedSource(q, {
@@ -193,6 +194,7 @@ const importNotionPage = async (ctx: Ctx): Promise<Response> => {
       text,
       url,
       now: ctx.now,
+      untitled: said({ ko: "제목 없음", en: "Untitled" }, lang),
     });
     // sources has no UPDATE trigger for ocr_text: drop the old index rows so ingest rebuilds them.
     await query(q, "DELETE FROM rag_nodes WHERE source_type = 'source' AND source_id = $1", [sourceId]);

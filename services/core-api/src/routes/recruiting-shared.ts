@@ -6,6 +6,7 @@ import { ts } from "../page.ts";
 import { decodeCursor, encodeCursor } from "../time.ts";
 import { kickAfterCommit } from "../jobs/enqueue.ts";
 import { queued, sendNotification } from "../push/notify.ts";
+import type { Text } from "../reply-lang.ts";
 import type { Ctx } from "../types.ts";
 import { errorForLog } from "../error-log.ts";
 
@@ -373,7 +374,7 @@ export const OFFER_FROM = `
 
 export const OFFER_SQL = OFFER_COLS + OFFER_FROM;
 
-export async function notify(ctx: Ctx, userId: string, type: string, title: string, body: string, target: JsonObject): Promise<void> {
+export async function notify(ctx: Ctx, userId: string, type: string, title: Text, body: string, target: JsonObject): Promise<void> {
   if (userId === ctx.user.id) {return;}
   const column = NOTIFY_COLUMN.get(type);
   if (!column) {return;}

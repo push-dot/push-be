@@ -7,6 +7,7 @@ import type { JsonObject } from "../json.ts";
 import { formatJsonTimestamp } from "../time.ts";
 import { cipher, open, seal } from "../token-seal.ts";
 import { termsApply } from "../switches.ts";
+import type { Lang } from "../reply-lang.ts";
 import type { Ctx } from "../types.ts";
 
 export const API = "https://api.notion.com/v1";
@@ -59,7 +60,8 @@ export const pageTitle = (page: JsonObject): string => {
   return "";
 };
 
-export const titleOf = (page: JsonObject): string => pageTitle(page) || "Notion 페이지";
+export const titleOf = (page: JsonObject, lang: Lang = "ko"): string =>
+  pageTitle(page) || (lang === "en" ? "Notion page" : "Notion 페이지");
 
 export const blockText = (block: JsonObject): string => {
   const type = typeof block.type === "string" ? block.type : "";

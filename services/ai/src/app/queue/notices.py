@@ -46,6 +46,14 @@ class NoticeMail:
 
 
 @dataclass(frozen=True)
+class NoticeEnglish:
+    title: str
+    body: str
+    url: str
+    mail: NoticeMail | None
+
+
+@dataclass(frozen=True)
 class Notice:
     key: str
     title: str
@@ -58,11 +66,19 @@ class Notice:
     kind: str = "notice"
     publish_at: datetime | None = None
     push: bool = True
+    en: NoticeEnglish | None = None
 
     @property
     def target(self) -> dict[str, Any]:
         day = self.effective_on.isoformat() if self.effective_on else None
         return {"kind": "notice", "id": self.key, "url": self.url, "effectiveOn": day}
+
+    def in_english(self) -> Notice:
+        english = self.en
+        if english is None:
+            return self
+        return replace(self, title=english.title, body=english.body, url=english.url,
+                       mail=english.mail, en=None)
 
 
 def effective_on(now: datetime) -> date:
@@ -76,6 +92,14 @@ def in_quiet_hours(now: datetime) -> bool:
 
 def korean_day(day: date) -> str:
     return f"{day.year}년 {day.month}월 {day.day}일"
+
+
+_MONTHS = ("January", "February", "March", "April", "May", "June",
+           "July", "August", "September", "October", "November", "December")
+
+
+def english_day(day: date) -> str:
+    return f"{_MONTHS[day.month - 1]} {day.day}, {day.year}"
 
 
 def iso_instant(value: datetime | None) -> str | None:
@@ -92,6 +116,18 @@ def _instant(raw: object, field: str) -> datetime:
     return value.replace(tzinfo=UTC) if value.tzinfo is None else value
 
 
+def _mail_payload(mail: NoticeMail | None) -> dict[str, str] | None:
+    if mail is None:
+        return None
+    return {"subject": mail.subject, "text": mail.text, "html": mail.html}
+
+
+def _en_payload(en: NoticeEnglish | None) -> dict[str, Any] | None:
+    if en is None:
+        return None
+    return {"title": en.title, "body": en.body, "url": en.url, "mail": _mail_payload(en.mail)}
+
+
 def notice_payload(notice: Notice) -> dict[str, Any]:
     """The parsed notice as JSON, so a scheduled row can be sent later."""
     return {
@@ -101,11 +137,11 @@ def notice_payload(notice: Notice) -> dict[str, Any]:
         "url": notice.url,
         "userIds": [str(user_id) for user_id in notice.user_ids]
         if notice.user_ids is not None else None,
-        "mail": {"subject": notice.mail.subject, "text": notice.mail.text, "html": notice.mail.html}
-        if notice.mail is not None else None,
+        "mail": _mail_payload(notice.mail),
         "kind": notice.kind,
         "push": notice.push,
         "publishAt": iso_instant(notice.publish_at),
+        "en": _en_payload(notice.en),
     }
 
 
@@ -113,7 +149,7 @@ def _row_payload(row: Any) -> dict[str, Any]:
     payload = row.get("payload")
     if payload:
         return {key: payload.get(key) for key in
-                ("key", "title", "body", "url", "userIds", "mail", "kind", "push", "publishAt")
+                ("key", "title", "body", "url", "userIds", "mail", "kind", "push", "publishAt", "en")
                 if key in payload}
     target = row["target"] or {}
     user_ids = row["user_ids"]
@@ -140,7 +176,7 @@ def edited_notice(row: Any, changes: dict[str, Any], now: datetime) -> tuple[Not
     if "publishAt" in changes and not isinstance(changes["publishAt"], str):
         raise NoticeError("publishAt", "must be an ISO timestamp")
     raw = _row_payload(row)
-    for field in ("title", "body", "url", "mail", "publishAt"):
+    for field in ("title", "body", "url", "mail", "publishAt", "en"):
         if field in changes:
             raw[field] = changes[field]
     raw["key"] = row["key"]
@@ -153,18 +189,31 @@ def dated(notice: Notice, now: datetime) -> Notice:
     {effectiveOn} and gets it here."""
     day = effective_on(notice.publish_at or now)
 
-    def fill(text: str) -> str:
-        return text.replace(EFFECTIVE_ON, korean_day(day))
+    def fill(text: str, day_text: str) -> str:
+        return text.replace(EFFECTIVE_ON, day_text)
 
-    mail = notice.mail and NoticeMail(fill(notice.mail.subject), fill(notice.mail.text), fill(notice.mail.html))
-    return replace(notice, title=fill(notice.title), body=fill(notice.body), mail=mail, effective_on=day)
+    def filled_mail(mail: NoticeMail | None, day_text: str) -> NoticeMail | None:
+        return mail and NoticeMail(fill(mail.subject, day_text), fill(mail.text, day_text), fill(mail.html, day_text))
+
+    korean, english = korean_day(day), english_day(day)
+    en = notice.en and NoticeEnglish(
+        fill(notice.en.title, english), fill(notice.en.body, english), fill(notice.en.url, english),
+        filled_mail(notice.en.mail, english))
+    return replace(notice, title=fill(notice.title, korean), body=fill(notice.body, korean),
+                   mail=filled_mail(notice.mail, korean), en=en, effective_on=day)
 
 
 def preview(notice: Notice, audience: dict[str, Any]) -> dict[str, Any]:
-    mail = notice.mail and {"subject": notice.mail.subject, "text": notice.mail.text}
+    def shown(mail: NoticeMail | None) -> dict[str, str] | None:
+        if mail is None:
+            return None
+        return {"subject": mail.subject, "text": mail.text}
+
+    en = None if notice.en is None else {
+        "title": notice.en.title, "body": notice.en.body, "url": notice.en.url, "mail": shown(notice.en.mail)}
     return {"key": notice.key, "kind": notice.kind, "effectiveOn": notice.target["effectiveOn"],
-            "title": notice.title, "body": notice.body, "target": notice.target, "mail": mail,
-            **audience}
+            "title": notice.title, "body": notice.body, "target": notice.target, "mail": shown(notice.mail),
+            **audience, "en": en}
 
 
 Push = Callable[[list[dict[str, Any]], Counter[str]], Awaitable[int]]
@@ -197,6 +246,38 @@ def _mail(raw: object) -> NoticeMail | None:
     return NoticeMail(_text(raw, "subject", 200), _text(raw, "text", 20000), _text(raw, "html", 50000))
 
 
+def _english(raw: dict[str, Any], url: str, mail: NoticeMail | None) -> NoticeEnglish | None:
+    if raw.get("en") is None:
+        return None
+    value = raw["en"]
+    if not isinstance(value, dict):
+        raise NoticeError("en", "must be an object with title and body")
+
+    def text(field: str, limit: int) -> str:
+        got = value.get(field)
+        if not isinstance(got, str) or not got.strip() or len(got) > limit:
+            raise NoticeError(f"en.{field}", f"must be a non-empty string of at most {limit} characters")
+        return got.strip()
+
+    en_url = url
+    if value.get("url") is not None:
+        en_url = text("url", 500)
+        if not en_url.startswith("https://"):
+            raise NoticeError("en.url", "must be an https URL")
+    if mail is None:
+        if value.get("mail") is not None:
+            raise NoticeError("en.mail", "is refused when the notice has no mail")
+        en_mail = None
+    elif not isinstance(value.get("mail"), dict):
+        raise NoticeError("en.mail", "must be an object with subject, text and html")
+    else:
+        try:
+            en_mail = _mail(value.get("mail"))
+        except NoticeError as err:
+            raise NoticeError("en.mail", str(err).split(": ", 1)[1]) from None
+    return NoticeEnglish(text("title", 100), text("body", 1000), en_url, en_mail)
+
+
 def parse_notice(raw: object, now: datetime | None = None) -> Notice:
     if not isinstance(raw, dict):
         raise NoticeError("body", "must be a JSON object")
@@ -227,6 +308,8 @@ def parse_notice(raw: object, now: datetime | None = None) -> Notice:
     title = _text(raw, "title", 100)
     body = _text(raw, "body", 1000)
     mail = _mail(raw.get("mail"))
+    if kind == "ad" and raw.get("en") is not None:
+        raise NoticeError("en", "an ad has no English text")
     if kind == "ad":
         if not title.startswith("(광고)"):
             raise NoticeError("title", 'an ad title must start with "(광고)"')
@@ -240,28 +323,40 @@ def parse_notice(raw: object, now: datetime | None = None) -> Notice:
             if "수신 거부" not in mail.html:
                 raise NoticeError("html", 'ad mail html must contain the "수신 거부" opt-out path')
     return Notice(key, title, body, url, _user_ids(raw.get("userIds")), mail, dry_run, kind=kind,
-                  publish_at=publish_at, push=push)
+                  publish_at=publish_at, push=push, en=_english(raw, url, mail))
 
 
-async def _deliver(db: AdminJobs, notice: Notice, recipients: int, devices: list[dict[str, Any]], emails: list[str], now: datetime, push: Push | None,
-                  mail: Mail | None) -> dict[str, Any]:
-    messages = [{"app": device["app"], "to": device["token"], "title": notice.title, "body": notice.body,
-                 "data": data_for(device["app"], notice.target)} for device in devices] if notice.push else []
-    refused: Counter[str]
-    pushed, refused = 0, Counter()
-    if push is not None:
-        for start in range(0, len(messages), PUSH_BATCH):
-            batch = messages[start:start + PUSH_BATCH]
-            try:
-                pushed += await push(batch, refused)
-            except ExpoUnavailable:
-                refused["unavailable"] += len(batch)
-    emailed = await mail(notice.key, emails, notice.mail) if mail is not None and notice.mail is not None else 0
+async def needs_english(db: AdminJobs, notice: Notice) -> int:
+    """English receivers of a notice that has no English text, otherwise 0."""
+    if notice.kind != "notice" or notice.en is not None:
+        return 0
+    audience = await db.notice_audience(notice.user_ids, notice.kind)
+    return int(audience["english"])
+
+
+async def _deliver(db: AdminJobs, notice: Notice, recipients: int,
+                   sends: list[tuple[Notice, list[dict[str, Any]], list[str]]], now: datetime,
+                   push: Push | None, mail: Mail | None) -> dict[str, Any]:
+    refused: Counter[str] = Counter()
+    pushed = emailed = device_count = email_count = 0
+    for index, (item, devices, emails) in enumerate(sends):
+        messages = [{"app": device["app"], "to": device["token"], "title": item.title, "body": item.body,
+                     "data": data_for(device["app"], item.target)} for device in devices] if item.push else []
+        device_count += len(messages)
+        email_count += len(emails)
+        if push is not None:
+            for start in range(0, len(messages), PUSH_BATCH):
+                batch = messages[start:start + PUSH_BATCH]
+                try:
+                    pushed += await push(batch, refused)
+                except ExpoUnavailable:
+                    refused["unavailable"] += len(batch)
+        if mail is not None and item.mail is not None:
+            emailed += await mail(notice.key if index == 0 else f"{notice.key}-en", emails, item.mail)
     await db.finish_notice(notice.key, pushed, dict(refused), emailed, now)
     return {"key": notice.key, "effectiveOn": notice.target["effectiveOn"],
-            "recipients": recipients, "devices": len(messages), "pushed": pushed,
-            "pushRefused": dict(refused),
-            "emails": len(emails), "emailed": emailed}
+            "recipients": recipients, "devices": device_count, "pushed": pushed,
+            "pushRefused": dict(refused), "emails": email_count, "emailed": emailed}
 
 
 async def broadcast(db: AdminJobs, notice: Notice, now: datetime, push: Push | None, mail: Mail | None) -> dict[str, Any] | None:
@@ -270,8 +365,8 @@ async def broadcast(db: AdminJobs, notice: Notice, now: datetime, push: Push | N
     claimed = await db.claim_notice(notice, now)
     if claimed is None:
         return None
-    recipients, devices, emails = claimed
-    return await _deliver(db, notice, recipients, devices, emails, now, push, mail)
+    sends, recipients = claimed
+    return await _deliver(db, notice, recipients, sends, now, push, mail)
 
 
 async def send_due_notices(db: PgJobs, now: datetime, push: Push | None, mail: Mail | None) -> list[dict[str, Any]]:
@@ -287,8 +382,11 @@ async def send_due_notices(db: PgJobs, now: datetime, push: Push | None, mail: M
             notice = dated(notice_from_row(row), now)
             if notice.kind == "ad" and in_quiet_hours(now):
                 continue
-            recipients, devices, emails = await db.write_notice(notice, now)
-            sent.append(await _deliver(db, notice, recipients, devices, emails, now, push, mail))
+            pending = await needs_english(db, notice)
+            if pending:
+                logger.warning("notice %s has no English text, sent in Korean; accounts that use English: %s", notice.key, pending)
+            sends, recipients = await db.write_notice(notice, now)
+            sent.append(await _deliver(db, notice, recipients, sends, now, push, mail))
             await db.log_admin_access("dispatcher", "POST", f"/admin/notices/{key}", 200,
                                       {"key": key, "action": "scheduled_send",
                                          "revision": row["revision"]})

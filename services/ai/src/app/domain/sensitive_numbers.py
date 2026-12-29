@@ -9,7 +9,7 @@ becomes one "*", everything between them stays.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
 from math import inf
@@ -17,7 +17,7 @@ from math import inf
 from app.domain.sensitive_fold import AROUND, Folded, decode_link, fold
 from app.domain.sensitive_fold import rule as _rule
 
-SENSITIVE_KINDS = ("RESIDENT_NUMBER", "PASSPORT", "DRIVER_LICENCE", "CARD", "CARD_CODE", "ACCOUNT", "HEALTH_INSURANCE")
+SENSITIVE_KINDS = ("RESIDENT_NUMBER", "PASSPORT", "DRIVER_LICENCE", "CARD", "CARD_CODE", "ACCOUNT", "HEALTH_INSURANCE", "SSN")
 
 
 @dataclass(frozen=True)
@@ -44,6 +44,7 @@ _LICENCE_WORD = _rule(r"면허|licen[cs]e", re.IGNORECASE)
 _CARD_WORD = _rule(r"카드|card", re.IGNORECASE)
 _ACCOUNT_WORD = _rule(r"계좌|통장|account|은행|뱅크|bank", re.IGNORECASE)
 _HEALTH_WORD = _rule(r"건강 ?보험|insurance|insured", re.IGNORECASE)
+_SSN_WORD = _rule(r"(?<![A-Za-z])(?:ssn|itin)(?![A-Za-z])|social ?security|taxpayer ?id|사회 ?보장", re.IGNORECASE)
 _SHORT_BANK = _rule(r"(?:국민|신한|하나|우리|기업|농협|수협|신협|새마을|우체국|씨티|케이|토스|카카오|부산|대구|광주|전북|경남|제주|산업)[ :|\n]{0,3}\Z")
 # How far before a number its word may stand.
 _CONTEXT = 12
@@ -338,8 +339,55 @@ def _insurances(text: str) -> list[_Found]:
     return found
 
 
+_SSN = _rule(rf"{_HEAD}\d{{3}}-\d\d-\d{{4}}{_TAIL}")
+_EIN = _rule(r"\d\d-\d{7}")
+_NUMBER_WORD = r"(?:number|num|no|#)"
+_VALUE_LINK = r"[ \n:#.=-]{0,4}(?:is )?"
+_US_ACCOUNT = _rule(rf"(?<![A-Za-z])(?:account ?{_NUMBER_WORD}|acct\.?(?: ?{_NUMBER_WORD})?){_VALUE_LINK}(\d(?:[ -]?\d){{5,16}}){_TAIL}", re.IGNORECASE)
+_ROUTING = _rule(r"(?<![A-Za-z])(?:routing|aba|rtn)(?![A-Za-z])", re.IGNORECASE)
+_US_LICENCE = _rule(rf"(?<![A-Za-z])(?:driver['’]?s?['’]? ?licen[cs]e|driving ?licen[cs]e|dl(?= ?(?:#|no|num|:)))(?: ?{_NUMBER_WORD})?{_VALUE_LINK}(?:[A-Z]{{2}} )?([A-Z]{{0,3}}\d(?:[ -]?\d){{5,14}})(?![A-Za-z0-9])(?!-\d)", re.IGNORECASE)
+_EXPIRES = _rule(rf"(?<![A-Za-z])exp(?:ires|iration)?\.?(?: ?date)?{_LINK_WORD}((?:0[1-9]|1[0-2])[ ]{{0,2}}-[ ]{{0,2}}(?:20)?\d\d){_TAIL}", re.IGNORECASE)
+_CARD_BEFORE = _rule(r"카드|card|(?:\d[ -]?){14}", re.IGNORECASE)
+_MEDICARE = _rule(r"(?<![A-Za-z0-9])[1-9][AC-HJKMNP-RT-Y][0-9AC-HJKMNP-RT-Y]\d-?[AC-HJKMNP-RT-Y][0-9AC-HJKMNP-RT-Y]\d-?[AC-HJKMNP-RT-Y]{2}\d\d(?![A-Za-z0-9])")
+_MEMBER = _rule(rf"(?<![A-Za-z])(?:medicare|medicaid|insurance)(?: ?(?:member|policy|subscriber|card))? ?(?:id|{_NUMBER_WORD}){_VALUE_LINK}([A-Z]{{0,4}}\d[A-Z0-9]{{5,13}})(?![A-Za-z0-9])", re.IGNORECASE)
+_DAY_OR_PHONE = _rule(r"(?:(?:19|20)\d\d-?(?:0[1-9]|1[0-2])-?(?:0[1-9]|[12]\d|3[01])|(?:0?[1-9]|1[0-2])-(?:0?[1-9]|[12]\d|3[01])-(?:19|20)\d\d|\d{3}[ -]\d{3}[ -]\d{4})")
+_ALNUM = _rule(r"[A-Za-z0-9]")
+
+
+def _american(text: str) -> list[_Found]:
+    found: list[_Found] = []
+
+    def named(rule: re.Pattern[str], kind: str, hide: Callable[[int, int], list[int]]) -> None:
+        for match in rule.finditer(text):
+            value = match.group(1) if match.lastindex else match.group(0)
+            start, end = match.end() - len(value), match.end()
+            if not _DAY_OR_PHONE.fullmatch(value) and not _PHONE.fullmatch(value) and not _not_a_number(value) and len(_only_digits(value)) >= 6:
+                found.append(_Found(kind, start, end, hide(start, end), 0))
+
+    for match in _SSN.finditer(text):
+        if not (digits := _only_digits(match[0])).startswith(("000", "666")) and digits[3:5] != "00" and not digits.endswith("0000") and (not digits.startswith("9") or digits[3:5] >= "50"):
+            found.append(_Found("SSN", *match.span(), _digits_at(text, *match.span()), _nearest(_SSN_WORD, _before(text, match.start()))))
+    for match, places, near in _behind(text, _SSN_WORD, 9):
+        if not _EIN.fullmatch(match[0]):
+            found.append(_Found("SSN", *match.span(), places, near))
+    for match, places, near in _behind(text, _ROUTING, 9):
+        if sum(int(digit) * (3, 7, 1)[index % 3] for index, digit in enumerate("".join(text[place] for place in places))) % 10 == 0:
+            found.append(_Found("ACCOUNT", *match.span(), places[:-3], near))
+    named(_US_ACCOUNT, "ACCOUNT", lambda start, end: _digits_at(text, start, end)[:-3])
+    named(_US_LICENCE, "DRIVER_LICENCE", lambda start, end: _digits_at(text, start, end))
+    named(_MEMBER, "HEALTH_INSURANCE", lambda start, end: [hit.start() for hit in _ALNUM.finditer(text, start, end)])
+    for match in _MEDICARE.finditer(text):
+        found.append(_Found("HEALTH_INSURANCE", *match.span(), [hit.start() for hit in _ALNUM.finditer(text, *match.span())], 0))
+    for match in _EXPIRES.finditer(text):
+        start = match.end() - len(match[1] or "")
+        if _CARD_BEFORE.search(text[max(0, match.start() - 80):match.start()]):
+            found.append(_Found("CARD_CODE", start, match.end(), _digits_at(text, start, match.end()), 0))
+    korean = _licences(text)
+    return [find for find in found if find.kind != "DRIVER_LICENCE" or not any(other.start < find.end and find.start < other.end for other in korean)]
+
+
 def _search(text: str, now: datetime) -> list[_Found]:
-    found = [*_residents(text, now), *_passports(text), *_licences(text), *_cards(text, now), *_card_codes(text), *_insurances(text)]
+    found = [*_residents(text, now), *_passports(text), *_licences(text), *_cards(text, now), *_card_codes(text), *_insurances(text), *_american(text)]
     return [*found, *_accounts(text, {place for find in found for place in find.hide})]
 
 
@@ -363,6 +411,7 @@ def _settle(found: list[_Found]) -> list[_Found]:
 _IN_LINK = _rule(r"(?<![^/?=&#;])\d{6}-\d{7}(?![^/?=&#;])")
 _PARAMETER = _rule(r"[?&#;]([^=/?&#;]{1,40})=([^&#;]{1,200})")
 _NAMED = tuple((_rule(pattern, re.IGNORECASE), word) for pattern, word in (
+    (r"(?:^|[_-])ssn(?:$|[_-])|social[_-]?security", "ssn "),
     (r"rrn|jumin|resident|주민", "주민 "), (r"passport|여권", "여권 "), (r"licen[cs]e|면허", "운전면허 "), (r"card|카드", "카드 "),
     (r"account|계좌", "계좌 "), (r"insurance|건강보험", "건강보험 "), (r"cvc|cvv", "cvc "),
 ))

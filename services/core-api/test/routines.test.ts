@@ -57,6 +57,17 @@ const routineRow = (overrides: Row = {}): Row => ({
 
 const slotAt = (iso: string) => routineSlot("look_around", 720, new Date(iso));
 
+test("a New York morning slot is 08:15 there, and a Kolkata slot is 08:45", () => {
+  const ny = new Date("2027-01-11T13:15:00Z");
+  const nySlot = routineSlot("look_around", 720, ny, "America/New_York");
+  assert.equal(nySlot?.slotKey, "2027-01-11T08:15");
+  assert.equal(nySlot?.scheduledFor.toISOString(), ny.toISOString());
+  const kolkata = new Date("2027-01-11T03:15:00Z");
+  const kolkataSlot = routineSlot("look_around", 720, kolkata, "Asia/Kolkata");
+  assert.equal(kolkataSlot?.slotKey, "2027-01-11T08:45");
+  assert.equal(kolkataSlot?.scheduledFor.toISOString(), kolkata.toISOString());
+});
+
 test("look_around only has the 08:15 and 13:15 KST slots", () => {
   const at = slotAt;
   assert.equal(at("2026-12-19T08:00:00+09:00")?.slotKey, "2026-12-19T08:15");
@@ -197,7 +208,7 @@ type FailureWorld = {
   query: Ctx["deps"]["query"];
 };
 
-const failureWorld = (failures: number, error: DbValue): FailureWorld => {
+const failureWorld = (failures: number, error: DbValue, locale?: string): FailureWorld => {
   const world: FailureWorld = {
     updates: [],
     notifications: [],
@@ -229,6 +240,7 @@ const failureWorld = (failures: number, error: DbValue): FailureWorld => {
       world.ops.push(params);
       return result([{ id: "op" }]);
     }
+    if (locale && sql.includes("SELECT locale FROM users")) {return result([{ locale }]);}
     return result([]);
   };
   return world;
@@ -250,6 +262,14 @@ test("F-27 notifies on the first failure and disables on the fifth", async () =>
   await runFailure(fifth);
   assert.equal(fifth.updates.some((u) => String(u.params[0]) === ROUTINE && u.sql.includes("enabled = false")), true);
   assert.equal(fifth.notifications.some((n) => n[3] === "루틴을 멈췄어요"), true);
+});
+
+test("an English account hears that the routine paused", async () => {
+  const fifth = failureWorld(5, { code: "INTERNAL" }, "en");
+  await runFailure(fifth);
+  const note = fifth.notifications.find((n) => n[3] === "Routine paused");
+  assert.ok(note);
+  assert.equal(note[4], "It failed several times in a row, so it's paused. You can turn it back on in Settings.");
 });
 
 test("O-149 sends provider failures to ops only and O-148 credit failures do not count", async () => {

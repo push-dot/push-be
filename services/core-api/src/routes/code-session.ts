@@ -15,6 +15,7 @@ import { applyCodeHeaders, signCodeRequest } from "../../../code-api/src/hmac.ts
 import type { CodeSignInput } from "../../../code-api/src/hmac.ts";
 import { CODE_OFF_MESSAGE, codePlan } from "../../../code-api/src/plan.ts";
 import { HttpError } from "../http.ts";
+import { requestLang, said } from "../reply-lang.ts";
 import { codeEnabled } from "../switches.ts";
 import type { Ctx } from "../types.ts";
 
@@ -83,7 +84,7 @@ export async function openCodeSession(ctx: Ctx, conversationId: string, approval
       title: "Code",
       conversationId,
       approvalId,
-      prompt: "Code 세션에서 진행",
+      prompt: said({ ko: "Code 세션에서 진행", en: "Continue in Code" }, requestLang(ctx)),
     }),
   });
   const payload: unknown = await res.json().catch(() => null);

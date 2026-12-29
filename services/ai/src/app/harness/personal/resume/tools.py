@@ -303,8 +303,12 @@ async def _research_company(ctx: ToolContext, args: CompanyArgs) -> dict[str, An
         user_id = UUID(ctx.user_id)
     except ValueError:
         user_id = None
+    from app.harness.reply_lang import turn_lang
+
+    language = "영어" if turn_lang.get() == "en" else "한국어"
     text = await gate.company_research(
-        company, context=posting, user_id=user_id, job_id=ctx.usage_job_id or None)
+        company, context=posting, user_id=user_id, job_id=ctx.usage_job_id or None,
+        language=language)
     if not text:
         return {"error": "RESEARCH_UNAVAILABLE"}
     sources = find_urls(text)

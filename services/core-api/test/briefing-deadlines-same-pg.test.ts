@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 
 import { BRIEFING_DEADLINES } from "../src/routes/notification-briefing.ts";
+import { SEOUL } from "../src/zone.ts";
 import { botsPg } from "../test-support/bots-pg.ts";
 import type { BotsPg, Person } from "../test-support/bots-pg.ts";
 
@@ -14,7 +15,7 @@ const skip = { skip: URL_ ? false : "set BILLING_PG_URL to a migrated Postgres" 
 const DUE = "2099-03-14";
 
 const FORMER = `SELECT x.user_id, p.id, p.title, p.id::text AS source_id, 'posting' AS source_kind,
-      pb.id AS bot_id, c.id AS conversation_id
+      pb.id AS bot_id, c.id AS conversation_id, u.locale
     FROM (
       SELECT bk.user_id, bk.posting_id FROM users u0 JOIN bookmarks bk ON bk.user_id = u0.id
       UNION
@@ -67,10 +68,11 @@ before(async () => {
 });
 after(async () => { await db?.close(); });
 
-const rows = async (sql: string): Promise<Array<string>> => (await db!.pg.query(sql, [DUE])).rows.map((row) => JSON.stringify(row)).sort();
+const rows = async (sql: string, params: Array<unknown>): Promise<Array<string>> =>
+  (await db!.pg.query(sql, params)).rows.map((row) => JSON.stringify(row)).sort();
 
 test("the deadline reminders are the rows the former statement gave", skip, async () => {
-  const [now, then] = [await rows(BRIEFING_DEADLINES), await rows(FORMER)];
+  const [now, then] = [await rows(BRIEFING_DEADLINES, [DUE, SEOUL]), await rows(FORMER, [DUE])];
   assert.ok(then.length > 15, `${then.length} rows`);
   assert.deepEqual(now, then);
 });

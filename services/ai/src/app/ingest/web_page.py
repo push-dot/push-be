@@ -8,7 +8,7 @@ import httpx
 
 from app.ingest.web_address import AllowHop, _assert_public, _url_host
 from app.ingest.web_browser import RENDER_LIMIT_REASON, RenderLimit, _render_remote, _render_text
-from app.ingest.web_http import _HEADERS, _HTTP_TIMEOUT, _PinnedTransport, _read_page
+from app.ingest.web_http import _HTTP_TIMEOUT, _PinnedTransport, _read_page, page_headers
 from app.ingest.web_robots import ROBOTS_REASON, RobotsDisallowed, _robots_allows
 
 # httpx timeouts are per read; these cap a slow-drip server end to end.
@@ -43,7 +43,7 @@ async def _with_render_fallback(url: str, text: str, is_html: bool,
 async def fetch_page(url: str, *, allow_hop: AllowHop = None) -> Page:
     transport = _PinnedTransport()
 
-    async with httpx.AsyncClient(transport=transport, headers=_HEADERS,
+    async with httpx.AsyncClient(transport=transport, headers=page_headers(),
                                  timeout=_HTTP_TIMEOUT) as client:
         async def check_hop(hop: str) -> None:
             ips = await _assert_public(hop)

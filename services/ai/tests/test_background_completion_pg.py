@@ -17,14 +17,15 @@ pytestmark = pytest.mark.skipif(not URL, reason="BILLING_PG_URL is not set")
 NOW = datetime(2026, 10, 22, 12, 0, tzinfo=UTC)
 
 
-async def make_job(tx_db, job_type="document"):
+async def make_job(tx_db, job_type="document", locale="ko"):
     user = uuid4()
     job_id = uuid4()
     await tx_db.q().execute(
-        "INSERT INTO users (id, provider, provider_subject, display_name) "
-        "VALUES ($1, 'test', $2, 'doc')",
+        "INSERT INTO users (id, provider, provider_subject, display_name, locale) "
+        "VALUES ($1, 'test', $2, 'doc', $3)",
         user,
         str(user),
+        locale,
     )
     await tx_db.q().execute(
         "INSERT INTO ai_jobs (id, type, queue, user_id, status, attempts, max_attempts, payload) "
@@ -81,6 +82,36 @@ async def test_document_finish_writes_card_and_one_notify_job(tx_db):
     assert note["pushed_at"] is None
     status = await tx_db.q().fetchval("SELECT status FROM ai_jobs WHERE id = $1", job["id"])
     assert status == "DONE"
+
+
+async def test_an_english_account_gets_english_completion_text(tx_db):
+    job = await make_job(tx_db, locale="en")
+    result = {"documentId": str(uuid4()), "title": "이력서"}
+    await QueueJobs(ChatJobStore(tx_db)).finish_background(job, result, NOW)
+    card = await tx_db.q().fetchrow(
+        "SELECT payload FROM chat_events WHERE job_id = $1 AND type = 'result'", job["id"]
+    )
+    assert card["payload"]["heading"] == "Document saved"
+    assert card["payload"]["title"] == "이력서"
+    assert card["payload"]["lang"] == "en"
+    note = await tx_db.q().fetchrow(
+        "SELECT title, body FROM notifications WHERE id = $1", notification_id(job["id"])
+    )
+    assert note["title"] == "Your document is ready"
+    assert note["body"] == "이력서"
+
+    bare = await make_job(tx_db, "ingest", "en")
+    await QueueJobs(ChatJobStore(tx_db)).finish_background(bare, {}, NOW)
+    bare_card = await tx_db.q().fetchrow(
+        "SELECT payload FROM chat_events WHERE job_id = $1 AND type = 'result'", bare["id"]
+    )
+    assert bare_card["payload"]["heading"] == "Material read"
+    assert bare_card["payload"]["title"] == "Material"
+    bare_note = await tx_db.q().fetchrow(
+        "SELECT title, body FROM notifications WHERE id = $1", notification_id(bare["id"])
+    )
+    assert bare_note["title"] == "Your material is ready"
+    assert bare_note["body"] == ""
 
 
 async def test_repeating_the_completion_does_not_duplicate(tx_db):

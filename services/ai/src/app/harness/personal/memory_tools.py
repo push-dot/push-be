@@ -7,7 +7,7 @@ from uuid import UUID
 
 from app.framework.untrusted import as_data
 from app.harness.approval import approval_id_for
-from app.harness.card_rows import kst_times
+from app.harness.card_rows import local_times
 from app.harness.personal.terms import terms_apply
 from app.harness.personal.tool_args import (
     ForgetMemoryArgs,
@@ -96,7 +96,7 @@ async def _recall_memories(ctx: ToolContext, args: RecallMemoriesArgs) -> dict[s
     result: dict[str, Any] = {"items": items}
     if cross:
         result["text"] = as_data(
-            json.dumps(kst_times(items), ensure_ascii=False), "cross_bot_memory", None)
+            json.dumps(local_times(items), ensure_ascii=False), "cross_bot_memory", None)
     return result
 
 

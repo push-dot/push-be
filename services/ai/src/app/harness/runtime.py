@@ -37,6 +37,7 @@ from app.harness.runtime_state import (
 from app.harness.sources import TurnSources, current_sources
 from app.harness.status import THINKING, Run, current_run, wire_time
 from app.harness.turn import turn_model
+from app.harness.turn_zone import SEOUL, turn_zone, zone_of_user
 
 if TYPE_CHECKING:
     from app.harness.tools import HarnessSpec
@@ -190,6 +191,7 @@ class HarnessRuntime:
                   announce=conversation.get("bot") is not None,
                   user_id=str(payload.get("user_id") or ""))
         lang = await lang_of_turn(self.svc.db, payload) if spec.id == "personal" else "ko"
+        zone = await zone_of_user(self.svc.db, payload.get("user_id")) if spec.id == "personal" else SEOUL
         mark("consent_lang")
         tokens = [
             (bound_services, bound_services.set(self.svc)),
@@ -199,6 +201,7 @@ class HarnessRuntime:
             (current_sources, current_sources.set(TurnSources())),
             (stats.current, stats.current.set(turn)),
             (turn_lang, turn_lang.set(lang)),
+            (turn_zone, turn_zone.set(zone)),
             (app_lang, app_lang.set("en" if payload.get("lang") == "en" else "ko")),
         ]
         plan_token = bind_employer_plan(plan or "") if spec.id == "employer" else None

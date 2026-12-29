@@ -54,7 +54,14 @@ user's approval; propose one only when the user asked for it or it clearly helps
 `;
 
 /** Read by OpenCode from its global config folder on every run: how replies to the user look. */
-export const REPLY_RULES = `# Replies to the user
+export const replyRules = (english: boolean): string => english
+  ? `# Replies to the user
+
+Reply in the user's language.
+Keep a paragraph to two sentences and leave one empty line between paragraphs. The app splits bubbles at every empty line. Write lists one item per line. Put a question to the user on its own line.
+Write in plain text. Don't use headings (#) or bold (**).
+`
+  : `# Replies to the user
 
 Reply in the user's language. In Korean, use 해요체.
 한 문단은 두 문장까지 쓰고, 문단 사이에는 빈 줄을 하나 둬요. 앱이 빈 줄마다 말풍선을 나눠요. 목록은 한 줄에 하나씩 써요. 사용자에게 묻는 말은 줄을 바꿔 따로 써요.

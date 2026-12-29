@@ -5,7 +5,7 @@ import { test } from "node:test";
 import type { Row } from "../src/db.ts";
 import { dispatch } from "../src/dispatch.ts";
 import { HttpError } from "../src/http.ts";
-import { kstDayBounds, OPERATION_TITLES, operationTitle } from "../src/routes/agenda.ts";
+import { dayBounds, OPERATION_TITLES, operationTitle } from "../src/routes/agenda.ts";
 import type { Ctx, UserRow } from "../src/types.ts";
 import { langOf } from "../src/reply-lang.ts";
 
@@ -34,7 +34,7 @@ const refusal = async (path: string): Promise<[number, string, unknown]> => {
 };
 
 test("the KST day of 2026-12-21T15:30Z starts at 15:00Z and ends 24h later", () => {
-  const { start, end } = kstDayBounds(new Date("2026-12-21T15:30:00Z"));
+  const { start, end } = dayBounds(new Date("2026-12-21T15:30:00Z"));
   assert.equal(start.toISOString(), "2026-12-21T15:00:00.000Z");
   assert.equal(end.toISOString(), "2026-12-22T15:00:00.000Z");
 });

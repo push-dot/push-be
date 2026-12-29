@@ -7,7 +7,7 @@ import { a2uiVersionHeader, chatEvents, stamped } from "./chat-events.ts";
 
 export const id =pathParam("id");
 
-const maskedKinds = { type: "array", items: enumOf("RESIDENT_NUMBER", "PASSPORT", "DRIVER_LICENCE", "CARD", "CARD_CODE", "ACCOUNT", "HEALTH_INSURANCE"), description: "What was hidden in the content; empty when nothing was." };
+const maskedKinds = { type: "array", items: enumOf("RESIDENT_NUMBER", "PASSPORT", "DRIVER_LICENCE", "CARD", "CARD_CODE", "ACCOUNT", "HEALTH_INSURANCE", "SSN"), description: "What was hidden in the content; empty when nothing was." };
 const streamEvents = Object.fromEntries(Object.entries(chatEvents).map(([name, event]) => [name, stamped(event)]));
 
 const chatStreamDescription = "Frames are `id: <seq>` + `data: <json>` with no `event:` line; the event name is the JSON `type` field. "

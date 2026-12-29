@@ -49,6 +49,16 @@ test("after the run cap: one note, then tool/diff dropped, tokens kept, control 
   assert.equal(cap.admit("tool", { a: 1 }).length, 0);
 });
 
+test("an English run says the output cap in English", () => {
+  const cap = new RunOutputCap(1000, MAX_EVENT_BYTES, true);
+  const big = { text: "y".repeat(600) };
+  assert.equal(cap.admit("tool", big).length, 1);
+  assert.deepEqual(cap.admit("tool", big), [{
+    kind: "status",
+    payload: { phase: "output_truncated", limitBytes: 1000, message: "There was too much output, so the rest isn't saved. The work goes on." },
+  }]);
+});
+
 test("run cap default is 4 MiB", () => {
   assert.equal(MAX_RUN_BYTES, 4_194_304);
   assert.equal(new RunOutputCap().admit("token", { text: "a" }).length, 1);

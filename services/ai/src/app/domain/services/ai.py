@@ -88,14 +88,15 @@ class AIGate:
                 "usage metering failed user=%s model=%s", user_id, model)
 
     async def company_research(self, company: str, model: str = "", context: str = "", user_id: UUID | None = None,
-            job_id: UUID | str | None = None, purpose: str = "채용 지원을 돕기 위해") -> str:
+            job_id: UUID | str | None = None, purpose: str = "채용 지원을 돕기 위해",
+            language: str = "한국어") -> str:
         if not self.managed_key or self.chat is None:
             return ""
         system = (
             purpose + " 이 특정 회사를 조사해요: " + company + ". "
             "반드시 이 회사의 공식 사이트와 채용 공고를 먼저 찾아 확인하고, "
             "회사의 서비스/제품, 기술 스택, 진행 중인 다른 채용 공고, "
-            "최근 소식(투자/수상/출시), 조직 문화를 한국어로 간결히 정리해요. "
+            "최근 소식(투자/수상/출시), 조직 문화를 " + language + "로 간결히 정리해요. "
             "확인 가능한 출처 URL을 붙여요. "
             "조회 결과가 해당 회사와 무관하면 무관하다고만 답해요.")
         user = company + ("\n\n[공고 컨텍스트]\n" + context[:3000] if context else "")

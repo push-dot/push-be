@@ -52,42 +52,65 @@ def _node_lines(node: dict[str, Any], out: list[str], prefix: str = "") -> None:
 _JOB_CATEGORIES = {
     "dev": "개발", "data": "데이터", "design": "디자인", "plan": "기획",
     "marketing": "마케팅", "sales": "영업", "hr": "인사", "ops": "경영지원"}
+_JOB_CATEGORIES_EN = {
+    "dev": "Engineering", "data": "Data", "design": "Design", "plan": "Product",
+    "marketing": "Marketing", "sales": "Sales", "hr": "HR", "ops": "Operations"}
 _CAREER_STATUSES = {
     "satisfied": "만족", "seeking": "이직/구직중", "feedback": "프로필 피드백"}
+_CAREER_STATUSES_EN = {
+    "satisfied": "Satisfied", "seeking": "Open to work", "feedback": "Profile feedback"}
+_MONTHS_EN = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
 
-def _month(value: object) -> str:
+def _month(value: object, lang: str = "ko") -> str:
     year, _, rest = str(value or "").partition("-")
     month = rest[:2]
     if not year.isdigit() or not month.isdigit():
         return str(value or "")
-    return f"{year}년 {int(month)}월"
+    number = int(month)
+    if lang == "en":
+        if 1 <= number <= 12:
+            return f"{_MONTHS_EN[number - 1]} {year}"
+        return str(value or "")
+    return f"{year}년 {number}월"
 
 
-def profile_lines(profile: dict[str, Any]) -> list[str]:
+def profile_lines(profile: dict[str, Any], lang: str = "ko") -> list[str]:
     """The hub profile as the profile screen shows it: header, 소개, 경력, 기술 스택."""
+    english = lang == "en"
+    categories = _JOB_CATEGORIES_EN if english else _JOB_CATEGORIES
+    statuses = _CAREER_STATUSES_EN if english else _CAREER_STATUSES
     lines = [f"# {profile['display_name']}"]
     if profile.get("headline"):
         lines.append(profile["headline"])
     tenure = profile.get("tenure_years")
+    if english:
+        years = None if tenure is None else (
+            "New grad" if tenure == 0 else "1 year" if tenure == 1 else f"{tenure} years")
+    else:
+        years = None if tenure is None else "신입" if tenure == 0 else f"{tenure}년차"
     badges = [
-        _JOB_CATEGORIES.get(profile.get("job_category") or ""),
-        None if tenure is None else "신입" if tenure == 0 else f"{tenure}년차",
-        _CAREER_STATUSES.get(profile.get("career_status") or "")]
+        categories.get(profile.get("job_category") or ""),
+        years,
+        statuses.get(profile.get("career_status") or "")]
     if any(badges):
         lines.append(" · ".join(b for b in badges if b))
+    about, experience, skills = (
+        ("About", "Experience", "Skills") if english else ("소개", "경력", "기술 스택"))
+    present = "Present" if english else "현재"
     if profile.get("intro"):
-        lines += ["", "## 소개", profile["intro"]]
+        lines += ["", "## " + about, profile["intro"]]
     careers = profile.get("careers") or []
     if careers:
-        lines += ["", "## 경력"]
+        lines += ["", "## " + experience]
         for c in careers:
-            period = f"{_month(c.get('startedOn'))} – {_month(c.get('endedOn')) or '현재'}"
+            period = (
+                f"{_month(c.get('startedOn'), lang)} – {_month(c.get('endedOn'), lang) or present}")
             lines += [f"{c.get('company', '')} · {c.get('role', '')}", period]
             if c.get("description"):
                 lines.append(c["description"])
     if profile.get("skills"):
-        lines += ["", "## 기술 스택", ", ".join(profile["skills"])]
+        lines += ["", "## " + skills, ", ".join(profile["skills"])]
     return lines
 
 
