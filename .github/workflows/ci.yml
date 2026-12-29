@@ -1265,6 +1265,7 @@ jobs:
           # Optional: empty values are skipped below.
           SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
           DD_API_KEY: ${{ secrets.DD_API_KEY }}
+          LEGAL_SITE: ${{ secrets.LEGAL_SITE }}
         run: |
           set -euo pipefail
           umask 077
@@ -1277,7 +1278,7 @@ jobs:
                     NOTION_CLIENT_SECRET, NOTION_CLIENT_ID,
                     GITHUB_CLIENT_ID: .GH_OAUTH_CLIENT_ID,
                     DEV_AUTH_TOKEN, NTS_SERVICE_KEY, MAIL_FROM, ALERT_EMAIL_TO, BOT_STAFF_PHONES, STORE_SANDBOX_PHONES, BOT_REVIEW_PHONE, BOT_REVIEW_CODE,
-                    SENTRY_DSN, DD_API_KEY}
+                    SENTRY_DSN, DD_API_KEY, LEGAL_SITE}
                  | with_entries(select((.value // "") != ""))' >"$file"
           npm exec --no-install -- wrangler secret bulk "$file" $WRANGLER_ENV
           rm -f "$file"

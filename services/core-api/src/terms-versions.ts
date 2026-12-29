@@ -2,6 +2,7 @@
 // Dates are Korean dates: a version starts at 00:00 KST. 1.4 is published on TERMS_1_4_PUBLISHED_ON (YYYY-MM-DD,
 // unset means not published) and takes effect 30 days later.
 import { TERMS_1_4, TERMS_1_5, compareVersions, isVersion, publication14, publication15, startOf } from "../../code-api/src/terms.ts";
+import type { Lang } from "./reply-lang.ts";
 import type { CoreEnv } from "./types.ts";
 
 export { compareVersions, terms14Apply } from "../../code-api/src/terms.ts";
@@ -56,12 +57,15 @@ export const agreedTermsVersion = (sent: unknown, env: CoreEnv, now: Date): stri
   return typeof version === "string" && termsAcceptable(version, env, now) ? version : null;
 };
 
+const pageUrl = (env: CoreEnv, path: string, version: string, lang: Lang): string =>
+  `${(env.LEGAL_SITE || SITE).replace(/\/+$/, "")}/${path}/${version}${lang === "en" ? "?lang=en" : ""}`;
+
 /** The current documents for GET /api/v1/legal. */
-export const legalDocuments = (env: CoreEnv, now: Date) => {
+export const legalDocuments = (env: CoreEnv, now: Date, lang: Lang) => {
   const list = published(env, now);
   const current = newestOf(list);
   const document = (path: string, release: Release) =>
-    ({ version: release.version, effectiveOn: release.effectiveOn, url: `${SITE}/${path}/${release.version}` });
+    ({ version: release.version, effectiveOn: release.effectiveOn, url: pageUrl(env, path, release.version, lang) });
   // The paid terms did not change in 1.4.
   const paid = FIXED.at(-1) ?? FIXED[0];
   // Of the published versions other than the current one that are 1.3 or newer and already in force, the newest.
@@ -71,8 +75,8 @@ export const legalDocuments = (env: CoreEnv, now: Date) => {
   const previous = before && before !== current && startOf(current.effectiveOn) > now.getTime() ? {
     version: before.version,
     effectiveOn: before.effectiveOn,
-    termsOfServiceUrl: `${SITE}/terms/${before.version}`,
-    privacyPolicyUrl: `${SITE}/privacy/${before.version}`,
+    termsOfServiceUrl: pageUrl(env, "terms", before.version, lang),
+    privacyPolicyUrl: pageUrl(env, "privacy", before.version, lang),
   } : null;
   return {
     version: current.version,

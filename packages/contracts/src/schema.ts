@@ -3690,7 +3690,7 @@ export interface paths {
         };
         /**
          * Current terms documents
-         * @description The newest published version of each document, its effective day (Korean date) and address. version is what to send as termsVersion. previous is the version still in force while a newer one is only announced, else null; it is also null while the current version has no page for the one before it.
+         * @description The newest published version of each document, its effective day (Korean date) and address. version is what to send as termsVersion. previous is the version still in force while a newer one is only announced, else null; it is also null while the current version has no page for the one before it. With Accept-Language en the addresses end in ?lang=en and show the English text of the same version.
          */
         get: operations["getLegal"];
         put?: never;

@@ -54,6 +54,8 @@ export interface CoreEnv {
   /** Korean date (YYYY-MM-DD) terms 1.4 is published on; it takes effect 30 days later. Unset: not published. */
   TERMS_1_4_PUBLISHED_ON?: string;
   TERMS_1_5_PUBLISHED_ON?: string;
+  /** Origin of the legal pages. Only staging sets it, to read drafts. Unset: the public site. */
+  LEGAL_SITE?: string;
   NOTION_ENABLED?: string;
   NOTION_CLIENT_ID?: string;
   NOTION_CLIENT_SECRET?: string;
