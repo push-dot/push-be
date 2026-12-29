@@ -9,7 +9,6 @@ import { handle } from "../src/handler.ts";
 import type { CoreEnv } from "../src/handler.ts";
 import type { JsonObject } from "../src/json.ts";
 import { resetLimits } from "../src/ratelimit.ts";
-import { TERMS_VERSION } from "../src/terms-versions.ts";
 import { botsPg } from "../test-support/bots-pg.ts";
 import type { BotsPg } from "../test-support/bots-pg.ts";
 
@@ -17,7 +16,7 @@ const URL_ = process.env.BILLING_PG_URL;
 const SKIP = { skip: URL_ ? false : "set BILLING_PG_URL to a migrated Postgres" };
 const ENV: CoreEnv = { APP_ENV: "production", AI_SHARED_SECRET: "test-secret", TERMS_1_5_PUBLISHED_ON: "2020-01-01" };
 const NO_TERMS_15: CoreEnv = { APP_ENV: "production", AI_SHARED_SECRET: "test-secret" };
-const AGREE = { age14: true, serviceTerms: true, privacy: true, termsVersion: TERMS_VERSION };
+const AGREE = { age14: true, serviceTerms: true, privacy: true, termsVersion: "1.5" };
 const BOT = { "x-client-app": "push-bot" };
 
 let db: BotsPg | undefined;
