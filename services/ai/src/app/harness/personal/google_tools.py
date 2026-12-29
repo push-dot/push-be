@@ -20,6 +20,7 @@ from app.harness.personal.tool_args import (
     ProposeFollowup,
 )
 from app.harness.personal.tool_core import _audit_read, _flag_on, _with_due_text
+from app.harness.reply_lang import turn_lang
 from app.harness.tools import ToolContext
 from app.harness.turn_zone import SEOUL, turn_zone
 
@@ -45,20 +46,26 @@ def now_note(now: datetime) -> str:
     """Today's date, weekday and time in KST, for the agent prompt."""
     zone = turn_zone.get()
     local = now.astimezone(zone)
+    unspoken = (
+        "사용자의 시간대는 몰라요. 사용자가 말하지 않은 시각은 쓰지 않아요. "
+        '답에 시각을 쓰면 언제나 뒤에 "Korean time"을 붙여요. 예: "2:42 AM Korean time". '
+        if zone is SEOUL and turn_lang.get() == "en"
+        else "사용자가 말하지 않은 시각과 KST 같은 표기는 쓰지 않아요. "
+    )
     if zone is SEOUL:
         return (f"지금은 {local.year}년 {local.month}월 {local.day}일 {_WEEKDAYS[local.weekday()]}요일 "
                 f"{local:%H:%M}, 한국 시간(Asia/Seoul)이에요. "
                 f"오늘·이번 주·내일 같은 말은 이 날짜로 계산해요. "
                 f"이번 주는 {_week_start(local):%Y-%m-%d}(월)부터예요. "
                 "답에 날짜를 쓸 때는 \"내일까지\", \"12월 26일까지\"처럼 말하듯 쓰고, "
-                "사용자가 말하지 않은 시각과 KST 같은 표기는 쓰지 않아요. "
+                f"{unspoken}"
                 "도구 결과에 due_text가 있으면 그 말을 써요.")
     return (f"지금은 {local.year}년 {local.month}월 {local.day}일 {_WEEKDAYS[local.weekday()]}요일 {local:%H:%M}, 사용자의 시간대({zone.key}, UTC{local:%:z})예요. "
             f"사용자가 말하는 시각은 모두 이 시간대예요. 도구에 넣는 시각에도 이 시간대의 오프셋({local:%:z})을 붙여요. {_shift_note(local.replace(hour=12))}"
             f"오늘·이번 주·내일 같은 말은 이 날짜로 계산해요. "
             f"이번 주는 {_week_start(local):%Y-%m-%d}(월)부터예요. "
             "답에 날짜를 쓸 때는 \"내일까지\", \"12월 26일까지\"처럼 말하듯 쓰고, "
-            "사용자가 말하지 않은 시각과 KST 같은 표기는 쓰지 않아요. "
+            f"{unspoken}"
             "도구 결과에 due_text가 있으면 그 말을 써요.")
 
 

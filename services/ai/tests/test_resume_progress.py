@@ -58,7 +58,8 @@ def test_analyze_steps_put_company_research_before_the_posting():
 
 
 def test_analyze_steps_mark_company_added_when_the_posting_is_found_late():
-    steps, added = analyze_steps({}, {"jobs": [{"title": "백엔드"}]}, company=True)
+    late = {"jobs": [{"title": "백엔드", "required": ["Kotlin"]}]}
+    steps, added = analyze_steps({}, late, company=True)
     assert [key for key, _label in steps] == ["resume", "company", "posting", "fit"]
     assert added == {"company", "posting", "fit"}
     todo = todo_event("analyze", steps, 1, added)
@@ -86,7 +87,7 @@ def test_verify_text_lists_p0_first_in_polite_copy():
     assert text.splitlines() == [
         "확인할 게 있어요.",
         "• 출처를 찾지 못한 숫자가 있어요: 40%, 1.5배",
-        "• 근거 목록에 없는 E3을 인용했어요.",
+        "• 올려 주신 자료에서 근거를 찾지 못한 내용이 있어요.",
     ]
     assert verify_text([]) == ""
 
@@ -687,7 +688,7 @@ def test_present_message_has_fixed_parts_and_drops_empty_ones():
     assert text.split("\n\n") == [
         "만든 것\n• 이력서 · 이력서_수정본.pdf\n• 포트폴리오",
         "대신 정한 것\n• a1\n• a2\n• a3",
-        "확인이 필요한 점\n• 근거 목록에 없는 E9를 인용했어요.\n• 기타\n• 공고 읽기: 시간 안에 끝나지 않아 빼고 진행했어요",
+        "확인이 필요한 점\n• 올려 주신 자료에서 근거를 찾지 못한 내용이 있어요.\n• 기타\n• 공고 읽기: 시간 안에 끝나지 않아 빼고 진행했어요",
         "다음\n• 같은 근거로 자기소개서도 만들 수 있어요. 원하면 말해 주세요.",
     ]
     # No extras on the plan: no next step offers one.
@@ -727,3 +728,76 @@ def test_a_budget_stopped_boost_promises_no_follow_up():
     text = present_message(view, {}, extras=True, saved="Push 프로필에 저장")
     assert "더 올려" not in text
     assert text.endswith("같은 근거로 포트폴리오, 자기소개서도 만들 수 있어요. 원하면 말해 주세요.")
+
+
+def test_a_keyword_matches_years_and_whole_words():
+    from app.harness.personal.resume.progress_fit import _in_text
+
+    assert _in_text("3 years of Java", "3 years with Java and Spring")
+    assert _in_text("3 years of Java", "three years of Java")
+    assert not _in_text("3 years of Java", "2 years with Java")
+    assert not _in_text("3 years of Java", "3 years of JavaScript")
+    assert not _in_text("3 years of Java", "since 2023 Java")
+    assert _in_text("Java 3년 이상", "Java 개발 3년")
+    assert not _in_text("Java 3년 이상", "2023년 Java")
+    assert _in_text("Kubernetes", "We run Kubernetes in production")
+    assert not _in_text("Kubernetes", "We run k3s")
+
+
+def test_cut_words_keeps_a_whole_word_and_korean_as_it_was():
+    from app.harness.personal.resume.progress import cut_words
+
+    assert cut_words("alpha bravo charlie", 60, 12) == "alpha bravo…"
+    assert cut_words("short text", 60, 120) == "short text"
+    hangul = "이력서 문장은 그대로 두고 자릅니다"
+    assert cut_words(hangul, 60, 5) == hangul
+    assert cut_words("가" * 80, 60, 120) == "가" * 60
+    assert cut_words("supercalifragilistic", 60, 10) == "supercalif…"
+
+
+def test_without_ids_drops_only_a_ledger_id():
+    from app.harness.personal.resume.progress_closing import without_ids
+
+    assert without_ids("문장 (E1) 끝") == "문장 끝"
+    assert without_ids("문장 [E1, E12] 끝") == "문장 끝"
+    assert without_ids("E2: 시작") == "시작"
+    assert without_ids("E2E") == "E2E"
+    assert without_ids("E3 visa") == "E3 visa"
+    assert without_ids("(E2 visa)") == "(E2 visa)"
+
+
+def test_the_closing_message_hides_ledger_ids_in_both_languages():
+    from app.domain.ui_text import english_text
+    from app.harness.personal.resume.closing import _reply, present_message
+
+    view = {"drafts": {"markdown": "# 이력서", "verify_left": [
+        {"level": "P0", "rule": "unknown_evidence", "detail": "E1"}]},
+        "output_targets": ["resume"]}
+    text = present_message(view, {"assumptions": ["말투를 유지 (E2)"]}, extras=True, saved="a.pdf")
+    assert "E1" not in text and "E2" not in text
+    assert "올려 주신 자료에서 근거를 찾지 못한 내용이 있어요." in text
+    assert "말투를 유지" in text
+    english = english_text(text)
+    assert "Some of this isn't backed by the material you gave me." in english
+    assert "I can also make a portfolio or a cover letter from the same material. Just ask." in english
+    assert "E1" not in english and "E2" not in english
+    assert _reply("craft", {"message": "E2: 초안을 썼어요."}) == "초안을 썼어요."
+
+
+def test_plain_hints_keeps_skills_and_repairs_a_placeholder():
+    from app.harness.personal.resume.drafts import plain_hints
+
+    skills = (
+        "## Skills\nJava, Spring\n\n"
+        "[Add only the ones that are true for you: Spring Boot, PostgreSQL, English]"
+    )
+    text = plain_hints(skills)
+    assert "Java, Spring" in text
+    assert "Add only" not in text and "Spring Boot" not in text
+    project = "[Project name — pick one you can name out loud]"
+    assert plain_hints(project) == "[Project name: pick one you can name out loud]"
+    link = "[Site, blog](https://a.example)"
+    assert plain_hints(link) == link
+    alone = plain_hints("## 기술\n[Spring Boot, PostgreSQL]")
+    assert "[Spring Boot / PostgreSQL]" in alone
+    assert "Spring Boot, PostgreSQL" not in alone

@@ -51,13 +51,9 @@ def analyze_steps(
         or (isinstance(scanned, int) and scanned > 0)
     )
     job = _posting(found)
-    posting = (
-        posting_in
-        or any(job.get(key) for key in ("company", "title", "position", "role"))
-        or any(
-            isinstance(job.get(key), list) and job[key]
-            for key in ("required", "requirements", "preferred", "keywords")
-        )
+    posting = posting_in or any(
+        isinstance(job.get(key), list) and job[key]
+        for key in ("required", "requirements", "preferred")
     )
     steps = [_RESUME]
     if github:
@@ -146,3 +142,15 @@ def marked_text(head: str, items: list[str]) -> str:
 
 def think_event(phase: str, seconds: float) -> dict[str, Any]:
     return {"type": "think", "seconds": max(1, round(seconds)), "phase": phase}
+
+
+def cut_words(text: str, korean: int, latin: int) -> str:
+    """Hangul stays a hard slice. Latin stops on a word, then an ellipsis."""
+    if any("\uac00" <= char <= "\ud7a3" for char in text):
+        return text[:korean]
+    if len(text) <= latin:
+        return text
+    at = text[:latin].rfind(" ")
+    if at <= 0:
+        return text[:latin] + "…"
+    return text[:at].rstrip(" ,.;:-") + "…"

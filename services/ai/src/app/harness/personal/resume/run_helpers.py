@@ -33,6 +33,7 @@ from app.harness.evidence_loop.verify import (
 )
 from app.harness.personal.resume.drafts import (
     draft_text,
+    plain_hints,
 )
 from app.harness.personal.resume.explore import (
     prefetch,
@@ -294,7 +295,16 @@ async def verified_craft(run: ResumeRun, chat: Any, current: dict[str, Any], out
     source_text = await user_sources(run, current, ctx, notes)
     output, findings = await fix_once(
         output, check, redo, lambda result: bool(str(result.get("markdown") or "").strip()))
-    return {**output, "verify_left": findings}, findings
+    cleaned = dict(output)
+    if isinstance(cleaned.get("markdown"), str):
+        cleaned["markdown"] = plain_hints(cleaned["markdown"])
+    documents = cleaned.get("documents")
+    if isinstance(documents, dict):
+        cleaned["documents"] = {
+            key: plain_hints(value) if isinstance(value, str) else value
+            for key, value in documents.items()
+        }
+    return {**cleaned, "verify_left": findings}, findings
 
 
 async def reviewed_strategy(run: ResumeRun, chat: Any, current: dict[str, Any], output: dict[str, Any]) -> dict[str, Any]:

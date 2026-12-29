@@ -324,8 +324,13 @@ def _fit_sentence(p: dict[str, Any]) -> str:
     score = f"{float(p['score']):.1f}"
     if p.get("note") and p.get("from") is not None:
         start = float(p["from"])
-        delta = p.get("delta") or f"+{float(p['score']) - start:.1f}"
-        return f"적합도를 {start:.1f} → {score}{_ro(score)} 올렸어요. ({delta})"
+        shown = f"{start:.1f}"
+        if float(score) > float(shown):
+            delta = p.get("delta") or f"+{float(p['score']) - start:.1f}"
+            return f"적합도를 {start:.1f} → {score}{_ro(score)} 올렸어요. ({delta})"
+        if float(score) < float(shown):
+            return f"적합도가 {shown}에서 {score}{_ro(score)} 바뀌었어요."
+        return f"적합도는 {score}점 그대로예요."
     caption = p.get("band") or p.get("topGap")
     return f"적합도는 {score}점이에요." + (f" {caption}" if caption else "")
 

@@ -144,8 +144,8 @@ def normalize_analysis(inputs: dict[str, Any], output: dict[str, Any]) -> dict[s
 def posting_unreadable(inputs: dict[str, Any] | None, analysis: dict[str, Any] | None) -> bool:
     found = analysis if isinstance(analysis, dict) else {}
     bag = inputs if isinstance(inputs, dict) else {}
-    steps, _added = analyze_steps(bag, found)
-    if not any(key == "posting" for key, _label in steps):
+    steps, added = analyze_steps(bag, found)
+    if not any(key == "posting" for key, _label in steps) or "posting" in added:
         return False
     if found.get("posting_read") is False:
         return True

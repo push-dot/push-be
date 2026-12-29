@@ -34,10 +34,10 @@ def memory_hash(approval_id: str, text: str) -> str:
 UNKNOWN = "이름을 확인하지 못했어요"
 
 # Never shown: they guard the write, or only steer the flow it opens (targets,
-# experience_in_message), and say nothing to a person.
+# experience_in_message, experience_quotes), and say nothing to a person.
 INTERNAL = frozenset(
     {"expected_revision", "snapshot_id", "form_hash", "version_id", "job_id", "slug",
-     "targets", "experience_in_message"}
+     "targets", "experience_in_message", "experience_quotes"}
 )
 
 LABELS = {
@@ -343,9 +343,10 @@ def when_rows(starts: Any, ends: Any) -> list[dict[str, Any]]:
             for label, value in (("시작", starts), ("끝", ends))
             if value is not None
         ]
+    gap = " – " if turn_lang.get() == "en" else " ~ "
     return [
         _said("날짜", _day(start)),
-        _said("시간", f"{_clock(start)} ~ {_clock(end)} ({_zone(start)})"),
+        _said("시간", f"{_clock(start)}{gap}{_clock(end)} ({_zone(start)})"),
     ]
 
 

@@ -2,13 +2,22 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
-from app.harness.personal.resume.progress import _josa, _line, _to, marked_text
+from app.harness.personal.resume.progress import _line, _to, cut_words, marked_text
+
+_LEDGER = re.compile(r"\s*[\[(]E\d+(?:\s*,\s*E\d+)*[\])]")
+_LEDGER_START = re.compile(r"^E\d+:\s*")
+
+
+def without_ids(text: str) -> str:
+    """Drop a ledger id in its own brackets, or one that opens the text. Nothing else."""
+    return _LEDGER.sub("", _LEDGER_START.sub("", text))
 
 
 def done_summary(source: str, fit_from: float | None, fit_to: float | None, bullets: list[Any]) -> dict[str, Any]:
-    lines = [str(item) for item in bullets][:3]
+    lines = [without_ids(str(item)) for item in bullets][:3]
     if fit_from is not None and fit_to is not None and float(fit_to) > float(fit_from):
         start, end = f"{float(fit_from):.1f}", f"{float(fit_to):.1f}"
         return {
@@ -22,9 +31,9 @@ def done_summary(source: str, fit_from: float | None, fit_to: float | None, bull
 
 
 def _verify_item(finding: dict[str, Any]) -> str:
-    rule, detail = finding.get("rule"), str(finding.get("detail") or "")
+    rule, detail = finding.get("rule"), without_ids(str(finding.get("detail") or ""))
     if rule == "unknown_evidence":
-        return f"근거 목록에 없는 {_josa(detail, '을', '를')} 인용했어요."
+        return "올려 주신 자료에서 근거를 찾지 못한 내용이 있어요."
     if rule == "fact_mismatch":
         return f"서류·근거와 맞지 않는 문장이 있어요: {detail}"
     if rule == "unsupported_number":
@@ -60,7 +69,7 @@ def craft_text(
     head = f"초안(v{version})을 다시 만들었어요."
     if version == 1:
         head = "첫 번째 초안(v1)을 만들었어요."
-    text = marked_text(head, changes[:4])
+    text = marked_text(head, [without_ids(item) for item in changes[:4]])
     if document_id:
         text += "\n" + draft_link(document_id, f"{kind} 초안 v{version}") + " · 미리보기"
     return text
@@ -92,14 +101,15 @@ def strategy_plan(output: Any) -> dict[str, Any] | None:
         tag = _ACTION_TAG.get(str(item.get("action") or "").strip().lower())
         if tag is None:
             continue
-        label = str(item.get("section") or "").strip()
+        label = without_ids(str(item.get("section") or "").strip())
         if not label:
             continue
         reason = item.get("reason")
         if not isinstance(reason, str) or not reason.strip():
             focus = item.get("suggested_focus")
             reason = focus if isinstance(focus, str) else ""
-        rows.append({"tag": tag, "label": label, "note": str(reason).strip()[:60]})
+        note = cut_words(without_ids(str(reason).strip()), 60, 120)
+        rows.append({"tag": tag, "label": label, "note": note})
         words = item.get("suggested_keywords")
         if isinstance(words, str):
             words = [words]
@@ -169,7 +179,7 @@ def blueprints_plan(projects: object, checked: dict[str, Any]) -> tuple[list[dic
         rows.append({
             "tag": "조건부" if verdict == "conditional" else "통과",
             "label": str(project.get("title") or project.get("name")).strip(),
-            "note": note[:60],
+            "note": cut_words(note, 60, 120),
         })
     if not rows:
         return kept, None
@@ -241,7 +251,7 @@ def paper_event(
             continue
         cleaned = _body_line(stripped)
         if cleaned:
-            lines.append(cleaned[:120])
+            lines.append(cut_words(cleaned, 120, 200))
     kind = paper_kind(target)
     number = int(version)
     return {
@@ -320,10 +330,10 @@ def feedback_plan(analysis: dict[str, Any]) -> dict[str, Any] | None:
             break
         if not isinstance(item, dict):
             continue
-        label = str(item.get("problem") or "").strip()
+        label = without_ids(str(item.get("problem") or "").strip())
         if not label:
             continue
-        note = str(item.get("fix") or "").strip()[:60]
+        note = cut_words(without_ids(str(item.get("fix") or "").strip()), 60, 120)
         rows.append({"tag": str(item.get("tag") or "").strip(), "label": label, "note": note})
     if not rows:
         return None

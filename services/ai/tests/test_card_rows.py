@@ -155,7 +155,7 @@ async def test_a_google_event_card_says_exactly_what_is_sent():
         "Add an event to Google Calendar",
         "Event · 일정을 추가해요",
         "Date · Tue, Dec 29, 2026",
-        "Time · 11:00 PM ~ 11:15 PM (Korea time, UTC+9)",
+        "Time · 11:00 PM – 11:15 PM (Korea time, UTC+9)",
         "Calendar · Main calendar of the connected Google account",
     ]
 

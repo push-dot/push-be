@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from app.domain.posting_fit import FIT_DIMENSIONS, fit_view
@@ -45,6 +46,68 @@ def fit_summary(parts: dict[str, Any]) -> str:
     return " ".join(sentences)
 
 
+_SMALL = frozenset({
+    "of", "with", "in", "and", "the", "a", "an", "experience", "using", "plus", "or", "more",
+    "at", "least", "work", "working", "이상", "경험", "경력", "실무", "및", "의",
+})
+_WORD_YEARS = {
+    "one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
+    "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
+}
+_NUMBERS = "one|two|three|four|five|six|seven|eight|nine|ten"
+_YEARS = re.compile(
+    rf"(?<!\d)(?:(?<![a-z])({_NUMBERS})(?![a-z])|(\d{{1,2}}))\s*\+?\s*(?:years?|yrs?|년)"
+)
+_TOKENS = re.compile(r"[a-z0-9+#.]+|[가-힣]+")
+_OR = re.compile(r"\bor\b|또는")
+_LATIN = frozenset("abcdefghijklmnopqrstuvwxyz0123456789+#.")
+
+
+def _years(text: str) -> list[int]:
+    found = []
+    for match in _YEARS.finditer(text):
+        word, digits = match.group(1), match.group(2)
+        found.append(_WORD_YEARS[word] if word else int(digits or 0))
+    return found
+
+
+def _whole(phrase: str, resume: str) -> bool:
+    start = 0
+    while True:
+        at = resume.find(phrase, start)
+        if at < 0:
+            return False
+        end = at + len(phrase)
+        before = resume[at - 1] if at else ""
+        after = resume[end] if end < len(resume) else ""
+        left = before in _LATIN and phrase[0] in _LATIN
+        right = after in _LATIN and phrase[-1] in _LATIN
+        if not left and not right:
+            return True
+        start = at + 1
+
+
+def _word_in(word: str, resume: str) -> bool:
+    if "가" <= word[:1] <= "힣":
+        return word in resume
+    return re.search(rf"(?<![a-z0-9+#.]){re.escape(word)}(?![a-z0-9+#.])", resume) is not None
+
+
+def _in_text(phrase: str, resume: str) -> bool:
+    """The phrase itself, or the same years plus every content word, as its own word."""
+    phrase, resume = phrase.casefold(), resume.casefold()
+    if phrase and _whole(phrase, resume):
+        return True
+    if _OR.search(phrase):
+        return False
+    asked = _years(phrase)
+    named = _years(resume)
+    if not asked or not named or max(asked) > max(named):
+        return False
+    words = [word for word in _TOKENS.findall(_YEARS.sub(" ", phrase)) if word not in _SMALL]
+    return bool(words) and all(_word_in(word, resume) for word in words)
+
+
 def _keywords(terms: list[Any], resume_text: str) -> list[dict[str, Any]]:
     folded = resume_text.casefold()
     seen: list[str] = []
@@ -52,7 +115,7 @@ def _keywords(terms: list[Any], resume_text: str) -> list[dict[str, Any]]:
         text = str(term).strip()
         if text and text not in seen:
             seen.append(text)
-    return [{"label": text, "ok": text.casefold() in folded} for text in seen[:5]]
+    return [{"label": text, "ok": _in_text(text, folded)} for text in seen[:5]]
 
 
 def added_keywords(terms: list[Any], before: str, after: str) -> list[str]:

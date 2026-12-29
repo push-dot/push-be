@@ -62,6 +62,27 @@ def test_google_event_tool_text_is_english(korean, english):
     assert english_text(korean) == english
 
 
+@pytest.mark.parametrize(
+    ("korean", "english"),
+    [
+        ("같은 근거로 이력서도 만들 수 있어요. 원하면 말해 주세요.",
+         "I can also make a resume from the same material. Just ask."),
+        ("같은 근거로 포트폴리오도 만들 수 있어요. 원하면 말해 주세요.",
+         "I can also make a portfolio from the same material. Just ask."),
+        ("같은 근거로 자기소개서도 만들 수 있어요. 원하면 말해 주세요.",
+         "I can also make a cover letter from the same material. Just ask."),
+        ("같은 근거로 이력서, 포트폴리오도 만들 수 있어요. 원하면 말해 주세요.",
+         "I can also make a resume or a portfolio from the same material. Just ask."),
+        ("같은 근거로 이력서, 자기소개서도 만들 수 있어요. 원하면 말해 주세요.",
+         "I can also make a resume or a cover letter from the same material. Just ask."),
+        ("같은 근거로 포트폴리오, 자기소개서도 만들 수 있어요. 원하면 말해 주세요.",
+         "I can also make a portfolio or a cover letter from the same material. Just ask."),
+    ],
+)
+def test_an_offer_names_each_document(korean, english):
+    assert english_text(korean) == english
+
+
 def test_composed_text_is_english():
     fit = fit_card(
         {"fitScore": 6.2, "parts": {"techStack": 9, "keyword": 2, "domain": 3}}, ["React"], "", []
