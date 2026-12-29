@@ -48,6 +48,7 @@ from app.harness.personal.resume.progress import analyze_steps, think_event, tod
 from app.harness.personal.resume.progress_closing import (
     blueprints_text,
     craft_text,
+    evidence_kinds,
     paper_kind,
     strategy_line,
     strategy_plan,
@@ -131,8 +132,9 @@ async def work_node(run: ResumeRun, phase: str, state: ResumeGraphState) -> dict
     if phase == "publish" and _draft_bodies(output):
         # The final body replaces the draft's findings: the closing message lists its own.
         stored["drafts"] = {**(current.get("drafts") or {}), "verify_left": findings}
+    kinds = evidence_kinds(await load_notes(_context(run.db, current)))
     if phase == "strategy" and output.get("valid") is not False:
-        plan = strategy_plan(output)
+        plan = strategy_plan(output, kinds)
         if plan is not None:
             emit(strategy_line(plan))
             emit(plan)
@@ -157,7 +159,7 @@ async def work_node(run: ResumeRun, phase: str, state: ResumeGraphState) -> dict
             stored["source_saved"] = bool(saved.get("stored"))
             saved_to = str(saved.get("fileName") or "") if saved.get("stored") else ""
             emit(_todo(_file_steps(view)))
-            emit({**_file_result(saved, view), **_done(view, "external")})
+            emit({**_file_result(saved, view), **_done(view, "external", kinds)})
         elif resume_source(view) != "external" and (drafted or known):
             doc_id = known
             if drafted:
@@ -174,8 +176,8 @@ async def work_node(run: ResumeRun, phase: str, state: ResumeGraphState) -> dict
             name, headline = await profile_card_names(run.db, view)
             emit(_todo(_PROFILE_STEPS))
             card = _profile_result(doc_id, name, headline, view)
-            emit({**card, **_done(view, "profile")})
-    reply = _reply(phase, output)
+            emit({**card, **_done(view, "profile", kinds)})
+    reply = _reply(phase, output, kinds)
     if phase == "craft":
         changes = (stored.get("drafts") or {}).get("changes")
         reply = craft_text(
@@ -185,6 +187,7 @@ async def work_node(run: ResumeRun, phase: str, state: ResumeGraphState) -> dict
             else str(stored.get("profile_document_id")
                      or current.get("profile_document_id") or ""),
             kind=paper_kind(_targets(current)[0]),
+            kinds=kinds,
         ) or reply
         left = verify_text(findings, _left_out_lines(current))
         if left:

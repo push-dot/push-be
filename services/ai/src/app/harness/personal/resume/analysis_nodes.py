@@ -22,6 +22,7 @@ from app.harness.personal.resume.posting_input import (
 )
 from app.harness.personal.resume.progress_closing import (
     apply_recommendations_line,
+    evidence_kinds,
     feedback_line,
     feedback_plan,
     quality_diff,
@@ -43,6 +44,9 @@ from app.harness.personal.resume.state import (
 )
 from app.harness.personal.resume.tools import (
     save_artifact,
+)
+from app.harness.personal.resume.workspace import (
+    load_notes,
 )
 from app.harness.status import (
     running_job,
@@ -111,7 +115,8 @@ async def classify_scenario(run: ResumeRun, state: ResumeGraphState) -> dict[str
 
 async def feedback_node(run: ResumeRun, state: ResumeGraphState) -> dict[str, Any]:
     current = current_of(state)
-    plan = feedback_plan(current.get("analysis") or {})
+    notes = await load_notes(_context(run.db, current))
+    plan = feedback_plan(current.get("analysis") or {}, evidence_kinds(notes))
     if plan is not None:
         emit(feedback_line(len(plan["rows"])))
         emit(plan)

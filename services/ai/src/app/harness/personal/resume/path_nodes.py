@@ -16,9 +16,14 @@ from app.harness.personal.resume.phase_instructions import (
     _VALIDATE_BP_NOTE,
 )
 from app.harness.personal.resume.phase_model import (
+    _context,
     _parsed,
 )
-from app.harness.personal.resume.progress_closing import blueprints_plan, titled_projects
+from app.harness.personal.resume.progress_closing import (
+    blueprints_plan,
+    evidence_kinds,
+    titled_projects,
+)
 from app.harness.personal.resume.prompts import (
     phase_prompt_for_harness,
 )
@@ -31,6 +36,9 @@ from app.harness.personal.resume.run_helpers import (
 )
 from app.harness.personal.resume.state import (
     ResumeGraphState,
+)
+from app.harness.personal.resume.workspace import (
+    load_notes,
 )
 from app.harness.status import (
     notice,
@@ -159,7 +167,8 @@ async def validate_bp_node(run: ResumeRun, state: ResumeGraphState) -> dict[str,
         state, "04_validation_report.json", output
     )
     blueprints = dict(current.get("blueprints") or {})
-    kept, plan = blueprints_plan(blueprints.get("projects"), output)
+    kinds = evidence_kinds(await load_notes(_context(run.db, current)))
+    kept, plan = blueprints_plan(blueprints.get("projects"), output, kinds)
     # Every plan the check dropped counts as a failed check.
     if _invalid(output) or (titled_projects(blueprints.get("projects")) and not kept):
         failed = _failed_check(state, "blueprints", "기획서가 맞는지 확인하지 못했어요.")

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from typing import Any
 
 from app.harness.personal.resume.progress import _line, _to, cut_words, marked_text
@@ -16,8 +17,80 @@ def without_ids(text: str) -> str:
     return _LEDGER.sub("", _LEDGER_START.sub("", text))
 
 
-def done_summary(source: str, fit_from: float | None, fit_to: float | None, bullets: list[Any]) -> dict[str, Any]:
-    lines = [without_ids(str(item)) for item in bullets][:3]
+# A code the Bot wrote, plus the words that only name it. A visa or a product code stays.
+_PLAIN_WORD = (
+    r"[Tt]he posting|[Tt]he resume|[Yy]our resume|[Tt]he evidence|[Ee]vidence|"
+    r"[Ss]ources|[Ss]ource|공고|이력서|근거"
+)
+_PLAIN_CODE = re.compile(
+    r"(?<![A-Za-z0-9])"
+    rf"(?:(?:{_PLAIN_WORD}) )?"
+    r"(E\d{1,3}(?:(?:\s*,\s*and\s+|\s*,\s*|\s+and\s+|\s*및\s*|\s*·\s*|\s*와\s*|\s*과\s*)E\d{1,3})*)"
+    r"(?![A-Za-z0-9])(?! visa)(?! 비자)"
+    r"(으로|은|이(?![라에])|을|과)?"
+)
+_PLAIN_PARTICLE = {"으로": "로", "은": "는", "이": "가", "을": "를", "과": "와"}
+# English, then Korean. Every Korean name ends in a vowel, so 와 stays.
+_SOURCE_NAME = {
+    "posting": ("the posting", "공고"),
+    "resume": ("your resume", "이력서"),
+    "company": ("the company research", "회사 자료"),
+    "repo": ("your GitHub code", "GitHub 코드"),
+    "repo_team": ("your team's GitHub code", "팀 GitHub 코드"),
+}
+
+
+def evidence_kinds(notes: Mapping[str, Any]) -> dict[str, str]:
+    """id -> kind from the ledger. A missing or odd entry is skipped."""
+    found = notes.get("evidence")
+    if not isinstance(found, list):
+        return {}
+    kinds: dict[str, str] = {}
+    for item in found:
+        if not isinstance(item, dict):
+            continue
+        code, kind = item.get("id"), item.get("kind")
+        if isinstance(code, str) and code and isinstance(kind, str) and kind:
+            kinds[code] = kind
+    return kinds
+
+
+def _source_phrase(codes: list[str], kinds: Mapping[str, str] | None, korean: bool) -> str:
+    names: list[str] = []
+    table = kinds or {}
+    for code in codes:
+        pair = _SOURCE_NAME.get(table.get(code, ""))
+        name = (pair[1] if korean else pair[0]) if pair else ("올려 주신 자료" if korean else "your material")
+        if name not in names:
+            names.append(name)
+    if len(names) < 2:
+        return names[0]
+    link = "와 " if korean else " and "
+    return ", ".join(names[:-1]) + link + names[-1]
+
+
+def plain_ids(text: str, kinds: Mapping[str, str] | None = None) -> str:
+    """A ledger code in a sentence the Bot wrote becomes the source it stands for."""
+    text = without_ids(text)
+    korean = any("\uac00" <= char <= "\ud7a3" for char in text)
+
+    def replace(match: re.Match[str]) -> str:
+        phrase = _source_phrase(re.findall(r"E\d{1,3}", match.group(1)), kinds, korean)
+        particle = _PLAIN_PARTICLE.get(match.group(2) or "", "")
+        if not korean:
+            before = text[: match.start()].rstrip(" \t")
+            if not before or before[-1] in ".!?\n":
+                phrase = phrase[:1].upper() + phrase[1:]
+        return phrase + particle
+
+    return _PLAIN_CODE.sub(replace, text)
+
+
+def done_summary(
+    source: str, fit_from: float | None, fit_to: float | None, bullets: list[Any],
+    kinds: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
+    lines = [plain_ids(str(item), kinds) for item in bullets][:3]
     if fit_from is not None and fit_to is not None and float(fit_to) > float(fit_from):
         start, end = f"{float(fit_from):.1f}", f"{float(fit_to):.1f}"
         return {
@@ -31,7 +104,8 @@ def done_summary(source: str, fit_from: float | None, fit_to: float | None, bull
 
 
 def _verify_item(finding: dict[str, Any]) -> str:
-    rule, detail = finding.get("rule"), without_ids(str(finding.get("detail") or ""))
+    rule = finding.get("rule")
+    detail = re.sub(r"^\s*#{1,6}\s+", "", without_ids(str(finding.get("detail") or "")))
     if rule == "unknown_evidence":
         return "올려 주신 자료에서 근거를 찾지 못한 내용이 있어요."
     if rule == "fact_mismatch":
@@ -62,14 +136,15 @@ def draft_link(document_id: str, label: str) -> str:
 
 
 def craft_text(
-    version: int, changes: list[str], document_id: str = "", kind: str = "이력서"
+    version: int, changes: list[str], document_id: str = "", kind: str = "이력서",
+    kinds: Mapping[str, str] | None = None,
 ) -> str | None:
     if not changes:
         return None
     head = f"초안(v{version})을 다시 만들었어요."
     if version == 1:
         head = "첫 번째 초안(v1)을 만들었어요."
-    text = marked_text(head, [without_ids(item) for item in changes[:4]])
+    text = marked_text(head, [plain_ids(item, kinds) for item in changes[:4]])
     if document_id:
         text += "\n" + draft_link(document_id, f"{kind} 초안 v{version}") + " · 미리보기"
     return text
@@ -84,7 +159,7 @@ _ACTION_TAG = {
 }
 
 
-def strategy_plan(output: Any) -> dict[str, Any] | None:
+def strategy_plan(output: Any, kinds: Mapping[str, str] | None = None) -> dict[str, Any] | None:
     if not isinstance(output, dict):
         return None
     sections = output.get("sections")
@@ -101,14 +176,14 @@ def strategy_plan(output: Any) -> dict[str, Any] | None:
         tag = _ACTION_TAG.get(str(item.get("action") or "").strip().lower())
         if tag is None:
             continue
-        label = without_ids(str(item.get("section") or "").strip())
+        label = plain_ids(str(item.get("section") or "").strip(), kinds)
         if not label:
             continue
         reason = item.get("reason")
         if not isinstance(reason, str) or not reason.strip():
             focus = item.get("suggested_focus")
             reason = focus if isinstance(focus, str) else ""
-        note = cut_words(without_ids(str(reason).strip()), 60, 120)
+        note = cut_words(plain_ids(str(reason).strip(), kinds), 60, 120)
         rows.append({"tag": tag, "label": label, "note": note})
         words = item.get("suggested_keywords")
         if isinstance(words, str):
@@ -158,7 +233,9 @@ def _verdict_of(project: dict[str, Any], verdicts: dict[str, Any]) -> str:
     return "conditional" if any(word in raw for word in _CONDITIONAL) else "pass"
 
 
-def blueprints_plan(projects: object, checked: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
+def blueprints_plan(
+    projects: object, checked: dict[str, Any], kinds: Mapping[str, str] | None = None,
+) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
     """Plans that passed the check, plus the card listing them. `checked.projects` is [{id, verdict}]."""
     found = checked.get("projects") if isinstance(checked, dict) else None
     verdicts = {
@@ -179,7 +256,7 @@ def blueprints_plan(projects: object, checked: dict[str, Any]) -> tuple[list[dic
         rows.append({
             "tag": "조건부" if verdict == "conditional" else "통과",
             "label": str(project.get("title") or project.get("name")).strip(),
-            "note": cut_words(note, 60, 120),
+            "note": cut_words(plain_ids(note, kinds), 60, 120),
         })
     if not rows:
         return kept, None
@@ -320,7 +397,9 @@ def feedback_line(count: int) -> dict[str, Any]:
     )
 
 
-def feedback_plan(analysis: dict[str, Any]) -> dict[str, Any] | None:
+def feedback_plan(
+    analysis: dict[str, Any], kinds: Mapping[str, str] | None = None,
+) -> dict[str, Any] | None:
     raw = analysis.get("feedback") if isinstance(analysis, dict) else None
     if not isinstance(raw, list):
         return None
@@ -330,10 +409,10 @@ def feedback_plan(analysis: dict[str, Any]) -> dict[str, Any] | None:
             break
         if not isinstance(item, dict):
             continue
-        label = without_ids(str(item.get("problem") or "").strip())
+        label = plain_ids(str(item.get("problem") or "").strip(), kinds)
         if not label:
             continue
-        note = cut_words(without_ids(str(item.get("fix") or "").strip()), 60, 120)
+        note = cut_words(plain_ids(str(item.get("fix") or "").strip(), kinds), 60, 120)
         rows.append({"tag": str(item.get("tag") or "").strip(), "label": label, "note": note})
     if not rows:
         return None
