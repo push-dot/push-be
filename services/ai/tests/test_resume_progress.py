@@ -470,6 +470,30 @@ def test_think_event_rounds_to_nearest_at_least_one():
     assert "seq" not in event
 
 
+def test_section_name_follows_the_language():
+    from app.harness.personal.resume.progress_closing import strategy_plan
+    from app.harness.personal.resume.section_names import section_name
+
+    assert section_name("summary", "ko") == "요약"
+    assert section_name("summary", "en") == "Summary"
+    assert section_name("experience_acme", "ko") == "경력 · Acme"
+    assert section_name("experience_acme", "en") == "Experience · Acme"
+    assert section_name("Database work", "ko") == "Database work"
+    assert section_name("Database work", "en") == "Database work"
+    assert section_name("경력 요약", "ko") == "경력 요약"
+    assert section_name("경력 요약", "en") == "경력 요약"
+    assert section_name("Skills list", "en") == "Skills list"
+    assert section_name("Project experience", "en") == "Project experience"
+    assert section_name("Contact details", "en") == "Contact details"
+    assert section_name("profile_summary", "en") == "Summary"
+    assert section_name("profile summary", "ko") == "요약"
+    assert section_name("Work experience", "ko") == "경력"
+    plan = strategy_plan(
+        {"sections": [{"section": "experience_acme", "action": "modify", "reason": "회사"}]},
+    )
+    assert plan is not None and plan["rows"][0]["label"] == "경력 · Acme"
+
+
 def test_strategy_plan_maps_actions_to_tags():
     from app.harness.personal.resume.progress_closing import strategy_plan
 

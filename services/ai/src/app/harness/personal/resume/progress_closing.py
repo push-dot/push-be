@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from app.harness.personal.resume.progress import _line, _to, cut_words, marked_text
+from app.harness.personal.resume.section_names import section_name
 
 _LEDGER = re.compile(r"\s*[\[(]E\d+(?:\s*,\s*E\d+)*[\])]")
 _LEDGER_START = re.compile(r"^E\d+:\s*")
@@ -159,7 +160,7 @@ _ACTION_TAG = {
 }
 
 
-def strategy_plan(output: Any, kinds: Mapping[str, str] | None = None) -> dict[str, Any] | None:
+def strategy_plan(output: Any, kinds: Mapping[str, str] | None = None, lang: str = "ko") -> dict[str, Any] | None:
     if not isinstance(output, dict):
         return None
     sections = output.get("sections")
@@ -176,7 +177,7 @@ def strategy_plan(output: Any, kinds: Mapping[str, str] | None = None) -> dict[s
         tag = _ACTION_TAG.get(str(item.get("action") or "").strip().lower())
         if tag is None:
             continue
-        label = plain_ids(str(item.get("section") or "").strip(), kinds)
+        label = section_name(plain_ids(str(item.get("section") or "").strip(), kinds), lang)
         if not label:
             continue
         reason = item.get("reason")

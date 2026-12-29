@@ -187,6 +187,36 @@ test("a missing conversation sends nothing", async () => {
   assert.equal(rec.seen.some((call) => call.sql.includes("INSERT INTO notification_dedupes")), false);
 });
 
+const noticesForCheck = async (card: boolean, outcome: string): Promise<number> => {
+  resetLimits();
+  let inserted = 0;
+  const query: Deps["query"] = async (sql, params = []) => {
+    if (sql.includes("FROM ai_jobs WHERE id")) {
+      return {
+        rows: [{ status: "DONE", payload: { eventTrigger: { service: "GMAIL", eventType: "MESSAGE" } }, error: null }],
+        rowCount: 1,
+      };
+    }
+    if (sql.includes("FROM chat_events")) {return card ? { rows: [{ present: 1 }], rowCount: 1 } : { rows: [], rowCount: 0 };}
+    if (sql.includes("FROM conversations")) {return { rows: [bot()], rowCount: 1 };}
+    if (sql.includes("INSERT INTO notification_dedupes")) {return { rows: [{ dedupe_key: String(params[0]) }], rowCount: 1 };}
+    if (sql.includes("INSERT INTO notifications")) {inserted += 1; return { rows: [], rowCount: 1 };}
+    if (sql.includes("user_devices")) {return { rows: [{ token: "ExponentPushToken[abc]", app: "push-bot" }], rowCount: 1 };}
+    return { rows: [], rowCount: 0 };
+  };
+  const res = await handle(done({ outcome }), env({ QUEUE_BACKEND: "postgres" }), {
+    query, now: () => NOW, fetch: async () => new Response("{}"),
+  });
+  assert.equal(res.status, 201);
+  return inserted;
+};
+
+test("a finished check with no card inserts no notification, and a card or waiting does", async () => {
+  assert.equal(await noticesForCheck(false, "done"), 0);
+  assert.equal(await noticesForCheck(true, "done"), 1);
+  assert.equal(await noticesForCheck(false, "waiting"), 1);
+});
+
 test("ai-done requires a job id", async () => {
   resetLimits();
   const rec = recording(web);

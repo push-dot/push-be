@@ -3,11 +3,12 @@ evidence ids; a light fact-check subagent flags sentences and never rewrites. On
 what is left is listed. What to stress is the user's call and never checked here."""
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from app.harness.evidence_loop.ledger import Notes, squash, verified
+from app.harness.evidence_loop.ledger import Notes, quoted_in, squash, verified
 from app.harness.evidence_loop.subagent import Emit, line, single_call
 
 # A number and its unit, if any. A Hangul unit must touch the number ("14 배포" is not 14배);
@@ -20,8 +21,18 @@ _YEAR = re.compile(r"(?:19|20)\d{2}")
 
 _FACT_SYSTEM = """너는 완성된 {noun}{obj} 검사하는 하위 에이전트다. 고치지 않고, 문제만 찾는다.
 {noun}의 각 문장을 brief.sources(사용자 서류 원문과 확인된 근거)와 대조해서, 근거에 없는 사실(경력·역할·기간·기술·성과)을
-주장하는 문장만 골라 JSON 하나로 답한다: {{"mismatches": [{{"sentence": {noun} 원문 그대로, "problem": 무엇이 근거와 다른지 한 줄}}]}}.
+주장하는 문장만 골라 JSON 하나로 답한다: {{"mismatches": [{{"sentence": {noun} 원문 그대로, "claim": 근거가 없는 그 문장의 말 그대로, "problem": 무엇이 근거와 다른지 한 줄}}]}}.
+같은 사실을 다른 말이나 다른 언어로 적은 것은 근거가 있다. 적힌 사실에서 바로 따라 나오는 것도 근거가 있다. 회사에서 Java와 Spring을 쓴 것은 백엔드 일이다. 제목, 이름, 지원 직무와 회사, 대괄호로 비워 둔 자리는 주장이 아니다. 애매하면 그 문장은 빼라.
 문제가 없으면 빈 배열."""
+
+_CONFIRM_SYSTEM = """너는 문장이 근거에 있는지 다시 확인하는 하위 에이전트다. 고치지 않는다.
+brief.sentences의 각 문장을 brief.sources와 대조해서, 근거가 있는 문장만 JSON 하나로 답한다: {"supported": [{"sentence": 문장 그대로, "quote": 근거 원문의 말 그대로}]}.
+같은 사실을 다른 말이나 다른 언어로 적은 것은 근거가 있다. 적힌 사실에서 바로 따라 나오는 것도 근거가 있다. 회사에서 Java와 Spring을 쓴 것은 백엔드 일이다. 제목, 이름, 지원 직무와 회사, 대괄호로 비워 둔 자리는 주장이 아니다. 애매하면 그 문장은 빼라.
+근거가 없으면 빈 배열."""
+
+_HEADING = re.compile(r"^#{1,6} ")
+_PLACE = re.compile(r"\[[^\]]*\]")
+_LETTER = re.compile(r"[A-Za-z\uac00-\ud7a3]")
 
 
 def _obj(noun: str) -> str:
@@ -32,6 +43,18 @@ def _obj(noun: str) -> str:
 
 def finding(level: str, rule: str, detail: str) -> dict[str, str]:
     return {"level": level, "rule": rule, "detail": detail}
+
+
+def label_only(sentence: str) -> bool:
+    """A heading, or a label whose only leftovers are empty places in square brackets."""
+    text = str(sentence or "").strip()
+    if _HEADING.match(text):
+        return True
+    bare = _PLACE.sub("", text)
+    cut = max(bare.rfind(":"), bare.rfind("-"))
+    if cut < 0:
+        return False
+    return _LETTER.search(bare[cut + 1:]) is None
 
 
 def _numbers(text: str) -> list[tuple[str, str]]:
@@ -78,12 +101,44 @@ async def fact_check(model: Any, draft: str, sources: str, emit: Emit, *, noun: 
         emit(line("fact_check", "err", summary, "", "대조하지 못했어요"))
         raise
     flat = squash(draft)
-    found = [{"sentence": str(item.get("sentence") or ""), "problem": str(item.get("problem") or "")}
-             for item in out.get("mismatches") or [] if isinstance(item, dict)]
-    # Only sentences really in the draft count: a mismatch the checker made up is dropped.
-    found = [item for item in found if item["sentence"] and squash(item["sentence"]) in flat]
+    source_flat = squash(sources).casefold()
+    found: list[dict[str, Any]] = []
+    for item in out.get("mismatches") or []:
+        if not isinstance(item, dict):
+            continue
+        sentence = str(item.get("sentence") or "")
+        # A mismatch the checker made up is dropped. One without a claim is judged as before.
+        if not sentence or squash(sentence) not in flat:
+            continue
+        claim = str(item.get("claim") or "").strip()
+        if claim and (squash(claim) not in squash(sentence) or squash(claim).casefold() in source_flat):
+            continue
+        found.append({"sentence": sentence, "problem": str(item.get("problem") or "")})
     emit(line("fact_check", "ok", summary, "", f"맞지 않는 문장 {len(found)}개"))
     return found
+
+
+async def confirm_mismatches(model: Any, found: list[str], sources: str) -> list[str]:
+    """Sentences a second look can quote from the sources. A failed or unreadable look changes nothing."""
+    if not found:
+        return list(found)
+    try:
+        out = await single_call(model, _CONFIRM_SYSTEM, {"sentences": list(found), "sources": sources})
+        supported = out.get("supported") if isinstance(out, dict) else None
+        if not isinstance(supported, list):
+            raise ValueError("confirm answer unreadable")
+    except Exception:
+        logging.getLogger(__name__).warning("confirm mismatches failed", exc_info=True)
+        return list(found)
+    clear: set[str] = set()
+    for item in supported:
+        if not isinstance(item, dict):
+            continue
+        sentence = item.get("sentence")
+        quote = item.get("quote")
+        if isinstance(sentence, str) and isinstance(quote, str) and sentence in found and quoted_in(quote, sources):
+            clear.add(sentence)
+    return [sentence for sentence in found if sentence not in clear]
 
 
 async def fix_once(output: dict[str, Any], check: Callable[[dict[str, Any]], Awaitable[list[dict[str, Any]]]],

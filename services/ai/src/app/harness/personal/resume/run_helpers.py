@@ -28,8 +28,10 @@ from app.harness.evidence_loop.subagent import (
     mid_model,
 )
 from app.harness.evidence_loop.verify import (
+    confirm_mismatches,
     finding,
     fix_once,
+    label_only,
 )
 from app.harness.personal.resume.drafts import (
     draft_text,
@@ -260,6 +262,27 @@ async def user_sources(run: ResumeRun, current: dict[str, Any], ctx: ToolContext
     return "\n\n".join(part for part in parts if part.strip())
 
 
+async def _drop_supported(chat: Any, findings: list[dict[str, Any]], sources: str) -> list[dict[str, Any]]:
+    """Headings and empty labels are not claims. A second look drops a fact it can quote."""
+    facts = [item for item in findings if item.get("rule") == "fact_mismatch"]
+    stayed: set[str] | None = None
+    if facts and light_model(chat) is not None:
+        stayed = set(await confirm_mismatches(
+            mid_model(chat), [str(item.get("detail") or "") for item in facts], sources))
+    kept: list[dict[str, Any]] = []
+    for item in findings:
+        if item.get("rule") != "fact_mismatch":
+            kept.append(item)
+            continue
+        detail = str(item.get("detail") or "")
+        if label_only(detail):
+            continue
+        if stayed is not None and detail not in stayed:
+            continue
+        kept.append(item)
+    return kept
+
+
 async def verified_craft(run: ResumeRun, chat: Any, current: dict[str, Any], output: dict[str, Any],
                          phase: str = "craft") -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Every document body a phase writes (craft, each boost, publish) passes the same checks;
@@ -295,6 +318,7 @@ async def verified_craft(run: ResumeRun, chat: Any, current: dict[str, Any], out
     source_text = await user_sources(run, current, ctx, notes)
     output, findings = await fix_once(
         output, check, redo, lambda result: bool(str(result.get("markdown") or "").strip()))
+    findings = await _drop_supported(chat, findings, f"{source_text}\n\n{ledger_text(notes)}")
     cleaned = dict(output)
     if isinstance(cleaned.get("markdown"), str):
         cleaned["markdown"] = plain_hints(cleaned["markdown"])

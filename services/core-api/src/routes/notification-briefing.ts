@@ -64,7 +64,8 @@ const clockLabel = (value: unknown, zone: string, lang: Lang): string => {
   const hour = clock.getUTCHours();
   const minute = String(clock.getUTCMinutes()).padStart(2, "0");
   const hour12 = hour % 12 === 0 ? 12 : hour % 12;
-  return `${hour12}:${minute} ${hour < 12 ? "AM" : "PM"}`;
+  const label = `${hour12}:${minute} ${hour < 12 ? "AM" : "PM"}`;
+  return zone === SEOUL ? `${label} Korean time,` : label;
 };
 
 const localeOf = (row: Row): Lang => {
