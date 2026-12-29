@@ -14,6 +14,7 @@ _UUID = re.compile(
 _TIMESTAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})")
 _DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
 _KST_NOW = re.compile(r"지금은 .*?부터예요\.")
+_TODAY = re.compile(r'\(오늘은 "[^"]*"\)')
 
 
 def _normalize(value):
@@ -22,11 +23,14 @@ def _normalize(value):
     if isinstance(value, list):
         return [_normalize(item) for item in value]
     if isinstance(value, str):
-        return _KST_NOW.sub(
-            "<kst-now>",
-            _DATE.sub(
-                "<date>",
-                _TIMESTAMP.sub("<ts>", _UUID.sub("<uuid>", value)),
+        return _TODAY.sub(
+            "(<today>)",
+            _KST_NOW.sub(
+                "<kst-now>",
+                _DATE.sub(
+                    "<date>",
+                    _TIMESTAMP.sub("<ts>", _UUID.sub("<uuid>", value)),
+                ),
             ),
         )
     return value
