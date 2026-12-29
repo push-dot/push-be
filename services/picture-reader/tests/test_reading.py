@@ -84,8 +84,16 @@ def test_a_clean_page_is_read_and_masked(reader: Reader) -> None:
     made = [labelled(rnd, kind) for kind in KINDS]
     answer = read_picture(reader, packed(page([line for line, _ in made], 34)))
     assert set(answer["maskedKinds"]) == {
-        "RESIDENT_NUMBER", "PASSPORT", "DRIVER_LICENCE", "CARD", "CARD_CODE", "ACCOUNT", "HEALTH_INSURANCE", "SSN",
+        "RESIDENT_NUMBER", "PASSPORT", "DRIVER_LICENCE", "CARD", "CARD_CODE", "ACCOUNT", "HEALTH_INSURANCE",
     }
+
+
+def test_a_social_security_number_is_hidden(reader: Reader) -> None:
+    answer = read_picture(reader, packed(page(["SSN 536-22-8145"], 34)))
+    text = answer["text"]
+    assert "536-22-8145" not in text
+    assert stays("536-22-8145", text) is False
+    assert answer["maskedKinds"] == ["SSN"]
 
 
 def test_phone_and_dates_stay(reader: Reader) -> None:
