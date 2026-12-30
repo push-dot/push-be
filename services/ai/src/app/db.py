@@ -340,6 +340,14 @@ def pg_transport() -> str:
     return "tcp"
 
 
+async def _keep_session(_conn: Any) -> None:
+    # Nothing in this service leaves something in a session (every SET is LOCAL,
+    # every advisory lock belongs to its transaction, no LISTEN, no temporary table).
+    # asyncpg rolls back an open transaction in Connection._reset before it calls this,
+    # so the extra reset query is not sent.
+    return None
+
+
 async def create_pool(database_url: str) -> Any:
     driver = database_driver(database_url)
     if driver == "neon":
@@ -355,6 +363,7 @@ async def create_pool(database_url: str) -> Any:
     return await asyncpg.create_pool(
         url,
         init=_init_conn,
+        reset=_keep_session,
         min_size=cfg["min_size"],
         max_size=cfg["max_size"],
         max_inactive_connection_lifetime=POOL_IDLE_S,
