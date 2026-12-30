@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import ctypes
 import json
 import logging
 import time
@@ -14,6 +15,21 @@ logger = logging.getLogger("app.queue.worker")
 
 LOAD_EVERY_S = 15
 CGROUP = Path("/sys/fs/cgroup")
+
+
+def _find_malloc_trim() -> Callable[[int], int] | None:
+    try:
+        return ctypes.CDLL(None).malloc_trim
+    except (AttributeError, OSError):
+        return None
+
+
+_MALLOC_TRIM = _find_malloc_trim()
+
+
+def give_back_memory() -> None:
+    if _MALLOC_TRIM is not None:
+        _MALLOC_TRIM(0)
 
 
 def _container_load() -> tuple[float, int, int | None] | None:
@@ -32,6 +48,8 @@ async def load_loop(jobs: Callable[[], int]) -> None:
     while True:
         await asyncio.sleep(LOAD_EVERY_S)
         last = log_load(last, jobs())
+        # The C library keeps freed memory, and the container's limit counts it.
+        give_back_memory()
 
 
 def log_load(last: tuple[float, float] | None, jobs: int) -> tuple[float, float] | None:
