@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
 from pydantic import BaseModel, Field
 
+from app.domain.periods import right_lengths, right_lengths_in
 from app.framework.models import _content
 from app.framework.untrusted import DATA_RULE, as_data, strip_exfil
 from app.harness.evidence_loop.budget import Budget
@@ -37,6 +38,7 @@ from app.harness.tools import (
     emit,
     to_structured_tool,
 )
+from app.harness.turn_zone import today, today_note
 
 EXPLORE_NOTE = (Path(__file__).with_name("explore.md")).read_text(encoding="utf-8")
 _KEEP_ROUNDS = 2
@@ -161,6 +163,7 @@ class _Run:
         self.new_ask = False
         self.late: list[str] = []
         self.failed: list[str] = []
+        self.given = ""
 
     def _text_for(self, kind: str, source: str) -> str:
         """Only the named source backs a quote; a résumé fact may also come from any attachment."""
@@ -185,7 +188,11 @@ class _Run:
                 return {"error": "ASK_NEEDS_OPTIONS"}
             self.asked = True
             self.new_ask = True
-            self.notes["ask"] = {"question": args.claim, "options": options}
+            day = today()
+            self.notes["ask"] = {
+                "question": right_lengths(args.claim, day, self.given),
+                "options": [right_lengths(option, day, self.given) for option in options],
+            }
             return {"ok": True}
         item = add_evidence(self.notes, args.kind, args.source, args.quote, args.claim,
                             text=self._text_for(args.kind, args.source))
@@ -305,6 +312,15 @@ async def prefetch(state: dict[str, Any], *, read: Callable[..., Any] | None = N
     }
 
 
+def _person_text(payload: dict[str, Any]) -> str:
+    """The resume and the attachments the person gave, so their own finished lengths stay."""
+    parts = [str(payload.get("resume_text") or "")]
+    for item in payload.get("attachments") or []:
+        if isinstance(item, dict):
+            parts.append(str(item.get("text") or ""))
+    return "\n".join(part for part in parts if part)
+
+
 def _parse_text(text: str) -> dict[str, Any]:
     text = (text or "").strip()
     if text.startswith("```"):
@@ -364,19 +380,22 @@ async def run_explore(model: Any, state: dict[str, Any], ctx: ToolContext, *, bu
                   "read": notes["read"], "steer": notes["steer"]},
         "budget": {"rounds": budget.rounds, "tool_calls": budget.tool_calls, "repo_agents": budget.repo_agents},
     })
+    run.given = _person_text(payload)
+    raw = json.dumps(payload, ensure_ascii=False)
     messages: list[Any] = [
         SystemMessage(content=system + "\n\n" + EXPLORE_NOTE
                       + "\n\n결과는 JSON 객체 하나로만 답하고, 사용자에게 보여줄 한두 문장은 message 키에 넣는다."
                       + "\n\n" + DATA_RULE
-                      + phase_note()),
-        HumanMessage(content=as_data(json.dumps(payload, ensure_ascii=False), "resume_state", None)),
+                      + phase_note()
+                      + today_note(raw)),
+        HumanMessage(content=as_data(raw, "resume_state", None)),
     ]
     bound = [to_structured_tool(spec) for spec in specs.values()] + [to_structured_tool(NOTE_SPEC)]
     if agent is not None and budget.repo_agents:
         bound.append(to_structured_tool(GITHUB_AGENT_SPEC))
     started = time.monotonic()
     rounds, tool_rounds, warned = 0, [], False
-    seen = json.dumps(payload, ensure_ascii=False)
+    seen = raw
     while True:
         load = _over(run, rounds, started, used_tokens() if used_tokens else 0)
         if not hasattr(model, "bind_tools"):
@@ -438,4 +457,5 @@ async def run_explore(model: Any, state: dict[str, Any], ctx: ToolContext, *, bu
     if verified:
         output["evidence_ids"] = verified
     await save_notes(ctx, notes)
-    return output
+    fixed = right_lengths_in(output, today(), run.given)
+    return fixed if isinstance(fixed, dict) else output

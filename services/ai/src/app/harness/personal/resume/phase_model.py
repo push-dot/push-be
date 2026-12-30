@@ -19,6 +19,7 @@ from pydantic import (
     ValidationError,
 )
 
+from app.domain.periods import right_lengths_in
 from app.framework.models import (
     _content,
 )
@@ -78,6 +79,7 @@ from app.harness.tools import (
 from app.harness.turn import (
     _CAP,
 )
+from app.harness.turn_zone import today, today_note
 
 if TYPE_CHECKING:
     from app.db import DB
@@ -361,20 +363,37 @@ async def _phase_context(phase: str, state: dict[str, Any], ctx: ToolContext) ->
     return context
 
 
+def _with_lengths(value: dict[str, Any], state: dict[str, Any], context: dict[str, Any]) -> dict[str, Any]:
+    raw = state.get("inputs")
+    inputs: dict[str, Any] = raw if isinstance(raw, dict) else {}
+    steer = inputs.get("steer")
+    if isinstance(steer, list):
+        words = "\n".join(str(item) for item in steer)
+    elif steer:
+        words = str(steer)
+    else:
+        words = ""
+    resume_text = context.get("resume_text")
+    said = f"{resume_text if isinstance(resume_text, str) else ''}\n{words}"
+    fixed = right_lengths_in(value, today(), said)
+    return fixed if isinstance(fixed, dict) else value
+
+
 async def _output(model: Any, phase: str, state: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     if model is None:
-        return {"summary": phase}
+        return _with_lengths({"summary": phase}, state, {})
     context = await _phase_context(phase, state, ctx)
     prompt = phase_instructions(phase, state)
+    raw = json.dumps(context, ensure_ascii=False)
     messages = [
         SystemMessage(
             content=prompt
             + "\n\n결과는 JSON 객체 하나로만 답하고, 사용자에게 보여줄 한두 문장은 message 키에 넣는다."
             + "\n\n" + DATA_RULE
             + phase_note(state.get("inputs"))
+            + today_note(raw)
         ),
-        HumanMessage(
-            content=as_data(json.dumps(context, ensure_ascii=False), "resume_state", None)),
+        HumanMessage(content=as_data(raw, "resume_state", None)),
     ]
     used = 0
     retried = False
@@ -386,7 +405,7 @@ async def _output(model: Any, phase: str, state: dict[str, Any], ctx: ToolContex
                 retried = True
                 messages = [*messages, _as_ai(reply), HumanMessage(content=_OBJECT_ONLY)]
                 continue
-            return parsed if parsed is not None else {"summary": phase}
+            return _with_lengths(parsed if parsed is not None else {"summary": phase}, state, context)
         reply = await model.bind_tools(
             [to_structured_tool(tool) for tool in _READ_TOOLS.values()],
         ).ainvoke(messages)
@@ -397,7 +416,7 @@ async def _output(model: Any, phase: str, state: dict[str, Any], ctx: ToolContex
                 retried = True
                 messages = [*messages, _as_ai(reply), HumanMessage(content=_OBJECT_ONLY)]
                 continue
-            return parsed if parsed is not None else {"summary": phase}
+            return _with_lengths(parsed if parsed is not None else {"summary": phase}, state, context)
         messages.append(reply)
         for call in calls:
             result = await _read_tool(call, ctx) if used < _CAP else {"error": "도구 호출 한도"}
