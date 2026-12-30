@@ -114,11 +114,7 @@ class Reader:
                         await asyncio.wait_for(self._job_done.wait(), left)
                     continue
                 found = await self.next_messages()
-                if self._stop.is_set():
-                    return
                 for msg in found:
-                    if self._stop.is_set():
-                        return
                     self._start(msg)
                 redis_failures = 0
             except asyncio.CancelledError:
@@ -151,6 +147,8 @@ class Reader:
         active = [queue for queue in self.queues if queue not in paused]
         count = max(1, min(READ_AT_ONCE, self._free()))
         for queue in self._read_order(active):
+            if self._stop.is_set():
+                return []
             found = await self.queue.read(self.group, self.consumer, [queue], count, 0)
             if found:
                 for msg in found:
@@ -165,6 +163,8 @@ class Reader:
             return []
         # A multi-stream read can return one message per stream; all are ours now.
         # One read of at most READ_AT_ONCE plus one claim of at most 32 can overlap.
+        if self._stop.is_set():
+            return []
         found = await self.queue.read(self.group, self.consumer, active, 1, self.block_ms)
         for msg in found:
             self._note(msg.queue)
@@ -183,6 +183,8 @@ class Reader:
         idle = self.min_idle_ms if min_idle_ms is None else min_idle_ms
         taken = 0
         for queue in self.queues:
+            if self._stop.is_set():
+                return taken
             room = min(32, self._free())
             if room <= 0:
                 break
@@ -190,8 +192,6 @@ class Reader:
                 queue, self.group, self.consumer, idle, count=room)
             claimed_full = False
             for msg in messages:
-                if self._stop.is_set():
-                    return taken
                 # Already claimed: start it even when the reader has filled every place.
                 if self._free() <= 0:
                     claimed_full = True

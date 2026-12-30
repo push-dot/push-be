@@ -132,8 +132,8 @@ class Worker(Reader, ProviderHold):
             await self._stop.wait()
             clock = asyncio.get_running_loop().time
             until = clock() + self.drain_s
-            # The reader ends within block_ms. Jobs already started get the rest of the same drain.
-            await asyncio.wait({reader}, timeout=self.drain_s)
+            # The reader and its care pass end within block_ms. Jobs already started get the rest of the same drain.
+            await asyncio.wait({task for task in (reader, self._care) if task is not None}, timeout=self.drain_s)
             if self._jobs:
                 await asyncio.wait(set(self._jobs), timeout=max(0.0, until - clock()))
             if saves := running(MEMORY_SAVE):

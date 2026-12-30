@@ -1024,7 +1024,7 @@ async def test_a_waiting_probe_does_not_hold_the_job_and_starts_once():
     db.jobs[FIRST] = queued(FIRST)
     held = asyncio.Event()
     passes = 0
-    box = worker(redis, db, {"chat": handler}, queues=["q:chat"], block_ms=20)
+    box = worker(redis, db, {"chat": handler}, queues=["q:chat"], block_ms=20, drain_s=0.05)
 
     async def probe() -> None:
         nonlocal passes
@@ -1263,3 +1263,60 @@ async def test_a_stale_message_is_still_taken_over():
     box.next_messages = next_messages
     await asyncio.wait_for(box._loop(), 2)
     assert db.jobs[FIRST]["status"] == "DONE"
+
+
+@pytest.mark.asyncio
+async def test_a_message_already_read_starts_when_stop_lands():
+    redis = FakeRedis(decode_responses=True)
+    db = MemoryJobs()
+    db.jobs[FIRST] = queued(FIRST)
+    calls = []
+
+    async def once(ctx):
+        calls.append(ctx.job["id"])
+        return await handler(ctx)
+
+    box = worker(redis, db, {"chat": once}, queues=["q:chat"])
+    await box.queue.add("q:chat", FIRST)
+    real_read = box.queue.read
+
+    async def read(group, consumer, queues, count, block_ms):
+        found = await real_read(group, consumer, queues, count, block_ms)
+        if found:
+            box.stop()
+        return found
+
+    box.queue.read = read
+    await asyncio.wait_for(box.run_forever(), 2)
+    assert calls == [FIRST]
+    assert db.jobs[FIRST]["status"] == "DONE"
+    assert (await redis.xpending("q:chat", "ai"))["pending"] == 0
+
+
+@pytest.mark.asyncio
+async def test_a_message_already_claimed_starts_when_stop_lands():
+    redis = FakeRedis(decode_responses=True)
+    db = MemoryJobs()
+    db.jobs[FIRST] = queued(FIRST)
+    calls = []
+
+    async def once(ctx):
+        calls.append(ctx.job["id"])
+        return await handler(ctx)
+
+    box = worker(redis, db, {"chat": once}, queues=["q:chat"], block_ms=50, min_idle_ms=0)
+    await box.queue.add("q:chat", FIRST)
+    await box.queue.read("ai", "dead-worker", ["q:chat"], 1, 0)
+    real_claim = box.queue.claim_stale
+
+    async def claim_stale(queue, group, consumer, min_idle_ms, count=32):
+        found = await real_claim(queue, group, consumer, min_idle_ms, count)
+        if found:
+            box.stop()
+        return found
+
+    box.queue.claim_stale = claim_stale
+    await asyncio.wait_for(box.run_forever(), 2)
+    assert calls == [FIRST]
+    assert db.jobs[FIRST]["status"] == "DONE"
+    assert (await redis.xpending("q:chat", "ai"))["pending"] == 0
