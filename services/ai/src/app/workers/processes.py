@@ -89,7 +89,7 @@ def _run(module: str, count: int) -> int:
                 if code is None:
                     continue
                 # Not started again. A clean exit would leave the container up, so it becomes 1.
-                blame = code if code != 0 else 1
+                blame = _exit_code(code)
                 _signal_all(children, signal.SIGTERM)
                 forwarded = True
                 break
@@ -101,8 +101,15 @@ def _run(module: str, count: int) -> int:
     for child in children:
         code = child.returncode
         if code not in (None, 0):
-            return code
+            return _exit_code(code)
     return 1
+
+
+def _exit_code(code: int) -> int:
+    """A child ended by signal n reports 128 + n. A clean exit becomes 1."""
+    if code < 0:
+        return 128 + (-code)
+    return code or 1
 
 
 if __name__ == "__main__":

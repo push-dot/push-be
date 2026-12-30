@@ -15,13 +15,14 @@ import os
 import tempfile
 import time
 from pathlib import Path
+from uuid import uuid4
 
 _log = logging.getLogger(__name__)
 
 # Tests point this at their own folder. The running service keeps the default.
 ROOT = Path(tempfile.gettempdir()) / "push-summaries"
 
-_making: set[str] = set()
+_tokens: dict[str, str] = {}
 _swept_at = 0.0
 _SWEEP_EVERY = 10 * 60
 _KEEP_FOR = 24 * 60 * 60
@@ -41,10 +42,11 @@ def _ensure() -> Path:
     return ROOT
 
 
-def _create(path: Path) -> None:
+def _create(path: Path, token: str) -> None:
     fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     try:
         os.fchmod(fd, 0o600)
+        os.write(fd, token.encode())
     finally:
         os.close(fd)
 
@@ -55,26 +57,26 @@ def _busy_limit() -> float:
     return SUMMARY_DEADLINE_SECONDS * 2 + 30
 
 
-def _made(path: Path) -> bool:
+def _made(path: Path, token: str) -> bool:
     try:
-        _create(path)
+        _create(path, token)
     except FileExistsError:
         return False
     return True
 
 
-def _claim(path: Path) -> bool:
+def _claim(path: Path, token: str) -> bool:
     """True when this process owns the busy file. An old one belonged to a process that died."""
-    if _made(path):
+    if _made(path, token):
         return True
     try:
         age = time.time() - path.stat().st_mtime
     except FileNotFoundError:
-        return _made(path)
+        return _made(path, token)
     if age < _busy_limit():
         return False
     path.unlink(missing_ok=True)
-    return _made(path)
+    return _made(path, token)
 
 
 def _sweep(directory: Path) -> None:
@@ -153,17 +155,15 @@ def take_ready(thread: str) -> tuple[list[str], str, str] | None:
 
 
 def begin(thread: str) -> bool:
+    token = f"{os.getpid()} {uuid4()}"
     try:
         directory = _ensure()
-        if not _claim(directory / f"{_digest(thread)}.busy"):
+        if not _claim(directory / f"{_digest(thread)}.busy", token):
             return False
     except OSError:
         _warn()
-        if thread in _making:
-            return False
-        _making.add(thread)
-        return True
-    _making.add(thread)
+        return False
+    _tokens[thread] = token
     try:
         _sweep(directory)
     except OSError:
@@ -172,9 +172,21 @@ def begin(thread: str) -> bool:
 
 
 def end(thread: str) -> None:
-    _making.discard(thread)
+    token = _tokens.pop(thread, None)
+    if token is None:
+        return
+    path = ROOT / f"{_digest(thread)}.busy"
     try:
-        (ROOT / f"{_digest(thread)}.busy").unlink(missing_ok=True)
+        held = path.read_text()
+    except FileNotFoundError:
+        return
+    except OSError:
+        _warn()
+        return
+    if held != token:
+        return
+    try:
+        path.unlink()
     except OSError:
         _warn()
 

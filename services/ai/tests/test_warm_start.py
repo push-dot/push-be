@@ -97,7 +97,7 @@ def test_quiet_gc_freezes_long_lived_objects_and_puts_them_back():
     try:
         ai_worker_main.quiet_gc()
         assert gc.get_freeze_count() > 0
-        assert gc.get_threshold() == (50_000, 20, 20)
+        assert gc.get_threshold() == (10_000, 10, 5)
     finally:
         gc.unfreeze()
         gc.set_threshold(*before)

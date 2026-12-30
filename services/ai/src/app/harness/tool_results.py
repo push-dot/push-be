@@ -35,7 +35,7 @@ _OLD_SHORTENED_RE = re.compile(
 _ORIGINALS: OrderedDict[str, str] = OrderedDict()
 
 
-_MAX_ORIGINALS = 128
+_MAX_ORIGINALS = 1024
 
 
 def _remember_original(call_id: object, text: str) -> None:

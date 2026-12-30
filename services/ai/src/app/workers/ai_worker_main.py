@@ -29,11 +29,11 @@ async def build_chat(svc: ConversationService) -> None:
 
 
 def quiet_gc() -> None:
-    # What lives as long as the process is not looked at again;
-    # a turn makes many short-lived objects.
+    # What lives as long as the process is not looked at again.
+    # The collector must run often, because the clean-up is short only while little garbage waits.
     gc.collect()
     gc.freeze()
-    gc.set_threshold(50_000, 20, 20)
+    gc.set_threshold(10_000, 10, 5)
 
 
 async def serve_api(app: FastAPI, worker: Worker) -> None:

@@ -231,14 +231,14 @@ class _Slow:
 @pytest.fixture(autouse=True)
 def own_summary_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(summary_handover, "ROOT", tmp_path / "summaries")
-    summary_handover._making.clear()
+    summary_handover._tokens.clear()
     summary_handover._swept_at = 0.0
     memory._inflight.clear()
 
 
 def _clear_state() -> None:
     memory._inflight.clear()
-    summary_handover._making.clear()
+    summary_handover._tokens.clear()
     folder = summary_handover.ROOT
     if folder.is_dir():
         for child in folder.iterdir():

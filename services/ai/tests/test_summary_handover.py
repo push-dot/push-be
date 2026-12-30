@@ -38,7 +38,7 @@ elif op == "begin":
 def folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     root = tmp_path / "push-summaries"
     monkeypatch.setattr(summary_handover, "ROOT", root)
-    summary_handover._making.clear()
+    summary_handover._tokens.clear()
     summary_handover._swept_at = 0.0
     memory._inflight.clear()
     return root
@@ -118,8 +118,18 @@ def test_a_busy_file_that_vanishes_is_claimed(folder: Path, monkeypatch: pytest.
         return real(self, *args, **kwargs)
 
     monkeypatch.setattr(Path, "stat", vanish)
-    assert summary_handover._claim(path) is True
+    assert summary_handover._claim(path, "1 token") is True
     assert os.path.exists(path)
+
+
+def test_end_removes_only_its_own_busy_file(folder: Path) -> None:
+    assert summary_handover.begin("chat-1") is True
+    summary_handover.end("chat-1")
+    assert list(folder.glob("*.busy")) == []
+    assert summary_handover.begin("chat-1") is True
+    next(folder.glob("*.busy")).write_text("other")
+    summary_handover.end("chat-1")
+    assert list(folder.glob("*.busy"))
 
 
 def test_an_old_busy_file_is_taken_over(folder: Path) -> None:

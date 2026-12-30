@@ -49,6 +49,8 @@ if die is None:
 if number == die:
     time.sleep(float(os.environ.get("KID_DELAY", "0.4")))
     dump()
+    if os.environ.get("KID_SIGNAL"):
+        os.kill(os.getpid(), int(os.environ["KID_SIGNAL"]))
     raise SystemExit(int(os.environ.get("KID_CODE", "0")))
 dump()
 time.sleep(30)
@@ -183,6 +185,14 @@ def test_a_child_that_exits_3_stops_the_other(tmp_path: Path) -> None:
     finally:
         _stop(proc)
     assert second["signal"] == signal.SIGTERM
+
+
+def test_a_child_ended_by_sigkill_exits_137(tmp_path: Path) -> None:
+    proc = _start(tmp_path, WORKER_PROCESSES="2", KID_DIE="1", KID_SIGNAL=str(signal.SIGKILL), KID_DELAY="0.2")
+    try:
+        assert proc.wait(timeout=5) == 128 + signal.SIGKILL
+    finally:
+        _stop(proc)
 
 
 def test_a_child_that_exits_0_unasked_makes_the_parent_exit_1(tmp_path: Path) -> None:
