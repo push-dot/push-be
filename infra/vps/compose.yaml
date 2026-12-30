@@ -279,10 +279,11 @@ services:
       retries: 3
 
   # The consumer Bot. Runs the queue worker (q:chat:priority, q:chat, q:document) and, with
-  # SERVE_API=1, the temporary ai-api routes in one process.
+  # SERVE_API=1, the temporary ai-api routes. WORKER_PROCESSES above 1 starts that many
+  # processes in this container; only the first opens port 8080.
   push-bot:
     <<: *bot-image
-    command: ["python", "-m", "push_bot.worker"]
+    command: ["python", "-m", "app.workers.processes", "push_bot.worker"]
     stop_grace_period: 30s
     cpu_shares: 8192
     mem_limit: 1280m
@@ -291,6 +292,7 @@ services:
       <<: *ai-env
       SERVE_API: "1"
       QUEUE_GROUP: ai
+      WORKER_PROCESSES: ${WORKER_PROCESSES:-1}
       QUEUE_CONCURRENCY: ${AI_WORKER_CONCURRENCY:-96}
       # One pool slot per concurrent job; an explicit DB_POOL_MAX_SIZE below the concurrency would starve jobs.
       DB_POOL_MAX_SIZE: ${DB_POOL_MAX_SIZE:-${AI_WORKER_CONCURRENCY:-96}}
