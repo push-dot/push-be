@@ -43,6 +43,7 @@ LOG_FIELDS = ("docIds", "promptHash", "tokensIn", "tokensOut")
 LOCK_BUSY_MIN_S = 2.0
 LOCK_BUSY_MAX_S = 5.0
 REDIS_SOCKET_TIMEOUT_S = 10
+CARE_EVERY_S = 1.0
 
 
 type Renew = Callable[[], Awaitable[object]]
@@ -118,6 +119,7 @@ class Worker(ProviderHold):
         self._passed = 0
         self._running = 0
         self._stop = asyncio.Event()
+        self._care_at = 0.0
 
     async def run_forever(self) -> None:
         tasks = [spawn(self._loop(), name="worker.loop") for _ in range(self.concurrency)]
@@ -152,8 +154,13 @@ class Worker(ProviderHold):
         redis_failures = 0
         while not self._stop.is_set():
             try:
-                await self._probe_circuit()
-                await self.reclaim()
+                # One slot does this for every slot. The assignment is before the first await,
+                # so a second slot cannot enter the same window.
+                now = asyncio.get_running_loop().time()
+                if now >= self._care_at:
+                    self._care_at = now + CARE_EVERY_S
+                    await self._probe_circuit()
+                    await self.reclaim()
                 for msg in await self.next_messages():
                     await self.process(msg)
                 redis_failures = 0

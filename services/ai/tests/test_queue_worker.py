@@ -13,7 +13,7 @@ from app.claimctx import LostClaim
 from app.queue.fairness import SLOT_STALE_S, try_slot
 from app.queue.load_log import log_load
 from app.queue.streams import StreamQueue
-from app.queue.worker import REDIS_SOCKET_TIMEOUT_S, JobContext, Worker
+from app.queue.worker import CARE_EVERY_S, REDIS_SOCKET_TIMEOUT_S, JobContext, Worker
 from tests.queue_redis import GroupCheckedRedis as FakeRedis
 
 NOW = datetime(2026, 10, 22, 12, 0, tzinfo=UTC)
@@ -113,7 +113,7 @@ def queued(id_, queue="q:chat", conversation_id=None, user_id=USER):
     }
 
 
-def worker(redis, db, handlers, queues=None, **kwargs):
+def worker(redis, db, handlers, queues=None, *, concurrency=1, **kwargs):
     return Worker(
         StreamQueue(redis),
         db,
@@ -121,7 +121,7 @@ def worker(redis, db, handlers, queues=None, **kwargs):
         "worker-a",
         queues or ["q:chat:priority", "q:chat", "q:document"],
         handlers,
-        1,
+        concurrency,
         now=lambda: NOW,
         **kwargs,
     )
@@ -337,9 +337,9 @@ async def test_loop_survives_a_transient_error(monkeypatch):
 
     box.next_messages = yielding_next
     monkeypatch.setattr("app.queue.worker.asyncio.sleep", _no_sleep)
-    box.min_idle_ms = 0  # the failed message is reclaimed on the next pass
+    box.min_idle_ms = 0  # reclaimed on the next care, at most CARE_EVERY_S later
     loop = asyncio.create_task(box._loop())
-    for _ in range(50):
+    for _ in range(200):
         if db.jobs[FIRST]["status"] == "DONE":
             break
         await _REAL_SLEEP(0.01)
@@ -940,3 +940,102 @@ async def test_a_stopped_consumer_leaves_its_entry_unless_a_message_is_still_pen
     assert [c["name"] for c in await redis.xinfo_consumers("q:chat", "ai")] == ["busy"]
     # The kept message is taken back by another consumer as before.
     assert len(await stream.claim_stale("q:chat", "ai", "next", 0)) == 1
+
+
+def _watch_care(box):
+    claims = []
+    rounds = []
+    real_claim = box.queue.claim_stale
+    real_probe = box._probe_circuit
+
+    async def claim(queue, group, consumer, min_idle_ms):
+        claims.append(queue)
+        return await real_claim(queue, group, consumer, min_idle_ms)
+
+    async def probe():
+        rounds.append(1)
+        await real_probe()
+
+    box.queue.claim_stale = claim
+    box._probe_circuit = probe
+    real_next = box.next_messages
+
+    async def next_messages():
+        found = await real_next()
+        await asyncio.sleep(0)
+        return found
+
+    box.next_messages = next_messages
+    return claims, rounds
+
+
+async def _stop_loops(box, tasks):
+    box.stop()
+    for task in tasks:
+        task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_twenty_idle_slots_probe_and_reclaim_once():
+    redis = FakeRedis(decode_responses=True)
+    seen = []
+
+    async def probe(provider):
+        seen.append(provider)
+        return False
+
+    box = worker(redis, MemoryJobs(), {"chat": handler}, concurrency=20, block_ms=0, probe=probe)
+    claims, rounds = _watch_care(box)
+    await redis.set("circuit:provider:openai:open", "1")
+    tasks = [asyncio.create_task(box._loop()) for _ in range(20)]
+    await asyncio.sleep(0.5)
+    await _stop_loops(box, tasks)
+    assert claims == ["q:chat:priority", "q:chat", "q:document"]
+    assert rounds == [1]
+    assert seen == ["openai"]
+
+
+@pytest.mark.asyncio
+async def test_one_slot_probes_and_reclaims_again_after_the_interval():
+    redis = FakeRedis(decode_responses=True)
+    box = worker(redis, MemoryJobs(), {"chat": handler}, block_ms=0, probe=lambda _provider: _false())
+    claims, rounds = _watch_care(box)
+    await redis.set("circuit:provider:openai:open", "1")
+    started = asyncio.get_running_loop().time()
+    task = asyncio.create_task(box._loop())
+    for _ in range(40):
+        if len(rounds) >= 2 and claims.count("q:document") >= 2:
+            break
+        await asyncio.sleep(0.05)
+    elapsed = asyncio.get_running_loop().time() - started
+    await _stop_loops(box, [task])
+    assert elapsed >= CARE_EVERY_S
+    assert rounds == [1, 1]
+    assert claims == ["q:chat:priority", "q:chat", "q:document"] * 2
+
+
+async def _false():
+    return False
+
+
+@pytest.mark.asyncio
+async def test_a_stale_message_is_still_taken_over():
+    redis = FakeRedis(decode_responses=True)
+    db = MemoryJobs()
+    db.jobs[FIRST] = queued(FIRST)
+    box = worker(redis, db, {"chat": handler}, block_ms=0, min_idle_ms=0)
+    await box.queue.add("q:chat", FIRST)
+    await box.queue.read("ai", "dead-worker", ["q:chat"], 1, 0)
+    real_next = box.next_messages
+
+    async def next_messages():
+        found = await real_next()
+        if db.jobs[FIRST]["status"] == "DONE":
+            box.stop()
+        await asyncio.sleep(0)
+        return found
+
+    box.next_messages = next_messages
+    await asyncio.wait_for(box._loop(), 2)
+    assert db.jobs[FIRST]["status"] == "DONE"
