@@ -5,12 +5,12 @@ from functools import partial
 from typing import TYPE_CHECKING, Annotated, Any, Final
 
 from langgraph.graph import END, START, StateGraph
-from langgraph.graph.message import add_messages
 from langgraph.types import Command
 from typing_extensions import TypedDict
 
 from app.harness import agent_node, resume_nodes, tools_node
 from app.harness.graph_deps import GraphDeps
+from app.harness.message_merge import merge_messages
 from app.harness.personal.tool_core import CARD_LABEL
 from app.harness.policy import (
     Tier,
@@ -35,7 +35,7 @@ RECURSION_LIMIT: Final = 2 * _CAP + 4
 
 
 class HarnessState(TypedDict, total=False):
-    messages: Annotated[list[Any], add_messages]
+    messages: Annotated[list[Any], merge_messages]
     user_id: str
     company_id: str | None
     conversation_id: str
