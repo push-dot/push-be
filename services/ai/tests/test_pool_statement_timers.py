@@ -7,7 +7,6 @@ import sys
 import weakref
 from types import SimpleNamespace
 
-import asyncpg.connection
 import pytest
 
 from app.db import create_pool
@@ -37,9 +36,9 @@ async def test_create_pool_sets_statement_lifetime_to_zero(monkeypatch):
     assert captured["kwargs"]["max_cached_statement_lifetime"] == 0
 
 
-def _timer_keeps_turn(max_lifetime: float) -> bool:
+def _timer_keeps_turn(connection, max_lifetime: float) -> bool:
     loop = asyncio.new_event_loop()
-    cache = asyncpg.connection._StatementCache(
+    cache = connection._StatementCache(
         loop=loop,
         max_size=10,
         on_remove=lambda _statement: None,
@@ -52,7 +51,7 @@ def _timer_keeps_turn(max_lifetime: float) -> bool:
         loop.close()
 
 
-def _put_then_drop(cache: asyncpg.connection._StatementCache) -> bool:
+def _put_then_drop(cache) -> bool:
     turn: contextvars.ContextVar[_Turn | None] = contextvars.ContextVar("turn")
     held = _Turn()
     ref = weakref.ref(held)
@@ -70,5 +69,6 @@ def _put_then_drop(cache: asyncpg.connection._StatementCache) -> bool:
 
 
 def test_statement_lifetime_timer_keeps_the_turn():
-    assert _timer_keeps_turn(0) is False
-    assert _timer_keeps_turn(300) is True
+    connection = pytest.importorskip("asyncpg.connection")
+    assert _timer_keeps_turn(connection, 0) is False
+    assert _timer_keeps_turn(connection, 300) is True
