@@ -106,13 +106,13 @@ http:
         customResponseHeaders:
           Server: ""
           X-Powered-By: ""
-    # Per client IP. Callers are Cloudflare Workers, which share egress IPs, so the limit
-    # is set to stop a single-source flood, not to meter users (the gateway does that).
+    # Callers share addresses, so this value must hold for everybody together.
+    # The gateway counts single users.
     rate-limit:
       rateLimit:
-        average: 50
+        average: 200
         period: 1s
-        burst: 100
+        burst: 400
 
 tls:
   options:

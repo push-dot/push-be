@@ -15,7 +15,7 @@
 | 공개 포트 | 인바운드는 22, 80, 443만 연다. 80/443은 compose 안의 Traefik만 받는다. 컨테이너에서 호스트로 새 연결을 열 수 없다 | `bin/push-firewall` |
 | 이그레스 | 호스트와 컨테이너 모두 SMTP(25, 465, 587, 2525), RFC1918·CGNAT·link-local(클라우드 메타데이터)로 나가는 연결을 버린다. 새 TCP 연결은 컨테이너 IP당 초당 20개(버스트 200), 호스트 전체 초당 30개(버스트 300)로 제한한다. 버린 패킷은 `push-fw-` 접두어로 커널 로그에 남는다 | `bin/push-firewall` |
 | 방화벽 유지 | `push-firewall.service`가 부팅할 때마다 Docker보다 먼저 규칙을 만든다. `docker.service`는 이 유닛이 성공해야 시작한다 | `harden.sh` |
-| 프록시 | Traefik v3, file provider만 쓴다(docker.sock 없음). Let's Encrypt TLS, HSTS 등 보안 헤더, 출처 IP당 초당 50요청(버스트 100) 제한, TLS 1.2 이상 | `traefik/` |
+| 프록시 | Traefik v3, file provider만 쓴다(docker.sock 없음). Let's Encrypt TLS, HSTS 등 보안 헤더, 호출자가 주소를 함께 쓰므로 모두 합쳐 초당 200요청(버스트 400) 제한. 한 명은 게이트웨이가 센다. TLS 1.2 이상 | `traefik/` |
 | 컨테이너 | 이미지는 모두 다이제스트로 고정한다. 모두 non-root, `read_only`, `cap_drop: [ALL]`, `no-new-privileges`, `pids_limit`, 메모리 한도. host 네트워크·docker.sock·privileged 없음. Redis는 비밀번호를 쓰고 내부 네트워크에만 있다 | `compose.yaml` |
 | compose 검사 | 렌더한 설정에 docker.sock, `use_api_socket`, privileged, host 네임스페이스·네트워크, 쓰기 가능한 bind, 호스트 경로를 가리키는 볼륨(`driver_opts`), root 사용자(`root:root` 포함), 빌드의 host 네트워크·privileged·entitlements, 다이제스트 없는 이미지, 프록시 외 포트, Dokploy가 있으면 거부한다. CI와 VPS 배포 직전에 모두 돌린다. VPS 사본은 root 소유라 커밋으로 바꿀 수 없다 | `bin/check-compose` |
 | SSH | root 로그인과 비밀번호 로그인을 끈다. `deploy`만 들어올 수 있다. 키 파일은 root 소유 `/etc/ssh/authorized_keys/deploy`라서 `deploy` 셸로 키를 추가할 수 없다. CI 키는 `push-deploy` 강제 명령에 묶여 셸을 얻지 못한다. 포워딩을 모두 끄고 지원되는 강한 KEX·암호·MAC만 남긴다 | `harden.sh`, `bin/push-deploy` |
