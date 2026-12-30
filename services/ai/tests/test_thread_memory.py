@@ -232,7 +232,7 @@ class _Slow:
 def own_summary_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(summary_handover, "ROOT", tmp_path / "summaries")
     summary_handover._tokens.clear()
-    summary_handover._swept_at = 0.0
+    summary_handover._swept_at = float("-inf")
     memory._inflight.clear()
 
 

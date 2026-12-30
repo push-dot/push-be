@@ -23,7 +23,7 @@ _log = logging.getLogger(__name__)
 ROOT = Path(tempfile.gettempdir()) / "push-summaries"
 
 _tokens: dict[str, str] = {}
-_swept_at = 0.0
+_swept_at = float("-inf")
 _SWEEP_EVERY = 10 * 60
 _KEEP_FOR = 24 * 60 * 60
 

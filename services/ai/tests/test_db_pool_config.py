@@ -134,7 +134,7 @@ async def test_the_pool_skips_the_session_reset_query(monkeypatch):
         captured.update(kwargs)
         return object()
 
-    import asyncpg
+    asyncpg = pytest.importorskip("asyncpg")
 
     monkeypatch.setattr(asyncpg, "create_pool", fake_pool)
     monkeypatch.delenv("DB_DRIVER", raising=False)

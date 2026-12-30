@@ -39,7 +39,7 @@ def folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     root = tmp_path / "push-summaries"
     monkeypatch.setattr(summary_handover, "ROOT", root)
     summary_handover._tokens.clear()
-    summary_handover._swept_at = 0.0
+    summary_handover._swept_at = float("-inf")
     memory._inflight.clear()
     return root
 
@@ -171,7 +171,7 @@ def test_files_older_than_a_day_are_deleted_when_a_summary_starts(folder: Path) 
     os.chmod(old, 0o600)
     ago = time.time() - 24 * 60 * 60 - 10
     os.utime(old, (ago, ago))
-    summary_handover._swept_at = 0.0
+    summary_handover._swept_at = float("-inf")
     assert summary_handover.begin("newer") is True
     assert not old.exists()
     kept = folder / "kept.json"

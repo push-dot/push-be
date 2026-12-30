@@ -72,4 +72,4 @@ if _base is not None:
         assert _base is not None
         return _base(left, right, cached)
 
-    merge_messages._langgraph_indexed_reducer = _indexed  # type: ignore[attr-defined] - langgraph sets this
+    merge_messages._langgraph_indexed_reducer = _indexed  # type: ignore[attr-defined]  # langgraph reads the reducer from here
