@@ -729,9 +729,9 @@ async def test_a_retried_blank_job_counts_once_toward_the_daily_free_limit(credi
     assert await available(pool, user) == 970
 
 
-async def raised(pool, jid, total, usage_id=None):
+async def raised(pool, jid, total, usage_id=None, *, owner=None, least=None):
     async with pool.acquire() as conn, conn.transaction():
-        return await raise_hold(conn, jid, usage_id or uuid4(), total, NOW)
+        return await raise_hold(conn, jid, usage_id or uuid4(), total, NOW, least=least, owner=owner)
 
 
 async def held(pool, jid):
@@ -951,6 +951,57 @@ async def test_a_short_hold_takes_all_that_is_left_only_from_the_least_it_needs(
 
     assert await raise_to(2000, 1500) == "BALANCE" and await held(pool, jid) == 100
     assert await raise_to(2000, 500) is None and await held(pool, jid) == 1000
+
+
+async def project_run(pool, user, amount):
+    run, plan = uuid4(), uuid4()
+    await pool.execute(
+        "INSERT INTO project_blueprints (id, user_id, title) VALUES ($1, $2, 'p')", plan, user)
+    await pool.execute(
+        "INSERT INTO cli_runs (id, user_id, project_id, provider, runner, state, prompt, payload_hash) "
+        "VALUES ($1, $2, $3, 'PUSH', 'GITHUB_ACTIONS', 'VERIFIED', 'p', 'h')", run, user, plan)
+    await pool.execute(
+        "INSERT INTO project_run_credits (run_id, user_id, amount_micro, status, created_at, updated_at) "
+        "VALUES ($1, $2, $3, 'RESERVED', now(), now())", run, user, amount)
+
+
+@pytest.mark.asyncio
+async def test_a_known_owner_books_the_same_hold(credit_db):
+    """owner= skips the read before the lock. The amount and the answer stay the same."""
+    pool, new_user, new_company = credit_db
+
+    async def fresh(company):
+        user = await new_user()
+        cid = await new_company(user) if company else None
+        if company:
+            await grant(pool, 1000, company=cid)
+            await job(pool, user, 400, 0, company=cid)
+        else:
+            await grant(pool, 1000, user=user)
+            await project_run(pool, user, 600)
+        return await job(pool, user, 100, 0, company=cid), (user, cid)
+
+    # Person with an open project run, then a company: covered, blocked by other holds, short, and least.
+    cases = (
+        (False, 100, None, None, 100),
+        (False, 400, None, None, 400),
+        (False, 500, None, "RUNNING_TURNS", 100),
+        (False, 2000, None, "BALANCE", 100),
+        (False, 2000, 300, None, 400),
+        (False, 2000, 500, "BALANCE", 100),
+        (True, 100, None, None, 100),
+        (True, 700, None, "RUNNING_TURNS", 100),
+        (True, 2000, None, "BALANCE", 100),
+        (True, 2000, 200, None, 600),
+        (True, 2000, 700, "BALANCE", 100),
+    )
+    for company, total, least, answer, amount in cases:
+        plain, _owner = await fresh(company)
+        owned, owner = await fresh(company)
+        assert await raised(pool, plain, total, least=least) == answer
+        assert await raised(pool, owned, total, least=least, owner=owner) == answer
+        assert await held(pool, plain) == amount
+        assert await held(pool, owned) == amount
 
 
 @pytest.mark.asyncio

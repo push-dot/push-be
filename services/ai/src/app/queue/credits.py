@@ -103,6 +103,12 @@ _OTHER_HOLDS_USER = (
 _OTHER_HOLDS_COMPANY = (
     "SELECT COALESCE(SUM(amount_micro), 0) FROM credit_reservations "
     "WHERE company_id = $1 AND status = 'RESERVED' AND job_id <> $2")
+_RAISE_USER = (
+    "SELECT (" + _UNCOMMITTED_USER + ") AS available, (" + _OTHER_HOLDS_USER + ") AS others, ("
+    + _RUN_HOLDS + ") AS runs")
+_RAISE_COMPANY = (
+    "SELECT (" + _UNCOMMITTED_COMPANY + ") AS available, (" + _OTHER_HOLDS_COMPANY
+    + ") AS others, 0 AS runs")
 _GROW_HOLD = "UPDATE credit_reservations SET amount_micro = $2, updated_at = $3 WHERE job_id = $1 AND status = 'RESERVED'"
 # Why a hold cannot grow; core-api jobs/credits.ts sends the same words in details.reason.
 RUNNING_TURNS, BALANCE = "RUNNING_TURNS", "BALANCE"
@@ -144,41 +150,47 @@ async def available_micro(conn: Any, user_id: UUID, company_id: UUID | None, *, 
     return int(await conn.fetchval(_UNCOMMITTED_COMPANY if unused_holds else _AVAILABLE_COMPANY, company_id))
 
 
-async def hold_covers(conn: Any, job_id: UUID, usage_id: UUID | str | None, total: int) -> bool:
+async def hold_look(conn: Any, job_id: UUID, usage_id: UUID | str | None) -> Any:
     try:
-        hold = await conn.fetchrow(_CHAT_HOLD, job_id, usage_id)
+        return await conn.fetchrow(_CHAT_HOLD, job_id, usage_id)
     except (DomainError, LostClaim):
         raise
     except Exception as err:
         # The same report DB.run gives, now that this read is outside the transaction.
         logger.warning("transaction failed", exc_info=True)
         raise internal() from err
+
+
+def covers(hold: Any, total: int) -> bool:
     return hold is None or int(hold["amount_micro"]) >= int(hold["others"]) + total
 
 
-async def raise_hold(conn: Any, job_id: UUID, usage_id: UUID | str | None, total: int, now: datetime, *, least: int | None = None) -> str | None:
+async def raise_hold(conn: Any, job_id: UUID, usage_id: UUID | str | None, total: int, now: datetime, *, least: int | None = None, owner: tuple[UUID, UUID | None] | None = None) -> str | None:
     """Grow a chat turn's hold to `total` (what the turn used plus the most its open calls can cost) plus what the job
     spent outside the turn. usage_id is the turn's own ai_usage row: it has the total of the turn's ended calls, and
     `total` already has them. When the balance does not reach `total` but does reach `least`, the hold takes all that is
     left. None when it is covered, else RUNNING_TURNS (other running work holds the credits) or BALANCE.
     Run it in a transaction: the owner row stays locked from the balance read to the write, so two turns never both
-    take the last credits."""
-    hold = await conn.fetchrow(_CHAT_HOLD, job_id, usage_id)
-    if hold is None or int(hold["amount_micro"]) >= int(hold["others"]) + total:
-        return None
-    user_id, company_id = hold["user_id"], hold["company_id"]
+    take the last credits. owner, when given, is the reservation's user and company: the read before the lock is
+    skipped and that owner is locked. The owner of a reservation never changes. The read after the lock decides alone."""
+    if owner is None:
+        hold = await conn.fetchrow(_CHAT_HOLD, job_id, usage_id)
+        if covers(hold, total):
+            return None
+        user_id, company_id = hold["user_id"], hold["company_id"]
+    else:
+        user_id, company_id = owner
     await lock_owner(conn, user_id, company_id)
     hold = await conn.fetchrow(_CHAT_HOLD, job_id, usage_id)
-    if hold is None or int(hold["amount_micro"]) >= (goal := int(hold["others"]) + total):
+    if covers(hold, total):
         return None
     # The balance below is already without the written usage and without the unused part of this hold.
+    goal = int(hold["others"]) + total
     more = goal - max(int(hold["amount_micro"]), int(hold["used"]))
-    available = await available_micro(conn, user_id, company_id, unused_holds=True)
-    others = int(await conn.fetchval(
-        _OTHER_HOLDS_USER if company_id is None else _OTHER_HOLDS_COMPANY, company_id or user_id, job_id))
-    if company_id is None:
-        runs = int(await conn.fetchval(_RUN_HOLDS, user_id))
-        available, others = available - runs, others + runs
+    funds = await conn.fetchrow(
+        _RAISE_USER if company_id is None else _RAISE_COMPANY, company_id or user_id, job_id)
+    available, others, runs = int(funds["available"]), int(funds["others"]), int(funds["runs"])
+    available, others = available - runs, others + runs
     if available < more and least is not None:
         everything = goal - more + max(available, 0)
         if everything >= int(hold["others"]) + least:

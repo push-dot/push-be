@@ -190,17 +190,18 @@ class AIGate:
         balance does not cover."""
         if queue_backend() != "redis" or not job_id:
             return None
-        from app.queue.credits import hold_covers, lock_busy, raise_hold
+        from app.queue.credits import covers, hold_look, lock_busy, raise_hold
 
         short = None
-
-        async def work() -> None:
-            nonlocal short
-            short = await raise_hold(self.db.q(), UUID(str(job_id)), usage_id, total, utcnow(), least=least)
-
         try:
-            if await hold_covers(self.db.q(), UUID(str(job_id)), usage_id, total):
+            look = await hold_look(self.db.q(), UUID(str(job_id)), usage_id)
+            if covers(look, total):
                 return None
+
+            async def work() -> None:
+                nonlocal short
+                short = await raise_hold(self.db.q(), UUID(str(job_id)), usage_id, total, utcnow(), least=least, owner=(look["user_id"], look["company_id"]))
+
             await self.db.run(work)
         except Exception as err:
             if not lock_busy(err):

@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from datetime import UTC, date, datetime
 
-from app.conversation_text import latest_dialogue
 from app.harness.personal.open_questions import open_questions
 from app.harness.personal.upcoming import (
     _ACTIVE_WORK_SQL,
@@ -17,10 +16,9 @@ NOW = datetime(2026, 12, 19, 5, 0, tzinfo=UTC)
 
 
 class _DB:
-    def __init__(self, *, rows=None, bots=None, latest=None):
+    def __init__(self, *, rows=None, bots=None):
         self.rows = rows or []
         self.bots = bots or []
-        self.latest = latest or []
         self.sql: list[str] = []
 
     def q(self):
@@ -30,8 +28,6 @@ class _DB:
         self.sql.append(sql)
         if "FROM bots" in sql:
             return self.bots
-        if "FROM messages" in sql:
-            return self.latest
         return self.rows
 
 
@@ -80,29 +76,21 @@ async def test_active_work_is_one_union_query_with_five_sources():
 
 async def test_company_bot_digest_uses_last_user_or_assistant_body_only():
     bots = [
-        {"conversation_id": "c1", "company_name": "모아페이", "display_name": "모아페이 Bot"},
-        {"conversation_id": "c2", "company_name": "", "display_name": "다른 Bot"},
+        {
+            "conversation_id": "c1", "company_name": "모아페이", "display_name": "모아페이 Bot",
+            "role": "ASSISTANT", "text": "서류를 고쳤어요",
+        },
+        {
+            "conversation_id": "c2", "company_name": "", "display_name": "다른 Bot",
+            "role": "USER", "text": "",
+        },
     ]
-    latest = [
-        {"conversation_id": "c1", "role": "ASSISTANT", "text": "서류를 고쳤어요"},
-        {"conversation_id": "c2", "role": "USER", "text": ""},
-    ]
-    db = _DB(bots=bots, latest=latest)
+    db = _DB(bots=bots)
     block = await company_bot_lines(db, "11111111-1111-4111-8111-111111111111")
     assert block is not None
     assert '<data source="company_bots">' in block
     assert "- 모아페이 · Bot: 서류를 고쳤어요" in block
     assert "다른 Bot" not in block
+    assert len(db.sql) == 1
+    assert "role IN ('USER', 'ASSISTANT')" in db.sql[0]
     assert "LIMIT 5" in db.sql[0]
-
-
-async def test_conversation_text_helpers_return_user_and_assistant_bodies_only():
-    class Rows:
-        def q(self):
-            return self
-
-        async def fetch(self, sql, *args):
-            assert "role IN ('USER', 'ASSISTANT')" in sql
-            return [{"conversation_id": "c1", "role": "ASSISTANT", "text": "답"}]
-
-    assert await latest_dialogue(Rows(), ["c1"]) == {"c1": {"role": "ASSISTANT", "text": "답"}}

@@ -27,7 +27,7 @@ def _gate(chat=None, usage=None):
 
 class _Look:
     async def fetchrow(self, *_args, **_kwargs):
-        return {"amount_micro": 0, "others": 0}
+        return {"user_id": uuid4(), "company_id": None, "amount_micro": 0, "others": 0}
 
 
 class _DB:
