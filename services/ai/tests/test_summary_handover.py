@@ -105,6 +105,23 @@ def test_begin_in_two_processes_succeeds_once(folder: Path) -> None:
     assert sorted(path.read_text() for path in (first, second)) == ["0", "1"]
 
 
+def test_a_busy_file_that_vanishes_is_claimed(folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    folder.mkdir()
+    path = folder / "gone.busy"
+    path.touch()
+    real = Path.stat
+
+    def vanish(self: Path, *args: object, **kwargs: object) -> os.stat_result:
+        if self == path:
+            os.unlink(self)
+            raise FileNotFoundError
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", vanish)
+    assert summary_handover._claim(path) is True
+    assert os.path.exists(path)
+
+
 def test_an_old_busy_file_is_taken_over(folder: Path) -> None:
     assert summary_handover.begin("chat-1") is True
     busy = next(folder.glob("*.busy"))

@@ -55,29 +55,26 @@ def _busy_limit() -> float:
     return SUMMARY_DEADLINE_SECONDS * 2 + 30
 
 
-def _claim(path: Path) -> bool:
-    """True when this process owns the busy file. An old one belonged to a process that died."""
+def _made(path: Path) -> bool:
     try:
         _create(path)
-        return True
     except FileExistsError:
-        pass
+        return False
+    return True
+
+
+def _claim(path: Path) -> bool:
+    """True when this process owns the busy file. An old one belonged to a process that died."""
+    if _made(path):
+        return True
     try:
         age = time.time() - path.stat().st_mtime
     except FileNotFoundError:
-        try:
-            _create(path)
-            return True
-        except FileExistsError:
-            return False
+        return _made(path)
     if age < _busy_limit():
         return False
     path.unlink(missing_ok=True)
-    try:
-        _create(path)
-        return True
-    except FileExistsError:
-        return False
+    return _made(path)
 
 
 def _sweep(directory: Path) -> None:
@@ -113,7 +110,7 @@ def put_ready(thread: str, ids: list[str], base: str, text: str) -> None:
     except OSError:
         _warn()
         if temporary is not None:
-            with contextlib.suppress(OSError):
+            with contextlib.suppress(OSError):  # the sweep deletes the left-over file later
                 temporary.unlink()
 
 

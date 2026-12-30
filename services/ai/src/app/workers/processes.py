@@ -58,7 +58,7 @@ def _signal_all(children: list[subprocess.Popen[bytes]], signum: int) -> None:
     for child in children:
         if child.poll() is not None:
             continue
-        with contextlib.suppress(OSError):
+        with contextlib.suppress(OSError):  # the child ended between the look and the signal
             child.send_signal(signum)
 
 

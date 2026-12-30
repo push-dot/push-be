@@ -232,8 +232,7 @@ class AIGate:
                 await asyncio.sleep(delay)
                 for request_id, model in list(waiting.items()):
                     if usage := known.get(request_id):
-                        if not await self._charge_late(
-                                user_id, job_id, request_id, model, usage,
+                        if not await self._charge_late(user_id, job_id, request_id, model, usage,
                                 usage_id=turn.get("usage_id"), generation=turn.get("usage_generation")):
                             waiting.pop(request_id, None)
                         continue
@@ -253,8 +252,7 @@ class AIGate:
                         "cost_usd": None if model.endswith(":online") else record.get("total_cost"),
                     }
                     known[request_id] = usage
-                    if not await self._charge_late(
-                            user_id, job_id, request_id, model, usage,
+                    if not await self._charge_late(user_id, job_id, request_id, model, usage,
                             usage_id=turn.get("usage_id"), generation=turn.get("usage_generation")):
                         waiting.pop(request_id, None)
                 if not waiting:
