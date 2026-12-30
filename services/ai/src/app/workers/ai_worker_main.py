@@ -80,11 +80,13 @@ async def run(app: FastAPI, *, queues: list[str], handlers: Callable[..., dict[s
     await build_chat(svc)
     await warm_start(svc)
     quiet_gc()
+    concurrency = int(os.environ.get("QUEUE_CONCURRENCY", "4"))
     redis = Redis.from_url(
         os.environ["REDIS_URL"],
         decode_responses=True,
         socket_timeout=REDIS_SOCKET_TIMEOUT_S,
         socket_connect_timeout=5,
+        max_connections=max(100, 3 * concurrency),
     )
     pool = app.state.db.pool
 
@@ -105,8 +107,9 @@ async def run(app: FastAPI, *, queues: list[str], handlers: Callable[..., dict[s
         f"{os.environ.get('QUEUE_CONSUMER', consumer)}-{socket.gethostname()}",
         queues,
         handlers(app.state.deps, app.state.db.q),
-        int(os.environ.get("QUEUE_CONCURRENCY", "4")),
+        concurrency,
         fair_queue=fair_queue,
+        beside_slots=max(2, concurrency // 4),
         settle=settle,
         release=release,
         circuit=ProviderCircuit(redis, db=app.state.db),

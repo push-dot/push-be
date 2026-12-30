@@ -1144,6 +1144,79 @@ async def test_one_persons_ten_messages_do_not_keep_another_waiting():
 
 
 @pytest.mark.asyncio
+async def test_a_full_beside_share_lets_a_chat_start_at_once():
+    redis = FakeRedis(decode_responses=True)
+    db = MemoryJobs()
+    queue = StreamQueue(redis)
+    docs = [uuid4() for _ in range(3)]
+    chat = uuid4()
+    for id_ in docs:
+        job = queued(id_, "q:document")
+        job["type"] = "document"
+        db.jobs[id_] = job
+        await queue.add("q:document", id_)
+    db.jobs[chat] = queued(chat, "q:chat")
+    await queue.add("q:chat", chat)
+    started: list[UUID] = []
+    release, run = _hold(started)
+    box = worker(
+        redis, db, {"chat": run, "document": run},
+        queues=["q:chat", "q:document"], concurrency=10, beside_slots=2, block_ms=20, drain_s=0.05,
+    )
+    run_task = asyncio.create_task(box.run_forever())
+    await _wait_until(lambda: chat in started and sum(id_ in started for id_ in docs) == 2)
+    assert chat in started
+    assert sum(id_ in started for id_ in docs) == 2
+    release.set()
+    box.stop()
+    await asyncio.wait_for(run_task, 2)
+
+
+@pytest.mark.asyncio
+async def test_three_hundred_jobs_at_once_raise_no_max_connections_error():
+    from redis.exceptions import MaxConnectionsError
+
+    redis = FakeRedis(decode_responses=True)
+    limit = max(100, 3 * 300)
+    state = {"in_flight": 0}
+    original = redis.execute_command
+
+    async def execute(*args, **kwargs):
+        state["in_flight"] += 1
+        try:
+            if state["in_flight"] > limit:
+                raise MaxConnectionsError("too many connections")
+            return await original(*args, **kwargs)
+        finally:
+            state["in_flight"] -= 1
+
+    redis.execute_command = execute
+    db = MemoryJobs()
+    ids = [uuid4() for _ in range(300)]
+    queue = StreamQueue(redis)
+    for id_ in ids:
+        db.jobs[id_] = queued(id_, "q:chat")
+        await queue.add("q:chat", id_)
+    running = {"now": 0, "peak": 0}
+
+    async def run(ctx: JobContext):
+        running["now"] += 1
+        running["peak"] = max(running["peak"], running["now"])
+        await asyncio.sleep(0.05)
+        running["now"] -= 1
+        return {}
+
+    box = worker(
+        redis, db, {"chat": run}, queues=["q:chat"], concurrency=300, user_slots=300, block_ms=20, drain_s=1,
+    )
+    run_task = asyncio.create_task(box.run_forever())
+    await _wait_until(lambda: all(db.jobs[id_]["status"] == "DONE" for id_ in ids), seconds=8)
+    assert running["peak"] == 300
+    box.stop()
+    await asyncio.wait_for(run_task, 2)
+
+
+@pytest.mark.asyncio
 async def test_a_stale_message_is_still_taken_over():
     redis = FakeRedis(decode_responses=True)
     db = MemoryJobs()
