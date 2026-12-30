@@ -146,7 +146,7 @@ class _ReplyTokens:
                 await self.ctx.emit("status", body)
 
         # asyncio.Lock serves in the order of asking.
-        self.behind.append(asyncio.create_task(write(), name="jobs.status"))
+        self.behind.append(spawn(write(), name="jobs.status"))
         await asyncio.sleep(0)
 
     def _raise_behind(self) -> None:
