@@ -989,13 +989,13 @@ async def test_twenty_idle_slots_probe_and_reclaim_once():
 
     box = worker(redis, MemoryJobs(), {"chat": handler}, concurrency=20, block_ms=0, probe=probe)
     claims, rounds = _watch_care(box)
-    await redis.set("circuit:provider:openai:open", "1")
+    await redis.set("circuit:provider:OPENAI:open", "1")
     tasks = [asyncio.create_task(box._loop()) for _ in range(20)]
     await asyncio.sleep(0.5)
     await _stop_loops(box, tasks)
     assert claims == ["q:chat:priority", "q:chat", "q:document"]
     assert rounds == [1]
-    assert seen == ["openai"]
+    assert seen == ["OPENAI"]
 
 
 @pytest.mark.asyncio
@@ -1003,7 +1003,7 @@ async def test_one_slot_probes_and_reclaims_again_after_the_interval():
     redis = FakeRedis(decode_responses=True)
     box = worker(redis, MemoryJobs(), {"chat": handler}, block_ms=0, probe=lambda _provider: _false())
     claims, rounds = _watch_care(box)
-    await redis.set("circuit:provider:openai:open", "1")
+    await redis.set("circuit:provider:OPENAI:open", "1")
     started = asyncio.get_running_loop().time()
     task = asyncio.create_task(box._loop())
     for _ in range(40):
@@ -1015,6 +1015,32 @@ async def test_one_slot_probes_and_reclaims_again_after_the_interval():
     assert elapsed >= CARE_EVERY_S
     assert rounds == [1, 1]
     assert claims == ["q:chat:priority", "q:chat", "q:document"] * 2
+
+
+@pytest.mark.asyncio
+async def test_a_waiting_probe_does_not_hold_the_job_and_starts_once():
+    redis = FakeRedis(decode_responses=True)
+    db = MemoryJobs()
+    db.jobs[FIRST] = queued(FIRST)
+    held = asyncio.Event()
+    passes = 0
+    box = worker(redis, db, {"chat": handler}, queues=["q:chat"], block_ms=20)
+
+    async def probe() -> None:
+        nonlocal passes
+        passes += 1
+        await held.wait()
+
+    box._probe_circuit = probe
+    await box.queue.add("q:chat", FIRST)
+    run = asyncio.create_task(box.run_forever())
+    await _wait_until(lambda: db.jobs[FIRST]["status"] == "DONE", seconds=1)
+    assert box._care is not None and not box._care.done()
+    await asyncio.sleep(CARE_EVERY_S + 0.1)
+    assert passes == 1
+    assert len([task for task in asyncio.all_tasks() if task.get_name() == "worker.care"]) == 1
+    box.stop()
+    await asyncio.wait_for(run, 2)
 
 
 async def _false():

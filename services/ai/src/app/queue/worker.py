@@ -6,7 +6,7 @@ import logging
 import random
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, cast
 from uuid import UUID
@@ -123,6 +123,7 @@ class Worker(Reader, ProviderHold):
         self._stop = asyncio.Event()
         self._job_done = asyncio.Event()
         self._care_at = 0.0
+        self._care = None
 
     async def run_forever(self) -> None:
         reader = spawn(self._loop(), name="worker.loop")
@@ -139,9 +140,15 @@ class Worker(Reader, ProviderHold):
                 await asyncio.wait(saves, timeout=max(0.0, until - clock()))
         finally:
             reader.cancel()
+            load.cancel()
+            care = self._care
+            if care is not None and not care.done():
+                care.cancel()
+            if care is not None:
+                with suppress(asyncio.CancelledError):
+                    await care
             for task in list(self._jobs):
                 task.cancel()
-            load.cancel()
             await asyncio.gather(reader, *list(self._jobs), load, return_exceptions=True)
 
     def stop(self) -> None:

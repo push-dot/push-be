@@ -42,6 +42,7 @@ class Reader:
     _job_done: asyncio.Event
     _stop: asyncio.Event
     _care_at: float
+    _care: asyncio.Task[Any] | None
     _passed: int
 
     def _free(self) -> int:
@@ -80,23 +81,35 @@ class Reader:
         except Exception:
             logger.warning("provider circuit probe pass failed", exc_info=True)
 
+    async def _care_pass(self) -> None:
+        try:
+            await self._probe_circuit()
+            if not self._stop.is_set():
+                await self.reclaim()
+        except asyncio.CancelledError:
+            raise
+        except (RedisTimeoutError, RedisConnectionError):
+            logger.warning("redis unavailable during worker care; backing off")
+        except Exception:
+            logger.exception("worker care pass failed")
+
     async def _loop(self) -> None:
         redis_failures = 0
         while not self._stop.is_set():
             try:
                 # Housekeeping once a second. The assignment is before the first await.
                 now = asyncio.get_running_loop().time()
-                if now >= self._care_at:
+                if now >= self._care_at and (self._care is None or self._care.done()):
                     self._care_at = now + CARE_EVERY_S
-                    await self._probe_circuit()
-                    await self.reclaim()
+                    self._care = spawn(self._care_pass(), name="worker.care")
                 if self._stop.is_set():
                     return
                 if self._free() <= 0:
                     self._job_done.clear()
                     if self._stop.is_set() or self._free() > 0:
                         continue
-                    left = max(0.0, self._care_at - asyncio.get_running_loop().time())
+                    # A care pass still running leaves _care_at in the past; 0 would spin this loop.
+                    left = max(0.05, self._care_at - asyncio.get_running_loop().time())
                     with contextlib.suppress(TimeoutError):  # a job ending or the next care wakes the reader
                         await asyncio.wait_for(self._job_done.wait(), left)
                     continue
@@ -151,7 +164,7 @@ class Reader:
             await asyncio.sleep(self.block_ms / 1000)
             return []
         # A multi-stream read can return one message per stream; all are ours now.
-        # Up to two jobs more than the places may run then.
+        # One read of at most READ_AT_ONCE plus one claim of at most 32 can overlap.
         found = await self.queue.read(self.group, self.consumer, active, 1, self.block_ms)
         for msg in found:
             self._note(msg.queue)
@@ -167,8 +180,6 @@ class Reader:
         self._passed = 0 if queue == self.fair_queue else self._passed + 1
 
     async def reclaim(self, min_idle_ms: int | None = None) -> int:
-        if self._free() <= 0:
-            return 0
         idle = self.min_idle_ms if min_idle_ms is None else min_idle_ms
         taken = 0
         for queue in self.queues:
@@ -177,9 +188,15 @@ class Reader:
                 break
             messages = await self.queue.claim_stale(
                 queue, self.group, self.consumer, idle, count=room)
+            claimed_full = False
             for msg in messages:
                 if self._stop.is_set():
                     return taken
+                # Already claimed: start it even when the reader has filled every place.
+                if self._free() <= 0:
+                    claimed_full = True
                 self._start(msg)
                 taken += 1
+            if claimed_full:
+                break
         return taken
