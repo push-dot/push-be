@@ -98,7 +98,8 @@ async def resume_agent(model: Any, documents: list[dict[str, Any]], emit: Emit) 
     target = ", ".join(str(item.get("title") or "서류") for item in documents)
     emit(line("resume_agent", "run", "서류를 읽어요", target))
     out = await single_call(model, RESUME_SYSTEM, {"documents": [
-        {"title": item.get("title"), "text": str(item.get("text") or "")[:_DOC_LIMIT]} for item in documents]})
+        {"title": item.get("title"), "text": str(item.get("text") or "")[:_DOC_LIMIT]} for item in documents]},
+        dated=True)
     experience, found_experience = _verified_items(out.get("experience"), corpus, ("org", "role", "period"))
     projects, found_projects = _verified_items(out.get("projects"), corpus, ("name", "summary", "stack"))
     source = f"attachment:{documents[0].get('id')}"

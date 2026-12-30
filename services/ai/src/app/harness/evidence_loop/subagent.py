@@ -21,6 +21,7 @@ from app.harness.evidence_loop.ledger import quoted_in
 from app.harness.policy import Tier
 from app.harness.reply_lang import phase_note
 from app.harness.tools import ToolSpec, to_structured_tool
+from app.harness.turn_zone import today_note
 
 if TYPE_CHECKING:
     from app.harness.model import GateModel
@@ -147,11 +148,12 @@ async def _never(_ctx: object, _args: object) -> dict[str, Any]:
     return {}
 
 
-async def single_call(model: Any, system: str, brief: dict[str, Any]) -> dict[str, Any]:
-    """A subagent with nothing to choose: one call, one JSON answer."""
+async def single_call(model: Any, system: str, brief: dict[str, Any], *, dated: bool = False) -> dict[str, Any]:
+    """A subagent with nothing to choose: one call, one JSON answer. `dated` names today and the counted lengths."""
+    raw = json.dumps(brief, ensure_ascii=False)
     reply = await model.ainvoke([
-        SystemMessage(content=system + "\n\n" + DATA_RULE + phase_note()),
-        HumanMessage(content=as_data(json.dumps(brief, ensure_ascii=False), "brief", None)),
+        SystemMessage(content=system + "\n\n" + DATA_RULE + phase_note() + (today_note(raw) if dated else "")),
+        HumanMessage(content=as_data(raw, "brief", None)),
     ])
     return parse(_content(reply))
 

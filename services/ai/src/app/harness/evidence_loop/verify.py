@@ -22,12 +22,12 @@ _YEAR = re.compile(r"(?:19|20)\d{2}")
 _FACT_SYSTEM = """너는 완성된 {noun}{obj} 검사하는 하위 에이전트다. 고치지 않고, 문제만 찾는다.
 {noun}의 각 문장을 brief.sources(사용자 서류 원문과 확인된 근거)와 대조해서, 근거에 없는 사실(경력·역할·기간·기술·성과)을
 주장하는 문장만 골라 JSON 하나로 답한다: {{"mismatches": [{{"sentence": {noun} 원문 그대로, "claim": 근거가 없는 그 문장의 말 그대로, "problem": 무엇이 근거와 다른지 한 줄}}]}}.
-같은 사실을 다른 말이나 다른 언어로 적은 것은 근거가 있다. 적힌 사실에서 바로 따라 나오는 것도 근거가 있다. 회사에서 Java와 Spring을 쓴 것은 백엔드 일이다. 제목, 이름, 지원 직무와 회사, 대괄호로 비워 둔 자리는 주장이 아니다. 애매하면 그 문장은 빼라.
+같은 사실을 다른 말이나 다른 언어로 적은 것은 근거가 있다. 적힌 사실에서 바로 따라 나오는 것도 근거가 있다. 회사에서 Java와 Spring을 쓴 것은 백엔드 일이다. 적힌 날짜에서 센 기간의 길이도 근거가 있다. 제목, 이름, 지원 직무와 회사, 대괄호로 비워 둔 자리는 주장이 아니다. 애매하면 그 문장은 빼라.
 문제가 없으면 빈 배열."""
 
 _CONFIRM_SYSTEM = """너는 문장이 근거에 있는지 다시 확인하는 하위 에이전트다. 고치지 않는다.
 brief.sentences의 각 문장을 brief.sources와 대조해서, 근거가 있는 문장만 JSON 하나로 답한다: {"supported": [{"sentence": 문장 그대로, "quote": 근거 원문의 말 그대로}]}.
-같은 사실을 다른 말이나 다른 언어로 적은 것은 근거가 있다. 적힌 사실에서 바로 따라 나오는 것도 근거가 있다. 회사에서 Java와 Spring을 쓴 것은 백엔드 일이다. 제목, 이름, 지원 직무와 회사, 대괄호로 비워 둔 자리는 주장이 아니다. 애매하면 그 문장은 빼라.
+같은 사실을 다른 말이나 다른 언어로 적은 것은 근거가 있다. 적힌 사실에서 바로 따라 나오는 것도 근거가 있다. 회사에서 Java와 Spring을 쓴 것은 백엔드 일이다. 적힌 날짜에서 센 기간의 길이도 근거가 있다. 제목, 이름, 지원 직무와 회사, 대괄호로 비워 둔 자리는 주장이 아니다. 애매하면 그 문장은 빼라.
 근거가 없으면 빈 배열."""
 
 _HEADING = re.compile(r"^#{1,6} ")
@@ -93,7 +93,7 @@ async def fact_check(model: Any, draft: str, sources: str, emit: Emit, *, noun: 
     emit(line("fact_check", "run", summary, ""))
     try:
         out = await single_call(model, _FACT_SYSTEM.format(noun=noun, obj=_obj(noun)),
-                                {"draft": draft, "sources": sources})
+                                {"draft": draft, "sources": sources}, dated=True)
         if not isinstance(out.get("mismatches"), list):
             raise ValueError("fact check answer unreadable")
     except BaseException:
@@ -123,7 +123,7 @@ async def confirm_mismatches(model: Any, found: list[str], sources: str) -> list
     if not found:
         return list(found)
     try:
-        out = await single_call(model, _CONFIRM_SYSTEM, {"sentences": list(found), "sources": sources})
+        out = await single_call(model, _CONFIRM_SYSTEM, {"sentences": list(found), "sources": sources}, dated=True)
         supported = out.get("supported") if isinstance(out, dict) else None
         if not isinstance(supported, list):
             raise ValueError("confirm answer unreadable")
