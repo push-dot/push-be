@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import gc
 import os
 import socket
 from collections.abc import Awaitable, Callable, Coroutine
@@ -25,6 +26,14 @@ async def build_chat(svc: ConversationService) -> None:
         return await svc.jobs.worker_status(job_id) == "CANCELLED"
 
     configure_harness(lambda ctx: run_queue_turn(svc, ctx, cancelled))
+
+
+def quiet_gc() -> None:
+    # What lives as long as the process is not looked at again;
+    # a turn makes many short-lived objects.
+    gc.collect()
+    gc.freeze()
+    gc.set_threshold(50_000, 20, 20)
 
 
 async def serve_api(app: FastAPI, worker: Worker) -> None:
@@ -70,6 +79,7 @@ async def run(app: FastAPI, *, queues: list[str], handlers: Callable[..., dict[s
     svc = app.state.deps.conversations
     await build_chat(svc)
     await warm_start(svc)
+    quiet_gc()
     redis = Redis.from_url(
         os.environ["REDIS_URL"],
         decode_responses=True,

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gc
 import logging
 import os
 import subprocess
@@ -79,8 +80,26 @@ async def test_the_worker_warms_up_before_it_takes_work(worker_env, monkeypatch)
     monkeypatch.setattr(warm_start, "warm_start", warmed)
     monkeypatch.setattr(queue_worker.Worker, "run_forever", serve)
     monkeypatch.setattr(ai_worker_main, "serve_api", nothing)
-    await ai_worker_main.run(
-        SimpleNamespace(state=state), queues=["q:chat"], handlers=lambda _deps, _q: {},
-        group="ai", consumer="c")
-    assert order == ["warm", "work"]
+    before = gc.get_threshold()
+    try:
+        await ai_worker_main.run(
+            SimpleNamespace(state=state), queues=["q:chat"], handlers=lambda _deps, _q: {},
+            group="ai", consumer="c")
+        assert order == ["warm", "work"]
+    finally:
+        gc.unfreeze()
+        gc.set_threshold(*before)
     assert isinstance(worker_env["worker"], FakeWorker)
+
+
+def test_quiet_gc_freezes_long_lived_objects_and_puts_them_back():
+    before = gc.get_threshold()
+    try:
+        ai_worker_main.quiet_gc()
+        assert gc.get_freeze_count() > 0
+        assert gc.get_threshold() == (50_000, 20, 20)
+    finally:
+        gc.unfreeze()
+        gc.set_threshold(*before)
+    assert gc.get_threshold() == before
+    assert gc.get_freeze_count() == 0
