@@ -55,7 +55,7 @@ def test_each_service_runs_its_own_worker_image_and_consumer_group():
         assert 'command: ["python", "-m", "app.workers.processes", "push_bot.worker"]' in bot_block
         assert "QUEUE_GROUP: ai\n" in bot_block
         if name == "compose.yaml":
-            assert "WORKER_PROCESSES: ${WORKER_PROCESSES:-2}" in bot_block
+            assert "WORKER_PROCESSES: ${WORKER_PROCESSES:-4}" in bot_block
         else:
             assert 'WORKER_PROCESSES: "2"' in bot_block
         assert '<<: *agent-image' in agent_block and 'command: ["python", "-m", "push_agent.worker"]' in agent_block

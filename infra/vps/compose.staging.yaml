@@ -262,7 +262,7 @@ services:
       QUEUE_GROUP: ai
       WORKER_PROCESSES: "2"
       QUEUE_CONCURRENCY: "96"
-      # Both are split over the processes. A job holds a connection for one short statement and none while the model answers, so the pool is smaller than the places.
+      # Both are split over the processes.
       DB_POOL_MAX_SIZE: "96"
       # Pictures are read from PICTURE_READER_FROM by staging-picture-reader.
       PICTURE_READER_FROM: ${PICTURE_READER_FROM:-}
