@@ -13,6 +13,7 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
+from app.domain.entities.ai_usage import AI_PROVIDERS
 from app.framework.provider_failure import AUTH, CREDIT
 
 logger = logging.getLogger(__name__)
@@ -97,11 +98,9 @@ class ProviderCircuit:
                 logger.warning("provider block clear failed", exc_info=True)
 
     async def open_providers(self) -> list[str]:
-        found: list[str] = []
-        async for key in self.redis.scan_iter(match="circuit:provider:*:open"):
-            parts = str(key).split(":")
-            if len(parts) == 4:
-                found.append(parts[2])
+        names = sorted(AI_PROVIDERS)
+        values = await self.redis.mget(*(self._key(_OPEN, name) for name in names))
+        found = [name for name, value in zip(names, values, strict=True) if value is not None]
         # A block row whose Redis key was lost (restart, flush) must still be probed and cleared,
         # or core would refuse every new job forever.
         if self.db is not None:
