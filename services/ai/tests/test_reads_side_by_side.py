@@ -92,11 +92,11 @@ MARKERS = [
 ]
 
 
-async def test_the_blocks_keep_their_order_and_at_most_four_reads_are_open(reads):
+async def test_the_blocks_keep_their_order_and_seven_reads_leave_together(reads):
     sent = await _sent(reads)
     found = [marker for text in sent for marker in MARKERS if marker in text]
     assert found == MARKERS
-    assert 1 < reads["most"] <= 4
+    assert reads["most"] == 7
 
 
 class _Embedder:

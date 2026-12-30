@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+from types import SimpleNamespace
 
 import pytest
 
+from app.claimctx import LostClaim
 from app.harness import jobs
 
 
@@ -137,3 +139,106 @@ async def test_tick_wakes_half_as_often_when_many_answers_are_open(clock: _Clock
 
     await wake(1)
     await wake(31)
+
+
+async def test_status_returns_before_its_row_and_later_rows_keep_their_order():
+    class Slow(_Ctx):
+        async def emit(self, kind: str, data: dict) -> None:
+            if kind == "status":
+                await asyncio.sleep(0.05)
+            await super().emit(kind, data)
+
+    ctx = Slow()
+    reply = _reply(ctx)
+    first = {"text": "하나", "phase": "working"}
+    second = {"text": "둘", "phase": "working"}
+    await reply.status(first)
+    assert ctx.events == []
+    await reply.say("글")
+    await reply.emit("done", {"ok": True})
+    await reply.status(second)
+    async with reply.writing:
+        reply._raise_behind()
+    assert ctx.events == [
+        ("status", first),
+        ("token", {"text": "글"}),
+        ("done", {"ok": True}),
+        ("status", second),
+    ]
+
+
+async def test_a_status_error_is_raised_by_the_next_text():
+    class Boom(_Ctx):
+        async def emit(self, kind: str, data: dict) -> None:
+            if kind == "status":
+                raise LostClaim()
+            await super().emit(kind, data)
+
+    reply = _reply(Boom())
+    await reply.status({"text": "하나", "phase": "working"})
+    with pytest.raises(LostClaim):
+        await reply.say("글")
+
+
+async def test_a_status_error_ends_the_turn_when_nothing_follows():
+    class Ctx:
+        def __init__(self) -> None:
+            self.job = {
+                "id": "job-1", "user_id": "user-1", "conversation_id": "conv-1",
+                "payload": {"text": "hi"},
+            }
+
+        async def emit(self, kind: str, data: dict) -> None:
+            if kind == "status":
+                raise LostClaim()
+
+    class Graph:
+        async def astream(self, *_args, **_kwargs):
+            yield "custom", {"type": "status", "text": "읽는 중", "phase": "working"}
+
+    async def cancelled(_job_id):
+        return False
+
+    with pytest.raises(LostClaim):
+        await jobs.run_queue_turn(SimpleNamespace(graph=Graph()), Ctx(), cancelled)
+
+
+async def test_a_cancelled_turn_leaves_no_status_write_running():
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    class Ctx:
+        def __init__(self) -> None:
+            self.job = {
+                "id": "job-1", "user_id": "user-1", "conversation_id": "conv-1",
+                "payload": {"text": "hi"},
+            }
+            self.events: list[tuple[str, dict]] = []
+
+        async def emit(self, kind: str, data: dict) -> None:
+            if kind == "status":
+                started.set()
+                await release.wait()
+            self.events.append((kind, data))
+
+    class Graph:
+        async def astream(self, *_args, **_kwargs):
+            yield "custom", {"type": "status", "text": "읽는 중", "phase": "working"}
+            yield "custom", {"token": "끝"}
+
+    async def cancelled(_job_id):
+        return False
+
+    turn = asyncio.create_task(
+        jobs.run_queue_turn(SimpleNamespace(graph=Graph()), Ctx(), cancelled))
+    await started.wait()
+    turn.cancel()
+    await asyncio.sleep(0.05)
+    assert not turn.done()
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await turn
+    assert not [
+        task for task in asyncio.all_tasks()
+        if task.get_name() == "jobs.status" and not task.done()
+    ]

@@ -95,6 +95,7 @@ class _ReplyTokens:
         # What the person has read so far; a reply the provider cuts off is stored with it.
         self.read: list[str] = []
         self.writing = asyncio.Lock()
+        self.behind: list[asyncio.Task[None]] = []
 
     async def add(self, token: str) -> None:
         if not self.pending:
@@ -109,6 +110,7 @@ class _ReplyTokens:
 
     async def say(self, text: str) -> None:
         async with self.writing:
+            self._raise_behind()
             before, self.restart = self.restart, ""
             await self.ctx.emit("token", {"text": before + text})
         mark("first_word")
@@ -133,7 +135,36 @@ class _ReplyTokens:
     async def emit(self, kind: str, body: dict[str, Any]) -> None:
         await self.flush()
         async with self.writing:
+            self._raise_behind()
             await self.ctx.emit(kind, body)
+
+    async def status(self, body: dict[str, Any]) -> None:
+        await self.flush()
+
+        async def write() -> None:
+            async with self.writing:
+                await self.ctx.emit("status", body)
+
+        # asyncio.Lock serves in the order of asking.
+        self.behind.append(asyncio.create_task(write(), name="jobs.status"))
+        await asyncio.sleep(0)
+
+    def _raise_behind(self) -> None:
+        finished = [task for task in self.behind if task.done()]
+        self.behind = [task for task in self.behind if not task.done()]
+        error: BaseException | None = None
+        for task in finished:
+            try:
+                task.result()
+            except Exception as found:
+                error = error or found
+        if error is not None:
+            raise error
+
+    def _read_behind(self) -> None:
+        for task in self.behind:
+            if task.done() and not task.cancelled():
+                task.exception()
 
     # Flushes a batch whose model went quiet, so a pause, a cancel or a crash keeps what streamed.
     async def tick(self) -> None:
@@ -222,7 +253,7 @@ async def run_queue_turn(svc: Any, ctx: Any, cancelled: Callable[[Any], Awaitabl
         restart = f"\n\n{said}\n\n"
 
     reply = _ReplyTokens(ctx, job, restart)
-    checked_at = -_CANCEL_CHECK_SECONDS
+    checked_at = monotonic()
     stream = source.astream(
         state, config={"configurable": {"thread_id": str(job["conversation_id"])}},
         stream_mode=["custom", "values"])
@@ -252,12 +283,18 @@ async def run_queue_turn(svc: Any, ctx: Any, cancelled: Callable[[Any], Awaitabl
                     if "token" in chunk:
                         await reply.add(chunk["token"])
                     elif (live := _live_event(chunk, job["id"])) is not None:
-                        await reply.emit(*live)
+                        kind, body = live
+                        if kind == "status":
+                            await reply.status(body)
+                        else:
+                            await reply.emit(kind, body)
                 elif final:
                     done = done_payload(chunk)
                     result = {"operationId": str(done["operation"].get("id") or "")}
                     await reply.emit("done", done)
         await reply.flush()
+        async with reply.writing:
+            reply._raise_behind()
     except DomainError as err:
         await _end_failed(svc, job, reply, err, english=english, unasked=unasked)
     except JobCancelled:
@@ -281,9 +318,14 @@ async def run_queue_turn(svc: Any, ctx: Any, cancelled: Callable[[Any], Awaitabl
         try:
             async with reply.writing:
                 ticker.cancel()
+                reply._read_behind()
         finally:
             ticker.cancel()
         with contextlib.suppress(asyncio.CancelledError):  # cancelled just above
             await ticker
+        pending = [task for task in reply.behind if not task.done()]
+        if pending:
+            await asyncio.wait(pending)
+        reply._read_behind()
         log_first_word(job)
     return result

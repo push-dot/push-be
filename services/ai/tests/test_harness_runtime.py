@@ -821,6 +821,9 @@ class _JobCtx:
 
 async def test_queue_turn_closes_the_graph_stream_when_cancelled(monkeypatch):
     # Closing later, from GC in another Context, broke the stream's contextvar resets.
+    # The claim is fresh, so the first event is not a cancel check. Zero makes that
+    # check wait no time, and the cancel still closes the stream before any row.
+    monkeypatch.setattr(jobs, "_CANCEL_CHECK_SECONDS", 0.0)
     closed = []
 
     class Graph:
@@ -842,12 +845,15 @@ async def test_queue_turn_closes_the_graph_stream_when_cancelled(monkeypatch):
 
 
 async def test_queue_turn_checks_cancellation_once_per_second_and_before_done(monkeypatch):
-    monkeypatch.setattr(jobs, "monotonic", lambda: 100.0)
+    clock = {"now": 100.0}
+    monkeypatch.setattr(jobs, "monotonic", lambda: clock["now"])
 
     class Graph:
         async def astream(self, *args, **kwargs):
-            for i in range(50):
+            for i in range(49):
                 yield "custom", {"token": str(i)}
+            clock["now"] += 1.0
+            yield "custom", {"token": "49"}
             yield "values", {"operation": {"id": "op-1"}}
 
     checks = []
@@ -1861,7 +1867,10 @@ async def test_queue_turn_failure_after_a_token_says_the_reply_was_cut():
     assert [message.text for message in svc.messages] == ["반쯤\n\n" + cut]
 
 
-async def test_queue_turn_cancel_stores_no_fallback_reply():
+async def test_queue_turn_cancel_stores_no_fallback_reply(monkeypatch):
+    # Cancelled before the first event. The check waits one second unless this is zero.
+    monkeypatch.setattr(jobs, "_CANCEL_CHECK_SECONDS", 0.0)
+
     class Graph:
         async def astream(self, *args, **kwargs):
             yield "custom", {"token": "a"}
