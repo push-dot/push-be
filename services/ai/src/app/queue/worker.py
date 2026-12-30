@@ -117,7 +117,6 @@ class Worker(Reader, ProviderHold):
         self.beside_slots = beside_slots
         self.ends = JobEnds(db, queue, group, self.release, self.settle, core, self.now)
         self._passed = 0
-        self._memory_wait = False
         self._running = 0
         self._beside = 0
         self._jobs: set[asyncio.Task[Any]] = set()
