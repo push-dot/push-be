@@ -21,8 +21,8 @@ _YEAR = re.compile(r"(?:19|20)\d{2}")
 _FACT_SYSTEM = """너는 완성된 {noun}{obj} 검사하는 하위 에이전트다. 고치지 않고, 문제만 찾는다.
 {noun}의 각 문장을 brief.sources(사용자 서류 원문과 확인된 근거)와 대조해서, 근거에 없는 사실(경력·역할·기간·기술·성과)을
 주장하는 문장만 골라 JSON 하나로 답한다: {{"mismatches": [{{"sentence": {noun} 원문 그대로, "problem": 무엇이 근거와 다른지 한 줄}}]}}.
+적힌 날짜에서 센 기간의 길이는 근거가 있다.
 문제가 없으면 빈 배열."""
-
 
 def _obj(noun: str) -> str:
     """을 after a final consonant, 를 after a vowel (or non-Hangul)."""
@@ -70,7 +70,7 @@ async def fact_check(model: Any, draft: str, sources: str, emit: Emit, *, noun: 
     emit(line("fact_check", "run", summary, ""))
     try:
         out = await single_call(model, _FACT_SYSTEM.format(noun=noun, obj=_obj(noun)),
-                                {"draft": draft, "sources": sources})
+                                {"draft": draft, "sources": sources}, dated=True)
         if not isinstance(out.get("mismatches"), list):
             raise ValueError("fact check answer unreadable")
     except BaseException:

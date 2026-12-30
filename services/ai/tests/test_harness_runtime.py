@@ -2131,6 +2131,7 @@ async def test_english_personal_turn_is_english_in_tokens_status_cards_and_model
     from app.domain.a2ui import CARD_KINDS
     from app.domain.services.conversation import _live_event
     from app.harness.reply_lang import english_note
+    from app.harness.turn_zone import today_note
 
     _RecordingLC.seen = []
     ScriptedLC.replies = [{"content": json.dumps({"message": "hello"})} for _ in range(10)]
@@ -2155,7 +2156,10 @@ async def test_english_personal_turn_is_english_in_tokens_status_cards_and_model
     assert _RecordingLC.seen
     for messages in _RecordingLC.seen:
         system = [message.content for message in messages if isinstance(message, SystemMessage)]
-        assert system and system[-1].endswith(english_note())
+        assert system and (
+            system[-1].endswith(english_note() + today_note())
+            or system[-1].endswith(english_note())
+        )
 
 
 async def test_korean_personal_turn_keeps_its_card_and_prompt_korean():
@@ -2190,6 +2194,7 @@ async def test_a_turn_that_asks_for_korean_gets_the_korean_note_not_the_english_
 
 async def test_named_document_language_is_stored_and_reaches_output_prompts():
     from app.harness.personal.resume.phase_model import _context, _output
+    from app.harness.turn_zone import today_note
 
     for text, named in (("Write my resume in Korean", "Korean"), ("영어로 이력서 써줘", "English")):
         ScriptedLC.replies = [{"content": json.dumps({"message": "hello"})} for _ in range(20)]
@@ -2207,7 +2212,7 @@ async def test_named_document_language_is_stored_and_reaches_output_prompts():
         system = [message.content for message in _RecordingLC.seen[0]
                   if isinstance(message, SystemMessage)]
         assert f"Document language: {named}" in system[-1]
-        assert system[-1].endswith("this wins over every other language rule.")
+        assert system[-1].endswith("this wins over every other language rule." + today_note())
 
 
 async def test_lang_of_turn_reads_the_last_user_message_for_a_tap():

@@ -30,7 +30,7 @@ async def run_reviewers(model: Any, reviewers: list[Reviewer], subject: dict[str
     def task(reviewer: Reviewer) -> Task:
         async def run() -> dict[str, Any]:
             emit(line(reviewer.name, "run", reviewer.summary, ""))
-            out = await single_call(model, reviewer.stance + "\n\n" + _FORMAT, {"subject": subject})
+            out = await single_call(model, reviewer.stance + "\n\n" + _FORMAT, {"subject": subject}, dated=True)
             if not isinstance(out.get("objections"), list):
                 raise ValueError(f"{reviewer.name}: unreadable answer")
             kept = [{"by": reviewer.name, "target": str(item.get("target")),
