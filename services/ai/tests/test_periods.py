@@ -112,6 +112,55 @@ def test_a_start_alone_a_dateless_length_and_a_posting_stay():
     assert length_note(posting, DAY) == ""
 
 
+def test_a_length_without_brackets_is_corrected_when_it_ends_there():
+    assert right_lengths("March 2023 to today, about 2 years", DAY) == "March 2023 to today, 3 years 10 months"
+    assert right_lengths("2023.03 ~ 현재, 약 2년", DAY) == "2023.03 ~ 현재, 3년 10개월"
+    assert right_lengths("March 2023 to today · about 2 years", DAY) == "March 2023 to today · 3 years 10 months"
+    assert right_lengths("2023.03 ~ 현재 · 2년", DAY) == "2023.03 ~ 현재 · 3년 10개월"
+    assert right_lengths("March 2023 to today | about 2 years", DAY) == "March 2023 to today | 3 years 10 months"
+    assert right_lengths("(March 2023 to today, about 2 years)", DAY) == "(March 2023 to today, 3 years 10 months)"
+    assert right_lengths("(2023.03 ~ 현재, 약 2년)", DAY) == "(2023.03 ~ 현재, 3년 10개월)"
+    assert right_lengths("January 2020 to June 2021, 3 years", DAY) == "January 2020 to June 2021, 1 year 6 months"
+    assert right_lengths("2020.01 ~ 2021.06 · 4년", DAY) == "2020.01 ~ 2021.06 · 1년 6개월"
+    assert right_lengths("March 2023 to today, 4 years", DAY) == "March 2023 to today, 4 years"
+    assert right_lengths("2023.03 ~ 현재 · 3년 10개월", DAY) == "2023.03 ~ 현재 · 3년 10개월"
+
+
+def test_a_length_with_words_after_it_stays():
+    assert right_lengths("March 2023 to present, 2 years of Java", DAY) == "March 2023 to present, 2 years of Java"
+    assert right_lengths("2023.03 ~ 현재, 2년간 결제", DAY) == "2023.03 ~ 현재, 2년간 결제"
+    assert right_lengths("January 2020 to June 2021, 3 years of Java", DAY) == "January 2020 to June 2021, 3 years of Java"
+    assert right_lengths("2020.01 ~ 2021.06, 4년간 결제", DAY) == "2020.01 ~ 2021.06, 4년간 결제"
+
+
+def test_a_length_before_the_period_is_corrected():
+    assert right_lengths("about 2 years (March 2023 to today)", DAY) == "3 years 10 months (March 2023 to today)"
+    assert right_lengths("약 2년(2023.03 ~ 현재)", DAY) == "3년 10개월(2023.03 ~ 현재)"
+    assert right_lengths("Acme, 27 months (March 2023 to present)", DAY) == "Acme, 46 months (March 2023 to present)"
+    assert right_lengths("12 years (March 2023 to today)", DAY) == "3 years 10 months (March 2023 to today)"
+    assert right_lengths("12년(2023.03 ~ 현재)", DAY) == "3년 10개월(2023.03 ~ 현재)"
+    assert right_lengths("2년차 (2023.03 ~ 현재)", DAY) == "2년차 (2023.03 ~ 현재)"
+    assert right_lengths("2년차(March 2023 to today)", DAY) == "2년차(March 2023 to today)"
+    assert right_lengths("3 years (January 2020 to June 2021)", DAY) == "1 year 6 months (January 2020 to June 2021)"
+    assert right_lengths("4년(2020년 1월 ~ 2021년 6월)", DAY) == "1년 6개월(2020년 1월 ~ 2021년 6월)"
+    assert right_lengths("3 years 10 months (March 2023 to today)", DAY) == "3 years 10 months (March 2023 to today)"
+    assert right_lengths("1년 6개월(2020년 1월 ~ 2021년 6월)", DAY) == "1년 6개월(2020년 1월 ~ 2021년 6월)"
+
+
+def test_the_same_rules_hold_without_brackets():
+    ended = "January 2020 to June 2021, 3 years"
+    korean = "4년(2020년 1월 ~ 2021년 6월)"
+    assert right_lengths(ended, DAY, said=ended) == ended
+    assert right_lengths(ended, DAY, said="3 years") == "January 2020 to June 2021, 1 year 6 months"
+    assert right_lengths(korean, DAY, said=korean) == korean
+    ongoing = "March 2023 to today, about 2 years"
+    assert right_lengths(ongoing, DAY, said=ongoing) == "March 2023 to today, 3 years 10 months"
+    assert right_lengths("since March 2023, about 2 years", DAY) == "since March 2023, about 2 years"
+    assert right_lengths("약 2년(2023년 3월부터)", DAY) == "약 2년(2023년 3월부터)"
+    both = "about 2 years (March 2023 to today, about 2 years)"
+    assert right_lengths(both, DAY) == "3 years 10 months (March 2023 to today, 3 years 10 months)"
+
+
 def test_a_quote_stays_byte_for_byte():
     raw = "March 2023 to today (about 2 years)"
     value = {"quote": raw, "items": [{"sentence": raw, "note": raw}], "source": {"path": raw}}

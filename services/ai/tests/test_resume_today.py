@@ -100,6 +100,22 @@ def test_today_note_counts_both_jobs(monkeypatch):
     assert today_note(CAREER) == NOTE
 
 
+def test_a_period_at_the_start_of_a_line_is_counted(monkeypatch):
+    _freeze(monkeypatch, _Clock.instant)
+    english = "Acme\nMarch 2023 - Present\nGlobex\nJanuary 2020 - June 2021"
+    korean = "에이\n2023년 3월 ~ 현재\n지\n2020년 1월 ~ 2021년 6월"
+    for resume in (english, korean):
+        dumped = json.dumps(resume, ensure_ascii=False)
+        assert "\\n" in dumped
+        note = today_note(dumped)
+        assert note == NOTE
+        assert "Acme" not in note and "에이" not in note and "\\n" not in note
+    assert "- 2023-03 ~ 오늘: 46개월 (3년 10개월 / 3 years 10 months)" in today_note("Acme\\rMarch 2023 to present")
+    assert "- 2023-03 ~ 오늘: 46개월 (3년 10개월 / 3 years 10 months)" in today_note("회사\\n2023년 3월 ~ 현재")
+    assert "- 2020-01 ~ 2021-06: 18개월 (1년 6개월 / 1 year 6 months)" in today_note("Globex\\tJanuary 2020 to June 2021")
+    assert "- 2020-01 ~ 2021-06: 18개월 (1년 6개월 / 1 year 6 months)" in today_note("지\\r2020년 1월 ~ 2021년 6월")
+
+
 async def test_a_phase_prompt_counts_and_a_quote_stays(monkeypatch):
     _freeze(monkeypatch, _Clock.instant)
     from app.harness.personal.resume import phase_model

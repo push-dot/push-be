@@ -35,9 +35,16 @@ _GAP = re.compile(
 _SINCE = re.compile(r"(?<![A-Za-z])since\s*$", re.IGNORECASE)
 _FROM = re.compile(r"\s*부터")
 _TAIL = re.compile(r"\s*(?:[,\u00b7\u30fb]\s*)?\(([^)]*)\)")
+_SEP = re.compile(r"\s*[,\u00b7\u30fb|]\s*")
+_STOP = re.compile(r"\s*(?:$|[\n.,;)\]|\u00b7\u30fb|])")
 _WORDS = {name: index for index, name in enumerate(
     ("one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"), 1)}
 _NUM = r"(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)"
+_PHRASE = re.compile(
+    r"(?:약\s*)?(?:\d+\s*년(?:\s*\d+\s*개월)?|\d+\s*개월)"
+    rf"|(?:about\s+)?(?:{_NUM}\s*\+?\s*years?(?:\s+{_NUM}\s+months?)?|{_NUM}\s+months?)",
+    re.IGNORECASE,
+)
 _KO_LEN = re.compile(
     r"^\s*(?:약\s*)?(?:(?P<y>\d+)\s*년(?:\s*(?P<m>\d+)\s*개월)?|(?P<only>\d+)\s*개월)\s*$")
 _EN_LEN = re.compile(
@@ -221,24 +228,77 @@ def _say(months: int, korean: bool, months_only: bool) -> str:
     return _ko(months) if korean else _en(months)
 
 
+def _in_word(char: str) -> bool:
+    return (char.isascii() and char.isalnum()) or "가" <= char <= "힣"
+
+
+def _bracket(text: str, pos: int) -> tuple[int, int, tuple[int, bool, bool, bool]] | None:
+    tail = _TAIL.match(text, pos)
+    if tail is None:
+        return None
+    read = _read_length(tail.group(1))
+    return None if read is None else (tail.start(1), tail.end(1), read)
+
+
+def _after(text: str, pos: int) -> tuple[int, int, tuple[int, bool, bool, bool]] | None:
+    sep = _SEP.match(text, pos)
+    if sep is None:
+        return None
+    match = _PHRASE.match(text, sep.end())
+    if match is None or _STOP.match(text, match.end()) is None:
+        return None
+    read = _read_length(match.group(0))
+    return None if read is None else (match.start(), match.end(), read)
+
+
+def _leading(text: str, start: int) -> tuple[int, int, tuple[int, bool, bool, bool]] | None:
+    cursor = start
+    while cursor > 0 and text[cursor - 1] in " \t":
+        cursor -= 1
+    if cursor == 0 or text[cursor - 1] != "(":
+        return None
+    end = cursor - 1
+    while end > 0 and text[end - 1] in " \t":
+        end -= 1
+    picked: tuple[int, tuple[int, bool, bool, bool]] | None = None
+    for match in _PHRASE.finditer(text, 0, end):
+        if match.end() != end or (match.start() > 0 and _in_word(text[match.start() - 1])):
+            continue
+        read = _read_length(match.group(0))
+        if read is not None:
+            picked = (match.start(), read)
+    return None if picked is None else (picked[0], end, picked[1])
+
+
+def _add(
+    edits: list[tuple[int, int, str]], text: str, said: str, period: _Period,
+    start: int, end: int, read: tuple[int, bool, bool, bool],
+) -> None:
+    if _right(read[0], period.months, read[1]):
+        return
+    if not period.ongoing and text[min(start, period.start):max(end, period.end)] in said:
+        return
+    for old, stop, _words in edits:
+        if start < stop and old < end:
+            return
+    edits.append((start, end, _say(period.months, read[2], read[3])))
+
+
 def right_lengths(text: str, today: date, said: str = "") -> str:
-    """Replace a wrong length that follows a period. A start alone, 년차, and the person's own finished words stay."""
+    """Replace a wrong length next to a period. A start alone, 년차, and the person's own finished words stay."""
     if not text:
         return text
     edits: list[tuple[int, int, str]] = []
     for period in _find(text, today):
         if period.alone:
             continue
-        tail = _TAIL.match(text, period.end)
-        if tail is None:
-            continue
-        read = _read_length(tail.group(1))
-        if read is None or _right(read[0], period.months, read[1]):
-            continue
-        if not period.ongoing and text[period.start:tail.end()] in said:
-            continue
-        edits.append((tail.start(1), tail.end(1), _say(period.months, read[2], read[3])))
-    for start, end, words in reversed(edits):
+        found = _bracket(text, period.end) or _after(text, period.end)
+        if found is not None:
+            _add(edits, text, said, period, *found)
+        lead = _leading(text, period.start)
+        if lead is not None:
+            _add(edits, text, said, period, *lead)
+    for start, end, words in sorted(edits, reverse=True):
         text = f"{text[:start]}{words}{text[end:]}"
     return text
 

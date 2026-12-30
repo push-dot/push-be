@@ -37,7 +37,10 @@ def today_note(*texts: str) -> str:
     """Today's date, and the lengths code counted in the texts. The zone is not named."""
     day = today()
     note = f"\n\n오늘은 {day.isoformat()}이에요."
-    lines = length_note("\n".join(text for text in texts if text), day)
+    # JSON writes a line break as a backslash and a letter. Counting needs the break.
+    raw = "\n".join(text for text in texts if text)
+    raw = raw.replace("\\n", "\n").replace("\\r", "\n").replace("\\t", "\n")
+    lines = length_note(raw, day)
     if not lines:
         return note
     return (
