@@ -50,6 +50,7 @@ from app.harness.tools import (
 from app.harness.turn import (
     turn_model,
 )
+from app.harness.turn_zone import today_note
 
 _VALIDATE_CAP = 3
 
@@ -99,25 +100,25 @@ async def validate_node(run: ResumeRun, state: ResumeGraphState) -> dict[str, An
         output: Any
         output = {"valid": True}
     else:
+        body = json.dumps(
+            {
+                "phase": "validate",
+                "approach": current.get("approach"),
+                "bottleneck_level": current.get("bottleneck_level"),
+                "prevention_categories": current.get("prevention_categories") or [],
+                "analysis": current.get("analysis") or {},
+            },
+            ensure_ascii=False,
+        )
         messages = [
             SystemMessage(
                 content=(
                     "선택한 접근 방식이 공고와 맞는지 JSON으로 판단한다. "
                     "맞지 않으면 valid를 false로 둔다."
                 )
+                + today_note(body)
             ),
-            HumanMessage(
-                content=json.dumps(
-                    {
-                        "phase": "validate",
-                        "approach": current.get("approach"),
-                        "bottleneck_level": current.get("bottleneck_level"),
-                        "prevention_categories": current.get("prevention_categories") or [],
-                        "analysis": current.get("analysis") or {},
-                    },
-                    ensure_ascii=False,
-                )
-            ),
+            HumanMessage(content=body),
         ]
         output = _parsed(await chat.ainvoke(messages))
         if output is None:
@@ -139,25 +140,25 @@ async def validate_bp_node(run: ResumeRun, state: ResumeGraphState) -> dict[str,
         output: Any
         output = {"valid": True}
     else:
+        body = json.dumps(
+            {
+                "phase": "validate_bp",
+                "approach": current.get("approach"),
+                "bottleneck_level": current.get("bottleneck_level"),
+                "prevention_categories": current.get("prevention_categories") or [],
+                "blueprints": current.get("blueprints") or {},
+                "analysis": current.get("analysis") or {},
+            },
+            ensure_ascii=False,
+        )
         messages = [
             SystemMessage(
                 content=phase_prompt_for_harness("validate_bp")
                 + ("\n\n탈락이면 valid를 false로 둔다. 결과는 JSON 객체 하나로만 답한다.")
                 + f"\n{_VALIDATE_BP_NOTE}"
+                + today_note(body)
             ),
-            HumanMessage(
-                content=json.dumps(
-                    {
-                        "phase": "validate_bp",
-                        "approach": current.get("approach"),
-                        "bottleneck_level": current.get("bottleneck_level"),
-                        "prevention_categories": current.get("prevention_categories") or [],
-                        "blueprints": current.get("blueprints") or {},
-                        "analysis": current.get("analysis") or {},
-                    },
-                    ensure_ascii=False,
-                )
-            ),
+            HumanMessage(content=body),
         ]
         output = _parsed(await chat.ainvoke(messages))
         if output is None:

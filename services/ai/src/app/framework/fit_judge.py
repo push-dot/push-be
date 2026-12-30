@@ -105,6 +105,8 @@ async def judge_fit(
 ) -> dict[str, Any]:
     from langchain_core.messages import HumanMessage, SystemMessage
 
+    from app.harness.turn_zone import today_note
+
     who = (audience or "PERSONAL").strip().upper()
     tier = _tier(who, plan)
     app_config = config if config is not None else load_config()
@@ -117,7 +119,7 @@ async def judge_fit(
     required, extra = requirement_items(requirements, keywords, description, preferred)
     posting, document = fit_inputs(requirements, keywords, description, content, preferred)
     messages = [
-        SystemMessage(content=_SYSTEM + "\n\n" + DATA_RULE),
+        SystemMessage(content=_SYSTEM + "\n\n" + DATA_RULE + today_note(document)),
         HumanMessage(content=as_data(f"공고:\n{posting}\n\n서류:\n{document}", "fit_input", None)),
     ]
     owned = None

@@ -67,7 +67,7 @@ def _cap(text: str) -> str:
 async def _read(model: Any, name: str, summary: str, system: str, brief: dict[str, Any]) -> dict[str, Any]:
     emit(line(name, "run", summary, ""))
     try:
-        out = await single_call(model, system, brief)
+        out = await single_call(model, system, brief, dated=True)
     except BaseException:
         emit(line(name, "err", summary, "", "읽지 못했어요"))
         raise
@@ -237,11 +237,11 @@ async def prepare(model: Any, requirements: list[str], evidence: list[Any], sour
     async def redo(found: list[dict[str, Any]]) -> dict[str, Any]:
         try:
             fix = [item["detail"] for item in found]
-            return await single_call(model, WRITER_SYSTEM, {**brief, "fix": fix})
+            return await single_call(model, WRITER_SYSTEM, {**brief, "fix": fix}, dated=True)
         except Exception:
             return {}
 
-    draft = await single_call(model, WRITER_SYSTEM, brief)
+    draft = await single_call(model, WRITER_SYSTEM, brief, dated=True)
     draft, left = await fix_once(draft, check, redo,
                                  lambda out: bool(out.get("questions") or out.get("starAnswers")))
     flagged = [squash(item["sentence"]) for item in left if item.get("sentence")]
