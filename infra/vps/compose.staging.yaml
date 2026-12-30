@@ -260,9 +260,9 @@ services:
       <<: *ai-env
       SERVE_API: "1"
       QUEUE_GROUP: ai
-      QUEUE_CONCURRENCY: "24"
+      QUEUE_CONCURRENCY: "96"
       # One pool slot per concurrent job; an explicit DB_POOL_MAX_SIZE below the concurrency would starve jobs.
-      DB_POOL_MAX_SIZE: "24"
+      DB_POOL_MAX_SIZE: "96"
       # Pictures are read from PICTURE_READER_FROM by staging-picture-reader.
       PICTURE_READER_FROM: ${PICTURE_READER_FROM:-}
       PICTURE_READER_URL: http://staging-picture-reader:8080
