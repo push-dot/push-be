@@ -293,7 +293,7 @@ services:
       SERVE_API: "1"
       QUEUE_GROUP: ai
       WORKER_PROCESSES: ${WORKER_PROCESSES:-4}
-      QUEUE_CONCURRENCY: ${AI_WORKER_CONCURRENCY:-400}
+      QUEUE_CONCURRENCY: ${AI_WORKER_CONCURRENCY:-200}
       # Both are split over the processes. A job holds a connection for one short statement and none while the model answers, so the pool is smaller than the places.
       DB_POOL_MAX_SIZE: ${DB_POOL_MAX_SIZE:-160}
       PICTURE_READER_FROM: ${PICTURE_READER_FROM:-}

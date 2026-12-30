@@ -229,7 +229,7 @@ KVM 2는 8,192 MB다. 관리 패널이 없어서 이 compose의 한도 합계 7,
 | 서비스 | 하는 일 | 한도 |
 | --- | --- | --- |
 | `proxy` | Traefik. TLS를 끝내고 `AI_HOST` → `push-bot:8080`, `AGENT_HOST` → `push-agent:8080`, `DISPATCH_HOST` → `dispatcher:8091`, `DISPATCH_HOST/sms-api/*` → `sms-api:8092`로 보낸다. 80/443을 여는 유일한 서비스다 | 128 MB |
-| `push-bot` | 앱의 봇과 개인 채팅. `q:chat:priority` → `q:chat` → `q:document` 순서로 읽는다. 채팅, 서류 생성, 공고 적합도를 처리한다. `SERVE_API=1`이라 core로 아직 옮기지 않은 Python 경로(임시 `ai-api`)도 같은 프로세스에서 받는다. 하네스 산출물은 DB와 객체 저장소에 남는다. 이미지 타깃은 `push-bot`이고 Chromium이 들어 있다. `WORKER_PROCESSES`(기본 4)만큼 한 컨테이너에서 프로세스를 띄우고, 1보다 크면 8080 포트는 첫 프로세스만 연다 | 1,536 MB |
+| `push-bot` | 앱의 봇과 개인 채팅. `q:chat:priority` → `q:chat` → `q:document` 순서로 읽는다. 채팅, 서류 생성, 공고 적합도를 처리한다. `SERVE_API=1`이라 core로 아직 옮기지 않은 Python 경로(임시 `ai-api`)도 같은 프로세스에서 받는다. 하네스 산출물은 DB와 객체 저장소에 남는다. 이미지 타깃은 `push-bot`이고 Chromium이 들어 있다. `WORKER_PROCESSES`(기본 4)만큼 한 컨테이너에서 프로세스를 띄우고, 1보다 크면 8080 포트는 첫 프로세스만 연다. 동시에 답하는 자리는 `AI_WORKER_CONCURRENCY`(기본 200)이고 메모리 한도에 맞춰야 한다. 200자리는 1,536 MB, 400자리는 2,048 MB 이상이 필요하다. | 1,536 MB |
 | `push-agent` | 웹의 기업 에이전트. `q:agent:priority` → `q:agent` 순서로 읽고 기업 턴(`employer_ai`)만 처리한다. `SERVE_API=1`로 회사 대화의 읽기 경로(`turns`, `artifacts`, `share`)와 `/healthz`를 받는다. 이미지 타깃은 `push-agent`이고 Chromium과 개인 봇 코드가 없다. `ai-data` 볼륨은 읽기 전용이다 | 384 MB |
 | `ingest-worker` | `q:ingest`. 업로드, 링크, GitHub, 공고를 잘라 `rag_nodes`에 색인한다 | 512 MB |
 | `picture-reader` | 사진 속 글자를 읽는다. 포트가 없고 `reader` 네트워크만 쓴다. `push-bot`과 `ingest-worker`만 그 네트워크에 있다 | 1,200 MB |
