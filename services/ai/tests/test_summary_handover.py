@@ -46,7 +46,8 @@ def folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 def _child(root: Path, op: str, thread: str, dest: Path) -> subprocess.Popen[str]:
     script = root.parent / "child.py"
-    script.write_text(CHILD)
+    if not script.exists():
+        script.write_text(CHILD)
     env = os.environ.copy()
     env["PYTHONPATH"] = str(SRC) + os.pathsep + env.get("PYTHONPATH", "")
     return subprocess.Popen(
