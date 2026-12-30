@@ -142,6 +142,7 @@ async def test_reclaim_after_heartbeat_timeout():
     box = worker(redis, db, {"chat": handler})
     reclaimed = await box.reclaim(min_idle_ms=0)
     assert reclaimed == 1
+    await asyncio.gather(*box._jobs)
     assert db.jobs[FIRST]["status"] == "DONE"
 
 
@@ -948,9 +949,9 @@ def _watch_care(box):
     real_claim = box.queue.claim_stale
     real_probe = box._probe_circuit
 
-    async def claim(queue, group, consumer, min_idle_ms):
+    async def claim(queue, group, consumer, min_idle_ms, count=32):
         claims.append(queue)
-        return await real_claim(queue, group, consumer, min_idle_ms)
+        return await real_claim(queue, group, consumer, min_idle_ms, count)
 
     async def probe():
         rounds.append(1)
@@ -1017,6 +1018,129 @@ async def test_one_slot_probes_and_reclaims_again_after_the_interval():
 
 async def _false():
     return False
+
+
+def _hold(started: list[UUID]):
+    release = asyncio.Event()
+
+    async def run(ctx: JobContext):
+        started.append(ctx.job["id"])
+        await release.wait()
+        return {}
+
+    return release, run
+
+
+async def _wait_until(check, seconds=3):
+    deadline = asyncio.get_running_loop().time() + seconds
+    while asyncio.get_running_loop().time() < deadline:
+        if check():
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError("timed out")
+
+
+@pytest.mark.asyncio
+async def test_fifty_jobs_run_together_and_the_next_one_waits():
+    redis = FakeRedis(decode_responses=True)
+    db = MemoryJobs()
+    ids = [uuid4() for _ in range(51)]
+    for id_ in ids:
+        db.jobs[id_] = queued(id_, "q:chat")
+        await StreamQueue(redis).add("q:chat", id_)
+    started: list[UUID] = []
+    release, run = _hold(started)
+    box = worker(redis, db, {"chat": run}, queues=["q:chat"], concurrency=50, user_slots=51, block_ms=50)
+    run_task = asyncio.create_task(box.run_forever())
+    await _wait_until(lambda: len(started) == 50)
+    assert ids[-1] not in started
+    release.set()
+    await _wait_until(lambda: len(started) == 51)
+    box.stop()
+    await asyncio.wait_for(run_task, 2)
+
+
+@pytest.mark.asyncio
+async def test_an_idle_worker_with_two_hundred_places_asks_redis_rarely():
+    redis = FakeRedis(decode_responses=True)
+    calls = 0
+    originals = {}
+    for name in ("xreadgroup", "xautoclaim", "mget", "xgroup_create"):
+        originals[name] = getattr(redis, name)
+
+        async def wrapped(*args, _name=name, _orig=originals[name], **kwargs):
+            nonlocal calls
+            calls += 1
+            return await _orig(*args, **kwargs)
+
+        setattr(redis, name, wrapped)
+    box = worker(redis, MemoryJobs(), {"chat": handler}, queues=["q:chat"], concurrency=200, block_ms=1000)
+    task = asyncio.create_task(box._loop())
+    await asyncio.sleep(0.2)
+    calls = 0
+    started = asyncio.get_running_loop().time()
+    await asyncio.sleep(2.05)
+    elapsed = asyncio.get_running_loop().time() - started
+    box.stop()
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+    assert calls > 0
+    assert calls / elapsed < 10
+
+
+@pytest.mark.asyncio
+async def test_two_workers_both_take_from_a_rush_of_one_hundred():
+    redis = FakeRedis(decode_responses=True)
+    db = MemoryJobs()
+    ids = [uuid4() for _ in range(100)]
+    queue = StreamQueue(redis)
+    for id_ in ids:
+        db.jobs[id_] = queued(id_, "q:chat")
+        await queue.add("q:chat", id_)
+    got = {"a": [], "b": []}
+
+    def take(name: str):
+        async def run(ctx: JobContext):
+            got[name].append(ctx.job["id"])
+            await asyncio.sleep(0.02)
+            return {}
+
+        return run
+
+    box_a = worker(redis, db, {"chat": take("a")}, queues=["q:chat"], concurrency=20, user_slots=100, block_ms=20)
+    box_b = worker(redis, db, {"chat": take("b")}, queues=["q:chat"], concurrency=20, user_slots=100, block_ms=20)
+    box_b.consumer = "worker-b"
+    runs = [asyncio.create_task(box_a.run_forever()), asyncio.create_task(box_b.run_forever())]
+    await _wait_until(lambda: len(got["a"]) + len(got["b"]) == 100, seconds=5)
+    box_a.stop()
+    box_b.stop()
+    await asyncio.wait(runs, timeout=2)
+    assert got["a"] and got["b"]
+    assert len(got["a"]) + len(got["b"]) == 100
+
+
+@pytest.mark.asyncio
+async def test_one_persons_ten_messages_do_not_keep_another_waiting():
+    redis = FakeRedis(decode_responses=True)
+    db = MemoryJobs()
+    other = UUID("55555555-5555-4555-8555-555555555555")
+    queue = StreamQueue(redis)
+    mine = [uuid4() for _ in range(10)]
+    theirs = uuid4()
+    for id_ in mine:
+        db.jobs[id_] = queued(id_, "q:chat", user_id=USER)
+        await queue.add("q:chat", id_)
+    db.jobs[theirs] = queued(theirs, "q:chat", user_id=other)
+    await queue.add("q:chat", theirs)
+    started: list[UUID] = []
+    release, run = _hold(started)
+    box = worker(redis, db, {"chat": run}, queues=["q:chat"], concurrency=8, block_ms=20)
+    run_task = asyncio.create_task(box.run_forever())
+    await _wait_until(lambda: theirs in started)
+    assert sum(1 for id_ in started if id_ in mine) <= box.user_slots
+    release.set()
+    box.stop()
+    await asyncio.wait_for(run_task, 2)
 
 
 @pytest.mark.asyncio
