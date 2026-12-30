@@ -12,8 +12,9 @@ from redis.exceptions import TimeoutError as RedisTimeoutError
 from app.claimctx import LostClaim
 from app.queue.fairness import SLOT_STALE_S, try_slot
 from app.queue.load_log import log_load
+from app.queue.reader import CARE_EVERY_S
 from app.queue.streams import StreamQueue
-from app.queue.worker import CARE_EVERY_S, REDIS_SOCKET_TIMEOUT_S, JobContext, Worker
+from app.queue.worker import REDIS_SOCKET_TIMEOUT_S, JobContext, Worker
 from tests.queue_redis import GroupCheckedRedis as FakeRedis
 
 NOW = datetime(2026, 10, 22, 12, 0, tzinfo=UTC)
@@ -337,7 +338,7 @@ async def test_loop_survives_a_transient_error(monkeypatch):
         return await real_next()
 
     box.next_messages = yielding_next
-    monkeypatch.setattr("app.queue.worker.asyncio.sleep", _no_sleep)
+    monkeypatch.setattr("app.queue.reader.asyncio.sleep", _no_sleep)
     box.min_idle_ms = 0  # reclaimed on the next care, at most CARE_EVERY_S later
     loop = asyncio.create_task(box._loop())
     for _ in range(200):
@@ -736,7 +737,7 @@ async def test_loop_warns_and_backs_off_on_redis_timeout(monkeypatch, caplog):
         delays.append(seconds)
         await real_sleep(0)
 
-    monkeypatch.setattr("app.queue.worker.asyncio.sleep", fake_sleep)
+    monkeypatch.setattr("app.queue.reader.asyncio.sleep", fake_sleep)
     exception = Mock()
     monkeypatch.setattr("app.queue.worker.logger.exception", exception)
     with caplog.at_level(logging.WARNING, logger="app.queue.worker"):
@@ -769,7 +770,7 @@ async def test_loop_escalates_to_error_after_five_redis_failures(monkeypatch, ca
             box.stop()
         await real_sleep(0)
 
-    monkeypatch.setattr("app.queue.worker.asyncio.sleep", fake_sleep)
+    monkeypatch.setattr("app.queue.reader.asyncio.sleep", fake_sleep)
     with caplog.at_level(logging.WARNING, logger="app.queue.worker"):
         await box._loop()
     assert delays == [1, 2, 4, 8, 10]
@@ -806,7 +807,7 @@ async def test_loop_resets_redis_backoff_after_a_successful_iteration(monkeypatc
             box.stop()
         await real_sleep(0)
 
-    monkeypatch.setattr("app.queue.worker.asyncio.sleep", fake_sleep)
+    monkeypatch.setattr("app.queue.reader.asyncio.sleep", fake_sleep)
     await box._loop()
     assert delays == [1, 1]
 
@@ -832,7 +833,7 @@ async def test_loop_keeps_generic_branch_for_non_redis_errors(monkeypatch, caplo
         delays.append(seconds)
         await real_sleep(0)
 
-    monkeypatch.setattr("app.queue.worker.asyncio.sleep", fake_sleep)
+    monkeypatch.setattr("app.queue.reader.asyncio.sleep", fake_sleep)
     with caplog.at_level(logging.WARNING, logger="app.queue.worker"):
         await box._loop()
     assert delays == [1]
