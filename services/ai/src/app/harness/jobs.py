@@ -6,7 +6,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from contextlib import aclosing
 from time import monotonic
-from typing import Any, Final, NoReturn, cast
+from typing import Any, ClassVar, Final, NoReturn, cast
 
 from app.domain.errors import (
     CUT_REPLY,
@@ -36,6 +36,9 @@ from app.queue.job_report import report_job
 _CANCEL_CHECK_SECONDS: Final = 1.0
 # Tokens are stored as one chat_events row per batch, not per model chunk.
 _TOKEN_FLUSH_SECONDS: Final = 0.1
+# From this many answers in one process, their text is stored half as often.
+_BUSY_FLUSH_SECONDS: Final = 0.2
+_BUSY_TURNS: Final = 30
 _TOKEN_FLUSH_CHARS: Final = 200
 
 logger = logging.getLogger(__name__)
@@ -71,8 +74,15 @@ def _turn_state(job: dict[str, Any], payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _flush_seconds() -> float:
+    pace = _BUSY_FLUSH_SECONDS if _ReplyTokens.open > _BUSY_TURNS else _TOKEN_FLUSH_SECONDS
+    return max(pace, _TOKEN_FLUSH_SECONDS)
+
+
 class _ReplyTokens:
     """The turn's text on its way to chat_events: batched, in order, kept for a cut reply."""
+
+    open: ClassVar[int] = 0
 
     def __init__(self, ctx: Any, job: dict[str, Any], restart: str) -> None:
         self.ctx = ctx
@@ -94,7 +104,7 @@ class _ReplyTokens:
         # The first piece does not wait for a batch: the person sees it at once.
         if ((not self.streamed and self.pending_chars)
                 or self.pending_chars >= _TOKEN_FLUSH_CHARS
-                or monotonic() - self.pending_at >= _TOKEN_FLUSH_SECONDS):
+                or monotonic() - self.pending_at >= _flush_seconds()):
             await self.flush()
 
     async def say(self, text: str) -> None:
@@ -127,10 +137,15 @@ class _ReplyTokens:
 
     # Flushes a batch whose model went quiet, so a pause, a cancel or a crash keeps what streamed.
     async def tick(self) -> None:
-        while True:
-            await asyncio.sleep(_TOKEN_FLUSH_SECONDS)
-            if self.pending and monotonic() - self.pending_at >= _TOKEN_FLUSH_SECONDS:
-                await self.flush()
+        _ReplyTokens.open += 1
+        try:
+            while True:
+                seconds = _flush_seconds()
+                await asyncio.sleep(seconds)
+                if self.pending and monotonic() - self.pending_at >= seconds:
+                    await self.flush()
+        finally:
+            _ReplyTokens.open -= 1
 
 
 async def _end_failed(
