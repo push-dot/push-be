@@ -6,7 +6,7 @@ import logging
 import random
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, cast
 from uuid import UUID
@@ -141,15 +141,12 @@ class Worker(Reader, ProviderHold):
         finally:
             reader.cancel()
             load.cancel()
-            care = self._care
-            if care is not None and not care.done():
-                care.cancel()
-            if care is not None:
-                with suppress(asyncio.CancelledError):
-                    await care
+            if self._care is not None:
+                self._care.cancel()
+            await asyncio.gather(*(task for task in (reader, self._care) if task is not None), return_exceptions=True)
             for task in list(self._jobs):
                 task.cancel()
-            await asyncio.gather(reader, *list(self._jobs), load, return_exceptions=True)
+            await asyncio.gather(*list(self._jobs), load, return_exceptions=True)
 
     def stop(self) -> None:
         self._stop.set()
