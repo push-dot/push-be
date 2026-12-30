@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import AsyncIterator
-from time import monotonic
 from typing import Any
 
 from langchain_core.messages import (
@@ -16,6 +15,7 @@ from langgraph.types import Command
 
 from app.framework.tasks import spawn
 from app.framework.untrusted import as_data
+from app.harness import summary_handover
 from app.harness.compaction_plan import Compaction, _cap, _drop, _ids, plan_chunk
 from app.harness.message_order import provider_order
 from app.harness.tool_results import message_text, shorten_tool_results
@@ -25,12 +25,10 @@ _FACTS = "사용자의 결정, 문서 버전과 id, 공고, 적용한 것, 거�
 
 SUMMARY_DEADLINE_SECONDS = 60
 RETRY_AFTER_SECONDS = 1_800
-# shortcut: process-local; another worker process summarizes on its own.
-# Move to a DB row if workers multiply.
-_failed_at: dict[str, float] = {}
+# Tasks of this process. settle() and shutdown wait on them; the other process sees the files.
 _inflight: dict[str, asyncio.Task[None]] = {}
-# thread -> (folded ids, base summary, new summary)
-_ready: dict[str, tuple[list[str], str, str]] = {}
+
+
 def _prompt(summary: str, prefix: list[Any]) -> str:
     folded = "\n".join(message_text(message) for message in prefix)
     return (
@@ -79,7 +77,7 @@ async def _invoke(llm: Any, messages: list[Any]) -> Any:
 def _backed_off(thread: str | None) -> bool:
     if not thread:
         return False
-    return monotonic() - _failed_at.get(thread, -RETRY_AFTER_SECONDS) < RETRY_AFTER_SECONDS
+    return summary_handover.backed_off(thread)
 
 
 async def _summary_text(
@@ -104,7 +102,7 @@ async def _summary_text(
         if reply is not None:
             log.warning("thread summary empty")
         if thread:
-            _failed_at[thread] = monotonic()
+            summary_handover.note_failed(thread)
         return None
     return text
 
@@ -221,13 +219,16 @@ def _start(thread: str, messages: list[BaseMessage], summary: str, llm: Any) -> 
     ids = _ids(prefix) if prefix else None
     if not prefix or ids is None:
         return
+    if not summary_handover.begin(thread):
+        return
 
     async def run() -> None:
         try:
             text = await _summary_text(llm, summary, prefix, thread)
             if text:
-                _ready[thread] = (ids, summary or "", text)
+                summary_handover.put_ready(thread, ids, summary or "", text)
         finally:
+            summary_handover.end(thread)
             _inflight.pop(thread, None)
 
     _inflight[thread] = spawn(run(), name="memory.extract")
@@ -249,7 +250,7 @@ async def memory_update(
         removals = [RemoveMessage(id=mid) for mid in done.remove_ids]
         return {"messages": removals, "summary": done.summary}
     present = {getattr(message, "id", None) for message in messages}
-    ready = _ready.pop(thread, None)
+    ready = summary_handover.take_ready(thread)
     if ready and ready[1] == (summary or "") and all(mid in present for mid in ready[0]):
         return {"messages": [RemoveMessage(id=mid) for mid in ready[0]], "summary": ready[2]}
     dropped = _drop(messages, summary)
