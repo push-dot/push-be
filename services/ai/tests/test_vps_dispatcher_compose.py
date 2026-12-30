@@ -22,13 +22,17 @@ def test_dispatcher_reads_the_data_volume():
     assert "STORAGE_DIR: /data/sources" in block
 
 
-def test_push_bot_slots_do_not_exceed_the_db_pool():
+def test_push_bot_places_and_pool_match_the_example():
     block = _block(_compose_text(), "push-bot", "push-agent")
-    slots = int(re.search(r"QUEUE_CONCURRENCY: \$\{AI_WORKER_CONCURRENCY:-(\d+)\}", block).group(1))
-    pool = re.search(r"DB_POOL_MAX_SIZE: \$\{DB_POOL_MAX_SIZE:-\$\{AI_WORKER_CONCURRENCY:-(\d+)\}\}", block)
-    assert pool, "push-bot must derive DB_POOL_MAX_SIZE from AI_WORKER_CONCURRENCY"
-    assert int(pool.group(1)) == slots
-    assert f"AI_WORKER_CONCURRENCY={slots}\n" in VPS.joinpath("env.example").read_text()
+    places = int(re.search(r"QUEUE_CONCURRENCY: \$\{AI_WORKER_CONCURRENCY:-(\d+)\}", block).group(1))
+    pool = int(re.search(r"DB_POOL_MAX_SIZE: \$\{DB_POOL_MAX_SIZE:-(\d+)\}", block).group(1))
+    processes = int(re.search(r"WORKER_PROCESSES: \$\{WORKER_PROCESSES:-(\d+)\}", block).group(1))
+    example = VPS.joinpath("env.example").read_text()
+    assert f"AI_WORKER_CONCURRENCY={places}\n" in example
+    assert f"DB_POOL_MAX_SIZE={pool}" in example
+    assert f"WORKER_PROCESSES={processes}\n" in example
+    assert places % processes == 0 and pool % processes == 0
+    assert 'command: ["python", "-m", "app.workers.processes", "push_bot.worker"]' in block
 
 
 def test_push_agent_slots_do_not_exceed_the_db_pool():
@@ -47,8 +51,13 @@ def test_each_service_runs_its_own_worker_image_and_consumer_group():
     ):
         text = _compose_text(name)
         bot_block, agent_block = _block(text, bot, agent), _block(text, agent, after)
-        assert '<<: *bot-image' in bot_block and 'command: ["python", "-m", "push_bot.worker"]' in bot_block
+        assert '<<: *bot-image' in bot_block
+        assert 'command: ["python", "-m", "app.workers.processes", "push_bot.worker"]' in bot_block
         assert "QUEUE_GROUP: ai\n" in bot_block
+        if name == "compose.yaml":
+            assert "WORKER_PROCESSES: ${WORKER_PROCESSES:-4}" in bot_block
+        else:
+            assert 'WORKER_PROCESSES: "2"' in bot_block
         assert '<<: *agent-image' in agent_block and 'command: ["python", "-m", "push_agent.worker"]' in agent_block
         assert "QUEUE_GROUP: agent\n" in agent_block
         # Both answer /healthz on 8080 from the worker process; only push-bot may write the data volume.
@@ -91,8 +100,11 @@ def test_every_service_that_calls_core_has_its_settings(name):
         command = config.get("command") or []
         if command[:2] != ["python", "-m"]:
             continue
-        modules[command[2]] = service
-        if command[2] not in NEVER_CALLS_CORE:
+        module = command[2]
+        if module == "app.workers.processes":
+            module = command[3]
+        modules[module] = service
+        if module not in NEVER_CALLS_CORE:
             missing = CORE_SETTINGS - set(config["environment"])
             assert not missing, f"{name}: {service} lacks {sorted(missing)}"
     # A new Python service has to be put on one of the two lists.

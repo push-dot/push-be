@@ -73,7 +73,7 @@ def _build(timeout: float) -> Any:
     from langchain_openai.chat_models import _client_utils as sdk
 
     limits = httpx.Limits(
-        max_connections=1000, max_keepalive_connections=100, keepalive_expiry=KEEPALIVE_EXPIRY_S)
+        max_connections=1000, max_keepalive_connections=400, keepalive_expiry=KEEPALIVE_EXPIRY_S)
     kwargs: dict[str, Any] = {
         "timeout": timeout, "verify": sdk._default_ssl_context(), "limits": limits}
     # With a proxy in the environment httpx picks the transport, as before.

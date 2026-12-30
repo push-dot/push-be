@@ -323,6 +323,8 @@ async def test_bot_worker_boots_app_then_runs_chat_and_document_queues(ai_env):
     w, calls = ai_env["worker"], ai_env["calls"]
     assert calls[:2] == [("ready", ai_env["app"]), ("build_chat", ai_env["svc"])]
     assert (w.group, w.consumer, w.concurrency) == ("ai", f"ai-worker-{socket.gethostname()}", 4)
+    assert w.kwargs["beside_slots"] == 2
+    assert ai_env["redis"].kwargs["max_connections"] == 100
     assert w.queues == ["q:chat:priority", "q:chat", "q:document"] == push_bot.worker.QUEUES
     assert w.kwargs["fair_queue"] == "q:document"
     assert set(w.handlers) == {"chat", "document", "fit"}

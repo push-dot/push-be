@@ -1,16 +1,23 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
+import http.cookiejar
 import json as jsonlib
 import time
+import weakref
 from typing import Any
 from urllib.parse import unquote, urlsplit
 from uuid import NAMESPACE_URL, uuid5
 
 import httpx
 
+from app.framework.tls import open_client, tls_context
 from app.framework.trace import trace_headers
+
+# One client for the process, per event loop. A call with a transport keeps its own.
+_clients: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, httpx.AsyncClient] = weakref.WeakKeyDictionary()
 
 
 class CoreError(Exception):
@@ -43,6 +50,23 @@ def sign_core_request(
 
 def idempotency_key(job_id: str, tool_call_id: str) -> str:
     return str(uuid5(NAMESPACE_URL, f"{job_id}:{tool_call_id}"))
+
+
+def _shared_client() -> httpx.AsyncClient:
+    loop = asyncio.get_running_loop()
+    client = _clients.get(loop)
+    if client is None or client.is_closed:
+        jar = http.cookiejar.CookieJar(policy=http.cookiejar.DefaultCookiePolicy(allowed_domains=[]))
+        client = _clients[loop] = httpx.AsyncClient(
+            timeout=15, verify=tls_context(), cookies=jar,
+            limits=httpx.Limits(max_connections=200, max_keepalive_connections=100, keepalive_expiry=60))
+    return client
+
+
+async def aclose() -> None:
+    client = _clients.pop(asyncio.get_running_loop(), None)
+    if client is not None and not client.is_closed:
+        await client.aclose()
 
 
 class CoreClient:
@@ -79,17 +103,11 @@ class CoreClient:
             headers["x-push-approval"] = approval_id
         if self.job_token:
             headers["authorization"] = "Bearer " + self.job_token
-        async with httpx.AsyncClient(transport=self._transport, timeout=15.0) as client:
-            # The gateway re-parses with WHATWG URL, which escapes ^ in paths and ' in queries; httpx does not.
-            base, sep, raw_query = path.partition("?")
-            url = self.origin + base.replace("^", "%5E") + sep + raw_query.replace("'", "%27")
-            request = client.build_request(method, url, headers=headers, content=body)
-            # Sign the path and query exactly as they go on the wire.
-            wire_path, _, query = request.url.raw_path.decode("ascii").partition("?")
-            request.headers["x-push-internal-sig"] = sign_core_request(
-                self.secret, ts, method, wire_path, query, user_id, company_id or "", approval_id or "",
-                request.headers.get("idempotency-key", ""), body)
-            response = await client.send(request)
+        if self._transport is not None:
+            async with open_client(self._transport, 15.0) as client:
+                response = await self._send(client, method, path, headers, body, user_id, company_id, approval_id)
+        else:
+            response = await self._send(_shared_client(), method, path, headers, body, user_id, company_id, approval_id)
         if response.status_code == 204:
             return {}
         payload: object = {}
@@ -111,3 +129,16 @@ class CoreClient:
             data = payload["data"]
             return data if isinstance(data, dict) else {"data": data}
         return payload if isinstance(payload, dict) else {}
+
+    async def _send(self, client: httpx.AsyncClient, method: str, path: str, headers: dict[str, str], body: bytes,
+                    user_id: str, company_id: str | None, approval_id: str | None) -> httpx.Response:
+        # The gateway re-parses with WHATWG URL, which escapes ^ in paths and ' in queries; httpx does not.
+        base, sep, raw_query = path.partition("?")
+        url = self.origin + base.replace("^", "%5E") + sep + raw_query.replace("'", "%27")
+        request = client.build_request(method, url, headers=headers, content=body)
+        # Sign the path and query exactly as they go on the wire.
+        wire_path, _, query = request.url.raw_path.decode("ascii").partition("?")
+        request.headers["x-push-internal-sig"] = sign_core_request(
+            self.secret, headers["x-push-internal-ts"], method, wire_path, query, user_id, company_id or "",
+            approval_id or "", request.headers.get("idempotency-key", ""), body)
+        return await client.send(request)

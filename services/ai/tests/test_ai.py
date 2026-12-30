@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime
 from uuid import uuid4
 
@@ -9,6 +10,9 @@ from app.domain import entities as ent
 from app.domain.errors import DomainError
 from app.domain.services.ai import AIGate
 from app.domain.services.ai_service import AIService
+from app.framework.permit import AiPermit
+from app.harness.runtime import HarnessRuntime
+from tests.harness_fakes import ScriptedLC, run, service
 from tests.stubs import (
     FakeDB,
     StubAiUsageStore,
@@ -80,6 +84,55 @@ async def test_gate_ultra_resume_requires_ultra_plan():
                                    provider_subject="d", display_name="d",
                                    created_at=_now(), plan="ULTRA"))
     await g.check(user_id, ai)
+
+
+async def test_check_reads_the_user_and_the_month_at_the_same_time():
+    user_seen, spent_seen = asyncio.Event(), asyncio.Event()
+
+    class Users(StubUserStore):
+        async def get(self, id_):
+            user_seen.set()
+            await asyncio.wait_for(spent_seen.wait(), 1)
+            return _user("FREE")
+
+    class Usage(StubAiUsageStore):
+        async def sum_cost_since(self, user_id, since):
+            spent_seen.set()
+            await asyncio.wait_for(user_seen.wait(), 1)
+            return 0
+
+    gate = _gate("sk-managed", chat=StubChatCompleter())
+    gate.users = Users()
+    gate.usage = Usage()
+    await gate.check(uuid4(), _managed())
+
+
+async def test_a_turn_without_consent_never_reaches_the_model(monkeypatch):
+    built: list[object] = []
+
+    class Seeing(ScriptedLC):
+        def __init__(self, **kwargs):
+            built.append(self)
+            super().__init__(**kwargs)
+
+    async def refused(self):
+        return False
+
+    monkeypatch.setattr(AiPermit, "_agreed", refused)
+    svc = service()
+    with pytest.raises(DomainError) as err:
+        await run(HarnessRuntime(svc, model_cls=Seeing), {
+            "text": "안녕",
+            "user_id": "88888888-8888-4888-8888-888888888888",
+            "conversation_id": "77777777-7777-4777-8777-777777777777",
+            "job_id": "99999999-9999-4999-8999-999999999999",
+            "access_mode": "AUTO",
+            "ai": {"provider": "OPENAI", "model": "managed", "effort": "LOW"},
+            "context": {},
+        })
+    assert err.value.code == "CONSENT_REQUIRED"
+    assert built == []
+    assert svc.messages == []
 
 
 async def test_gate_managed_monthly_limit():

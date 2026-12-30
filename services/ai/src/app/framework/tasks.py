@@ -15,8 +15,8 @@ _BACKGROUND: set[asyncio.Task[Any]] = set()
 MEMORY_SAVE = "runtime.remember_turn"
 
 
-# The most database connections one turn takes at once for its reads.
-READS_AT_ONCE = 4
+# As many as the prompt of a turn reads.
+READS_AT_ONCE = 7
 
 
 async def side_by_side(*reads: Awaitable[Any]) -> list[Any]:

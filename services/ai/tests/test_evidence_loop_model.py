@@ -171,7 +171,7 @@ class _Found(BaseModel):
 
 
 class _BusyFirst:
-    """The first call of the test answers 429; every later one answers."""
+    """The first call of the test answers 502; every later one answers."""
 
     models: ClassVar[list[str]] = []
 
@@ -184,12 +184,12 @@ class _BusyFirst:
 
     async def ainvoke(self, messages, **kwargs):
         if self.busy:
-            raise ProviderHttpError(429)
+            raise ProviderHttpError(502)
         return AIMessage(content='{"ok": true}', usage_metadata=_RETRY_USAGE)
 
     async def astream(self, messages, **kwargs):
         if self.busy:
-            raise ProviderHttpError(429)
+            raise ProviderHttpError(502)
         yield AIMessageChunk(content="ok", usage_metadata=_RETRY_USAGE)
 
 

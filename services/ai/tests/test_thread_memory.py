@@ -4,13 +4,15 @@ import asyncio
 import json
 import logging
 from itertools import pairwise
+from pathlib import Path
 from typing import ClassVar
 
+import pytest
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
 from app.framework.tokens import estimate_tokens
 from app.framework.untrusted import as_data
-from app.harness import memory, tool_results
+from app.harness import memory, summary_handover, tool_results
 from app.harness.compaction_plan import (
     CHUNK_TOKENS,
     COMPACT_ABOVE,
@@ -226,10 +228,21 @@ class _Slow:
         return AIMessage(content="늦은 요약")
 
 
-def _clear_state() -> None:
-    memory._failed_at.clear()
+@pytest.fixture(autouse=True)
+def own_summary_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(summary_handover, "ROOT", tmp_path / "summaries")
+    summary_handover._tokens.clear()
+    summary_handover._swept_at = float("-inf")
     memory._inflight.clear()
-    memory._ready.clear()
+
+
+def _clear_state() -> None:
+    memory._inflight.clear()
+    summary_handover._tokens.clear()
+    folder = summary_handover.ROOT
+    if folder.is_dir():
+        for child in folder.iterdir():
+            child.unlink()
 
 
 def _mid() -> list:
@@ -480,9 +493,10 @@ async def test_deadline_is_control_flow(monkeypatch, caplog):
 
 async def test_stale_summary_is_not_applied():
     _clear_state()
-    memory._ready["d4"] = (["x"], "old", "new")
+    summary_handover.put_ready("d4", ["x"], "old", "new")
     result = await memory_update(_mid(), "other", _SummaryModel(), thread="d4")
     assert result is None or result.get("summary") != "new"
+    await memory.settle()
 
 
 async def test_huge_thread_without_summary_drops_oldest_turns():

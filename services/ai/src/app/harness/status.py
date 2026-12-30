@@ -19,6 +19,7 @@ CardFor = Literal["answer", "confirm"]
 
 THINKING = "생각 중"
 WORKING = "작업 중"
+BUSY = "이용이 많아 잠시 기다리는 중"
 WAITING: dict[CardFor, str] = {
     "answer": "답을 기다리고 있어요",
     "confirm": "확인을 기다리고 있어요",

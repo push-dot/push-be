@@ -17,6 +17,7 @@ class FakeRedis:
     def from_url(cls, url, decode_responses=False, **kwargs):
         assert decode_responses is True
         made = cls(url)
+        made.kwargs = kwargs
         Env.made["redis"] = made
         return made
 

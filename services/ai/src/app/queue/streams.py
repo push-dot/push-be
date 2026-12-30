@@ -71,10 +71,10 @@ class StreamQueue:
                 if info["name"] == consumer and not int(info["pending"]):
                     await self.redis.xgroup_delconsumer(queue, group, consumer)
 
-    async def claim_stale(self, queue: str, group: str, consumer: str, min_idle_ms: int) -> list[Message]:
+    async def claim_stale(self, queue: str, group: str, consumer: str, min_idle_ms: int, count: int = 32) -> list[Message]:
         claimed = await self._with_groups(
             [queue], group,
-            lambda: self.redis.xautoclaim(queue, group, consumer, min_idle_ms, start_id="0-0", count=32))
+            lambda: self.redis.xautoclaim(queue, group, consumer, min_idle_ms, start_id="0-0", count=count))
         out: list[Message] = []
         for msg_id, fields in (claimed[1] if claimed else []):
             if (msg := await self._parse(queue, group, msg_id, fields)) is not None:

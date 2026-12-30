@@ -12,7 +12,7 @@
 # QUEUE_BACKEND=postgres rolls back to the in-process FOR UPDATE SKIP LOCKED poller in both: push-bot
 # claims the personal conversations' chat_jobs, push-agent a company's.
 # Do not set CF_WORKER or CHAT_EXECUTOR=workflow on this host.
-# Memory: limits sum to 7,088 MB (tmpfs counts against each limit). The table is in README.md.
+# Memory: limits sum to 7,344 MB (tmpfs counts against each limit). The table is in README.md.
 # bin/check-compose rejects docker.sock, privileged, host namespaces and Dokploy in the
 # rendered config; CI and the VPS deploy both run it. Every image is pinned by digest
 # (check-compose rejects a bare tag); Dependabot proposes bumps.
@@ -279,21 +279,23 @@ services:
       retries: 3
 
   # The consumer Bot. Runs the queue worker (q:chat:priority, q:chat, q:document) and, with
-  # SERVE_API=1, the temporary ai-api routes in one process.
+  # SERVE_API=1, the temporary ai-api routes. WORKER_PROCESSES above 1 starts that many
+  # processes in this container; only the first opens port 8080.
   push-bot:
     <<: *bot-image
-    command: ["python", "-m", "push_bot.worker"]
+    command: ["python", "-m", "app.workers.processes", "push_bot.worker"]
     stop_grace_period: 30s
     cpu_shares: 8192
-    mem_limit: 1280m
+    mem_limit: 1536m
     shm_size: 128m
     environment:
       <<: *ai-env
       SERVE_API: "1"
       QUEUE_GROUP: ai
-      QUEUE_CONCURRENCY: ${AI_WORKER_CONCURRENCY:-10}
-      # One pool slot per concurrent job; an explicit DB_POOL_MAX_SIZE below the concurrency would starve jobs.
-      DB_POOL_MAX_SIZE: ${DB_POOL_MAX_SIZE:-${AI_WORKER_CONCURRENCY:-10}}
+      WORKER_PROCESSES: ${WORKER_PROCESSES:-4}
+      QUEUE_CONCURRENCY: ${AI_WORKER_CONCURRENCY:-200}
+      # Both are split over the processes. A job holds a connection for one short statement and none while the model answers, so the pool is smaller than the places.
+      DB_POOL_MAX_SIZE: ${DB_POOL_MAX_SIZE:-160}
       PICTURE_READER_FROM: ${PICTURE_READER_FROM:-}
       PICTURE_READER_URL: http://picture-reader:8080
       READER_SHARED_SECRET: ${INTERNAL_API_SECRET:?INTERNAL_API_SECRET is required}

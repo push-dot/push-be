@@ -7,6 +7,20 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# Callers share addresses, so the one limit has to hold for everybody together.
+average="$(awk '/^    rate-limit:$/,/^[^ ]/ { if ($1 == "average:") print $2 }' traefik/dynamic.yml)"
+burst="$(awk '/^    rate-limit:$/,/^[^ ]/ { if ($1 == "burst:") print $2 }' traefik/dynamic.yml)"
+[ "$average" = 200 ] && [ "$burst" = 400 ] || {
+  echo "routes: rate-limit wants average 200 and burst 400, got ${average:-none} ${burst:-none}" >&2
+  exit 1
+}
+routers="$(awk '/^  routers:$/,/^  services:/ { if ($0 ~ /^    [A-Za-z0-9-]+:$/) n++ } END { print n + 0 }' traefik/dynamic.yml)"
+named="$(awk '/^  routers:$/,/^  services:/ { if ($0 ~ /rate-limit/) n++ } END { print n + 0 }' traefik/dynamic.yml)"
+[ "$routers" -gt 0 ] && [ "$routers" = "$named" ] || {
+  echo "routes: $named of $routers routers name rate-limit" >&2
+  exit 1
+}
+
 traefik_image="$(grep -oE 'traefik:v[^[:space:]]+@sha256:[0-9a-f]{64}' traefik/Dockerfile | head -1)"
 busybox_image="$(grep -oE 'busybox:[^[:space:]]+@sha256:[0-9a-f]{64}' compose.yaml | head -1)"
 [ -n "$traefik_image" ] && [ -n "$busybox_image" ] || { echo "routes.sh: images not found in compose.yaml or traefik/Dockerfile" >&2; exit 1; }

@@ -35,7 +35,8 @@ from app.domain.services.usage_rows import (
 from app.domain.validators import code_point_len
 from app.framework.permit import AiPermit
 from app.framework.provider_failure import category_of, provider_failure, provider_request_id
-from app.framework.tasks import spawn
+from app.framework.tasks import side_by_side, spawn
+from app.framework.tls import open_client
 from app.infrastructure.store_ai import AiUsageStore
 from app.infrastructure.store_auth import UserStore
 from app.jobs import queue_backend
@@ -119,8 +120,9 @@ class AIGate:
         if ai is None:
             return
         validate_ai_options(ai)
+        month_start = utcnow().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
         try:
-            u = await self.users.get(user_id)
+            u, spent = await side_by_side(self.users.get(user_id), self.usage.sum_cost_since(user_id, month_start))
         except NotFoundError:
             raise not_found() from None
         # Client-sent provider and model are ignored: the plan picks the managed model.
@@ -134,10 +136,6 @@ class AIGate:
         ai.effort = levers.effort
         if ai.ultra_resume and u.plan != ent.PLAN_ULTRA:
             raise feature_disabled("ultraResume requires the ULTRA plan")
-        now = utcnow()
-        month_start = now.replace(day=1, hour=0, minute=0, second=0,
-                                  microsecond=0)
-        spent = await self.usage.sum_cost_since(user_id, month_start)
         if spent >= managed_allowance(u.plan):
             raise feature_disabled(
                 "monthly managed AI usage limit reached for plan " + (u.plan or ent.PLAN_FREE))
@@ -192,15 +190,18 @@ class AIGate:
         balance does not cover."""
         if queue_backend() != "redis" or not job_id:
             return None
-        from app.queue.credits import lock_busy, raise_hold
+        from app.queue.credits import covers, hold_look, lock_busy, raise_hold
 
         short = None
-
-        async def work() -> None:
-            nonlocal short
-            short = await raise_hold(self.db.q(), UUID(str(job_id)), usage_id, total, utcnow(), least=least)
-
         try:
+            look = await hold_look(self.db.q(), UUID(str(job_id)), usage_id)
+            if covers(look, total):
+                return None
+
+            async def work() -> None:
+                nonlocal short
+                short = await raise_hold(self.db.q(), UUID(str(job_id)), usage_id, total, utcnow(), least=least, owner=(look["user_id"], look["company_id"]))
+
             await self.db.run(work)
         except Exception as err:
             if not lock_busy(err):
@@ -226,13 +227,12 @@ class AIGate:
         user_id, job_id = turn["owner"]
         waiting = turn["unreported"]
         url = str(getattr(self._levers_config(), "ai_base_url", "")).rstrip("/") + "/generation"
-        async with httpx.AsyncClient(transport=transport, timeout=10) as client:
+        async with open_client(transport, 10) as client:
             for delay in _RECORD_DELAYS_S:
                 await asyncio.sleep(delay)
                 for request_id, model in list(waiting.items()):
                     if usage := known.get(request_id):
-                        if not await self._charge_late(
-                                user_id, job_id, request_id, model, usage,
+                        if not await self._charge_late(user_id, job_id, request_id, model, usage,
                                 usage_id=turn.get("usage_id"), generation=turn.get("usage_generation")):
                             waiting.pop(request_id, None)
                         continue
@@ -252,8 +252,7 @@ class AIGate:
                         "cost_usd": None if model.endswith(":online") else record.get("total_cost"),
                     }
                     known[request_id] = usage
-                    if not await self._charge_late(
-                            user_id, job_id, request_id, model, usage,
+                    if not await self._charge_late(user_id, job_id, request_id, model, usage,
                             usage_id=turn.get("usage_id"), generation=turn.get("usage_generation")):
                         waiting.pop(request_id, None)
                 if not waiting:

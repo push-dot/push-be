@@ -6,7 +6,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from contextlib import aclosing
 from time import monotonic
-from typing import Any, Final, NoReturn, cast
+from typing import Any, ClassVar, Final, NoReturn, cast
 
 from app.domain.errors import (
     CUT_REPLY,
@@ -36,6 +36,9 @@ from app.queue.job_report import report_job
 _CANCEL_CHECK_SECONDS: Final = 1.0
 # Tokens are stored as one chat_events row per batch, not per model chunk.
 _TOKEN_FLUSH_SECONDS: Final = 0.1
+# From this many answers in one process, their text is stored half as often.
+_BUSY_FLUSH_SECONDS: Final = 0.2
+_BUSY_TURNS: Final = 30
 _TOKEN_FLUSH_CHARS: Final = 200
 
 logger = logging.getLogger(__name__)
@@ -71,8 +74,15 @@ def _turn_state(job: dict[str, Any], payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _flush_seconds() -> float:
+    pace = _BUSY_FLUSH_SECONDS if _ReplyTokens.open > _BUSY_TURNS else _TOKEN_FLUSH_SECONDS
+    return max(pace, _TOKEN_FLUSH_SECONDS)
+
+
 class _ReplyTokens:
     """The turn's text on its way to chat_events: batched, in order, kept for a cut reply."""
+
+    open: ClassVar[int] = 0
 
     def __init__(self, ctx: Any, job: dict[str, Any], restart: str) -> None:
         self.ctx = ctx
@@ -85,6 +95,7 @@ class _ReplyTokens:
         # What the person has read so far; a reply the provider cuts off is stored with it.
         self.read: list[str] = []
         self.writing = asyncio.Lock()
+        self.behind: list[asyncio.Task[None]] = []
 
     async def add(self, token: str) -> None:
         if not self.pending:
@@ -94,11 +105,12 @@ class _ReplyTokens:
         # The first piece does not wait for a batch: the person sees it at once.
         if ((not self.streamed and self.pending_chars)
                 or self.pending_chars >= _TOKEN_FLUSH_CHARS
-                or monotonic() - self.pending_at >= _TOKEN_FLUSH_SECONDS):
+                or monotonic() - self.pending_at >= _flush_seconds()):
             await self.flush()
 
     async def say(self, text: str) -> None:
         async with self.writing:
+            self._raise_behind()
             before, self.restart = self.restart, ""
             await self.ctx.emit("token", {"text": before + text})
         mark("first_word")
@@ -123,14 +135,48 @@ class _ReplyTokens:
     async def emit(self, kind: str, body: dict[str, Any]) -> None:
         await self.flush()
         async with self.writing:
+            self._raise_behind()
             await self.ctx.emit(kind, body)
+
+    async def status(self, body: dict[str, Any]) -> None:
+        await self.flush()
+
+        async def write() -> None:
+            async with self.writing:
+                await self.ctx.emit("status", body)
+
+        # asyncio.Lock serves in the order of asking.
+        self.behind.append(spawn(write(), name="jobs.status"))
+        await asyncio.sleep(0)
+
+    def _raise_behind(self) -> None:
+        finished = [task for task in self.behind if task.done()]
+        self.behind = [task for task in self.behind if not task.done()]
+        error: BaseException | None = None
+        for task in finished:
+            try:
+                task.result()
+            except Exception as found:
+                error = error or found
+        if error is not None:
+            raise error
+
+    def _read_behind(self) -> None:
+        for task in self.behind:
+            if task.done() and not task.cancelled():
+                task.exception()
 
     # Flushes a batch whose model went quiet, so a pause, a cancel or a crash keeps what streamed.
     async def tick(self) -> None:
-        while True:
-            await asyncio.sleep(_TOKEN_FLUSH_SECONDS)
-            if self.pending and monotonic() - self.pending_at >= _TOKEN_FLUSH_SECONDS:
-                await self.flush()
+        _ReplyTokens.open += 1
+        try:
+            while True:
+                seconds = _flush_seconds()
+                await asyncio.sleep(seconds)
+                if self.pending and monotonic() - self.pending_at >= seconds:
+                    await self.flush()
+        finally:
+            _ReplyTokens.open -= 1
 
 
 async def _end_failed(
@@ -207,7 +253,7 @@ async def run_queue_turn(svc: Any, ctx: Any, cancelled: Callable[[Any], Awaitabl
         restart = f"\n\n{said}\n\n"
 
     reply = _ReplyTokens(ctx, job, restart)
-    checked_at = -_CANCEL_CHECK_SECONDS
+    checked_at = monotonic()
     stream = source.astream(
         state, config={"configurable": {"thread_id": str(job["conversation_id"])}},
         stream_mode=["custom", "values"])
@@ -237,12 +283,18 @@ async def run_queue_turn(svc: Any, ctx: Any, cancelled: Callable[[Any], Awaitabl
                     if "token" in chunk:
                         await reply.add(chunk["token"])
                     elif (live := _live_event(chunk, job["id"])) is not None:
-                        await reply.emit(*live)
+                        kind, body = live
+                        if kind == "status":
+                            await reply.status(body)
+                        else:
+                            await reply.emit(kind, body)
                 elif final:
                     done = done_payload(chunk)
                     result = {"operationId": str(done["operation"].get("id") or "")}
                     await reply.emit("done", done)
         await reply.flush()
+        async with reply.writing:
+            reply._raise_behind()
     except DomainError as err:
         await _end_failed(svc, job, reply, err, english=english, unasked=unasked)
     except JobCancelled:
@@ -266,9 +318,14 @@ async def run_queue_turn(svc: Any, ctx: Any, cancelled: Callable[[Any], Awaitabl
         try:
             async with reply.writing:
                 ticker.cancel()
+                reply._read_behind()
         finally:
             ticker.cancel()
         with contextlib.suppress(asyncio.CancelledError):  # cancelled just above
             await ticker
+        pending = [task for task in reply.behind if not task.done()]
+        if pending:
+            await asyncio.wait(pending)
+        reply._read_behind()
         log_first_word(job)
     return result

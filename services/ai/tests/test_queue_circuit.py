@@ -226,6 +226,25 @@ async def test_open_providers_survives_a_db_read_failure():
     assert await circuit.open_providers() == []
 
 
+@pytest.mark.asyncio
+async def test_one_open_circuit_is_found_among_fifty_other_keys_without_a_scan():
+    redis = FakeRedis(decode_responses=True)
+    scans = 0
+
+    def scan_iter(*_args, **_kwargs):
+        nonlocal scans
+        scans += 1
+        return iter(())
+
+    redis.scan_iter = scan_iter
+    for n in range(50):
+        await redis.set(f"rate:{n}", "1")
+    await redis.set("circuit:provider:GROK:open", "1")
+    circuit = ProviderCircuit(redis, now=lambda: NOW)
+    assert await circuit.open_providers() == ["GROK"]
+    assert scans == 0
+
+
 def ingest_job(id_, payload):
     return {**queued(id_, queue="q:ingest"), "type": "ingest", "payload": payload}
 

@@ -301,25 +301,34 @@ async def active_work_lines(
     return ACTIVE_WORK_NOTE + "\n" + as_data("\n".join(lines), "active_work", None)
 
 
+# Only USER and ASSISTANT text: no system, tool, attachment or card rows.
 _COMPANY_BOTS = """
-SELECT b.id, b.display_name, b.company_name, c.id AS conversation_id
-FROM bots b
-JOIN LATERAL (
-    SELECT id, updated_at FROM conversations
-    WHERE bot_id = b.id
-    ORDER BY updated_at DESC, id DESC
+SELECT b.id, b.display_name, b.company_name, b.conversation_id, m.role, m.text
+FROM (
+    SELECT b.id, b.display_name, b.company_name, c.id AS conversation_id, c.updated_at
+    FROM bots b
+    JOIN LATERAL (
+        SELECT id, updated_at FROM conversations
+        WHERE bot_id = b.id
+        ORDER BY updated_at DESC, id DESC
+        LIMIT 1
+    ) c ON true
+    WHERE b.user_id = $1 AND b.kind = 'company' AND b.deleted_at IS NULL
+    ORDER BY c.updated_at DESC, b.id ASC
+    LIMIT 5
+) b
+LEFT JOIN LATERAL (
+    SELECT role, text FROM messages
+    WHERE conversation_id = b.conversation_id AND role IN ('USER', 'ASSISTANT')
+    ORDER BY created_at DESC, id DESC
     LIMIT 1
-) c ON true
-WHERE b.user_id = $1 AND b.kind = 'company' AND b.deleted_at IS NULL
-ORDER BY c.updated_at DESC, b.id ASC
-LIMIT 5
+) m ON true
+ORDER BY b.updated_at DESC, b.id ASC
 """
 
 
 async def company_bot_lines(db: Any, user_id: Any) -> str | None:
     """O-66: for the Push Bot only, the latest message of up to five company Bots."""
-    from app.conversation_text import latest_dialogue
-
     uid = _uuid(user_id)
     if db is None or uid is None:
         return None
@@ -328,23 +337,14 @@ async def company_bot_lines(db: Any, user_id: Any) -> str | None:
     except Exception as exc:
         logging.getLogger(__name__).warning("company bots not read: %s", type(exc).__name__)
         return None
-    if not bots:
-        return None
-    conversation_ids = [_field(row, "conversation_id") for row in bots]
-    try:
-        latest = await latest_dialogue(db, conversation_ids)
-    except Exception as exc:
-        logging.getLogger(__name__).warning("latest dialogue not read: %s", type(exc).__name__)
-        return None
     lines = []
     for row in bots:
-        cid = str(_field(row, "conversation_id") or "")
-        message = latest.get(cid)
-        if not message or not message.get("text"):
+        raw = _field(row, "text")
+        if not raw:
             continue
         name = str(_field(row, "company_name") or _field(row, "display_name") or "회사 Bot").strip()
-        who = "사용자" if message.get("role") == "USER" else "Bot"
-        text = " ".join(str(message.get("text") or "").split())[:200]
+        who = "사용자" if _field(row, "role") == "USER" else "Bot"
+        text = " ".join(str(raw).split())[:200]
         lines.append(f"- {name} · {who}: {text}")
     if not lines:
         return None

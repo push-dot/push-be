@@ -11,9 +11,6 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, cast
 from uuid import UUID
 
-from redis.exceptions import ConnectionError as RedisConnectionError
-from redis.exceptions import TimeoutError as RedisTimeoutError
-
 from app.clock import utcnow
 from app.domain.errors import DomainError, missing_provider_key
 from app.framework.provider_failure import provider_error_should_not_retry
@@ -25,12 +22,14 @@ from app.observability import get_datadog_trace_context, trace_span
 from app.queue.backoff import backoff_seconds, retry_delay
 from app.queue.circuit import ProviderCircuit
 from app.queue.config import QUEUE_GROUPS, TURN_QUEUES, job_deadlines
+from app.queue.done_notices import _TURN
 from app.queue.fairness import refresh_slot, release_slot, try_slot
 from app.queue.job_ends import JobEnds, provider_error
 from app.queue.job_report import report_job
 from app.queue.load_log import load_loop
 from app.queue.locks import LockBusy, job_lock
 from app.queue.provider_hold import ProviderHold
+from app.queue.reader import Reader
 from app.queue.streams import Message, StreamQueue
 
 if TYPE_CHECKING:
@@ -66,7 +65,7 @@ class JobContext:
         self.log = {} if log is None else log
 
 
-class Worker(ProviderHold):
+class Worker(Reader, ProviderHold):
     def __init__(
         self,
         queue: StreamQueue,
@@ -92,6 +91,7 @@ class Worker(ProviderHold):
         fair_every: int = 3,
         circuit: ProviderCircuit | None = None,
         probe: Callable[[str], Awaitable[bool]] | None = None,
+        beside_slots: int | None = None,
     ):
         self.queue = queue
         self.db = db
@@ -114,114 +114,43 @@ class Worker(ProviderHold):
         self.fair_every = fair_every
         self.circuit = circuit if circuit is not None else ProviderCircuit(queue.redis)
         self.probe = probe
+        self.beside_slots = beside_slots
         self.ends = JobEnds(db, queue, group, self.release, self.settle, core, self.now)
         self._passed = 0
         self._running = 0
+        self._beside = 0
+        self._jobs: set[asyncio.Task[Any]] = set()
         self._stop = asyncio.Event()
+        self._job_done = asyncio.Event()
+        self._care_at = 0.0
+        self._care = None
 
     async def run_forever(self) -> None:
-        tasks = [spawn(self._loop(), name="worker.loop") for _ in range(self.concurrency)]
+        reader = spawn(self._loop(), name="worker.loop")
         load = spawn(load_loop(lambda: self._running), name="worker.load")
         try:
             await self._stop.wait()
             clock = asyncio.get_running_loop().time
             until = clock() + self.drain_s
-            # Loops finish the job in hand; whatever outlives the drain is cancelled
-            # and released back to the queue by _run.
-            await asyncio.wait(tasks, timeout=self.drain_s)
-            # Turns that ended may still be saving: they get what is left of the same time.
+            # The reader and its care pass end within block_ms. Jobs already started get the rest of the same drain.
+            await asyncio.wait({task for task in (reader, self._care) if task is not None}, timeout=self.drain_s)
+            if self._jobs:
+                await asyncio.wait(set(self._jobs), timeout=max(0.0, until - clock()))
             if saves := running(MEMORY_SAVE):
-                await asyncio.wait(saves, timeout=max(0, until - clock()))
+                await asyncio.wait(saves, timeout=max(0.0, until - clock()))
         finally:
-            for task in [*tasks, load]:
+            reader.cancel()
+            load.cancel()
+            if self._care is not None:
+                self._care.cancel()
+            await asyncio.gather(*(task for task in (reader, self._care) if task is not None), return_exceptions=True)
+            for task in list(self._jobs):
                 task.cancel()
-            await asyncio.gather(*tasks, load, return_exceptions=True)
+            await asyncio.gather(*list(self._jobs), load, return_exceptions=True)
 
     def stop(self) -> None:
         self._stop.set()
-
-    async def _probe_circuit(self) -> None:
-        if self.probe is None:
-            return
-        try:
-            await self.circuit.probe_open(self.probe, self.now())
-        except Exception:
-            logger.warning("provider circuit probe pass failed", exc_info=True)
-
-    async def _loop(self) -> None:
-        redis_failures = 0
-        while not self._stop.is_set():
-            try:
-                await self._probe_circuit()
-                await self.reclaim()
-                for msg in await self.next_messages():
-                    await self.process(msg)
-                redis_failures = 0
-            except asyncio.CancelledError:
-                raise
-            except (RedisTimeoutError, RedisConnectionError) as err:
-                if self._stop.is_set():
-                    return
-                redis_failures += 1
-                if redis_failures < 5:
-                    logger.warning(
-                        "redis unavailable in worker loop; backing off",
-                        extra={"failures": redis_failures, "error": type(err).__name__},
-                    )
-                else:
-                    logger.error(
-                        "redis still failing in worker loop",
-                        exc_info=True,
-                        extra={"failures": redis_failures},
-                    )
-                await asyncio.sleep(min(2 ** (redis_failures - 1), 10))
-            except Exception:
-                if self._stop.is_set():
-                    return
-                # A Redis or DB blip must not end the loop for the life of the process.
-                logger.exception("worker loop iteration failed")
-                await asyncio.sleep(1)
-
-    async def next_messages(self) -> list[Message]:
-        paused = await self.queue.paused_set(self.queues)
-        active = [queue for queue in self.queues if queue not in paused]
-        for queue in self._read_order(active):
-            found = await self.queue.read(self.group, self.consumer, [queue], 1, 0)
-            if found:
-                self._note(found[0].queue)
-                return found
-            if queue == self.fair_queue:
-                self._passed = 0
-        if self.block_ms <= 0:
-            return []
-        if not active:
-            await asyncio.sleep(self.block_ms / 1000)
-            return []
-        # A multi-stream read can return one message per stream; all are ours now.
-        found = await self.queue.read(self.group, self.consumer, active, 1, self.block_ms)
-        for msg in found:
-            self._note(msg.queue)
-        return found
-
-    def _read_order(self, active: list[str]) -> list[str]:
-        # Strict priority starves the fair queue under steady chat load (fit waited 20-170s
-        # for a 0.4s job), so after fair_every passes it is read first.
-        if self.fair_queue in active and self._passed >= self.fair_every:
-            return [self.fair_queue] + [queue for queue in active if queue != self.fair_queue]
-        return active
-
-    def _note(self, queue: str) -> None:
-        self._passed = 0 if queue == self.fair_queue else self._passed + 1
-
-    async def reclaim(self, min_idle_ms: int | None = None) -> int:
-        idle = self.min_idle_ms if min_idle_ms is None else min_idle_ms
-        count = 0
-        for queue in self.queues:
-            messages = await self.queue.claim_stale(queue, self.group, self.consumer, idle)
-            for msg in messages:
-                await self.process(msg)
-                count += 1
-        return count
+        self._job_done.set()
 
     async def process(self, msg: Message) -> str:
         now = self.now()
@@ -296,7 +225,16 @@ class Worker(ProviderHold):
         slots: list[str] = []
         member = str(job["id"])
         streamed = asyncio.Event()  # set before the generic except reads it, even if no emit ran
+        held_beside = False
         try:
+            if self.beside_slots is not None and self._counts_as_beside(job):
+                if self._beside >= self.beside_slots:
+                    await self._delay(
+                        job, msg, self.now(),
+                        delay_s=random.uniform(LOCK_BUSY_MIN_S, LOCK_BUSY_MAX_S))
+                    return "delayed"
+                self._beside += 1
+                held_beside = True
             if not await self._open(job, msg, member, slots):
                 return "delayed"
 
@@ -319,8 +257,16 @@ class Worker(ProviderHold):
         except Exception as err:
             return await self._end_after_error(job, msg, err, streamed.is_set())
         finally:
+            if held_beside:
+                self._beside -= 1
             for scope in slots:
                 await release_slot(self.queue.redis, scope, member)
+
+    def _counts_as_beside(self, job: dict[str, Any]) -> bool:
+        """True when this is not a person waiting for a chat answer."""
+        payload = job.get("payload") or {}
+        origin = payload.get("origin", "user_turn")
+        return job.get("type") not in _TURN or origin != "user_turn" or "resume" in payload
 
     async def _open(self, job: dict[str, Any], msg: Message, member: str, slots: list[str]) -> bool:
         """Take the job's fairness slots, noting each in `slots`. False: it was put back to wait."""

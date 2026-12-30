@@ -15,6 +15,7 @@ from typing import Any, Final
 import httpx
 
 from app.domain.sensitive_numbers import SENSITIVE_KINDS
+from app.framework.tls import open_client
 from app.ingest.picture_from import KST, on
 
 logger = logging.getLogger(__name__)
@@ -68,7 +69,8 @@ async def read_pictures(pictures: list[bytes], transport: httpx.AsyncBaseTranspo
         return None
     files = [("picture", (str(index), data, "application/octet-stream")) for index, data in enumerate(pictures)]
     try:
-        async with httpx.AsyncClient(transport=transport, timeout=httpx.Timeout(_WHOLE_S, connect=_CONNECT_S)) as client:
+        timeout = httpx.Timeout(_WHOLE_S, connect=_CONNECT_S)
+        async with open_client(transport, timeout) as client:
             response = await asyncio.wait_for(
                 client.post(url + "/read", files=files, headers={"x-reader-secret": secret}), _WHOLE_S)
         answers = response.json()["pictures"] if response.status_code == 200 else None

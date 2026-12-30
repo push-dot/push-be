@@ -80,9 +80,23 @@ def _status_of(err: BaseException) -> int | None:
 
 
 def _body_error(err: BaseException) -> dict[str, Any]:
+    """The provider's error object. The OpenAI SDK stores the inner one; other clients store the wrapper."""
     body = getattr(err, "body", None)
-    inner = body.get("error") if isinstance(body, dict) else None
-    return inner if isinstance(inner, dict) else {}
+    if not isinstance(body, dict):
+        return {}
+    inner = body.get("error")
+    return inner if isinstance(inner, dict) else body
+
+
+def is_busy(err: BaseException) -> bool:
+    """429, or a 402 from the provider's in-flight budget: transient, not an empty balance."""
+    status = _status_of(err)
+    if status == 429:
+        return True
+    if status != 402:
+        return False
+    metadata = _body_error(err).get("metadata")
+    return isinstance(metadata, dict) and metadata.get("limit_source") == "openrouter_in_flight_budget"
 
 
 def _safe_code(err: BaseException) -> int | str | None:
@@ -112,6 +126,8 @@ def _overflow(err: BaseException) -> bool:
 def category_of(err: BaseException) -> str:
     if _overflow(err):
         return CONTEXT_OVERFLOW
+    if is_busy(err):
+        return RATE_LIMIT
     status = _status_of(err)
     # A moderation refusal is 403 too, but it is about the input, not the key.
     if status == 403 and _moderated(err):
@@ -143,7 +159,12 @@ def provider_failure(err: BaseException, provider: str, model: str,
 
 
 def provider_error_should_not_retry(err: BaseException) -> bool:
-    """Provider auth, credit and model errors fail the job once; queue backoff wastes money."""
+    """Provider auth, credit and model errors fail the job once; queue backoff wastes money.
+
+    A busy provider is transient. Its text can mention credits, and that must not stop the retry.
+    """
+    if is_busy(err):
+        return False
     if isinstance(err, DomainError):
         cause = (err.details or {}).get("cause")
         return cause in {AUTH, CREDIT, NOT_FOUND, CONTEXT_OVERFLOW}

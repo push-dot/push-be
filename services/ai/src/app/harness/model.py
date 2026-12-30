@@ -3,7 +3,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+import random
+from collections.abc import AsyncIterator, Sequence
 from functools import partial
 from typing import Any, Final, cast
 from uuid import UUID
@@ -19,11 +20,12 @@ from app.domain.plan_levers import PlanLevers, provider_for
 from app.framework.llm import AiUsageCallback, astructured_reply, chat_model_for
 from app.framework.models import _apply_usage
 from app.framework.permit import AiPermit
-from app.framework.provider_failure import provider_failure
+from app.framework.provider_failure import is_busy, provider_failure
 from app.framework.tasks import spawn
 from app.framework.turn_times import mark
 from app.harness.evidence_loop import stats
 from app.harness.tools import to_structured_tool
+from app.queue.backoff import _retry_after
 
 log = logging.getLogger(__name__)
 
@@ -33,6 +35,11 @@ def stub_reply(text: str) -> str:
 
 # Whole-call ceiling; long reasoning drafts can stream for minutes but never forever.
 _CALL_TIMEOUT_SECONDS: Final = 180
+# The first piece is given 60s. The waits of one call share half of that.
+BUSY_WAIT_S: Final = 30.0
+_BUSY_BANDS: Final[tuple[tuple[float, float], ...]] = ((1.0, 3.0), (2.0, 6.0), (4.0, 10.0))
+_sleep = asyncio.sleep
+_uniform = random.uniform
 
 
 # The one call that ends a turn whose credits ran out: enough for three sentences and the thinking Claude cannot skip.
@@ -86,6 +93,26 @@ def _worth_fallback(err: BaseException) -> bool:
     from app.framework.provider_failure import _status_of
 
     return _is_first_chunk_timeout(err) or _status_of(err) in (429, 502, 503, 504)
+
+
+def _wait_busy(err: BaseException, waited: float) -> float | None:
+    """Seconds to wait before the same call tries again, or None when the 30s budget is spent.
+
+    Retry-After is used as given (at least half a second). A value longer than the time left is not
+    clamped: the call fails, and the queue decides. With no header the wait grows across tries.
+    """
+    remaining = BUSY_WAIT_S - waited
+    if remaining <= 0:
+        return None
+    after = _retry_after(err)
+    if after is not None:
+        delay = max(0.5, after)
+        return None if delay > remaining else delay
+    index = 0 if waited <= 0 else 1 if waited <= 3 else 2
+    low, high = _BUSY_BANDS[index]
+    if low > remaining:
+        return None
+    return _uniform(low, min(high, remaining))
 
 
 class StubModel:
@@ -241,15 +268,14 @@ class GateModel:
         self.turn["output_tokens"] = self.turn.get("output_tokens", 0) + added
         stats.record(self.turn, self.tier, usage.get("input_tokens", 0), added)
 
-    async def _call(self, runnable: Any, messages: Any, invoke: dict[str, Any], *, retry: Callable[[], Awaitable[Any]] | None = None) -> Any:
+    async def _call(self, runnable: Any, messages: Any, invoke: dict[str, Any]) -> Any:
+        """One attempt. ainvoke, astream and astructured wait and fall back around it."""
         try:
             async with asyncio.timeout(_CALL_TIMEOUT_SECONDS):
                 return await runnable.ainvoke(messages, **invoke)
         except DomainError:
             raise
         except Exception as err:
-            if retry is not None and _worth_fallback(err):
-                return await retry()
             raise provider_failure(err, self.ai.provider, self.ai.model) from None
 
     def _name_turn(self, model: str) -> None:
@@ -257,54 +283,83 @@ class GateModel:
         if self.tier == "main":
             self.turn["model"] = model
 
-    async def _on_fallback(self, messages: Any, *, tools: bool = True) -> tuple[Any, dict[str, Any]]:
-        """One retry after a silent first chunk (see _fallback_model); billed on the answering model."""
-        model = self._fallback_model()
-        self._name_turn(model)
-        return await self._open(messages, tools=tools, model=model)
+    async def _again(self, err: BaseException, waited: float, fallback_used: bool, model_name: str | None, *,
+                     sent: bool) -> tuple[float, bool, str | None]:
+        """The next try: a busy wait on the same model, or the one immediate fallback. Else the failure.
+
+        A busy wait uses the time, so a later 5xx does not get the fallback as well.
+        """
+        if not sent and is_busy(err):
+            delay = _wait_busy(err, waited)
+            if delay is not None:
+                if self.tier == "main":
+                    from app.harness.status import BUSY, working
+                    working(BUSY)
+                await _sleep(delay)
+                return waited + delay, fallback_used, model_name
+        elif not sent and not fallback_used and waited <= 0 and _worth_fallback(err):
+            # The retry is billed on the model that actually answers it.
+            chosen = self._fallback_model()
+            self._name_turn(chosen)
+            return waited, True, chosen
+        raise provider_failure(err, self.ai.provider, self.ai.model) from None
 
     async def ainvoke(self, messages: Any, **kwargs: Any) -> Any:
-        runnable, invoke = await self._open(messages)
-
-        async def retry() -> Any:
-            again, again_invoke = await self._on_fallback(messages)
-            return await self._call(again, messages, again_invoke)
-
-        reply = await self._call(runnable, messages, invoke, retry=retry)
-        self._add_usage(reply)
-        return reply
+        model_name: str | None = None
+        waited = 0.0
+        fallback_used = False
+        while True:
+            runnable, invoke = await self._open(messages, model=model_name)
+            try:
+                async with asyncio.timeout(_CALL_TIMEOUT_SECONDS):
+                    reply = await runnable.ainvoke(messages, **invoke)
+            except DomainError:
+                raise
+            except Exception as err:
+                waited, fallback_used, model_name = await self._again(
+                    err, waited, fallback_used, model_name, sent=False)
+                continue
+            self._add_usage(reply)
+            return reply
 
     async def astructured(self, schema: Any, messages: Any) -> Any:
         """Structured output on the turn model; usage joins the turn's reservation."""
-        runnable, invoke = await self._open(messages, tools=False)
-        try:
-            async with asyncio.timeout(_CALL_TIMEOUT_SECONDS):
-                raw, parsed = await astructured_reply(runnable, schema, messages, **invoke)
-        except DomainError:
-            raise
-        except Exception as err:
-            if not _worth_fallback(err):
-                raise provider_failure(err, self.ai.provider, self.ai.model) from None
-            runnable, invoke = await self._on_fallback(messages, tools=False)
+        model_name: str | None = None
+        waited = 0.0
+        fallback_used = False
+        while True:
+            runnable, invoke = await self._open(messages, tools=False, model=model_name)
             try:
                 async with asyncio.timeout(_CALL_TIMEOUT_SECONDS):
                     raw, parsed = await astructured_reply(runnable, schema, messages, **invoke)
             except DomainError:
                 raise
-            except Exception as again:
-                raise provider_failure(again, self.ai.provider, self.ai.model) from None
-        self._add_usage(raw)
-        if parsed is None:
-            raise provider_error("AI provider returned an unreadable answer")
-        return parsed
+            except Exception as err:
+                waited, fallback_used, model_name = await self._again(
+                    err, waited, fallback_used, model_name, sent=False)
+                continue
+            self._add_usage(raw)
+            if parsed is None:
+                raise provider_error("AI provider returned an unreadable answer")
+            return parsed
 
     async def astream(self, messages: Any, **kwargs: Any) -> AsyncIterator[Any]:
-        model_name = None
-        for attempt in (0, 1):
+        model_name: str | None = None
+        waited = 0.0
+        fallback_used = False
+        while True:
             runnable, invoke = await self._open(messages, model=model_name)
             stream = getattr(runnable, "astream", None)
             if stream is None:
-                reply = await self._call(runnable, messages, invoke)
+                try:
+                    async with asyncio.timeout(_CALL_TIMEOUT_SECONDS):
+                        reply = await runnable.ainvoke(messages, **invoke)
+                except DomainError:
+                    raise
+                except Exception as err:
+                    waited, fallback_used, model_name = await self._again(
+                        err, waited, fallback_used, model_name, sent=False)
+                    continue
                 self._add_usage(reply)
                 yield reply
                 return
@@ -322,12 +377,9 @@ class GateModel:
             except DomainError:
                 raise
             except Exception as err:
-                if attempt == 0 and not sent and _worth_fallback(err):
-                    model_name = self._fallback_model()
-                    # The retry is billed on the model that actually answers it.
-                    self._name_turn(model_name)
-                    continue
-                raise provider_failure(err, self.ai.provider, self.ai.model) from None
+                waited, fallback_used, model_name = await self._again(
+                    err, waited, fallback_used, model_name, sent=sent)
+                continue
             if last is not None:
                 self._add_usage(last)
             return
