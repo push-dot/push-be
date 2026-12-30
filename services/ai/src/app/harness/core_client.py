@@ -10,6 +10,7 @@ from uuid import NAMESPACE_URL, uuid5
 
 import httpx
 
+from app.framework.tls import open_client
 from app.framework.trace import trace_headers
 
 
@@ -79,7 +80,7 @@ class CoreClient:
             headers["x-push-approval"] = approval_id
         if self.job_token:
             headers["authorization"] = "Bearer " + self.job_token
-        async with httpx.AsyncClient(transport=self._transport, timeout=15.0) as client:
+        async with open_client(self._transport, 15.0) as client:
             # The gateway re-parses with WHATWG URL, which escapes ^ in paths and ' in queries; httpx does not.
             base, sep, raw_query = path.partition("?")
             url = self.origin + base.replace("^", "%5E") + sep + raw_query.replace("'", "%27")

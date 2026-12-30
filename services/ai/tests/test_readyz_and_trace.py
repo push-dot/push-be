@@ -157,6 +157,35 @@ async def test_core_client_sends_the_bound_trace_id():
     assert seen["headers"]["x-trace-id"] == "job-4"
 
 
+async def test_a_core_call_without_a_transport_uses_the_shared_tls_context(monkeypatch):
+    from app.framework.tls import tls_context
+
+    opened: list[dict] = []
+
+    class Fake:
+        def __init__(self, **kwargs):
+            opened.append(kwargs)
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+        def build_request(self, method, url, headers, content):
+            return httpx.Request(method, url, headers=headers, content=content)
+
+        async def send(self, request):
+            return httpx.Response(204, request=request)
+
+    monkeypatch.setattr("app.framework.tls.httpx.AsyncClient", Fake)
+    await CoreClient("https://core.example", "secret").call(
+        "POST", "/api/v1/internal/notifications/ai-done", user_id=str(uuid4()), json={})
+    assert opened[0]["verify"] is tls_context()
+    assert "transport" not in opened[0]
+    assert tls_context() is tls_context()
+
+
 async def test_core_client_omits_the_header_without_a_binding():
     seen: dict[str, httpx.Headers] = {}
 

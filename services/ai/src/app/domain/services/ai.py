@@ -36,6 +36,7 @@ from app.domain.validators import code_point_len
 from app.framework.permit import AiPermit
 from app.framework.provider_failure import category_of, provider_failure, provider_request_id
 from app.framework.tasks import spawn
+from app.framework.tls import open_client
 from app.infrastructure.store_ai import AiUsageStore
 from app.infrastructure.store_auth import UserStore
 from app.jobs import queue_backend
@@ -226,7 +227,7 @@ class AIGate:
         user_id, job_id = turn["owner"]
         waiting = turn["unreported"]
         url = str(getattr(self._levers_config(), "ai_base_url", "")).rstrip("/") + "/generation"
-        async with httpx.AsyncClient(transport=transport, timeout=10) as client:
+        async with open_client(transport, 10) as client:
             for delay in _RECORD_DELAYS_S:
                 await asyncio.sleep(delay)
                 for request_id, model in list(waiting.items()):
