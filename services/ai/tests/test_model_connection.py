@@ -45,7 +45,7 @@ async def test_every_model_shares_one_client_with_the_limits_of_before_and_a_lon
     client = model_http.shared_client(60)
     assert first.http_async_client is client and second.http_async_client is client
     pool = client._transport._pool
-    assert (pool._max_connections, pool._max_keepalive_connections) == (1000, 100)
+    assert (pool._max_connections, pool._max_keepalive_connections) == (1000, 400)
     assert pool._keepalive_expiry == 240
     assert (client.timeout.read, client.timeout.connect) == (60, 60)
     await model_http.aclose()

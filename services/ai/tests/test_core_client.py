@@ -150,3 +150,44 @@ async def test_apply_edit_rejects_non_uuid_document_id():
         await apply_edit(client, "u1", {"documentId": "x/../../postings/p/apply?", "hunks": []})
     assert err.value.code == "VALIDATION_ERROR"
     assert sent == []
+
+
+async def test_a_shared_client_drops_cookies_and_survives_a_closed_connection(monkeypatch):
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    from app.harness import core_client
+
+    await core_client.aclose()
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
+        monkeypatch.delenv(name, raising=False)
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.server.seen.append(self.headers.get("Cookie"))
+            body = b'{"data":{}}'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Set-Cookie", "a=b; Path=/")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write(body)
+            self.close_connection = True
+
+        def log_message(self, *_args):
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.seen = []
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        client = CoreClient(f"http://127.0.0.1:{server.server_address[1]}", "sek")
+        assert await client.call("GET", "/api/v1/x", user_id="user-1") == {}
+        assert await client.call("GET", "/api/v1/x", user_id="user-1") == {}
+    finally:
+        server.shutdown()
+        server.server_close()
+        await core_client.aclose()
+    assert server.seen == [None, None]

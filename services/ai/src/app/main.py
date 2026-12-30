@@ -282,6 +282,8 @@ async def _shutdown(app: FastAPI) -> None:
     try:
         await SITE_BROWSER.close()
         await model_http.aclose()
+        from app.harness import core_client
+        await core_client.aclose()
     finally:
         stack: AsyncExitStack | None = getattr(app.state, "exit_stack", None)
         app.state.exit_stack = None
