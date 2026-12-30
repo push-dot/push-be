@@ -25,9 +25,14 @@ def _gate(chat=None, usage=None):
     return gate
 
 
+class _Look:
+    async def fetchrow(self, *_args, **_kwargs):
+        return {"amount_micro": 0, "others": 0}
+
+
 class _DB:
     def q(self):
-        return None
+        return _Look()
 
     async def run(self, work):
         await work()
@@ -81,6 +86,26 @@ async def test_only_a_busy_owner_row_lets_a_call_go_without_a_higher_hold(monkey
     else:
         with pytest.raises(RuntimeError):
             await call
+
+
+async def test_a_hold_look_that_cannot_be_read_is_an_internal_error(monkeypatch):
+    class Down:
+        def q(self):
+            return self
+
+        async def fetchrow(self, *_args, **_kwargs):
+            raise RuntimeError("database is away")
+
+        async def run(self, work):
+            raise AssertionError("a failed look must not open a transaction")
+
+    monkeypatch.setattr(ai_service, "queue_backend", lambda: "redis")
+    gate = _gate()
+    gate.db = Down()
+    with pytest.raises(DomainError) as err:
+        await gate.raise_hold(uuid4(), uuid4(), 100)
+    assert err.value.code == "INTERNAL"
+    assert isinstance(err.value.__cause__, RuntimeError)
 
 
 async def test_one_lookup_that_cannot_connect_does_not_leave_the_others_uncharged(monkeypatch):

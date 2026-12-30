@@ -14,6 +14,7 @@ from app.domain.a2ui import CARD_KINDS
 from app.domain.errors import DomainError
 from app.domain.ui_text import english, english_text
 from app.framework.log_event import TURN_DONE, log_event
+from app.framework.tasks import side_by_side
 from app.framework.turn_times import mark, note
 from app.harness.binding import bound_core, bound_services
 from app.harness.chat_turn import chat_turn
@@ -182,7 +183,12 @@ class HarnessRuntime:
         bot = conversation.get("bot")
         note(bot=str(bot.get("kind") or "") if isinstance(bot, dict) else spec.id)
         if spec.id == "personal":
-            await require_consent(self.svc.db, payload.get("user_id"))
+            _, lang, zone = await side_by_side(
+                require_consent(self.svc.db, payload.get("user_id")),
+                lang_of_turn(self.svc.db, payload),
+                zone_of_user(self.svc.db, payload.get("user_id")))
+        else:
+            lang, zone = "ko", SEOUL
         from app.domain.employer_chat import bind_employer_plan, reset_employer_plan
         ai = self._ai(payload, spec, plan)
         turn: dict[str, Any] = {}
@@ -190,8 +196,6 @@ class HarnessRuntime:
         run = Run(str(payload.get("job_id") or ""), wire_time(started),
                   announce=conversation.get("bot") is not None,
                   user_id=str(payload.get("user_id") or ""))
-        lang = await lang_of_turn(self.svc.db, payload) if spec.id == "personal" else "ko"
-        zone = await zone_of_user(self.svc.db, payload.get("user_id")) if spec.id == "personal" else SEOUL
         mark("consent_lang")
         tokens = [
             (bound_services, bound_services.set(self.svc)),

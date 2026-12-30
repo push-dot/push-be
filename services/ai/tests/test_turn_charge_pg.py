@@ -3,6 +3,7 @@ reports and whenever. Runs with BILLING_PG_URL (see test_credits_settle_pg) and 
 from __future__ import annotations
 
 import asyncio
+from uuid import uuid4
 
 import httpx
 import pytest
@@ -272,6 +273,30 @@ async def _with_left(pool, user, left, *script, name=DEEPSEEK):
                       http_async_client=httpx.AsyncClient(transport=_OpenRouter(*script)))
     model.permit = lambda: PERMIT
     return model, jid
+
+
+async def test_a_covered_hold_opens_no_transaction_and_a_short_one_grows_to_1000(credit_db, monkeypatch):
+    pool, new_user, _ = credit_db
+    user = await new_user()
+    await grant(pool, 1_000, user=user)
+    jid = await job(pool, user, 100, 0)
+    gate = AIGate(DB(pool), "k", None)
+    runs = 0
+    real = gate.db.run
+
+    async def counted(work):
+        nonlocal runs
+        runs += 1
+        return await real(work)
+
+    monkeypatch.setattr(gate.db, "run", counted)
+    assert await gate.raise_hold(jid, uuid4(), 1_000) is None
+    assert runs == 1
+    assert await pool.fetchval("SELECT amount_micro FROM credit_reservations WHERE job_id = $1", jid) == 1_000
+    runs = 0
+    assert await gate.raise_hold(jid, uuid4(), 300) is None
+    assert runs == 0
+    assert await pool.fetchval("SELECT amount_micro FROM credit_reservations WHERE job_id = $1", jid) == 1_000
 
 
 async def test_a_free_user_with_20_000_left_gets_a_whole_normal_turn(credit_db):

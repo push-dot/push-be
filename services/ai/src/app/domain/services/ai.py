@@ -35,7 +35,7 @@ from app.domain.services.usage_rows import (
 from app.domain.validators import code_point_len
 from app.framework.permit import AiPermit
 from app.framework.provider_failure import category_of, provider_failure, provider_request_id
-from app.framework.tasks import spawn
+from app.framework.tasks import side_by_side, spawn
 from app.framework.tls import open_client
 from app.infrastructure.store_ai import AiUsageStore
 from app.infrastructure.store_auth import UserStore
@@ -120,8 +120,9 @@ class AIGate:
         if ai is None:
             return
         validate_ai_options(ai)
+        month_start = utcnow().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
         try:
-            u = await self.users.get(user_id)
+            u, spent = await side_by_side(self.users.get(user_id), self.usage.sum_cost_since(user_id, month_start))
         except NotFoundError:
             raise not_found() from None
         # Client-sent provider and model are ignored: the plan picks the managed model.
@@ -135,10 +136,6 @@ class AIGate:
         ai.effort = levers.effort
         if ai.ultra_resume and u.plan != ent.PLAN_ULTRA:
             raise feature_disabled("ultraResume requires the ULTRA plan")
-        now = utcnow()
-        month_start = now.replace(day=1, hour=0, minute=0, second=0,
-                                  microsecond=0)
-        spent = await self.usage.sum_cost_since(user_id, month_start)
         if spent >= managed_allowance(u.plan):
             raise feature_disabled(
                 "monthly managed AI usage limit reached for plan " + (u.plan or ent.PLAN_FREE))
@@ -193,7 +190,7 @@ class AIGate:
         balance does not cover."""
         if queue_backend() != "redis" or not job_id:
             return None
-        from app.queue.credits import lock_busy, raise_hold
+        from app.queue.credits import hold_covers, lock_busy, raise_hold
 
         short = None
 
@@ -202,6 +199,8 @@ class AIGate:
             short = await raise_hold(self.db.q(), UUID(str(job_id)), usage_id, total, utcnow(), least=least)
 
         try:
+            if await hold_covers(self.db.q(), UUID(str(job_id)), usage_id, total):
+                return None
             await self.db.run(work)
         except Exception as err:
             if not lock_busy(err):

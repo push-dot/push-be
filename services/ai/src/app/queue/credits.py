@@ -6,6 +6,9 @@ from datetime import UTC, datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
+from app.claimctx import LostClaim
+from app.domain.errors import DomainError, internal
+
 if TYPE_CHECKING:
     from app.domain.entities import AiUsage
     from app.infrastructure.store_ai import AiUsageStore
@@ -139,6 +142,18 @@ async def available_micro(conn: Any, user_id: UUID, company_id: UUID | None, *, 
     if company_id is None:
         return int(await conn.fetchval(_UNCOMMITTED_USER if unused_holds else _AVAILABLE_USER, user_id))
     return int(await conn.fetchval(_UNCOMMITTED_COMPANY if unused_holds else _AVAILABLE_COMPANY, company_id))
+
+
+async def hold_covers(conn: Any, job_id: UUID, usage_id: UUID | str | None, total: int) -> bool:
+    try:
+        hold = await conn.fetchrow(_CHAT_HOLD, job_id, usage_id)
+    except (DomainError, LostClaim):
+        raise
+    except Exception as err:
+        # The same report DB.run gives, now that this read is outside the transaction.
+        logger.warning("transaction failed", exc_info=True)
+        raise internal() from err
+    return hold is None or int(hold["amount_micro"]) >= int(hold["others"]) + total
 
 
 async def raise_hold(conn: Any, job_id: UUID, usage_id: UUID | str | None, total: int, now: datetime, *, least: int | None = None) -> str | None:
