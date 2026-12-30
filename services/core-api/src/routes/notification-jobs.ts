@@ -33,12 +33,26 @@ export const requireJob = async (ctx: Ctx): Promise<void> => {
 };
 
 // $2 is the member whose job ran: in a company conversation that may be any member, and the
-// notice and its opt-out are theirs.
-const THREAD = `SELECT c.bot_id, c.company_id, b.notifications_muted, COALESCE(b.display_name, s.display_name) AS display_name,
-    s.last_message_preview, s.card_title, s.unread, COALESCE(us.notify_ai_done, true) AS allowed
+// notice and its opt-out are theirs. The three columns are what bot_state_v (0068) gives a thread,
+// and only when it has a bot that is not deleted; without one they stay null.
+export const THREAD = `SELECT c.bot_id, c.company_id, b.notifications_muted, b.display_name,
+    CASE WHEN b.id IS NULL THEN NULL ELSE (
+      SELECT left(m.text, 140) FROM messages m WHERE m.conversation_id = c.id
+      ORDER BY m.created_at DESC, m.id DESC LIMIT 1) END AS last_message_preview,
+    CASE WHEN b.id IS NULL THEN NULL ELSE (
+      SELECT a.title FROM approvals a
+      WHERE a.conversation_id = c.id AND a.status = 'PENDING' AND (a.expires_at IS NULL OR a.expires_at > now())
+      ORDER BY a.created_at DESC LIMIT 1) END AS card_title,
+    CASE WHEN b.id IS NULL THEN NULL ELSE (
+      SELECT said.at IS NOT NULL AND (rm.read_at IS NULL OR said.at > rm.read_at)
+      FROM (SELECT GREATEST(
+          (SELECT m.created_at FROM messages m WHERE m.conversation_id = c.id AND m.role = 'ASSISTANT'
+           ORDER BY m.created_at DESC, m.id DESC LIMIT 1),
+          (SELECT max(a.created_at) FROM approvals a WHERE a.conversation_id = c.id)) AS at) said
+      LEFT JOIN bot_read_markers rm ON rm.user_id = b.user_id AND rm.bot_id = b.id) END AS unread,
+    COALESCE(us.notify_ai_done, true) AS allowed
   FROM conversations c
   LEFT JOIN bots b ON b.id = c.bot_id AND b.deleted_at IS NULL
-  LEFT JOIN bot_state_v s ON s.bot_id = b.id
   LEFT JOIN user_settings us ON us.user_id = $2
   WHERE c.id = $1 AND ((c.company_id IS NULL AND c.user_id = $2) OR (c.company_id IS NOT NULL
     AND EXISTS (SELECT 1 FROM company_members m WHERE m.company_id = c.company_id AND m.user_id = $2)))`;
