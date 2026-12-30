@@ -31,7 +31,9 @@ def dump(signum=None):
     info["argv0"] = sys.argv[0]
     if signum is not None:
         info["signal"] = signum
-    path.write_text(json.dumps(info))
+    temporary = path.with_suffix(".part")
+    temporary.write_text(json.dumps(info))
+    os.replace(temporary, path)
 
 def stop(signum, _frame):
     dump(signum)
@@ -130,9 +132,10 @@ def test_two_children_split_names_port_and_slots(tmp_path: Path) -> None:
         SERVE_API="1",
         QUEUE_CONCURRENCY="96",
         DB_POOL_MAX_SIZE="96",
+        KID_HOLD="1",
     )
     try:
-        assert proc.wait(timeout=5) == 1
+        _wait_files(proc, tmp_path, ("bot-1", "bot-2"))
         first, second = _read(tmp_path, "bot-1"), _read(tmp_path, "bot-2")
     finally:
         _stop(proc)
@@ -146,17 +149,19 @@ def test_two_children_split_names_port_and_slots(tmp_path: Path) -> None:
 
 
 def test_an_odd_share_rounds_up_and_an_unset_value_stays_unset(tmp_path: Path) -> None:
-    proc = _start(tmp_path, WORKER_PROCESSES="2", QUEUE_CONCURRENCY="5", DB_POOL_MAX_SIZE="5")
+    proc = _start(tmp_path, WORKER_PROCESSES="2", QUEUE_CONCURRENCY="5", DB_POOL_MAX_SIZE="5", KID_HOLD="1")
     try:
-        assert proc.wait(timeout=5) == 1
+        _wait_files(proc, tmp_path, ("ai-worker-1", "ai-worker-2"))
         first, second = _read(tmp_path, "ai-worker-1"), _read(tmp_path, "ai-worker-2")
     finally:
         _stop(proc)
     assert first["QUEUE_CONCURRENCY"] == second["QUEUE_CONCURRENCY"] == "3"
     assert first["DB_POOL_MAX_SIZE"] == second["DB_POOL_MAX_SIZE"] == "3"
-    proc = _start(tmp_path, WORKER_PROCESSES="2", SERVE_API="1")
+    for name in ("ai-worker-1", "ai-worker-2"):
+        (tmp_path / f"{name}.json").unlink()
+    proc = _start(tmp_path, WORKER_PROCESSES="2", SERVE_API="1", KID_HOLD="1")
     try:
-        assert proc.wait(timeout=5) == 1
+        _wait_files(proc, tmp_path, ("ai-worker-1", "ai-worker-2"))
         first, second = _read(tmp_path, "ai-worker-1"), _read(tmp_path, "ai-worker-2")
     finally:
         _stop(proc)
