@@ -15,6 +15,7 @@ logger = logging.getLogger("app.queue.worker")
 
 LOAD_EVERY_S = 15
 CGROUP = Path("/sys/fs/cgroup")
+MEMORY_FULL = 0.9
 
 
 def _find_malloc_trim() -> Callable[[int], int] | None:
@@ -30,6 +31,19 @@ _MALLOC_TRIM = _find_malloc_trim()
 def give_back_memory() -> None:
     if _MALLOC_TRIM is not None:
         _MALLOC_TRIM(0)
+
+
+def memory_tight() -> bool:
+    # File pages can be taken back at any time, so they do not count.
+    try:
+        current = int((CGROUP / "memory.current").read_text())
+        limit_text = (CGROUP / "memory.max").read_text().strip()
+        inactive = dict(line.split() for line in (CGROUP / "memory.stat").read_text().splitlines())
+        if limit_text == "max":
+            return False
+        return current - int(inactive["inactive_file"]) >= MEMORY_FULL * int(limit_text)
+    except (OSError, ValueError, KeyError):
+        return False
 
 
 def _container_load() -> tuple[float, int, int | None] | None:

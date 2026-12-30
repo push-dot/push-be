@@ -14,6 +14,7 @@ from redis.exceptions import TimeoutError as RedisTimeoutError
 
 from app.framework.tasks import spawn
 from app.queue.circuit import ProviderCircuit
+from app.queue.load_log import memory_tight
 from app.queue.streams import Message, StreamQueue
 
 # Same logger as the worker, so a loop failure stays on the worker's log.
@@ -44,9 +45,23 @@ class Reader:
     _care_at: float
     _care: asyncio.Task[Any] | None
     _passed: int
+    _memory_wait: bool
 
     def _free(self) -> int:
         return self.concurrency - len(self._jobs)
+
+    def _full(self) -> bool:
+        if self._free() <= 0:
+            self._memory_wait = False
+            return True
+        # Few running jobs skip the memory read, so work always goes on.
+        if len(self._jobs) >= max(1, self.concurrency // 10) and memory_tight():
+            if not self._memory_wait:
+                self._memory_wait = True
+                logger.warning("worker waits: memory is nearly full")
+            return True
+        self._memory_wait = False
+        return False
 
     def _start(self, msg: Message) -> None:
         task = spawn(self._work(msg), name="worker.job")
@@ -104,9 +119,9 @@ class Reader:
                     self._care = spawn(self._care_pass(), name="worker.care")
                 if self._stop.is_set():
                     return
-                if self._free() <= 0:
+                if self._full():
                     self._job_done.clear()
-                    if self._stop.is_set() or self._free() > 0:
+                    if self._stop.is_set() or not self._full():
                         continue
                     # A care pass still running leaves _care_at in the past; 0 would spin this loop.
                     left = max(0.05, self._care_at - asyncio.get_running_loop().time())
@@ -145,7 +160,11 @@ class Reader:
     async def next_messages(self) -> list[Message]:
         paused = await self.queue.paused_set(self.queues)
         active = [queue for queue in self.queues if queue not in paused]
-        count = max(1, min(READ_AT_ONCE, self._free()))
+        floor = max(1, self.concurrency // 10)
+        running = len(self._jobs)
+        # Below the floor memory is not read, so one read must not pass it.
+        room = min(self._free(), floor - running) if running < floor else self._free()
+        count = max(1, min(READ_AT_ONCE, room))
         for queue in self._read_order(active):
             if self._stop.is_set():
                 return []
@@ -185,6 +204,8 @@ class Reader:
         for queue in self.queues:
             if self._stop.is_set():
                 return taken
+            if self._full():
+                break
             room = min(32, self._free())
             if room <= 0:
                 break
