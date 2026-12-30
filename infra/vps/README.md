@@ -224,12 +224,12 @@ VPS가 통째로 멈추면 아래 경보도 나가지 못해서, Cloudflare에�
 
 ## 컨테이너와 메모리
 
-KVM 2는 8,192 MB다. 관리 패널이 없어서 이 compose의 한도 합계 7,088 MB를 빼면 OS와 Docker에 약 1.1 GB가 남는다. tmpfs도 각 컨테이너 한도에 포함된다. 테스트 서버(`compose.staging.yaml`)의 한도 합계 2,144 MB도 같은 VPS에서 나간다. 둘을 더하면 9,232 MB라서, 배포한 뒤 `docker stats`로 실제 사용량을 꼭 확인한다.
+KVM 2는 8,192 MB다. 관리 패널이 없어서 이 compose의 한도 합계 7,344 MB를 빼면 OS와 Docker에 약 0.8 GB가 남는다. tmpfs도 각 컨테이너 한도에 포함된다. 테스트 서버(`compose.staging.yaml`)의 한도 합계 2,144 MB도 같은 VPS에서 나간다. 둘을 더하면 9,488 MB라서, 배포한 뒤 `docker stats`로 실제 사용량을 꼭 확인한다.
 
 | 서비스 | 하는 일 | 한도 |
 | --- | --- | --- |
 | `proxy` | Traefik. TLS를 끝내고 `AI_HOST` → `push-bot:8080`, `AGENT_HOST` → `push-agent:8080`, `DISPATCH_HOST` → `dispatcher:8091`, `DISPATCH_HOST/sms-api/*` → `sms-api:8092`로 보낸다. 80/443을 여는 유일한 서비스다 | 128 MB |
-| `push-bot` | 앱의 봇과 개인 채팅. `q:chat:priority` → `q:chat` → `q:document` 순서로 읽는다. 채팅, 서류 생성, 공고 적합도를 처리한다. `SERVE_API=1`이라 core로 아직 옮기지 않은 Python 경로(임시 `ai-api`)도 같은 프로세스에서 받는다. 하네스 산출물은 DB와 객체 저장소에 남는다. 이미지 타깃은 `push-bot`이고 Chromium이 들어 있다. `WORKER_PROCESSES`(기본 4)만큼 한 컨테이너에서 프로세스를 띄우고, 1보다 크면 8080 포트는 첫 프로세스만 연다 | 1,280 MB |
+| `push-bot` | 앱의 봇과 개인 채팅. `q:chat:priority` → `q:chat` → `q:document` 순서로 읽는다. 채팅, 서류 생성, 공고 적합도를 처리한다. `SERVE_API=1`이라 core로 아직 옮기지 않은 Python 경로(임시 `ai-api`)도 같은 프로세스에서 받는다. 하네스 산출물은 DB와 객체 저장소에 남는다. 이미지 타깃은 `push-bot`이고 Chromium이 들어 있다. `WORKER_PROCESSES`(기본 4)만큼 한 컨테이너에서 프로세스를 띄우고, 1보다 크면 8080 포트는 첫 프로세스만 연다 | 1,536 MB |
 | `push-agent` | 웹의 기업 에이전트. `q:agent:priority` → `q:agent` 순서로 읽고 기업 턴(`employer_ai`)만 처리한다. `SERVE_API=1`로 회사 대화의 읽기 경로(`turns`, `artifacts`, `share`)와 `/healthz`를 받는다. 이미지 타깃은 `push-agent`이고 Chromium과 개인 봇 코드가 없다. `ai-data` 볼륨은 읽기 전용이다 | 384 MB |
 | `ingest-worker` | `q:ingest`. 업로드, 링크, GitHub, 공고를 잘라 `rag_nodes`에 색인한다 | 512 MB |
 | `picture-reader` | 사진 속 글자를 읽는다. 포트가 없고 `reader` 네트워크만 쓴다. `push-bot`과 `ingest-worker`만 그 네트워크에 있다 | 1,200 MB |
@@ -239,7 +239,7 @@ KVM 2는 8,192 MB다. 관리 패널이 없어서 이 compose의 한도 합계 7,
 | `redis` | 큐, 속도 제한, 락, 임베딩 캐시. 외부 포트가 없고 `push-internal` 네트워크에서만 열린다. AOF `everysec`과 RDB 스냅샷을 쓴다. `maxmemory 128mb`, `volatile-lru`라서 TTL이 있는 임베딩 캐시만 밀려나고 큐 데이터는 남는다 | 192 MB |
 | `embed` | TEI `BAAI/bge-m3` (1024차원). 가중치만 약 2.3 GB라서 `--max-batch-tokens 2048`, `--max-concurrent-requests 8`로 활성 메모리를 줄였다 | 2,816 MB |
 | `volume-init` | 배포할 때 한 번 돌고 끝난다. `traefik-acme`, `tei-models` 볼륨의 최상위 디렉터리 소유자를 non-root 사용자로 바꾼다. `CHOWN` 권한 하나만 있고 네트워크가 없다 | — |
-| 합계 | | 7,088 MB |
+| 합계 | | 7,344 MB |
 
 - `rerank`(TEI `bge-reranker-v2-m3`)는 기본으로 띄우지 않는다. 이 모델도 가중치가 약 2.3 GB다. 재정렬은 `RERANK_PROVIDER=similarity`(기본값)로 임베딩 코사인 유사도를 쓴다. 쓰려면 VPS를 올린 뒤 `--profile rerank`로 `rerank`를 띄우고 `RERANK_PROVIDER=tei`를 넣는다.
 - `embed`가 메모리 부족으로 재시작되면 VPS를 올린다. 서류 조각 텍스트는 외부 임베딩 제공사로 보내지 않는다.

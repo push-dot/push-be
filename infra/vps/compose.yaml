@@ -12,7 +12,7 @@
 # QUEUE_BACKEND=postgres rolls back to the in-process FOR UPDATE SKIP LOCKED poller in both: push-bot
 # claims the personal conversations' chat_jobs, push-agent a company's.
 # Do not set CF_WORKER or CHAT_EXECUTOR=workflow on this host.
-# Memory: limits sum to 7,088 MB (tmpfs counts against each limit). The table is in README.md.
+# Memory: limits sum to 7,344 MB (tmpfs counts against each limit). The table is in README.md.
 # bin/check-compose rejects docker.sock, privileged, host namespaces and Dokploy in the
 # rendered config; CI and the VPS deploy both run it. Every image is pinned by digest
 # (check-compose rejects a bare tag); Dependabot proposes bumps.
@@ -286,7 +286,7 @@ services:
     command: ["python", "-m", "app.workers.processes", "push_bot.worker"]
     stop_grace_period: 30s
     cpu_shares: 8192
-    mem_limit: 1280m
+    mem_limit: 1536m
     shm_size: 128m
     environment:
       <<: *ai-env
