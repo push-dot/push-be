@@ -94,7 +94,7 @@ CI가 하는 일:
 
 Postgres는 Neon이다. VPS는 compose로 AI를 돌리고 `DB_DRIVER=asyncpg`, `PG_TRANSPORT=tcp`로 접속한다. `push-be-core`는 Cloudflare Workers에서 `DATABASE_URL`로 같은 DB를 쓰되, Workers 런타임 규칙 때문에 `app.pgproto`가 **요청마다 ContextVar로 한 연결**만 연다(프로세스 단위 asyncpg 풀과 분리).
 
-VPS에서는 `push-bot`, `push-agent`, `ingest-worker`, `dispatcher`, `notify-worker` 등 **여러 컨테이너**가 각자 `create_pool`을 연다. 기본은 컨테이너당 asyncpg `DB_POOL_MAX_SIZE=10`, checkpointer가 켜진 서비스는 추가로 `CHECKPOINTER_POOL_MAX_SIZE=4`다. `DB_POOL_MIN_SIZE=0`이면 유휴 시 연결을 들고 있지 않는다. `push-bot`과 `push-agent`는 예외다. `push-bot`의 `DB_POOL_MAX_SIZE` 기본값은 `AI_WORKER_CONCURRENCY`와 같고, `push-agent`의 `DB_POOL_MAX_SIZE`는 `AGENT_WORKER_CONCURRENCY`와 같다. 동시 작업 하나가 풀 연결 하나를 쓰므로 풀이 동시성보다 작으면 작업이 연결을 기다린다. `push-bot`의 `DB_POOL_MAX_SIZE`를 직접 지정할 때는 `AI_WORKER_CONCURRENCY` 이상으로 둔다.
+VPS에서는 `push-bot`, `push-agent`, `ingest-worker`, `dispatcher`, `notify-worker` 등 **여러 컨테이너**가 각자 `create_pool`을 연다. 기본은 컨테이너당 asyncpg `DB_POOL_MAX_SIZE=10`, checkpointer가 켜진 서비스는 추가로 `CHECKPOINTER_POOL_MAX_SIZE=4`다. `DB_POOL_MIN_SIZE=0`이면 유휴 시 연결을 들고 있지 않는다. `push-bot`과 `push-agent`는 예외다. `push-bot`의 풀은 자리 400개에 160이고, 둘 다 프로세스로 나눈다. 작업은 짧은 SQL 문 하나가 도는 동안만 연결을 쓰고, 모델이 답하는 동안은 연결을 들고 있지 않는다. `push-agent`의 풀은 `AGENT_WORKER_CONCURRENCY`와 같다.
 
 | Neon 엔드포인트 | 용도 |
 | --- | --- |
@@ -229,7 +229,7 @@ KVM 2는 8,192 MB다. 관리 패널이 없어서 이 compose의 한도 합계 7,
 | 서비스 | 하는 일 | 한도 |
 | --- | --- | --- |
 | `proxy` | Traefik. TLS를 끝내고 `AI_HOST` → `push-bot:8080`, `AGENT_HOST` → `push-agent:8080`, `DISPATCH_HOST` → `dispatcher:8091`, `DISPATCH_HOST/sms-api/*` → `sms-api:8092`로 보낸다. 80/443을 여는 유일한 서비스다 | 128 MB |
-| `push-bot` | 앱의 봇과 개인 채팅. `q:chat:priority` → `q:chat` → `q:document` 순서로 읽는다. 채팅, 서류 생성, 공고 적합도를 처리한다. `SERVE_API=1`이라 core로 아직 옮기지 않은 Python 경로(임시 `ai-api`)도 같은 프로세스에서 받는다. 하네스 산출물은 DB와 객체 저장소에 남는다. 이미지 타깃은 `push-bot`이고 Chromium이 들어 있다. `WORKER_PROCESSES`(기본 1)만큼 한 컨테이너에서 프로세스를 띄우고, 1보다 크면 8080 포트는 첫 프로세스만 연다 | 1,280 MB |
+| `push-bot` | 앱의 봇과 개인 채팅. `q:chat:priority` → `q:chat` → `q:document` 순서로 읽는다. 채팅, 서류 생성, 공고 적합도를 처리한다. `SERVE_API=1`이라 core로 아직 옮기지 않은 Python 경로(임시 `ai-api`)도 같은 프로세스에서 받는다. 하네스 산출물은 DB와 객체 저장소에 남는다. 이미지 타깃은 `push-bot`이고 Chromium이 들어 있다. `WORKER_PROCESSES`(기본 2)만큼 한 컨테이너에서 프로세스를 띄우고, 1보다 크면 8080 포트는 첫 프로세스만 연다 | 1,280 MB |
 | `push-agent` | 웹의 기업 에이전트. `q:agent:priority` → `q:agent` 순서로 읽고 기업 턴(`employer_ai`)만 처리한다. `SERVE_API=1`로 회사 대화의 읽기 경로(`turns`, `artifacts`, `share`)와 `/healthz`를 받는다. 이미지 타깃은 `push-agent`이고 Chromium과 개인 봇 코드가 없다. `ai-data` 볼륨은 읽기 전용이다 | 384 MB |
 | `ingest-worker` | `q:ingest`. 업로드, 링크, GitHub, 공고를 잘라 `rag_nodes`에 색인한다 | 512 MB |
 | `picture-reader` | 사진 속 글자를 읽는다. 포트가 없고 `reader` 네트워크만 쓴다. `push-bot`과 `ingest-worker`만 그 네트워크에 있다 | 1,200 MB |
