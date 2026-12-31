@@ -213,7 +213,7 @@ def _active(config: RunnableConfig | None) -> TurnSaves | None:
 def saver_class(base: type) -> type:
     """A checkpointer that skips the saves a later one in the same turn replaces."""
 
-    class TurnSaver(base):  # type: ignore[misc]
+    class TurnSaver(base):  # type: ignore[misc]  # the base class is only known at run time
         is_turn_saver = True
         _saver_base = base
 

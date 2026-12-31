@@ -255,7 +255,7 @@ class Pieces:
                 fresh = turned
                 self._add(part)
                 if fresh and self._text_out and not self._end_seen and not self._closing.is_set():
-                    with contextlib.suppress(TimeoutError):
+                    with contextlib.suppress(TimeoutError):  # the pause ended and nobody closed
                         await asyncio.wait_for(self._closing.wait(), pause())
                 self._event.set()
         finally:

@@ -6,13 +6,12 @@ import os
 from uuid import uuid4
 
 import pytest
-from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 
 from app.db import open_chat_checkpointer
 from app.harness.policy import Tier
 from app.harness.registry import REGISTRY
 from tests.harness_fakes import ScriptedLC
-from tests.test_cut_turn_pg import _payload, _runtime, _thread, quiet_memory  # noqa: F401
+from tests.test_cut_turn_pg import _payload, _runtime, _thread, quiet_memory  # noqa: F401 - pytest finds the fixture by name
 from tests.test_turn_saves import (
     _call,
     _config,
@@ -75,6 +74,7 @@ async def test_a_plain_answer_is_one_checkpoint_and_a_new_pool_reads_it(saved):
 
 @pytest.mark.usefixtures("quiet_memory")
 async def test_a_tool_answer_matches_the_library_saver(saved):
+    from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
     saver, pool, threads = saved
     from tests.test_turn_saves import _Script
 
