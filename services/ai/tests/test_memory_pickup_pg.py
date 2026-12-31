@@ -6,6 +6,7 @@ Every test has its own hour in a past year, so the pick-up sees no other test's 
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import random
 from datetime import UTC, datetime, timedelta
@@ -15,6 +16,7 @@ import pytest
 
 from app.harness.personal import conversation_memory as cm
 from app.infrastructure.store_chat_jobs import assistant_message_id, user_message_id
+from tests.queue_redis import GroupCheckedRedis
 
 asyncpg = pytest.importorskip("asyncpg")
 URL = os.environ.get("BILLING_PG_URL", "")
@@ -116,7 +118,7 @@ async def kept(db, user) -> int:
 
 async def pick_up(db, at: datetime, embedder=None) -> int:
     return await cm.save_missed(
-        db, embedder or Embedder(), at - timedelta(minutes=1), at + timedelta(minutes=10)
+        db, embedder or Embedder(), cm.Pickup(at - timedelta(minutes=1)), at + timedelta(minutes=10)
     )
 
 
@@ -209,14 +211,10 @@ async def test_a_turn_that_just_finished_or_finished_before_the_start_is_left(db
     user = await person(db, made, at)
     await turn(db, user, at)
 
-    assert (
-        await cm.save_missed(db, Embedder(), at - timedelta(hours=1), at + timedelta(minutes=4))
-        == 0
-    )
-    assert (
-        await cm.save_missed(db, Embedder(), at + timedelta(minutes=1), at + timedelta(hours=1))
-        == 0
-    )
+    early = cm.Pickup(at - timedelta(hours=1))
+    assert await cm.save_missed(db, Embedder(), early, at + timedelta(minutes=4)) == 0
+    late = cm.Pickup(at + timedelta(minutes=1))
+    assert await cm.save_missed(db, Embedder(), late, at + timedelta(hours=1)) == 0
 
 
 async def test_a_failed_read_saves_nothing():
@@ -228,7 +226,8 @@ async def test_a_failed_read_saves_nothing():
             raise asyncpg.UndefinedColumnError("conversation_memory_cleared_at")
 
     now = datetime.now(UTC)
-    assert await cm.save_missed(Broken(), Embedder(), now - timedelta(hours=1), now) == 0
+    pickup = cm.Pickup(now - timedelta(hours=1))
+    assert await cm.save_missed(Broken(), Embedder(), pickup, now) == 0
 
 
 @needs_db
@@ -238,10 +237,140 @@ async def test_the_mark_stays_only_while_something_is_left(db, monkeypatch):
     user = await person(db, made, at)
     await turn(db, user, at)
     monkeypatch.setattr(cm, "_unsaved", False)
+    pickup = cm.Pickup(at - timedelta(minutes=1))
 
     # Too young to take: looked at again. Taken: nothing is left.
-    assert await cm.save_missed(db, Embedder(), at - timedelta(minutes=1), at + timedelta(minutes=4)) == 0
+    assert await cm.save_missed(db, Embedder(), pickup, at + timedelta(minutes=4)) == 0
     assert cm._unsaved
     monkeypatch.setattr(cm, "_unsaved", False)
-    assert await pick_up(db, at) == 1
+    assert await cm.save_missed(db, Embedder(), pickup, at + timedelta(minutes=10)) == 1
     assert not cm._unsaved
+
+
+async def one_pass(db, pickup, now: datetime, embedder=None) -> int:
+    return await cm.save_missed(db, embedder or Embedder(), pickup, now)
+
+
+def since(at: datetime) -> cm.Pickup:
+    return cm.Pickup(at - timedelta(days=30))
+
+
+@needs_db
+async def test_a_turn_of_six_days_ago_is_saved_and_one_of_eight_is_not(db):
+    db, made = db
+    at = hour()
+    user = await person(db, made, at - timedelta(days=9))
+    await turn(db, user, at - timedelta(days=8))
+    _conversation, young = await turn(db, user, at - timedelta(days=6))
+
+    assert await one_pass(db, since(at), at) == 1
+    assert await db.q().fetchval(
+        "SELECT message_id FROM conversation_memories WHERE user_id = $1", user) == young
+
+
+@needs_db
+async def test_missed_turns_are_saved_oldest_first_and_a_failing_one_holds_back_none(db, monkeypatch):
+    db, made = db
+    at = hour()
+    user = await person(db, made, at - timedelta(days=2))
+    for hours in (1, 3, 2):
+        await turn(db, user, at - timedelta(hours=hours), reply=f"{hours}시간 전")
+    asked: list[str] = []
+
+    class FailsOnTheOldest(Embedder):
+        failing = True
+
+        async def embed(self, texts):
+            asked.append(texts[0].rsplit("Bot: ", 1)[1])
+            if self.failing and "3시간" in texts[0]:
+                raise TimeoutError
+            return await super().embed(texts)
+
+    embedder, pickup = FailsOnTheOldest(), since(at)
+    assert await one_pass(db, pickup, at, embedder) == 2
+    assert asked == ["3시간 전", "2시간 전", "1시간 전"]
+    assert pickup.since == at - timedelta(hours=3)
+    embedder.failing = False
+    assert await one_pass(db, pickup, at + timedelta(minutes=10), embedder) == 1
+
+
+@needs_db
+async def test_many_finished_turns_are_read_in_three_pages(db, monkeypatch):
+    db, made = db
+    at = hour()
+    user = await person(db, made, at - timedelta(days=2))
+    await db.q().execute(
+        "INSERT INTO ai_jobs (id, type, queue, user_id, status, max_attempts, payload, updated_at) "
+        "SELECT gen_random_uuid(), 'chat', 'q:chat', $1, 'DONE', 3, '{}', $2::timestamptz + make_interval(secs => n) "
+        "FROM generate_series(1, 1099) AS n",
+        user, at - timedelta(hours=2),
+    )
+    await turn(db, user, at - timedelta(hours=1))
+    pages = 0
+    real = cm._pages
+
+    async def counted(*args):
+        nonlocal pages
+        async for page in real(*args):
+            pages += 1
+            yield page
+
+    monkeypatch.setattr(cm, "_pages", counted)
+    assert await one_pass(db, cm.Pickup(at - timedelta(hours=3)), at) == 1
+    assert pages == 3
+
+
+@needs_db
+async def test_busy_after_the_first_save_stops_the_pass_and_the_next_round_goes_on(db, monkeypatch):
+    db, made = db
+    at = hour()
+    user = await person(db, made, at - timedelta(days=2))
+    for hours in (2, 1):
+        await turn(db, user, at - timedelta(hours=hours))
+    pickup = since(at)
+    monkeypatch.setattr(cm, "busy", iter([False, True]).__next__)
+
+    assert await one_pass(db, pickup, at) == 1
+    assert pickup.busy
+    monkeypatch.setattr(cm, "busy", lambda: False)
+    assert await one_pass(db, pickup, at) == 1
+    assert await kept(db, user) == 2
+
+
+@needs_db
+async def test_two_rounds_at_once_with_one_lock_embed_every_turn_once(db, monkeypatch):
+    db, made = db
+    at = hour()
+    user = await person(db, made, at - timedelta(days=2))
+    for hours in (2, 1):
+        await turn(db, user, at - timedelta(hours=hours))
+    asked: list[str] = []
+
+    class Slow(Embedder):
+        async def embed(self, texts):
+            asked.extend(texts)
+            await asyncio.sleep(0.05)
+            return await super().embed(texts)
+
+    monkeypatch.setitem(cm._shared, "redis", GroupCheckedRedis(decode_responses=True))
+    await asyncio.gather(*(cm._round(db, Slow(), since(at), at) for _ in range(2)))
+
+    assert len(asked) == 2
+    assert await kept(db, user) == 2
+
+
+@needs_db
+async def test_a_turn_that_waits_a_day_is_counted_once_an_hour(db, monkeypatch, caplog):
+    db, made = db
+    at = hour()
+    user = await person(db, made, at - timedelta(days=2))
+    await turn(db, user, at - timedelta(hours=25))
+    monkeypatch.setattr(cm, "busy", lambda: True)
+    monkeypatch.delitem(cm._shared, "redis", raising=False)
+    pickup = since(at)
+
+    with caplog.at_level(logging.WARNING):
+        await cm._round(db, Embedder(), pickup, at)
+        await cm._round(db, Embedder(), pickup, at + timedelta(minutes=30))
+
+    assert [r.message for r in caplog.records] == ['{"event": "memory.waiting", "count": 1}']

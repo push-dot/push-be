@@ -39,6 +39,9 @@ class Db:
         self.inserts += 1
         return "INSERT 0 1"
 
+    async def fetchval(self, *args):
+        return True
+
 
 def _consented(monkeypatch):
     async def yes(db, user_id):

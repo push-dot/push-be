@@ -7,8 +7,12 @@ statement, so a turn never sees another user's rows and nothing is kept or read 
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
+from collections.abc import AsyncIterator
+from contextlib import nullcontext
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, cast
 from uuid import UUID, uuid4
@@ -21,6 +25,7 @@ from app.framework.turn_times import mark
 from app.harness.personal.memory_consent import VERSION, is_on, switch_on, version_required
 from app.harness.status import current_run
 from app.infrastructure.store_chat_jobs import assistant_message_id, user_message_id
+from app.queue.locks import LockBusy, job_lock
 from app.rag.fusion import reciprocal_rank_fusion
 from app.rag.store import vector_literal
 
@@ -33,6 +38,10 @@ logger = logging.getLogger(__name__)
 # One turn is "사용자: …\nBot: …", cut to the column's limit.
 TEXT_MAX = 2_000
 USER_MAX = 600
+# What of a turn is embedded: the question and the start of the answer. The row keeps the whole text.
+EMBED_CHARS = 800
+# With more answers open than this, the memory leaves the processor to them.
+BUSY_ANSWERS = 8
 RECALL_LIMIT = 4
 CANDIDATES = 20
 # Four turns, a little under half the user_memories block.
@@ -69,24 +78,33 @@ _TRIGRAM = (
     "ORDER BY word_similarity($5, text) DESC LIMIT $6"
 )
 
-# Turns whose save failed are looked for again this often, this many at a time.
+# Turns whose save failed or was put off are looked for again this often, sooner after a stop for busy answers.
 PICKUP_EVERY_S = 600
-PICKUP_LIMIT = 20
+PICKUP_BUSY_S = 60
 # The save that runs as the turn ends has had its time by then.
 PICKUP_AFTER = timedelta(minutes=5)
-PICKUP_WINDOW = timedelta(hours=24)
-# Core is deployed after this service. Until then a clear is not recorded, so no turn of that time is taken.
-PICKUP_START_GAP = timedelta(minutes=10)
+PICKUP_WINDOW = timedelta(days=7)
+# How many finished jobs one statement is given.
+PICKUP_PAGE = 500
+# One process at a time looks.
+PICKUP_LOCK = "lock:memory-pickup"
+PICKUP_LOCK_S = 120
+# A turn that waits this long is reported, at most this often.
+WAITING_AFTER = timedelta(hours=24)
+WAITING_EVERY = timedelta(hours=1)
+_FIRST_ID = UUID(int=0)
 # Consent given, and no clear of the memories, after the turn finished. $-numbers are the turn's time.
 _AGREED_BEFORE = (
     "c.conversation_memory_at < {at} "
     "AND (c.conversation_memory_cleared_at IS NULL OR c.conversation_memory_cleared_at < {at})"
 )
 _DONE_CHATS = (
-    "SELECT id FROM ai_jobs WHERE type = 'chat' AND status = 'DONE' AND updated_at BETWEEN $1 AND $2"
+    "SELECT id, updated_at FROM ai_jobs WHERE type = 'chat' AND status = 'DONE' "
+    "AND (updated_at, id) > ($1, $2) AND updated_at <= $3 "
+    f"ORDER BY updated_at, id LIMIT {PICKUP_PAGE}"
 )
 # A finished turn of a personal thread, by the ids its job gives the two messages, with no memory yet.
-# Random order: a turn that always fails does not keep the others out.
+# Oldest first.
 _MISSED = (
     "SELECT a.user_id, a.conversation_id, a.id AS message_id, u.text AS asked, a.text AS reply, "
     "a.created_at AS finished_at "
@@ -101,18 +119,25 @@ _MISSED = (
     "AND EXISTS (SELECT 1 FROM user_consents c WHERE c.user_id = a.user_id AND c.conversation_memory{version} "
     "AND " + _AGREED_BEFORE.format(at="a.created_at") + ") "
     "AND NOT EXISTS (SELECT 1 FROM conversation_memories m WHERE m.message_id = a.id AND m.embedding_model = $3) "
-    "ORDER BY random() LIMIT $4"
+    "ORDER BY a.created_at"
 )
 
 _shared: dict[str, Any] = {}
-# A save of this process failed, so there is something to look for. Without one the database is left asleep:
-# each read keeps it awake, and that costs money (app/queue/config.py).
-_unsaved = False
+# There is something to look for: a save of this process failed or was put off, or an earlier process may have
+# left one. Without that the database is left asleep: each read keeps it awake, and that costs money
+# (app/queue/config.py).
+_unsaved = True
 
 
 def note_failed_save() -> None:
     global _unsaved
     _unsaved = True
+
+
+def busy() -> bool:
+    from app.harness.jobs import _ReplyTokens
+
+    return _ReplyTokens.open > BUSY_ANSWERS
 
 
 def self_hosted() -> bool:
@@ -131,6 +156,7 @@ def shared_embedder() -> Any:
             from redis.asyncio import Redis
 
             redis = Redis.from_url(os.environ["REDIS_URL"], decode_responses=True)
+        _shared["redis"] = redis
         _shared["embedder"] = get_embedder(httpx.AsyncClient(timeout=10), redis)
     return _shared["embedder"]
 
@@ -171,7 +197,7 @@ async def remember_turn(
         return False
     token = saving.set(True)
     try:
-        [vector] = await embedder.embed([text])
+        [vector] = await embedder.embed([text[:EMBED_CHARS]])
     finally:
         saving.reset(token)
     args = cast("list[object]", [uid, cid, mid, uuid4(), text, vector_literal(vector), embedder.model])
@@ -192,51 +218,133 @@ async def remember_turn(
     return saved
 
 
-async def save_missed(db: Any, embedder: Any, since: datetime, now: datetime) -> int:
-    """Save the finished turns that have no memory, one after the other. Returns how many were saved."""
-    since = max(since, now - PICKUP_WINDOW)
-    if db is None or since >= now or not self_hosted():
+@dataclass
+class Pickup:
+    """Where the look for missed turns is. A pass reads the finished jobs from `since`, oldest first."""
+
+    since: datetime
+    # Where a stopped pass goes on: the last job before the page it stopped in.
+    place: tuple[datetime, UUID] | None = None
+    began: datetime | None = None
+    # The finish of the oldest job whose turn this pass left unsaved.
+    oldest: datetime | None = None
+    busy: bool = False
+    lost: bool = False
+    warned_at: datetime | None = None
+
+    def leave(self, finished: datetime) -> None:
+        self.oldest = min(finished, self.oldest or finished)
+        note_failed_save()
+
+
+def _version() -> str:
+    return f" AND c.conversation_memory_version = '{VERSION}'" if version_required() else ""
+
+
+async def _pages(
+    db: Any, after: tuple[datetime, UUID], until: datetime,
+) -> AsyncIterator[tuple[tuple[datetime, UUID], list[Any]]]:
+    """The finished chat jobs after `after`, in pages, each with the place it was read from."""
+    while True:
+        jobs = await db.q().fetch(_DONE_CHATS, *after, until)
+        if jobs:
+            yield after, jobs
+        if len(jobs) < PICKUP_PAGE:
+            return
+        after = (jobs[-1]["updated_at"], jobs[-1]["id"])
+
+
+def _ids(jobs: list[Any]) -> tuple[list[UUID], list[UUID]]:
+    return ([user_message_id(job["id"]) for job in jobs], [assistant_message_id(job["id"]) for job in jobs])
+
+
+async def save_missed(db: Any, embedder: Any, pickup: Pickup, now: datetime, renew: Any = None) -> int:
+    """Save the finished turns that have no memory, one after the other: a pass, or the rest of one that
+    stopped. Returns how many were saved. `renew` renews the lock and says whether it is still held."""
+    pickup.busy = pickup.lost = False
+    if db is None or not self_hosted():
         return 0
+    if pickup.place is None:
+        pickup.began, pickup.oldest = now, None
+    place = max(pickup.place or (pickup.since, _FIRST_ID), (now - PICKUP_WINDOW, _FIRST_ID))
+    saved = 0
     try:
-        jobs = [row["id"] for row in await db.q().fetch(_DONE_CHATS, since, now)]
-        if not jobs:
-            return 0
-        version = f" AND c.conversation_memory_version = '{VERSION}'" if version_required() else ""
-        missed = await db.q().fetch(
-            _MISSED.replace("{version}", version),
-            [user_message_id(job) for job in jobs], [assistant_message_id(job) for job in jobs],
-            embedder.model, PICKUP_LIMIT)
+        async for read_from, jobs in _pages(db, place, now):
+            place = read_from
+            finished = {assistant_message_id(job["id"]): job["updated_at"] for job in jobs}
+            for turn in await db.q().fetch(
+                    _MISSED.replace("{version}", _version()), *_ids(jobs), embedder.model):
+                if turn["finished_at"] > now - PICKUP_AFTER:
+                    pickup.leave(finished[turn["message_id"]])
+                    continue
+                pickup.busy = busy()
+                pickup.lost = not pickup.busy and renew is not None and not await renew()
+                if pickup.busy or pickup.lost:
+                    pickup.place = place
+                    note_failed_save()
+                    return saved
+                try:
+                    saved += await asyncio.wait_for(remember_turn(
+                        db, embedder, turn["user_id"], turn["conversation_id"], turn["message_id"],
+                        turn["asked"], turn["reply"], finished_at=turn["finished_at"]), SAVE_TIMEOUT_S)
+                except Exception:
+                    logger.warning("conversation memory save failed", exc_info=True)
+                    pickup.leave(finished[turn["message_id"]])
     except Exception:
         # Without the clear's column a deleted memory could come back, so nothing is saved.
         logger.warning("missed conversation memories not read", exc_info=True)
+        pickup.place = place
         note_failed_save()
-        return 0
-    due = [turn for turn in missed if turn["finished_at"] <= now - PICKUP_AFTER]
-    # More may be waiting: a full round, or a turn whose own save may still be running.
-    if len(missed) == PICKUP_LIMIT or len(due) < len(missed):
-        note_failed_save()
-    saved = 0
-    for turn in due:
-        try:
-            saved += await asyncio.wait_for(remember_turn(
-                db, embedder, turn["user_id"], turn["conversation_id"], turn["message_id"],
-                turn["asked"], turn["reply"], finished_at=turn["finished_at"]), SAVE_TIMEOUT_S)
-        except Exception:
-            logger.warning("conversation memory save failed", exc_info=True)
-            note_failed_save()
+        return saved
+    pickup.since = pickup.oldest or cast("datetime", pickup.began) - PICKUP_AFTER
+    pickup.place = None
     return saved
+
+
+async def _warn_waiting(db: Any, model: str, pickup: Pickup, now: datetime) -> None:
+    """A count, without ids or text, of the turns that wait too long."""
+    if pickup.warned_at is not None and now - pickup.warned_at < WAITING_EVERY:
+        return
+    after = max((pickup.since, _FIRST_ID), (now - PICKUP_WINDOW, _FIRST_ID))
+    count = 0
+    sql = _MISSED.replace("{version}", _version())
+    async for _place, jobs in _pages(db, after, now - WAITING_AFTER):
+        count += await db.q().fetchval(
+            f"SELECT count(*) FROM ({sql}) AS waiting", *_ids(jobs), model)
+    if count:
+        logger.warning(json.dumps({"event": "memory.waiting", "count": count}))
+        pickup.warned_at = now
+
+
+async def _round(db: Any, embedder: Any, pickup: Pickup, now: datetime) -> None:
+    if db is None or not self_hosted():
+        return
+    redis = _shared.get("redis")
+    lock: Any = nullcontext() if redis is None else job_lock(redis, PICKUP_LOCK, PICKUP_LOCK_S)
+    try:
+        async with lock as renew:
+            await save_missed(db, embedder, pickup, now, renew)
+            if not pickup.lost:
+                await _warn_waiting(db, embedder.model, pickup, now)
+    except LockBusy:
+        note_failed_save()
 
 
 async def save_missed_forever(db: Any) -> None:
     global _unsaved
-    since = utcnow() + PICKUP_START_GAP
+    # Every start looks once at what an earlier process left.
+    pickup = Pickup(utcnow() - PICKUP_WINDOW)
+    wait = PICKUP_EVERY_S
     while True:
-        await asyncio.sleep(PICKUP_EVERY_S)
+        await asyncio.sleep(wait)
+        wait = PICKUP_EVERY_S
         if not _unsaved:
             continue
         _unsaved = False
         try:
-            await save_missed(db, shared_embedder(), since, utcnow())
+            await _round(db, shared_embedder(), pickup, utcnow())
+            if pickup.busy:
+                wait = PICKUP_BUSY_S
         except Exception:
             logger.warning("missed conversation memories not saved", exc_info=True)
             note_failed_save()
@@ -263,14 +371,21 @@ async def recall(
         return []
     if not allowed and not await consented(db, uid):
         return []
-    [vector] = await embedder.embed([query])
-    mark("embedded")
     mode = "project" if project else None
     args = (uid, cid, embedder.model, mode)
+    # Nothing to find needs no embedding.
+    if not await db.q().fetchval(
+            f"SELECT EXISTS (SELECT 1 FROM conversation_memories WHERE {_SCOPE.format(on=switch_on())})", *args):
+        return []
+    vector = None
+    if not busy():
+        [vector] = await embedder.embed([query])
+        mark("embedded")
 
     async def work() -> tuple[list[Any], list[Any]]:
         q = db.q()
-        dense = await q.fetch(_DENSE.format(on=switch_on()), *args, vector_literal(vector), CANDIDATES)
+        dense = [] if vector is None else await q.fetch(
+            _DENSE.format(on=switch_on()), *args, vector_literal(vector), CANDIDATES)
         await q.execute("SET LOCAL pg_trgm.word_similarity_threshold = 0.3")
         keyword = await q.fetch(_TRIGRAM.format(on=switch_on()), *args, query[:200], CANDIDATES)
         return dense, keyword

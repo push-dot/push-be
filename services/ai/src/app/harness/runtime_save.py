@@ -48,12 +48,16 @@ async def _save_resume_state(db: DB, conversation_id: UUID | str, values: dict[s
 async def _remember_turn(db: DB, payload: dict[str, Any], reply: str) -> None:
     from app.harness.personal.conversation_memory import (
         SAVE_TIMEOUT_S,
+        busy,
         note_failed_save,
         remember_turn,
         self_hosted,
         shared_embedder,
     )
     if not self_hosted():
+        return
+    if busy():
+        note_failed_save()  # the look for missed turns saves it later
         return
     try:
         await asyncio.wait_for(remember_turn(

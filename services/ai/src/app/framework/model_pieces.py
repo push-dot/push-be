@@ -1,7 +1,8 @@
 """Join the text pieces of one streamed answer that arrive close together.
 
-A frame is joined only when it is the same event as the one before it, with more text. Anything else
-(a comment, a tool call, reasoning, a finish, usage, a frame that does not parse) keeps its bytes.
+A frame is joined only when it is the same event as the one before it, with more text. Of a row of frames
+that hold only thinking, which nothing reads, the last one stays: the time limits of a stream count it.
+Anything else (a comment, a tool call, a finish, usage, a frame that does not parse) keeps its bytes.
 """
 
 from __future__ import annotations
@@ -21,7 +22,7 @@ _MISSING = object()
 
 class Joined(NamedTuple):
     data: bytes
-    text: bool
+    pause: bool
 
 
 class _Text(NamedTuple):
@@ -30,8 +31,8 @@ class _Text(NamedTuple):
     created: Any
 
 
-def _text_object(frame: bytes) -> _Text | None:
-    """A text piece: one choice, text in `delta.content`, and no finish, usage or error."""
+def _chunk(frame: bytes) -> tuple[dict[str, Any], dict[str, Any]] | None:
+    """An event and its delta: one choice, and no finish, usage or error."""
     if not frame.startswith(b"data: {"):
         return None
     try:
@@ -49,8 +50,21 @@ def _text_object(frame: bytes) -> _Text | None:
     if choice.get("finish_reason") is not None:
         return None
     delta = choice.get("delta")
-    if not isinstance(delta, dict):
+    return (obj, delta) if isinstance(delta, dict) else None
+
+
+def _thinking_only(frame: bytes, chunk: tuple[dict[str, Any], dict[str, Any]] | None) -> bool:
+    if chunk is None or b'"reasoning"' not in frame:
+        return False
+    delta = chunk[1]
+    return bool(delta.get("reasoning")) and delta.get("content") in (None, "") and not delta.get("tool_calls")
+
+
+def _text_object(chunk: tuple[dict[str, Any], dict[str, Any]] | None) -> _Text | None:
+    """A text piece: an event with text in `delta.content`."""
+    if chunk is None:
         return None
+    obj, delta = chunk
     content = delta.get("content")
     if not isinstance(content, str) or content == "":
         return None
@@ -59,30 +73,39 @@ def _text_object(frame: bytes) -> _Text | None:
     return _Text(obj, content, created)
 
 
-def _has_text(data: bytes) -> bool:
+def _wants_pause(frame: bytes) -> bool:
+    """Text, or thinking: more of the same is on the way."""
+    chunk = _chunk(frame)
+    return _thinking_only(frame, chunk) or _text_object(chunk) is not None
+
+
+def _has_pause(data: bytes) -> bool:
     sample = data.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
     parts = sample.split(b"\n\n")
     frames = parts[:-1] if sample.endswith(b"\n\n") else parts
-    return any(_text_object(frame) is not None for frame in frames)
+    return any(_wants_pause(frame) for frame in frames)
 
 
 def join_frames(data: bytes) -> Joined:
-    """Whole SSE frames in, the same bytes out, except text frames that are one event joined into the first."""
+    """Whole SSE frames in, the same bytes out, except text frames that are one event joined into the first,
+    and thinking frames that another one follows."""
     if b"\r" in data:
-        return Joined(data, _has_text(data))
+        return Joined(data, _has_pause(data))
     if not data:
         return Joined(data, False)
     parts = data.split(b"\n\n")
     trailing = data.endswith(b"\n\n")
     frames = parts[:-1] if trailing else parts
-    text = False
+    chunks = [_chunk(frame) for frame in frames]
+    thinking = [_thinking_only(frame, chunk) for frame, chunk in zip(frames, chunks, strict=True)]
+    hold = any(thinking)
     out: list[bytes] = []
     group: list[_Text] = []
     group_raw: bytes | None = None
-    any_joined = False
+    changed = False
 
     def flush() -> None:
-        nonlocal group, group_raw, any_joined
+        nonlocal group, group_raw, changed
         if not group or group_raw is None:
             return
         if len(group) == 1:
@@ -94,17 +117,20 @@ def join_frames(data: bytes) -> Joined:
             if first.created is not _MISSING:
                 obj["created"] = first.created
             out.append(b"data: " + json.dumps(obj, ensure_ascii=False).encode())
-            any_joined = True
+            changed = True
         group = []
         group_raw = None
 
-    for frame in frames:
-        piece = _text_object(frame)
+    for index, frame in enumerate(frames):
+        if thinking[index] and index + 1 < len(frames) and thinking[index + 1]:
+            changed = True
+            continue
+        piece = _text_object(chunks[index])
         if piece is None:
             flush()
             out.append(frame)
             continue
-        text = True
+        hold = True
         if group and group[0].obj == piece.obj:
             group.append(piece)
             continue
@@ -112,12 +138,12 @@ def join_frames(data: bytes) -> Joined:
         group = [piece]
         group_raw = frame
     flush()
-    if not any_joined:
-        return Joined(data, text)
+    if not changed:
+        return Joined(data, hold)
     body = b"\n\n".join(out)
     if trailing:
         body += b"\n\n"
-    return Joined(body, text)
+    return Joined(body, hold)
 
 
 def _saw_end(data: bytes | bytearray) -> bool:
@@ -161,7 +187,7 @@ class Pieces:
         self._event = asyncio.Event()
         self._closing = asyncio.Event()
         self._task: asyncio.Task[None] | None = None
-        self._text_out = False
+        self._pausing = False
         self._end_seen = False
         self._done = False
         self._error: BaseException | None = None
@@ -211,8 +237,8 @@ class Pieces:
             head, tail = raw[:cut], raw[cut:]
             del self._buf[:cut]
             joined = join_frames(head)
-            if joined.text:
-                self._text_out = True
+            if joined.pause:
+                self._pausing = True
             if joined.data:
                 self._out.append(joined.data)
             if ended and tail:
@@ -254,7 +280,7 @@ class Pieces:
                         handle.cancel()
                 fresh = turned
                 self._add(part)
-                if fresh and self._text_out and not self._end_seen and not self._closing.is_set():
+                if fresh and self._pausing and not self._end_seen and not self._closing.is_set():
                     with contextlib.suppress(TimeoutError):  # the pause ended and nobody closed
                         await asyncio.wait_for(self._closing.wait(), pause())
                 self._event.set()
@@ -264,5 +290,5 @@ class Pieces:
 
 
 def pause() -> float:
-    """How long to hold a read so text that is already on the way can leave as one piece."""
+    """How long to hold a read so text or thinking that is already on the way can leave as one piece."""
     return 0.2 if Pieces.open > _OPEN_FOR_A_LONGER_PAUSE else 0.1

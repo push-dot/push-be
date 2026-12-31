@@ -1,14 +1,20 @@
 import json
 import re
 from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from pydantic import BaseModel
 
+from app.domain import entities as ent
 from app.embedding.tei import TeiEmbedder, TeiReranker
 from app.framework import outgoing
 from app.framework.models import chat_model
 from app.framework.permit import AiPermit
+from app.harness import Tier, ToolSpec
+from app.harness import model as harness_model
+from app.harness.tools import to_structured_tool
 from app.infrastructure.openai_client import OpenAIClient
 
 RRN = "900101-1234567"
@@ -134,3 +140,34 @@ def test_no_file_calls_a_model_host_without_the_gate():
                if _CALLS_A_MODEL.search(path.read_text())}
     assert {"app/framework/models.py", "app/infrastructure/openai_client.py", "app/embedding/tei.py"} <= set(calling)
     assert [name for name, text in calling.items() if "outgoing." not in text] == []
+
+
+async def test_tools_are_formatted_once_and_sent_as_bind_tools_sends_them(monkeypatch):
+    async def run(ctx, args):
+        return {}
+
+    class Query(BaseModel):
+        q: str
+
+    specs = [ToolSpec(name, Tier.READ, Query, run, lambda _args: "찾아요") for name in ("lookup", "search")]
+    made: list = []
+    real = harness_model.convert_to_openai_tool
+    monkeypatch.setattr(harness_model, "convert_to_openai_tool",
+                        lambda tool: made.append(tool.name) or real(tool))
+    sent: list = []
+    lc = _model(sent, httpx.Response(200, text=_sse({"content": "ok"})))
+    monkeypatch.setattr(harness_model, "chat_model_for", lambda *_args, **_kwargs: lc)
+    ai = ent.AiOptions(provider="openai", model=MODEL, effort="")
+
+    async def call(tools: list) -> list:
+        model = harness_model.GateModel(SimpleNamespace(), None, ai, None, {}, tools)
+        runnable, invoke = await model._open([HumanMessage("hi")], hold=False)
+        await runnable.ainvoke([HumanMessage("hi")], **invoke)
+        return sent[-1]["tools"]
+
+    first = await call(specs)
+    assert await call(specs) == first
+    assert made == ["lookup", "search"]
+    await lc.bind_tools([to_structured_tool(spec) for spec in specs]).ainvoke([HumanMessage("hi")])
+    assert json.dumps(sent[-1]["tools"]) == json.dumps(first)
+    assert [tool["function"]["name"] for tool in await call(specs[:1])] == ["lookup"]

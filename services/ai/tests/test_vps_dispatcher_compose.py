@@ -32,6 +32,7 @@ def test_push_bot_places_and_pool_match_the_example():
     assert f"DB_POOL_MAX_SIZE={pool}" in example
     assert f"WORKER_PROCESSES={processes}\n" in example
     assert places % processes == 0 and pool % processes == 0
+    assert processes == 2  # one for each core of the server
     assert 'command: ["python", "-m", "app.workers.processes", "push_bot.worker"]' in block
 
 
@@ -55,7 +56,7 @@ def test_each_service_runs_its_own_worker_image_and_consumer_group():
         assert 'command: ["python", "-m", "app.workers.processes", "push_bot.worker"]' in bot_block
         assert "QUEUE_GROUP: ai\n" in bot_block
         if name == "compose.yaml":
-            assert "WORKER_PROCESSES: ${WORKER_PROCESSES:-4}" in bot_block
+            assert "WORKER_PROCESSES: ${WORKER_PROCESSES:-2}" in bot_block
         else:
             assert 'WORKER_PROCESSES: "2"' in bot_block
         assert '<<: *agent-image' in agent_block and 'command: ["python", "-m", "push_agent.worker"]' in agent_block
@@ -109,3 +110,16 @@ def test_every_service_that_calls_core_has_its_settings(name):
             assert not missing, f"{name}: {service} lacks {sorted(missing)}"
     # A new Python service has to be put on one of the two lists.
     assert set(modules) == CALLS_CORE | NEVER_CALLS_CORE
+
+
+def test_the_embedding_server_takes_only_what_the_answers_leave():
+    services = yaml.safe_load(_compose_text())["services"]
+    assert services["embed"]["cpu_shares"] == 256
+
+
+def test_staging_gives_way_to_production():
+    staging = yaml.safe_load(_compose_text("compose.staging.yaml"))["services"]
+    assert {name: config.get("cpu_shares") for name, config in staging.items()} == dict.fromkeys(staging, 256)
+    production = yaml.safe_load(_compose_text())["services"]
+    for name in ("proxy", "dispatcher", "push-bot", "push-agent", "redis"):
+        assert production[name]["cpu_shares"] == 8192, name

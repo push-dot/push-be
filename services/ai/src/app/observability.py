@@ -16,6 +16,7 @@ import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from importlib import import_module
 from typing import Any, Final
 
 import sentry_sdk
@@ -130,16 +131,18 @@ def _init_sentry(settings: ObservabilitySettings, *, fastapi: bool) -> None:
     from sentry_sdk.integrations.httpx import HttpxIntegration
     from sentry_sdk.integrations.logging import LoggingIntegration
 
-    # openai ships only with the `local` extra; without it there is nothing to disable.
+    # openai and langchain ship only with the `local` extra; without them there is nothing to disable.
     disabled_integrations: list[Any] = []
-    try:
-        from sentry_sdk.integrations.openai import OpenAIIntegration
-    except (ImportError, DidNotEnable):
-        integration = None
-    else:
-        integration = OpenAIIntegration()
-    if integration:
-        disabled_integrations.append(integration)
+    for module, name in (
+        ("openai", "OpenAIIntegration"),
+        ("langchain", "LangchainIntegration"),
+        ("langgraph", "LanggraphIntegration"),
+    ):
+        try:
+            integration = getattr(import_module(f"sentry_sdk.integrations.{module}"), name)
+        except (ImportError, DidNotEnable):
+            continue
+        disabled_integrations.append(integration())
 
     integrations = [
         HttpxIntegration(),
@@ -171,13 +174,13 @@ def _init_sentry(settings: ObservabilitySettings, *, fastapi: bool) -> None:
         integrations=integrations,
         # The app handles model-call errors itself (MODEL_FALLBACK retry, provider_failure logs a
         # real failure once); the OpenAI integration would report every handled 429/5xx.
-        # LangChain keeps spans.
+        # The LangChain and LangGraph ones run a function in the thread pool for every piece of an
+        # answer, and we send no traces and leave their errors to the app.
         disabled_integrations=disabled_integrations,
         # Auto-enabling imports every installed integration (including FastAPI),
         # so leave it off in the lightweight workers.
         auto_enabling_integrations=fastapi,
     )
-    _leave_model_errors_to_the_app()
 
 
 def _signal_endpoint(settings: ObservabilitySettings, signal: str) -> str:
@@ -314,19 +317,6 @@ def get_datadog_trace_context() -> dict[str, str]:
         "dd.service": settings.service,
         "dd.env": settings.environment,
     }
-
-
-def _leave_model_errors_to_the_app() -> None:
-    """The app retries a failed model call on MODEL_FALLBACK and cancels slow ones on purpose
-    (thread summary cap, subagent limits); a call that really fails is reported by
-    provider_failure. So the LangChain integration keeps its spans but captures no errors."""
-    try:
-        from sentry_sdk.integrations.langchain import LangchainIntegration
-    except Exception:
-        return
-    # shortcut: private SDK set (no public option); test_observability pins it, so an SDK
-    # upgrade that drops it fails CI instead of silently reporting handled errors again.
-    LangchainIntegration._ignored_exceptions.add(BaseException)  # type: ignore[arg-type]  # typed for Exception only
 
 
 def sanitize_event(event: dict[str, Any], hint: Any = None) -> dict[str, Any]:
