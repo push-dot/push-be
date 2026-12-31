@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any, cast
 from uuid import UUID, uuid4
 
 from app.clock import utcnow
+from app.embedding.marks import any_marked, marked
 from app.embedding.tei import leave_unreachable, saving
 from app.framework.log_event import MEMORY_SAVED, log_event
 from app.framework.tokens import estimate_tokens
@@ -197,7 +198,8 @@ async def remember_turn(
         return False
     token = saving.set(True)
     try:
-        [vector] = await embedder.embed([text[:EMBED_CHARS]])
+        async with marked(_shared.get("redis"), SAVE_TIMEOUT_S):
+            [vector] = await embedder.embed([text[:EMBED_CHARS]])
     finally:
         saving.reset(token)
     args = cast("list[object]", [uid, cid, mid, uuid4(), text, vector_literal(vector), embedder.model])
@@ -378,7 +380,7 @@ async def recall(
             f"SELECT EXISTS (SELECT 1 FROM conversation_memories WHERE {_SCOPE.format(on=switch_on())})", *args):
         return []
     vector = None
-    if not busy():
+    if not busy() and not await any_marked(_shared.get("redis")):
         [vector] = await embedder.embed([query])
         mark("embedded")
 
