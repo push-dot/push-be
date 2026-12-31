@@ -249,6 +249,77 @@ async def test_a_finished_answer_uses_the_connection_again():
     assert posts == [1, 1]
 
 
+_TOOL_BODY = {
+    "max_completion_tokens": 8192,
+    "messages": [{"content": "hi", "role": "user"}],
+    "model": MODEL,
+    "provider": {
+        "allow_fallbacks": False,
+        "data_collection": "deny",
+        "only": ["together", "fireworks"],
+        "order": ["together", "fireworks"],
+    },
+    "stream": True,
+    "stream_options": {"include_usage": True},
+    "tools": [{
+        "type": "function",
+        "function": {
+            "name": "lookup",
+            "description": "find",
+            "parameters": {
+                "type": "object",
+                "properties": {"q": {"type": "string"}},
+                "required": ["q"],
+            },
+        },
+    }],
+}
+
+_STRUCT_BODY = {
+    "max_completion_tokens": 8192,
+    "messages": [{"content": "hi", "role": "user"}],
+    "model": MODEL,
+    "provider": _TOOL_BODY["provider"],
+    "response_format": {
+        "type": "json_schema",
+        "json_schema": {
+            "name": "A",
+            "strict": True,
+            "schema": {
+                "type": "object",
+                "properties": {"name": {"type": "string", "title": "Name"}},
+                "required": ["name"],
+                "additionalProperties": False,
+                "title": "A",
+            },
+        },
+    },
+    "stream": True,
+    "stream_options": {"include_usage": True},
+}
+
+
+async def test_the_body_keeps_messages_and_tools():
+    from langchain_core.tools import tool
+    from pydantic import BaseModel
+
+    class A(BaseModel):
+        name: str
+
+    @tool
+    def lookup(q: str) -> str:
+        """find"""
+        return q
+
+    async with _Burst(["ok"], 0) as server:
+        assert (await _model(server.url).bind_tools([lookup]).ainvoke("hi")).content == "ok"
+    assert server.asked == [_TOOL_BODY]
+    async with _Burst(['{"name": "a"}'], 0) as server:
+        parsed = await _model(server.url).with_structured_output(A).ainvoke("hi")
+    assert parsed.name == "a"
+    assert server.asked == [_STRUCT_BODY]
+
+
 async def test_a_stopped_stream_closes_and_leaves_no_reader():
     async with KeepAlive(("partial", "하나 둘", "stall")) as provider:
         client = model_http.shared_client(60)
