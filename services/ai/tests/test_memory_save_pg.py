@@ -7,6 +7,7 @@ import asyncio
 import json
 import os
 import time
+from datetime import timedelta
 from uuid import uuid4
 
 import httpx
@@ -217,6 +218,58 @@ async def test_the_turn_ends_first_and_a_later_change_still_counts(pool, held, c
 
     assert await _rows(pool, person.user) == rows
     assert "conversation memory save failed" not in caplog.text
+
+
+PUT_OFF = {
+    **CHANGES,
+    "memory deleted": (
+        ["UPDATE user_consents SET conversation_memory_cleared_at = now() WHERE user_id = $1"], 0),
+}
+
+
+@pytest.mark.parametrize("change", PUT_OFF)
+async def test_a_busy_process_saves_the_turn_in_the_next_round(pool, held, monkeypatch, change):
+    statements, rows = PUT_OFF[change]
+    monkeypatch.setattr(cm, "busy", lambda: True)
+    monkeypatch.setattr(cm, "_unsaved", False)
+    held.release.set()
+    async with Provider(answer()) as provider:
+        person = await chat(pool, provider.url)
+        await _allow_memory(pool, person.user)
+        await pool.execute(
+            "UPDATE user_consents SET conversation_memory_at = now() - interval '1 day' WHERE user_id = $1",
+            person.user)
+        job = await person.send("질문이에요")
+        assert await asyncio.wait_for(person.work(), 20) == "done"
+    await _saved()
+    assert cm._unsaved and not held.saving.is_set()
+    assert await _rows(pool, person.user) == 0
+    for statement in statements:
+        await pool.execute(statement, person.user)
+
+    monkeypatch.setattr(cm, "busy", lambda: False)
+    monkeypatch.delitem(cm._shared, "redis", raising=False)
+    finished = await pool.fetchval("SELECT updated_at FROM ai_jobs WHERE id = $1", job)
+    await cm.save_missed(DB(pool), held, cm.Pickup(finished - timedelta(seconds=1)), finished + timedelta(minutes=10))
+
+    assert await _rows(pool, person.user) == rows
+
+
+async def test_the_word_search_finds_a_turn_while_busy(pool, monkeypatch):
+    monkeypatch.setattr(cm, "busy", lambda: True)
+    person = await chat(pool, "http://unused")
+    await _allow_memory(pool, person.user)
+    message = uuid4()
+    await _message(pool, message, person.user, person.conversation)
+    saved = _embedder(_vectors)
+    assert await cm.remember_turn(
+        DB(pool), saved, person.user, person.conversation, message, "백엔드 공고 찾아줘", "세 곳이에요")
+
+    async def never(_request):
+        raise AssertionError("no embedding while busy")
+
+    found = await cm.recall(DB(pool), _embedder(never), person.user, uuid4(), "백엔드 공고", allowed=True)
+    assert len(found) == 1 and "백엔드" in found[0]
 
 
 async def test_a_stopping_worker_waits_for_an_open_save(pool, held):

@@ -109,3 +109,8 @@ def test_every_service_that_calls_core_has_its_settings(name):
             assert not missing, f"{name}: {service} lacks {sorted(missing)}"
     # A new Python service has to be put on one of the two lists.
     assert set(modules) == CALLS_CORE | NEVER_CALLS_CORE
+
+
+def test_the_embedding_server_takes_only_what_the_answers_leave():
+    services = yaml.safe_load(_compose_text())["services"]
+    assert services["embed"]["cpu_shares"] == 256

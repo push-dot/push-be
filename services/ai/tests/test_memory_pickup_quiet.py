@@ -1,6 +1,8 @@
-"""The look for missed memories reads the database only after a save failed."""
+"""The look for missed memories reads the database once after a start, then only after a save failed."""
 
 from __future__ import annotations
+
+import importlib.util
 
 import pytest
 
@@ -11,7 +13,7 @@ class Stop(BaseException):
     pass
 
 
-async def rounds(monkeypatch, count: int, at_round: dict) -> list[int]:
+async def rounds(monkeypatch, count: int, at_round: dict, *, module=cm) -> list[int]:
     """Run the loop for `count` rounds and return the rounds in which it read the database."""
     read: list[int] = []
     passed = 0
@@ -23,17 +25,24 @@ async def rounds(monkeypatch, count: int, at_round: dict) -> list[int]:
         passed += 1
         at_round.get(passed, lambda: None)()
 
-    async def save_missed(*_args):
+    async def look(*_args):
         read.append(passed)
-        return 0
 
-    monkeypatch.setattr(cm, "_unsaved", False)
-    monkeypatch.setattr(cm, "save_missed", save_missed)
-    monkeypatch.setattr(cm, "shared_embedder", lambda: object())
-    monkeypatch.setattr(cm.asyncio, "sleep", sleep)
+    if module is cm:
+        monkeypatch.setattr(cm, "_unsaved", False)
+    monkeypatch.setattr(module, "_round", look)
+    monkeypatch.setattr(module, "shared_embedder", lambda: object())
+    monkeypatch.setattr(module.asyncio, "sleep", sleep)
     with pytest.raises(Stop):
-        await cm.save_missed_forever(object())
+        await module.save_missed_forever(object())
     return read
+
+
+@pytest.mark.asyncio
+async def test_a_start_looks_once_and_then_nothing_is_read(monkeypatch):
+    fresh = importlib.util.module_from_spec(cm.__spec__)
+    cm.__spec__.loader.exec_module(fresh)
+    assert await rounds(monkeypatch, 5, {}, module=fresh) == [1]
 
 
 @pytest.mark.asyncio

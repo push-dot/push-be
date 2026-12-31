@@ -446,7 +446,8 @@ services:
     user: "10001:10001"
     command: ["--model-id", "BAAI/bge-m3", "--max-client-batch-size", "32",
               "--max-batch-tokens", "2048", "--max-concurrent-requests", "8"]
-    cpu_shares: 4096
+    # Only what the answers leave: a saved conversation is about 30 times the work of an answer.
+    cpu_shares: 256
     mem_limit: 2816m
     pids_limit: 256
     sysctls:
