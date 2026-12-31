@@ -5,8 +5,6 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
-import uvloop
-
 from app.observability import init_observability, shutdown_observability
 
 if TYPE_CHECKING:
@@ -44,4 +42,6 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
+    import uvloop  # only the `local` extra has it; the tests import this module without it
+
     uvloop.run(main())
