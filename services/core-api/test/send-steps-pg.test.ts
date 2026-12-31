@@ -78,7 +78,9 @@ test("a warm send takes few round trips and writes the thread only once", async 
   assert.ok(Object.values(times).every((ms) => Number.isInteger(ms)));
   assert.equal(warm.status, 202);
   t.diagnostic(`statements ${warm.sqls.length}, waits ${warm.waits()}`);
-  assert.ok(warm.sqls.length <= 18, `${warm.sqls.length} statements`);
+  // On the 31st (UTC) the credit month is looked up with one statement more (src/billing/credits.ts).
+  const most = new Date().getUTCDate() === 31 ? 19 : 18;
+  assert.ok(warm.sqls.length <= most, `${warm.sqls.length} statements`);
   assert.ok(warm.waits() <= 15, `${warm.waits()} waits`);
   assert.ok(!warm.sqls.some((sql) => sql.startsWith("INSERT INTO conversations")));
   assert.ok(!warm.sqls.some((sql) => sql.startsWith("SELECT conversation_id, payload")), "the key was new");
