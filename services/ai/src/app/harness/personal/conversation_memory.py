@@ -237,9 +237,8 @@ class Pickup:
         note_failed_save()
 
 
-def _missed() -> str:
-    version = f" AND c.conversation_memory_version = '{VERSION}'" if version_required() else ""
-    return _MISSED.replace("{version}", version)
+def _version() -> str:
+    return f" AND c.conversation_memory_version = '{VERSION}'" if version_required() else ""
 
 
 async def _pages(
@@ -273,7 +272,8 @@ async def save_missed(db: Any, embedder: Any, pickup: Pickup, now: datetime, ren
         async for read_from, jobs in _pages(db, place, now):
             place = read_from
             finished = {assistant_message_id(job["id"]): job["updated_at"] for job in jobs}
-            for turn in await db.q().fetch(_missed(), *_ids(jobs), embedder.model):
+            for turn in await db.q().fetch(
+                    _MISSED.replace("{version}", _version()), *_ids(jobs), embedder.model):
                 if turn["finished_at"] > now - PICKUP_AFTER:
                     pickup.leave(finished[turn["message_id"]])
                     continue
@@ -307,9 +307,10 @@ async def _warn_waiting(db: Any, model: str, pickup: Pickup, now: datetime) -> N
         return
     after = max((pickup.since, _FIRST_ID), (now - PICKUP_WINDOW, _FIRST_ID))
     count = 0
+    sql = _MISSED.replace("{version}", _version())
     async for _place, jobs in _pages(db, after, now - WAITING_AFTER):
         count += await db.q().fetchval(
-            f"SELECT count(*) FROM ({_missed()}) AS waiting", *_ids(jobs), model)
+            f"SELECT count(*) FROM ({sql}) AS waiting", *_ids(jobs), model)
     if count:
         logger.warning(json.dumps({"event": "memory.waiting", "count": count}))
         pickup.warned_at = now
