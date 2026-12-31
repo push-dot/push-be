@@ -91,6 +91,7 @@ class _ReplyTokens:
         self.pending: list[str] = []
         self.pending_chars = 0
         self.pending_at = 0.0
+        self.flushed_at = 0.0
         self.streamed = False
         # What the person has read so far; a reply the provider cuts off is stored with it.
         self.read: list[str] = []
@@ -103,9 +104,11 @@ class _ReplyTokens:
         self.pending.append(token)
         self.pending_chars += len(token)
         # The first piece does not wait for a batch: the person sees it at once.
+        # A later piece waits from the last row, so two pieces one pace apart are two rows.
+        due = self.flushed_at > 0 and monotonic() - self.flushed_at >= _flush_seconds()
         if ((not self.streamed and self.pending_chars)
                 or self.pending_chars >= _TOKEN_FLUSH_CHARS
-                or monotonic() - self.pending_at >= _flush_seconds()):
+                or due):
             await self.flush()
 
     async def say(self, text: str) -> None:
@@ -121,6 +124,7 @@ class _ReplyTokens:
             text = "".join(self.pending)
             self.pending, self.pending_chars = [], 0
             self.streamed = True
+            self.flushed_at = monotonic()
             self.read.append(text)
             await self.say(text)
 

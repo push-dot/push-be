@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import time
@@ -38,6 +39,7 @@ from app.harness.runtime_state import (
 from app.harness.sources import TurnSources, current_sources
 from app.harness.status import THINKING, Run, current_run, wire_time
 from app.harness.turn import turn_model
+from app.harness.turn_saves import TurnSaves, turn_saves
 from app.harness.turn_zone import SEOUL, turn_zone, zone_of_user
 
 if TYPE_CHECKING:
@@ -208,6 +210,9 @@ class HarnessRuntime:
             (turn_zone, turn_zone.set(zone)),
             (app_lang, app_lang.set("en" if payload.get("lang") == "en" else "ko")),
         ]
+        thread_id = ((config or {}).get("configurable") or {}).get("thread_id")
+        if thread_id:
+            tokens.append((turn_saves, turn_saves.set(TurnSaves(str(thread_id)))))
         plan_token = bind_employer_plan(plan or "") if spec.id == "employer" else None
         ok = False
         began = time.perf_counter()
@@ -240,12 +245,24 @@ class HarnessRuntime:
                 ok=ok,
             )
             gate = getattr(self.svc, "ai", None)
+            saves = turn_saves.get()
+            saver = getattr(self.svc, "_checkpointer", None)
+            cancelled: BaseException | None = None
+            if saves is not None and getattr(type(saver), "is_turn_saver", False):
+                try:
+                    await _shield_settle_turn(saves.finish(saver))
+                except asyncio.CancelledError as err:
+                    cancelled = err
+                except Exception:
+                    logging.getLogger(__name__).warning("turn save failed", exc_info=True)
             if gate is not None:
                 await _shield_settle_turn(settle_turn(gate, turn, ok))
             if plan_token is not None:
                 reset_employer_plan(plan_token)
             for var, token in reversed(tokens):
                 var.reset(token)
+            if cancelled is not None:
+                raise cancelled
 
     async def _stream_graph(self, graph: Any, state: Any, config: dict[str, Any] | None, stream_mode: Any) -> AsyncIterator[tuple[str, Any]]:
         # Employer flows are subgraph nodes: their events stream one namespace down. Only the root's

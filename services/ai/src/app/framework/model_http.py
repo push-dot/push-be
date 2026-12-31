@@ -17,6 +17,7 @@ from typing import Any
 
 import httpx
 
+from app.framework.model_pieces import Pieces
 from app.framework.tasks import spawn
 
 logger = logging.getLogger(__name__)
@@ -29,30 +30,51 @@ _WARM_TIMEOUT_S = 10
 _REST_TIMEOUT_S = 0.25
 
 
+def _event_stream(response: httpx.Response) -> bool:
+    """A finished answer's own bytes. Anything encoded, or not a stream, is read as it arrived."""
+    if response.status_code != 200:
+        return False
+    kind = response.headers.get("content-type", "")
+    return kind.lower().startswith("text/event-stream") and "content-encoding" not in response.headers
+
+
 class _ReadToEnd(httpx.AsyncByteStream):
     """The openai SDK stops reading a stream at `[DONE]`, and HTTP/1.1 can use a connection again
     only after the whole body: closing reads what is left first."""
 
-    def __init__(self, stream: Any) -> None:
+    def __init__(self, stream: Any, *, pieces: bool = False) -> None:
         self._stream = stream
-        self._parts = stream.__aiter__()
+        parts = stream.__aiter__()
+        self._pieces = Pieces(parts) if pieces else None
+        self._parts = self._pieces if self._pieces is not None else parts
 
     async def __aiter__(self) -> AsyncIterator[bytes]:
-        async for part in self._parts:
-            yield part
+        if self._pieces is None:
+            async for part in self._parts:
+                yield part
+            return
+        # `async for` would close the reader before the rest of the body is read.
+        try:
+            while True:
+                yield await anext(self._parts)
+        except StopAsyncIteration:
+            return
 
     async def aclose(self) -> None:
         with contextlib.suppress(Exception):  # only the reuse of the connection goes
-            async with asyncio.timeout(_REST_TIMEOUT_S):
-                async for _ in self._parts:
-                    pass
+            if self._pieces is not None:
+                await self._pieces.aclose(_REST_TIMEOUT_S)
+            else:
+                async with asyncio.timeout(_REST_TIMEOUT_S):
+                    async for _ in self._parts:
+                        pass
         await self._stream.aclose()
 
 
 class _Transport(httpx.AsyncHTTPTransport):
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         response = await super().handle_async_request(request)
-        response.stream = _ReadToEnd(response.stream)
+        response.stream = _ReadToEnd(response.stream, pieces=_event_stream(response))
         return response
 
 

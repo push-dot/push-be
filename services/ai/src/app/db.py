@@ -143,6 +143,8 @@ async def open_chat_checkpointer(database_url: str) -> tuple[Any, Any]:
     from psycopg.types.json import set_json_dumps
     from psycopg_pool import AsyncConnectionPool
 
+    from app.harness.turn_saves import saver_class
+
     cfg = checkpointer_pool_config()
     kwargs = dict(cfg["kwargs"])
     kwargs["row_factory"] = dict_row
@@ -161,7 +163,7 @@ async def open_chat_checkpointer(database_url: str) -> tuple[Any, Any]:
     )
     await pool.open()
     try:
-        saver = AsyncPostgresSaver(conn=pool)
+        saver = saver_class(AsyncPostgresSaver)(conn=pool)
         # setup() asks for the right to make tables even when they exist; the server's login does not have it.
         if not await _checkpoints_ready(pool, len(AsyncPostgresSaver.MIGRATIONS)):
             await saver.setup()

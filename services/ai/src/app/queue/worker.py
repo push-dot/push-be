@@ -289,7 +289,7 @@ class Worker(Reader, ProviderHold):
         self, context: JobContext, msg: Message, renew_lock: Renew, lost: asyncio.Event,
         slots: list[str], streamed: asyncio.Event,
     ) -> tuple[str | None, Any]:
-        """The handler's result, or the step the job ended with. The heartbeat beats until the end is written."""
+        """The handler's result, or the step the job ended with. The heartbeat beats while the handler runs."""
         job = context.job
         deadlines = job_deadlines()
         runner = asyncio.current_task()
@@ -298,8 +298,12 @@ class Worker(Reader, ProviderHold):
                      name="worker.heartbeat")
         self._running += 1
         try:
-            async with asyncio.timeout(deadlines.get(job["type"], deadlines["chat"])):
-                result = await self.handlers[job["type"]](context)
+            try:
+                async with asyncio.timeout(deadlines.get(job["type"], deadlines["chat"])):
+                    result = await self.handlers[job["type"]](context)
+            finally:
+                # Before the end is written: the row then stops being RUNNING, and a beat would take that for a lost job.
+                beat.cancel()
         except asyncio.CancelledError:
             if not lost.is_set():
                 raise
@@ -317,7 +321,6 @@ class Worker(Reader, ProviderHold):
             return await self.ends.fail_now(job, msg, error), None
         finally:
             self._running -= 1
-            beat.cancel()
         return None, result
 
     async def _end_after_error(self, job: dict[str, Any], msg: Message, err: Exception, streamed: bool) -> str:

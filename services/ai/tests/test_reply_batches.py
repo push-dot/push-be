@@ -84,6 +84,18 @@ async def test_the_next_piece_waits_a_tenth_alone_and_a_fifth_when_busy(clock: _
     assert "".join(_rows(ctx)) == "abcdefgh"
 
 
+async def test_pieces_a_tenth_apart_are_each_one_row(clock: _Clock):
+    ctx = _Ctx()
+    reply = _reply(ctx)
+    await reply.add("a")
+    clock.now += 0.1
+    await reply.add("b")
+    clock.now += 0.1
+    await reply.add("c")
+    assert _rows(ctx) == ["a", "b", "c"]
+    assert "".join(_rows(ctx)) == "abc"
+
+
 async def test_a_longer_flush_wait_still_holds_the_second_piece(clock: _Clock, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(jobs, "_TOKEN_FLUSH_SECONDS", 60)
     jobs._ReplyTokens.open = 31

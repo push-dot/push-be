@@ -58,7 +58,15 @@ def _asking_model() -> type[ChatOpenAI]:
 
         def _get_request_payload(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
             """The last step before a request leaves: a new body, the caller's messages stay as they are."""
-            return outgoing.masked_body(super()._get_request_payload(*args, **kwargs))
+            body = outgoing.masked_body(super()._get_request_payload(*args, **kwargs))
+            if "messages" in body and "response_format" not in body:
+                # The SDK walks every argument; these are merged from extra_body into the JSON as they are.
+                extra = {**(body.get("extra_body") or {}), "messages": body["messages"]}
+                if "tools" in body:
+                    extra["tools"] = body.pop("tools")
+                body["extra_body"] = extra
+                body["messages"] = []
+            return body
 
         def _masked_chunk(self, chunk: dict[str, Any]) -> dict[str, Any]:
             choices = chunk.get("choices")
