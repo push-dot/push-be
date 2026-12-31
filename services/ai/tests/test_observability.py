@@ -24,7 +24,6 @@ from sentry_sdk.transport import Transport
 
 from app.api.errors import RequestIDMiddleware
 from app.observability import (
-    _leave_model_errors_to_the_app,
     _mask_span_paths,
     get_datadog_trace_context,
     init_observability,
@@ -154,16 +153,9 @@ def test_fastapi_process_loads_fastapi_instrumentation() -> None:
     )
 
 
-def test_openai_integration_is_disabled(
+def test_model_call_integrations_are_disabled(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from sentry_sdk.integrations import DidNotEnable
-
-    try:
-        import sentry_sdk.integrations.openai as openai_integration
-    except (ImportError, DidNotEnable):
-        pytest.skip("openai is not installed")
-
     captured: dict[str, object] = {}
     monkeypatch.setattr(
         "app.observability.sentry_sdk.init", lambda **kwargs: captured.update(kwargs)
@@ -174,16 +166,19 @@ def test_openai_integration_is_disabled(
 
     disabled = captured["disabled_integrations"]
     assert isinstance(disabled, list)
-    assert any(
-        isinstance(integration, openai_integration.OpenAIIntegration) for integration in disabled
+    names = {type(integration).__name__ for integration in disabled}
+    assert {"OpenAIIntegration", "LangchainIntegration", "LanggraphIntegration"} <= names
+
+
+def test_push_bot_runs_no_sentry_callback_for_a_model_call() -> None:
+    _run_observability_probe(
+        "from app.observability import init_observability\n"
+        "init_observability('push-bot', fastapi=True)\n"
+        "from langchain_core.callbacks.manager import AsyncCallbackManager, CallbackManager\n"
+        "for manager in (CallbackManager, AsyncCallbackManager):\n"
+        "    names = [type(handler).__name__ for handler in manager.configure().handlers]\n"
+        "    assert not [name for name in names if 'Sentry' in name], names\n"
     )
-
-
-def test_langchain_integration_leaves_model_errors_to_the_app() -> None:
-    from sentry_sdk.integrations.langchain import LangchainIntegration
-
-    _leave_model_errors_to_the_app()
-    assert BaseException in LangchainIntegration._ignored_exceptions
 
 
 def test_sanitize_event_still_sends_errors() -> None:
