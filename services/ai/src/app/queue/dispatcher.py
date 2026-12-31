@@ -9,7 +9,7 @@ import os
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
@@ -67,6 +67,8 @@ ALERT_LOCK_KEY = "dispatcher:alerts"
 ALERT_LOCK_S = 120
 # How long a stopping dispatcher lets a step finish: inside the 30 s stop grace of compose.
 STOP_WAIT_S = 20
+# The database's clock and a kick's own time differ a little; the release that a parked job waits for comes once a second anyway.
+DUE_SOON = timedelta(seconds=1)
 
 
 @dataclass(frozen=True)
@@ -391,7 +393,7 @@ class Dispatcher:
         for row in rows:
             job_id = UUID(str(row["job_id"]))
             run_after = row.get("run_after")
-            if run_after is not None and run_after > now:
+            if run_after is not None and run_after > now + DUE_SOON:
                 # O-76: a congested queue waits in q:delayed, not on the stream.
                 await self.queue.delay(row["queue"], job_id, run_after)
             else:

@@ -149,6 +149,30 @@ async def test_dispatch_moves_outbox_rows_to_streams():
 
 
 @pytest.mark.asyncio
+async def test_a_job_due_a_moment_after_the_kick_goes_on_at_once():
+    redis = FakeRedis(decode_responses=True)
+    outbox = [{"id": 1, "job_id": CHAT, "queue": "q:chat", "dispatched_at": None,
+               "run_after": NOW + timedelta(milliseconds=50)}]
+    box, _ = dispatcher(redis, outbox=outbox)
+    await box.run_once(NOW)
+    assert await stream_job_ids(redis, "q:chat") == [str(CHAT)]
+    assert await redis.zcard("q:delayed") == 0
+
+
+@pytest.mark.asyncio
+async def test_a_job_due_later_is_parked_and_released_at_its_time():
+    redis = FakeRedis(decode_responses=True)
+    due = NOW + timedelta(seconds=5)
+    outbox = [{"id": 1, "job_id": CHAT, "queue": "q:chat", "dispatched_at": None, "run_after": due}]
+    box, _ = dispatcher(redis, outbox=outbox)
+    await box.run_once(NOW)
+    assert await redis.zcard("q:delayed") == 1
+    assert await StreamQueue(redis).promote_due(due - timedelta(milliseconds=1)) == 0
+    assert await StreamQueue(redis).promote_due(due) == 1
+    assert await stream_job_ids(redis, "q:chat") == [str(CHAT)]
+
+
+@pytest.mark.asyncio
 async def test_promote_due_moves_delayed_jobs():
     redis = FakeRedis(decode_responses=True)
     queue = StreamQueue(redis)
