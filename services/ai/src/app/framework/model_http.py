@@ -10,9 +10,7 @@ import contextlib
 import contextvars
 import logging
 import math
-import os
 import time
-import urllib.request
 import weakref
 from collections.abc import AsyncIterator
 from typing import Any
@@ -91,17 +89,6 @@ class _State:
 _states: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, _State] = weakref.WeakKeyDictionary()
 
 
-def _env_proxy() -> bool:
-    """A proxy httpx would use. A no-proxy list is not one: it must not turn this client off."""
-    if any(os.environ.get(name) for name in (
-            "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy")):
-        return True
-    try:
-        return any(key != "no" for key in urllib.request.getproxies())
-    except Exception:
-        return False
-
-
 def _build(timeout: float) -> Any:
     """What langchain_openai builds when none is given, with a longer keepalive."""
     import openai
@@ -112,7 +99,7 @@ def _build(timeout: float) -> Any:
     kwargs: dict[str, Any] = {
         "timeout": timeout, "verify": sdk._default_ssl_context(), "limits": limits}
     # With a proxy in the environment httpx picks the transport, as before.
-    if not _env_proxy():
+    if not sdk._proxy_env_detected():
         kwargs["transport"] = _Transport(
             verify=kwargs["verify"], limits=limits,
             socket_options=list(sdk._resolve_socket_options(None)))

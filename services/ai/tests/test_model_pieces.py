@@ -56,6 +56,16 @@ def _parts(count: int = 40) -> list[str]:
     return [f"{chr(97 + i // 26)}{chr(97 + i % 26)}" for i in range(count)]
 
 
+def _proxy_clear() -> bool:
+    return False
+
+
+@pytest.fixture(autouse=True)
+def _transport_on_this_machine(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        "langchain_openai.chat_models._client_utils._proxy_env_detected", _proxy_clear)
+
+
 @pytest.fixture(autouse=True)
 async def _closed_after():
     before = Pieces.open
@@ -139,16 +149,19 @@ def _end_wire() -> bytes:
 class _Burst:
     """One chunked `text/event-stream` on 127.0.0.1. `gap` is the wait between text frames."""
 
-    def __init__(self, parts: list[str], gap: float) -> None:
+    def __init__(self, parts: list[str], gap: float, *, each: bool = False, tls: Any = None) -> None:
         self.parts = parts
         self.gap = gap
+        self.each = each
+        self.tls = tls
         self.sent_at: list[float] = []
         self.asked: list[dict[str, Any]] = []
 
     async def __aenter__(self) -> _Burst:
-        self.server = await asyncio.start_server(self._serve, "127.0.0.1", 0)
+        self.server = await asyncio.start_server(self._serve, "127.0.0.1", 0, ssl=self.tls)
         port = self.server.sockets[0].getsockname()[1]
-        self.url = f"http://127.0.0.1:{port}/v1"
+        scheme = "https" if self.tls is not None else "http"
+        self.url = f"{scheme}://127.0.0.1:{port}/v1"
         return self
 
     async def __aexit__(self, *_exc: object) -> None:
@@ -167,7 +180,13 @@ class _Burst:
                 b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n"
                 b"transfer-encoding: chunked\r\n\r\n")
             loop = asyncio.get_running_loop()
-            if self.gap:
+            if self.each:
+                for part in self.parts:
+                    writer.write(_wire(part))
+                    await writer.drain()
+                    self.sent_at.append(loop.time())
+                writer.write(_end_wire())
+            elif self.gap:
                 for part in self.parts:
                     writer.write(_wire(part))
                     await writer.drain()
@@ -332,3 +351,160 @@ async def test_a_stopped_stream_closes_and_leaves_no_reader():
         task for task in asyncio.all_tasks()
         if not task.done() and task.get_name().startswith("model_http.pieces")]
     assert running == []
+
+
+async def test_frames_a_little_apart_start_at_most_two_tasks(monkeypatch: pytest.MonkeyPatch):
+    started = 0
+    real = model_pieces.spawn
+
+    def counting(coro, *, name, context=None):
+        nonlocal started
+        started += 1
+        return real(coro, name=name, context=context)
+
+    monkeypatch.setattr(model_pieces, "spawn", counting)
+    parts = _parts()
+    async with _Burst(parts, 0.01) as server:
+        before = set(asyncio.all_tasks())
+        texts: list[str] = []
+        mid: int | None = None
+        async for chunk in _model(server.url).astream("안녕"):
+            if not chunk.content:
+                continue
+            texts.append(chunk.content)
+            if mid is None and len(server.sent_at) >= 20:
+                mid = len(set(asyncio.all_tasks()) - before)
+    assert "".join(texts) == "".join(parts)
+    assert started <= 2
+    assert mid is not None and mid <= 2
+
+
+async def test_frames_in_one_write_pause_once_and_leave_in_a_few_pieces(
+        monkeypatch: pytest.MonkeyPatch):
+    pauses = 0
+    real = model_pieces.pause
+
+    def counting() -> float:
+        nonlocal pauses
+        pauses += 1
+        return real()
+
+    monkeypatch.setattr(model_pieces, "pause", counting)
+    parts = _parts(100)
+    async with _Burst(parts, 0) as server:
+        texts, _elapsed, _first = await _read(server.url)
+    assert "".join(texts) == "".join(parts)
+    assert pauses <= 1
+    assert len(texts) <= 4
+
+
+def _tls_pair(directory):
+    """A self-signed pair, or None when neither cryptography nor openssl can make one."""
+    import datetime
+    import shutil
+    import ssl
+    import subprocess
+    from ipaddress import IPv4Address
+    from pathlib import Path
+
+    cert_path = Path(directory) / "cert.pem"
+    key_path = Path(directory) / "key.pem"
+    try:
+        from cryptography import x509
+        from cryptography.hazmat.primitives import hashes, serialization
+        from cryptography.hazmat.primitives.asymmetric import rsa
+        from cryptography.x509.oid import NameOID
+
+        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "localhost")])
+        now = datetime.datetime.now(datetime.UTC)
+        cert = (
+            x509.CertificateBuilder()
+            .subject_name(name)
+            .issuer_name(name)
+            .public_key(key.public_key())
+            .serial_number(x509.random_serial_number())
+            .not_valid_before(now)
+            .not_valid_after(now + datetime.timedelta(days=1))
+            .add_extension(
+                x509.SubjectAlternativeName([
+                    x509.DNSName("localhost"),
+                    x509.IPAddress(IPv4Address("127.0.0.1")),
+                ]),
+                critical=False,
+            )
+            .sign(key, hashes.SHA256())
+        )
+        key_path.write_bytes(key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.TraditionalOpenSSL,
+            serialization.NoEncryption(),
+        ))
+        cert_path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    except Exception:
+        openssl = shutil.which("openssl")
+        if openssl is None:
+            return None
+        try:
+            subprocess.run(
+                [openssl, "req", "-x509", "-newkey", "rsa:2048", "-keyout", str(key_path),
+                 "-out", str(cert_path), "-days", "1", "-nodes", "-subj", "/CN=localhost",
+                 "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1"],
+                check=True, capture_output=True)
+        except (OSError, subprocess.CalledProcessError):
+            return None
+    server = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    server.load_cert_chain(cert_path, key_path)
+    client = ssl.create_default_context(cafile=str(cert_path))
+    return server, client
+
+
+async def _pieces_already_in_hand(monkeypatch: pytest.MonkeyPatch) -> None:
+    """First part after a real wait, then twenty with no turn of the loop."""
+    pauses = 0
+    real = model_pieces.pause
+
+    def counting() -> float:
+        nonlocal pauses
+        pauses += 1
+        return real()
+
+    monkeypatch.setattr(model_pieces, "pause", counting)
+    frames = [_frame(part) for part in _parts(21)]
+    sent = 0.05
+
+    async def source():
+        await asyncio.sleep(sent)
+        yield frames[0]
+        for frame in frames[1:]:
+            yield frame
+
+    loop = asyncio.get_running_loop()
+    started = loop.time()
+    out: list[bytes] = []
+    async for part in Pieces(source()):
+        out.append(part)
+    assert "".join(
+        item["choices"][0]["delta"]["content"]
+        for item in _parsed(b"".join(out))
+        if item.get("choices") and item["choices"][0]["delta"].get("content")
+    ) == "".join(_parts(21))
+    assert pauses <= 1
+    assert loop.time() - started < sent + 0.5
+
+
+async def test_one_record_at_a_time_finishes_with_the_send(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    pair = _tls_pair(tmp_path)
+    if pair is None:
+        await _pieces_already_in_hand(monkeypatch)
+        return
+    server_ctx, client_ctx = pair
+    from langchain_openai.chat_models import _client_utils as sdk
+
+    monkeypatch.setattr(sdk, "_default_ssl_context", lambda: client_ctx)
+    parts = _parts(100)
+    async with _Burst(parts, 0, each=True, tls=server_ctx) as server:
+        texts, elapsed, _first = await _read(server.url)
+    sending = server.sent_at[-1] - server.sent_at[0]
+    assert "".join(texts) == "".join(parts)
+    assert elapsed < sending + 0.5

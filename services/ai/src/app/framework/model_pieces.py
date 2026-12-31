@@ -8,16 +8,15 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import copy
 import json
 from collections.abc import AsyncIterator
-from time import monotonic
 from typing import Any, ClassVar, NamedTuple
 
 from app.framework.tasks import spawn
 
-# A read this short already had its bytes; it does not start another wait.
-_ALREADY_S = 0.002
 _OPEN_FOR_A_LONGER_PAUSE = 30
+_MISSING = object()
 
 
 class Joined(NamedTuple):
@@ -25,18 +24,13 @@ class Joined(NamedTuple):
     text: bool
 
 
-class _End:
-    pass
+class _Text(NamedTuple):
+    obj: dict[str, Any]
+    text: str
+    created: Any
 
 
-_END = _End()
-
-
-class _NotReady(Exception):
-    pass
-
-
-def _text_object(frame: bytes) -> dict[str, Any] | None:
+def _text_object(frame: bytes) -> _Text | None:
     """A text piece: one choice, text in `delta.content`, and no finish, usage or error."""
     if not frame.startswith(b"data: {"):
         return None
@@ -60,18 +54,9 @@ def _text_object(frame: bytes) -> dict[str, Any] | None:
     content = delta.get("content")
     if not isinstance(content, str) or content == "":
         return None
-    return obj
-
-
-def _same_event(left: dict[str, Any], right: dict[str, Any]) -> bool:
-    """Equal once the text and the top-level `created` are set aside."""
-    def signature(obj: dict[str, Any]) -> Any:
-        copy = json.loads(json.dumps(obj))
-        copy.pop("created", None)
-        copy["choices"][0]["delta"]["content"] = ""
-        return copy
-
-    return signature(left) == signature(right)
+    created = obj.pop("created", _MISSING)
+    delta["content"] = ""
+    return _Text(obj, content, created)
 
 
 def _has_text(data: bytes) -> bool:
@@ -92,38 +77,40 @@ def join_frames(data: bytes) -> Joined:
     frames = parts[:-1] if trailing else parts
     text = False
     out: list[bytes] = []
-    pending: dict[str, Any] | None = None
-    pending_raw: bytes | None = None
-    joined = False
+    group: list[_Text] = []
+    group_raw: bytes | None = None
     any_joined = False
 
     def flush() -> None:
-        nonlocal pending, pending_raw, joined, any_joined
-        if pending_raw is None:
+        nonlocal group, group_raw, any_joined
+        if not group or group_raw is None:
             return
-        if joined and pending is not None:
-            out.append(b"data: " + json.dumps(pending, ensure_ascii=False).encode())
-            any_joined = True
+        if len(group) == 1:
+            out.append(group_raw)
         else:
-            out.append(pending_raw)
-        pending = None
-        pending_raw = None
-        joined = False
+            first = group[0]
+            obj = copy.deepcopy(first.obj)
+            obj["choices"][0]["delta"]["content"] = "".join(item.text for item in group)
+            if first.created is not _MISSING:
+                obj["created"] = first.created
+            out.append(b"data: " + json.dumps(obj, ensure_ascii=False).encode())
+            any_joined = True
+        group = []
+        group_raw = None
 
     for frame in frames:
-        obj = _text_object(frame)
-        if obj is None:
+        piece = _text_object(frame)
+        if piece is None:
             flush()
             out.append(frame)
             continue
         text = True
-        if pending is not None and _same_event(pending, obj):
-            pending["choices"][0]["delta"]["content"] += obj["choices"][0]["delta"]["content"]
-            joined = True
+        if group and group[0].obj == piece.obj:
+            group.append(piece)
             continue
         flush()
-        pending = json.loads(json.dumps(obj))
-        pending_raw = frame
+        group = [piece]
+        group_raw = frame
     flush()
     if not any_joined:
         return Joined(data, text)
@@ -162,7 +149,8 @@ def _last_separator(data: bytes) -> int:
 
 
 class Pieces:
-    """One response. The reader groups parts that are already in hand; the caller takes whole frames."""
+    """There is at most one pause for each real network read.
+    Each real read takes all that arrived during the pause."""
 
     open: ClassVar[int] = 0
 
@@ -173,8 +161,6 @@ class Pieces:
         self._event = asyncio.Event()
         self._closing = asyncio.Event()
         self._task: asyncio.Task[None] | None = None
-        self._pending: asyncio.Task[bytes | BaseException | _End] | None = None
-        self._pending_at = 0.0
         self._text_out = False
         self._end_seen = False
         self._done = False
@@ -235,78 +221,44 @@ class Pieces:
             self._out.append(raw)
             self._buf.clear()
 
-    async def _pull(self) -> bytes | BaseException | _End:
-        try:
-            return await anext(self._source)
-        except StopAsyncIteration:
-            return _END
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
-            return exc
-
-    async def _take(self, limit: float | None) -> tuple[bytes | BaseException | _End, float]:
-        if self._pending is None:
-            self._pending_at = monotonic()
-            self._pending = spawn(self._pull(), name="model_http.pieces.pull")
-        try:
-            if limit is None:
-                got = await self._pending
-            else:
-                got = await asyncio.wait_for(asyncio.shield(self._pending), limit)
-        except TimeoutError:
-            raise _NotReady from None
-        waited = monotonic() - self._pending_at
-        self._pending = None
-        return got, waited
-
     def _add(self, part: bytes) -> None:
         self._buf.extend(part)
         if _saw_end(part) or _saw_end(self._buf):
             self._end_seen = True
 
-    def _keep(self, got: bytes | BaseException | _End) -> bool:
-        """Store one read. False means the stream has ended or failed."""
-        if isinstance(got, bytes):
-            self._add(got)
-            return True
-        if isinstance(got, BaseException):
-            self._error = got
-        else:
-            self._done = True
-        return False
-
-    async def _drain_ready(self) -> None:
-        """Parts already in hand, with no further wait between them."""
-        while not self._closing.is_set():
-            try:
-                got, _waited = await self._take(_ALREADY_S)
-            except _NotReady:
-                return
-            if not self._keep(got):
-                return
-
     async def _read(self) -> None:
         Pieces.open += 1
+        loop = asyncio.get_running_loop()
         try:
-            while not self._done and self._error is None:
-                got, waited = await self._take(None)
-                if not self._keep(got):
+            while True:
+                turned = False
+
+                def mark() -> None:
+                    nonlocal turned
+                    turned = True
+
+                handle = loop.call_soon(mark)
+                try:
+                    part = await anext(self._source)
+                except StopAsyncIteration:
+                    self._done = True
                     return
-                if (not self._closing.is_set() and self._text_out and not self._end_seen
-                        and waited > _ALREADY_S):
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    self._error = exc
+                    return
+                finally:
+                    if not turned:
+                        handle.cancel()
+                fresh = turned
+                self._add(part)
+                if fresh and self._text_out and not self._end_seen and not self._closing.is_set():
                     with contextlib.suppress(TimeoutError):
                         await asyncio.wait_for(self._closing.wait(), pause())
-                await self._drain_ready()
                 self._event.set()
         finally:
             Pieces.open -= 1
-            pending = self._pending
-            self._pending = None
-            if pending is not None and not pending.done():
-                pending.cancel()
-                with contextlib.suppress(asyncio.CancelledError, Exception):
-                    await pending
             self._event.set()
 
 
