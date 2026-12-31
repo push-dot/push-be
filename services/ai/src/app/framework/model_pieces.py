@@ -189,13 +189,14 @@ class Pieces:
         """No new wait starts, a wait that has started ends, then the reader is given `limit` seconds to finish."""
         self._closing.set()
         task = self._ensure()
-        if not task.done():
-            with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(asyncio.shield(task), limit)
-        if not task.done():
-            task.cancel()
-        with contextlib.suppress(asyncio.CancelledError, Exception):
-            await task
+        try:
+            await asyncio.wait({task}, timeout=limit)
+        finally:
+            if not task.done():
+                task.cancel()
+        await asyncio.wait({task})
+        if not task.cancelled():
+            task.exception()
 
     def _ensure(self) -> asyncio.Task[None]:
         if self._task is None:

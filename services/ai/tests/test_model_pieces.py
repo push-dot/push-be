@@ -353,6 +353,34 @@ async def test_a_stopped_stream_closes_and_leaves_no_reader():
     assert running == []
 
 
+async def test_a_cancel_while_closing_stops_the_reader():
+    closed = False
+    stuck = asyncio.Event()
+
+    async def source():
+        nonlocal closed
+        try:
+            yield _frame("가")
+            await stuck.wait()
+        except asyncio.CancelledError:
+            closed = True
+            raise
+
+    before = Pieces.open
+    pieces = Pieces(source())
+    await anext(pieces)
+    closing = asyncio.create_task(pieces.aclose(5))
+    for _ in range(3):
+        await asyncio.sleep(0)
+    closing.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await closing
+    for _ in range(3):
+        await asyncio.sleep(0)
+    assert closed
+    assert Pieces.open == before
+
+
 async def test_frames_a_little_apart_start_at_most_two_tasks(monkeypatch: pytest.MonkeyPatch):
     started = 0
     real = model_pieces.spawn
