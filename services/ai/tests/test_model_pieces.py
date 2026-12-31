@@ -1,0 +1,263 @@
+"""Text frames that arrive together leave as one piece. The bytes of anything else stay as they were."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from typing import Any
+
+import httpx
+import pytest
+
+from app.framework import model_http, model_pieces
+from app.framework.model_pieces import Joined, Pieces, join_frames, pause
+from app.framework.models import chat_model
+from tests.keepalive_provider import KeepAlive
+from tests.permits import PERMIT
+from tests.provider_turn import Provider, answer, drops
+
+MODEL = "deepseek/deepseek-v4.1-flash-1017"
+_USAGE = {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}
+
+
+def _event(content: str | None = None, **over: Any) -> dict[str, Any]:
+    delta: dict[str, Any] = {"role": "assistant"}
+    if content is not None:
+        delta["content"] = content
+    line: dict[str, Any] = {
+        "id": "gen-1",
+        "object": "chat.completion.chunk",
+        "created": 1,
+        "model": "m",
+        "choices": [{"index": 0, "delta": delta, "finish_reason": None}],
+    }
+    line.update(over)
+    return line
+
+
+def _frame(content: str | None = None, **over: Any) -> bytes:
+    return b"data: " + json.dumps(_event(content, **over), ensure_ascii=False).encode() + b"\n\n"
+
+
+def _parsed(data: bytes) -> list[Any]:
+    frames = []
+    for part in data.split(b"\n\n"):
+        if not part.startswith(b"data: "):
+            continue
+        try:
+            frames.append(json.loads(part[len(b"data: "):]))
+        except json.JSONDecodeError:
+            continue
+    return frames
+
+
+def _parts(count: int = 40) -> list[str]:
+    """Two letters each, so a held-back digit cannot hide the end of the text."""
+    return [f"{chr(97 + i // 26)}{chr(97 + i % 26)}" for i in range(count)]
+
+
+@pytest.fixture(autouse=True)
+async def _closed_after():
+    before = Pieces.open
+    yield
+    await model_http.aclose()
+    assert Pieces.open == before
+
+
+def test_two_text_frames_become_one_and_the_rest_keep_their_bytes_and_place():
+    first = _frame("안", created=1)
+    second = _frame("녕", created=2)
+    other_id = _frame("!", id="gen-2")
+    finish = _frame("", finish_reason="stop")
+    usage = _frame("", usage=_USAGE)
+    comment = b": ping\n\n"
+    tool = _frame(None, choices=[{
+        "index": 0,
+        "delta": {"tool_calls": [{"index": 0, "id": "call_1", "function": {"name": "lookup", "arguments": ""}}]},
+        "finish_reason": None,
+    }])
+    reasoning = _frame(None, choices=[{
+        "index": 0, "delta": {"reasoning": "생각"}, "finish_reason": None,
+    }])
+    broken = b"data: {not-json\n\n"
+    done = b"data: [DONE]\n\n"
+    data = b"".join([first, second, other_id, comment, tool, reasoning, broken, finish, usage, done])
+    joined = join_frames(data)
+    assert joined.text
+    assert joined.data.startswith(b"data: ")
+    parsed = _parsed(joined.data)
+    assert parsed[0]["choices"][0]["delta"]["content"] == "안녕"
+    assert parsed[0]["created"] == 1
+    assert parsed[0]["id"] == "gen-1"
+    assert parsed[1]["id"] == "gen-2"
+    assert parsed[1]["choices"][0]["delta"]["content"] == "!"
+    rest = joined.data.split(b"\n\n", 2)[-1]
+    assert comment in joined.data
+    assert tool in joined.data
+    assert reasoning in joined.data
+    assert broken in joined.data
+    assert finish in joined.data
+    assert usage in joined.data
+    assert done in joined.data
+    assert joined.data.index(comment) < joined.data.index(tool) < joined.data.index(reasoning)
+    assert joined.data.index(reasoning) < joined.data.index(broken) < joined.data.index(finish)
+    assert rest.endswith(done)
+
+
+def test_one_frame_and_a_crlf_stream_are_returned_byte_for_byte():
+    one = _frame("안")
+    assert join_frames(one) == Joined(one, True)
+    crlf = b"data: {\"id\": \"gen-1\"}\r\n\r\ndata: [DONE]\r\n\r\n"
+    assert join_frames(crlf).data == crlf
+
+
+def test_korean_and_an_emoji_keep_their_characters():
+    joined = join_frames(_frame("한글", created=1) + _frame("😊", created=9))
+    text = joined.data.decode()
+    assert "한글😊" in text
+    assert "\\u" not in text
+
+
+def test_pause_is_longer_past_thirty_open_answers():
+    assert pause() == 0.1
+    Pieces.open = 31
+    assert pause() == 0.2
+    Pieces.open = 0
+
+
+def _wire(content: str) -> bytes:
+    body = _frame(content)
+    return f"{len(body):x}\r\n".encode() + body + b"\r\n"
+
+
+def _end_wire() -> bytes:
+    line = _event("", finish_reason="stop", usage=_USAGE)
+    body = b"data: " + json.dumps(line).encode() + b"\n\ndata: [DONE]\n\n"
+    return f"{len(body):x}\r\n".encode() + body + b"\r\n" + b"0\r\n\r\n"
+
+
+class _Burst:
+    """One chunked `text/event-stream` on 127.0.0.1. `gap` is the wait between text frames."""
+
+    def __init__(self, parts: list[str], gap: float) -> None:
+        self.parts = parts
+        self.gap = gap
+        self.sent_at: list[float] = []
+        self.asked: list[dict[str, Any]] = []
+
+    async def __aenter__(self) -> _Burst:
+        self.server = await asyncio.start_server(self._serve, "127.0.0.1", 0)
+        port = self.server.sockets[0].getsockname()[1]
+        self.url = f"http://127.0.0.1:{port}/v1"
+        return self
+
+    async def __aexit__(self, *_exc: object) -> None:
+        self.server.close()
+        await self.server.wait_closed()
+
+    async def _serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        try:
+            head = (await reader.readuntil(b"\r\n\r\n")).decode()
+            length = 0
+            for line in head.split("\r\n"):
+                if line.lower().startswith("content-length:"):
+                    length = int(line.split(":", 1)[1])
+            self.asked.append(json.loads(await reader.readexactly(length) or b"{}"))
+            writer.write(
+                b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n"
+                b"transfer-encoding: chunked\r\n\r\n")
+            loop = asyncio.get_running_loop()
+            if self.gap:
+                for part in self.parts:
+                    writer.write(_wire(part))
+                    await writer.drain()
+                    self.sent_at.append(loop.time())
+                    await asyncio.sleep(self.gap)
+                writer.write(_end_wire())
+            else:
+                blob = b"".join(_wire(part) for part in self.parts) + _end_wire()
+                writer.write(blob)
+                self.sent_at.append(loop.time())
+            await writer.drain()
+        except (ConnectionError, asyncio.IncompleteReadError):
+            pass
+        finally:
+            writer.close()
+
+
+def _model(url: str) -> Any:
+    return chat_model(permit=PERMIT, api_key="k", model=MODEL, base_url=url)
+
+
+async def _read(url: str) -> tuple[list[str], float, float | None]:
+    loop = asyncio.get_running_loop()
+    started = loop.time()
+    first: float | None = None
+    texts: list[str] = []
+    async for chunk in _model(url).astream("안녕"):
+        if chunk.content:
+            if first is None:
+                first = loop.time()
+            texts.append(chunk.content)
+    return texts, loop.time() - started, first
+
+
+async def test_frames_a_little_apart_leave_as_fewer_pieces_and_the_first_is_not_held():
+    parts = _parts()
+    async with _Burst(parts, 0.01) as server:
+        texts, elapsed, first = await _read(server.url)
+    assert "".join(texts) == "".join(parts)
+    assert len(texts) < 15
+    assert first is not None and first < server.sent_at[1] + 0.1
+    sending = server.sent_at[-1] - server.sent_at[0]
+    assert elapsed < sending + 0.5
+
+
+async def test_frames_sent_together_cost_at_most_one_pause(monkeypatch: pytest.MonkeyPatch):
+    pauses = 0
+    real = model_pieces.pause
+
+    def counting() -> float:
+        nonlocal pauses
+        pauses += 1
+        return real()
+
+    monkeypatch.setattr(model_pieces, "pause", counting)
+    parts = _parts()
+    async with _Burst(parts, 0) as server:
+        texts, _elapsed, _first = await _read(server.url)
+    assert "".join(texts) == "".join(parts)
+    assert pauses <= 1
+
+
+async def test_a_stream_cut_in_the_middle_yields_the_text_then_the_same_error():
+    async with Provider(drops("하나 둘 셋")) as provider:
+        got: list[str] = []
+        with pytest.raises(httpx.RemoteProtocolError):
+            async for chunk in _model(provider.url).astream("안녕"):
+                got.append(chunk.content)
+    assert "".join(got) == "하나 둘 셋 "
+
+
+async def test_a_finished_answer_uses_the_connection_again():
+    async with KeepAlive(answer("하나"), answer("둘")) as provider:
+        first = _model(provider.url)
+        second = _model(provider.url)
+        assert (await first.ainvoke("안녕")).content == "하나"
+        assert (await second.ainvoke("안녕")).content == "둘"
+    posts = [n for n, what, _auth in provider.requests if what.startswith("POST")]
+    assert posts == [1, 1]
+
+
+async def test_a_stopped_stream_closes_and_leaves_no_reader():
+    async with KeepAlive(("partial", "하나 둘", "stall")) as provider:
+        client = model_http.shared_client(60)
+        async with asyncio.timeout(2):
+            async with client.stream("POST", provider.url + "/chat/completions", json={}) as reply:
+                async for _part in reply.aiter_bytes():
+                    break
+        assert not model_http.connection_open()
+    running = [
+        task for task in asyncio.all_tasks()
+        if not task.done() and task.get_name().startswith("model_http.pieces")]
+    assert running == []
