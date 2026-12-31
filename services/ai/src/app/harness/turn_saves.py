@@ -152,6 +152,7 @@ class TurnSaves:
         self.ended_fresh = False
 
     def put_off(self, config: RunnableConfig, checkpoint: Checkpoint, metadata: CheckpointMetadata, new_versions: ChannelVersions) -> RunnableConfig:
+        self.done = False
         if self.parent is None:
             self.parent = _frozen(config)
         self.merged.update(new_versions)
@@ -168,6 +169,7 @@ class TurnSaves:
         }
 
     def defer_writes(self, config: RunnableConfig, writes: Sequence[tuple[str, Any]], task_id: str, task_path: str) -> None:
+        self.done = False
         checkpoint_id = str(_configurable(config).get("checkpoint_id") or "")
         self.writes.append(_Writes(checkpoint_id, _frozen(config), writes, task_id, task_path))
 
@@ -281,6 +283,9 @@ def saver_class(base: type) -> type:
                 return await super().aget_tuple(config)
             if saves.ended_fresh and saves.ended is not None:
                 return saves.ended
+            if saves.deferred is not None:
+                await saves.finish(self)
+                return await super().aget_tuple(config)
             if saves.held is not _UNREAD and saves.held_fresh:
                 held = saves.held
                 saves.held = _UNREAD
@@ -295,8 +300,6 @@ def saver_class(base: type) -> type:
                     saves.held = _held_copy(found)
                     saves.held_fresh = True
                 return found
-            if saves.deferred is not None:
-                await saves.finish(self)
             return await super().aget_tuple(config)
 
     TurnSaver.__name__ = f"{base.__name__}TurnSaver"

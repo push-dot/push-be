@@ -9,6 +9,7 @@ from uuid import uuid4
 
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage
+from langgraph.checkpoint.base import empty_checkpoint
 from langgraph.checkpoint.memory import InMemorySaver
 from pydantic import BaseModel
 
@@ -613,3 +614,87 @@ async def test_changing_the_snapshot_resume_does_not_change_the_graph(monkeypatc
     finally:
         turn_saves.reset(token)
     assert seen["resume"]["marker"] == "planted"
+
+
+class _Hold(Counting):
+    """The base write inside finish waits until the test releases it."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.waiting = asyncio.Event()
+        self.release = asyncio.Event()
+
+    async def aput(self, config, checkpoint, metadata, new_versions):
+        saves = turn_saves.get()
+        if saves is not None and saves.busy:
+            self.waiting.set()
+            await self.release.wait()
+        return await super().aput(config, checkpoint, metadata, new_versions)
+
+
+def _mark(mark: str):
+    checkpoint = empty_checkpoint()
+    checkpoint["channel_values"] = {"mark": mark}
+    checkpoint["channel_versions"] = {"mark": mark}
+    return checkpoint
+
+
+async def test_a_stop_during_the_last_save_stays_a_stop(monkeypatch):
+    async def parked(_runtime, _graph, _payload, _conversation, config, _stream_mode, _ai, turn, _spec):
+        checkpoint = _mark("kept")
+        turn_saves.get().put_off(config, checkpoint, {}, {"mark": "kept"})
+        turn["usage_id"] = uuid4()
+        turn["model"] = "m"
+        turn["input_tokens"] = 1
+        if False:
+            yield None
+
+    monkeypatch.setattr("app.harness.runtime.chat_turn", parked)
+    thread = _thread()
+    saver = saver_class(_Hold)()
+    runtime, svc = _runtime(saver)
+
+    async def go():
+        async for _item in runtime.astream(_payload("안녕", thread, _job()), _config(thread)):
+            pass
+
+    task = asyncio.create_task(go())
+    await asyncio.wait_for(saver.waiting.wait(), 3)
+    task.cancel()
+    landed = False
+    for _ in range(20):
+        await asyncio.sleep(0)
+        waiter = task._fut_waiter
+        if getattr(waiter, "get_name", lambda: "")() == "runtime.settle_turn":
+            landed = True
+            break
+    assert landed
+    assert saver.saves == 0
+    saver.release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert saver.saves == 1
+    assert len(svc.ai.settled) + len(svc.ai.released) == 1
+
+
+async def test_a_read_returns_the_newest_save_still_held_back():
+    thread = _thread()
+    saver = Saver()
+    token = turn_saves.set(TurnSaves(thread))
+    try:
+        config = _config(thread)
+        saves = turn_saves.get()
+        saves.put_off(config, _mark("first"), {}, {"mark": "first"})
+        saves.put_off(config, _mark("second"), {}, {"mark": "second"})
+        found = await saver.aget_tuple(config)
+        assert found is not None
+        assert found.checkpoint["channel_values"]["mark"] == "second"
+        assert saver.saves == 1
+        saves.put_off(config, _mark("third"), {}, {"mark": "third"})
+        await saves.finish(saver)
+        assert saver.saves == 2
+        again = await saver.aget_tuple(config)
+        assert again is not None
+        assert again.checkpoint["channel_values"]["mark"] == "third"
+    finally:
+        turn_saves.reset(token)

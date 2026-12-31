@@ -247,11 +247,12 @@ class HarnessRuntime:
             gate = getattr(self.svc, "ai", None)
             saves = turn_saves.get()
             saver = getattr(self.svc, "_checkpointer", None)
+            cancelled: BaseException | None = None
             if saves is not None and getattr(type(saver), "is_turn_saver", False):
                 try:
                     await _shield_settle_turn(saves.finish(saver))
-                except asyncio.CancelledError:
-                    pass
+                except asyncio.CancelledError as err:
+                    cancelled = err
                 except Exception:
                     logging.getLogger(__name__).warning("turn save failed", exc_info=True)
             if gate is not None:
@@ -260,6 +261,8 @@ class HarnessRuntime:
                 reset_employer_plan(plan_token)
             for var, token in reversed(tokens):
                 var.reset(token)
+            if cancelled is not None:
+                raise cancelled
 
     async def _stream_graph(self, graph: Any, state: Any, config: dict[str, Any] | None, stream_mode: Any) -> AsyncIterator[tuple[str, Any]]:
         # Employer flows are subgraph nodes: their events stream one namespace down. Only the root's
