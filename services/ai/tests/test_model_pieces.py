@@ -93,7 +93,7 @@ def test_two_text_frames_become_one_and_the_rest_keep_their_bytes_and_place():
     done = b"data: [DONE]\n\n"
     data = b"".join([first, second, other_id, comment, tool, reasoning, broken, finish, usage, done])
     joined = join_frames(data)
-    assert joined.text
+    assert joined.pause
     assert joined.data.startswith(b"data: ")
     parsed = _parsed(joined.data)
     assert parsed[0]["choices"][0]["delta"]["content"] == "안녕"
@@ -133,6 +133,78 @@ def test_pause_is_longer_past_thirty_open_answers():
     Pieces.open = 31
     assert pause() == 0.2
     Pieces.open = 0
+
+
+def _thinking(word: str, content: str | None = None, **over: Any) -> bytes:
+    delta: dict[str, Any] = {"role": "assistant", "reasoning": word}
+    if content is not None:
+        delta["content"] = content
+    return _frame(None, choices=[{"index": 0, "delta": delta, "finish_reason": None}], **over)
+
+
+def test_a_row_of_thinking_frames_becomes_the_last_one_byte_for_byte():
+    frames = [_thinking(f"w{i}", "") if i % 2 else _thinking(f"w{i}") for i in range(10)]
+    assert join_frames(b"".join(frames)) == Joined(frames[-1], True)
+    crlf = _thinking("a").replace(b"\n", b"\r\n")
+    assert join_frames(crlf * 2) == Joined(crlf * 2, True)
+
+
+@pytest.mark.parametrize("between", [
+    _frame(None, choices=[{
+        "index": 0, "delta": {"reasoning": "r", "tool_calls": [{"index": 0}]}, "finish_reason": None}]),
+    _frame(None, choices=[{"index": 0, "delta": {"reasoning": "r"}, "finish_reason": "stop"}]),
+    _thinking("u", usage=_USAGE),
+    _thinking("e", error={"message": "x"}),
+    b": ping\n\n",
+])
+def test_anything_between_two_thinking_frames_keeps_both_and_the_order(between: bytes):
+    data = _thinking("a") + between + _thinking("b")
+    assert join_frames(data).data == data
+
+
+def test_a_frame_with_thinking_and_text_loses_nothing():
+    data = _thinking("a") + _thinking("b", "글") + _thinking("c")
+    assert join_frames(data).data == data
+
+
+async def test_the_pause_works_while_the_model_thinks_and_text_waits_at_most_one():
+    loop = asyncio.get_running_loop()
+    sent = 0.0
+    arrived = bytearray()
+    more = asyncio.Event()
+    done = False
+
+    async def provider():
+        nonlocal sent, done
+        for i in range(30):
+            await asyncio.sleep(0.01)
+            arrived.extend(_thinking(f"w{i}"))
+            more.set()
+        sent = loop.time()
+        arrived.extend(_frame("글"))
+        done = True
+        more.set()
+
+    async def source():
+        """Like a socket: one read takes all that has arrived."""
+        sending = asyncio.create_task(provider())
+        while arrived or not done:
+            await more.wait()
+            more.clear()
+            part = bytes(arrived)
+            arrived.clear()
+            if part:
+                yield part
+        await sending
+
+    out: list[bytes] = []
+    got = 0.0
+    async for part in Pieces(source()):
+        out.append(part)
+        if "글".encode() in part:
+            got = loop.time()
+    assert got - sent < pause() + 0.05
+    assert len(out) < 10
 
 
 def _wire(content: str) -> bytes:
