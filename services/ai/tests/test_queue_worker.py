@@ -10,11 +10,12 @@ from redis.exceptions import ConnectionError as RedisConnectionError
 from redis.exceptions import TimeoutError as RedisTimeoutError
 
 from app.claimctx import LostClaim
+from app.domain.errors import DomainError
 from app.queue.fairness import SLOT_STALE_S, try_slot
 from app.queue.load_log import log_load
 from app.queue.reader import CARE_EVERY_S
 from app.queue.streams import StreamQueue
-from app.queue.worker import REDIS_SOCKET_TIMEOUT_S, JobContext, Worker
+from app.queue.worker import REDIS_SOCKET_TIMEOUT_S, JobCancelled, JobContext, JobFailed, Worker
 from tests.queue_redis import GroupCheckedRedis as FakeRedis
 
 NOW = datetime(2026, 10, 22, 12, 0, tzinfo=UTC)
@@ -443,6 +444,35 @@ async def test_lost_job_row_stops_the_turn():
     assert result == "lost"
     assert db.jobs[FIRST]["status"] != "DONE"
     assert not any(kind == "done" for kind, _ in db.events.get(FIRST, []))
+    assert (await redis.xpending("q:chat", "ai"))["pending"] == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("raised", "outcome"), [
+    (JobFailed({"code": "PROVIDER_ERROR", "message": "m", "details": None}), "failed"),
+    (DomainError(502, "PROVIDER_ERROR", "m"), "failed"),
+    (JobCancelled(), "cancelled"),
+])
+async def test_a_heartbeat_does_not_stop_the_end_of_a_failed_turn(raised, outcome):
+    redis = FakeRedis(decode_responses=True)
+    db = MemoryJobs()
+    db.jobs[FIRST] = queued(FIRST, conversation_id=CONV)
+    released = []
+
+    async def touch(job_id, now):
+        return db.jobs[job_id]["status"] == "RUNNING"
+
+    async def release(_db, job_id):
+        await asyncio.sleep(0.05)  # several beats long
+        released.append(job_id)
+
+    async def failing(ctx):
+        raise raised
+
+    db.touch = touch
+    box = worker(redis, db, {"chat": failing}, beat_s=0.01, release=release)
+    assert await asyncio.wait_for(box.process(await _read_one(box, FIRST)), 1) == outcome
+    assert released == [FIRST]
     assert (await redis.xpending("q:chat", "ai"))["pending"] == 0
 
 
