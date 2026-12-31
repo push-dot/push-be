@@ -6,10 +6,11 @@ import asyncio
 import json
 import logging
 import os
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 
+from app.db import DB
 from app.framework import turn_times
 from app.harness import jobs
 from app.harness.personal import conversation_memory
@@ -140,6 +141,22 @@ async def test_the_search_for_past_talk_marks_the_embedding_on_its_own(
             "conversation_memory_version = '2.0' WHERE user_id = $1",
             person.user,
         )
+        # Past talk to search: without any nothing is embedded.
+        conversation, message = uuid4(), uuid4()
+        await chat_pool.execute(
+            "INSERT INTO conversations (id, user_id, title) VALUES ($1, $2, 't')",
+            conversation,
+            person.user,
+        )
+        await chat_pool.execute(
+            "INSERT INTO messages (id, user_id, conversation_id, role, text) "
+            "VALUES ($1, $2, $3, 'ASSISTANT', 'a')",
+            message,
+            person.user,
+            conversation,
+        )
+        assert await conversation_memory.remember_turn(
+            DB(chat_pool), _Embedder(), person.user, conversation, message, "질문", "답")
         line = await _turn(person, caplog)
     steps = list(line["stepsMs"])
     assert steps[steps.index("graph_started") + 1 :][:2] == ["embedded", "prompt_reads"]

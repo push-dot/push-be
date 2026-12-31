@@ -19,6 +19,7 @@ from app.embedding import tei
 from app.framework import tasks
 from app.harness.personal import conversation_memory as cm
 from app.harness.runtime_state import _stable_ids
+from app.infrastructure.store_chat_jobs import assistant_message_id, user_message_id
 from tests.provider_turn import Provider, answer, chat, shorten
 
 
@@ -59,6 +60,16 @@ async def _message(pool, message, user, conversation) -> None:
         user,
         conversation,
     )
+
+
+async def _old_talk(pool, user) -> None:
+    conversation, message = uuid4(), uuid4()
+    await pool.execute(
+        "INSERT INTO conversations (id, user_id, title) VALUES ($1, $2, 't')", conversation, user
+    )
+    await _message(pool, message, user, conversation)
+    assert await cm.remember_turn(
+        DB(pool), _embedder(_vectors), user, conversation, message, "백엔드 공고 찾아줘", "세 곳이에요")
 
 
 async def _rows(pool, user) -> int:
@@ -244,12 +255,26 @@ async def test_a_busy_process_saves_the_turn_in_the_next_round(pool, held, monke
     await _saved()
     assert cm._unsaved and not held.saving.is_set()
     assert await _rows(pool, person.user) == 0
+    # Read before the change: erasing the conversation removes the job row.
+    finished = await pool.fetchval("SELECT updated_at FROM ai_jobs WHERE id = $1", job)
+    # The harness keeps the operation and both messages in memory; the look for missed turns reads the database.
+    operation = uuid4()
+    await pool.execute(
+        "INSERT INTO operations (id, user_id, type, status) VALUES ($1, $2, 'CHAT_MESSAGE', 'SUCCEEDED')",
+        operation, person.user)
+    for message, role, text in (
+        (user_message_id(job), "USER", "질문이에요"),
+        (assistant_message_id(job), "ASSISTANT", "답이에요"),
+    ):
+        await pool.execute(
+            "INSERT INTO messages (id, user_id, conversation_id, role, text, operation_id, created_at) "
+            "VALUES ($1, $2, $3, $4, $5, $6, $7)",
+            message, person.user, person.conversation, role, text, operation, finished)
     for statement in statements:
         await pool.execute(statement, person.user)
 
     monkeypatch.setattr(cm, "busy", lambda: False)
     monkeypatch.delitem(cm._shared, "redis", raising=False)
-    finished = await pool.fetchval("SELECT updated_at FROM ai_jobs WHERE id = $1", job)
     await cm.save_missed(DB(pool), held, cm.Pickup(finished - timedelta(seconds=1)), finished + timedelta(minutes=10))
 
     assert await _rows(pool, person.user) == rows
@@ -298,6 +323,7 @@ async def test_a_slow_recall_is_left_out_after_two_seconds(pool, monkeypatch):
     monkeypatch.setattr(cm, "shared_embedder", Slow)
     person = await chat(pool, "http://unused")
     await _allow_memory(pool, person.user)
+    await _old_talk(pool, person.user)
     state = {
         "messages": [HumanMessage(content="지난번 이야기")],
         "user_id": str(person.user),
@@ -327,6 +353,7 @@ async def test_recall_asks_again_only_a_busy_server(pool, monkeypatch, first, as
     monkeypatch.setattr(cm, "shared_embedder", lambda: embedder)
     person = await chat(pool, "http://unused")
     await _allow_memory(pool, person.user)
+    await _old_talk(pool, person.user)
     state = {
         "messages": [HumanMessage(content="지난번 이야기")],
         "user_id": str(person.user),
@@ -334,6 +361,10 @@ async def test_recall_asks_again_only_a_busy_server(pool, monkeypatch, first, as
     }
 
     started = time.monotonic()
-    assert await cm.recall_lines(DB(pool), state) == []
+    lines = await cm.recall_lines(DB(pool), state)
+    if asked_times == 1:
+        assert lines == []
+    else:
+        assert len(lines) == 1 and "백엔드" in lines[0]
     assert asked == asked_times
     assert time.monotonic() - started < (0.4 if asked_times == 1 else 1.5)
