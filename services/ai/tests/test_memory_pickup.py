@@ -13,6 +13,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 import pytest
+from fakeredis.aioredis import FakeRedis
 
 from app.harness.jobs import _ReplyTokens
 from app.harness.personal import conversation_memory as cm
@@ -263,6 +264,37 @@ async def test_a_busy_process_searches_the_words_only(monkeypatch):
     assert await recalled(db, embedder) == ["found"]
     assert embedder.texts == []
     assert any("<%" in sql for sql in db.asked) and not any("<=>" in sql for sql in db.asked)
+
+
+async def test_while_a_turn_is_embedded_a_question_searches_the_words_only(monkeypatch):
+    async def yes(*_args):
+        return True
+
+    started, release = asyncio.Event(), asyncio.Event()
+
+    class Slow(Counting):
+        async def embed(self, texts):
+            started.set()
+            await release.wait()
+            return await super().embed(texts)
+
+    monkeypatch.setattr(cm, "consented", yes)
+    monkeypatch.setattr(_ReplyTokens, "open", 0)
+    monkeypatch.setitem(cm._shared, "redis", FakeRedis())
+    save = asyncio.create_task(cm.remember_turn(Memories(), Slow(), uuid4(), uuid4(), uuid4(), "asked", "answer"))
+    await started.wait()
+
+    db, embedder = Memories(), Counting()
+    assert await recalled(db, embedder) == ["found"]
+    assert embedder.texts == []
+    assert any("<%" in sql for sql in db.asked) and not any("<=>" in sql for sql in db.asked)
+
+    release.set()
+    assert await save
+    db, embedder = Memories(), Counting()
+    assert await recalled(db, embedder) == ["found"]
+    assert embedder.texts == ["question"]
+    assert any("<=>" in sql for sql in db.asked)
 
 
 async def test_a_busy_process_leaves_the_save_for_later(monkeypatch):
