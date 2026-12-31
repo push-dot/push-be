@@ -5,6 +5,10 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import os
+import runpy
+import signal
+from types import SimpleNamespace
 
 import pytest
 
@@ -286,3 +290,48 @@ async def test_settle_unexpected_error_still_fails_the_job():
     # Existing behavior: the job already finished, so the failed settle is treated as lost.
     assert outcome == "lost"
     assert db.jobs[FIRST]["status"] == "DONE"
+
+
+def test_push_bot_runs_under_uvloop_and_stops_on_sigterm(monkeypatch):
+    uvloop = pytest.importorskip("uvloop")
+    import app.main as app_main
+    import app.queue.worker as worker_mod
+    import app.workers.ai_worker_main as main
+    import push_bot.main as bot_main
+
+    seen: list = []
+
+    class SignalledWorker:
+        def __init__(self, *args, **kwargs):
+            self.stopped = asyncio.Event()
+            self.group, self.consumer, self.queues = "ai", "w", []
+
+        async def run_forever(self):
+            seen.append(type(asyncio.get_running_loop()))
+            os.kill(os.getpid(), signal.SIGTERM)
+            await asyncio.wait_for(self.stopped.wait(), 2)
+            seen.append("stopped")
+
+        def stop(self):
+            self.stopped.set()
+
+    async def nothing(*_args):
+        return None
+
+    state = SimpleNamespace(
+        deps=SimpleNamespace(conversations=SimpleNamespace(jobs=object()), documents=object()),
+        db=SimpleNamespace(pool=object(), q=lambda: None),
+    )
+    monkeypatch.setattr(bot_main, "app", SimpleNamespace(state=state))
+    monkeypatch.setattr(app_main, "ensure_ready", nothing)
+    monkeypatch.setattr(app_main, "_shutdown", nothing)
+    monkeypatch.setattr(main, "build_chat", nothing)
+    monkeypatch.setattr(main, "quiet_gc", lambda: None)
+    monkeypatch.setattr(worker_mod, "Worker", SignalledWorker)
+    monkeypatch.setenv("REDIS_URL", "redis://127.0.0.1:1/0")  # never connected to
+    monkeypatch.delenv("SERVE_API", raising=False)
+    monkeypatch.setattr("app.harness.personal.conversation_memory.save_missed_forever", nothing)
+
+    runpy.run_module("push_bot.worker", run_name="__main__")
+
+    assert seen == [uvloop.Loop, "stopped"]
