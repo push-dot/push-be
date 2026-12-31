@@ -42,6 +42,13 @@ def reported_cost(usage: dict[str, Any], model: str) -> object:
     return usage.get("cost")
 
 
+def takes_tool_json(chat: Any) -> bool:
+    """True for a real chat model, which can be given formatted tools with `bind`. A test model cannot."""
+    from langchain_openai import ChatOpenAI
+
+    return isinstance(chat, ChatOpenAI)
+
+
 @lru_cache(maxsize=1)
 def _asking_model() -> type[ChatOpenAI]:
     """ChatOpenAI that asks its permit before each request leaves and keeps the reported cost, which LangChain drops.

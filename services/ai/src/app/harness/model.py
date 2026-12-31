@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import logging
 import random
+import weakref
 from collections.abc import AsyncIterator, Sequence
 from functools import partial
 from typing import Any, Final, cast
@@ -12,13 +14,14 @@ from uuid import UUID
 import httpx
 from langchain_core.messages import AIMessage
 from langchain_core.tools import StructuredTool
+from langchain_core.utils.function_calling import convert_to_openai_tool
 
 from app.claimctx import LostClaim
 from app.domain import entities as ent
 from app.domain.errors import INSUFFICIENT_CREDITS, DomainError, provider_error
 from app.domain.plan_levers import PlanLevers, provider_for
 from app.framework.llm import AiUsageCallback, astructured_reply, chat_model_for
-from app.framework.models import _apply_usage
+from app.framework.models import _apply_usage, takes_tool_json
 from app.framework.permit import AiPermit
 from app.framework.provider_failure import is_busy, provider_failure
 from app.framework.tasks import spawn
@@ -48,6 +51,10 @@ CLOSING_MAX_TOKENS: Final = 1200
 # first one of a turn took less (144 measured on 2026-12-23). core-api credit-multiplier.ts has the floor for the start.
 CALL_FLOOR_MICRO: Final = 2_500
 _TOOL_TOKENS: dict[str, int] = {}
+# The tools do not change while the process runs, and formatting them again for every call costs processor time.
+_MADE: weakref.WeakKeyDictionary[Any, StructuredTool] = weakref.WeakKeyDictionary()
+_TOOL_LISTS: dict[tuple[tuple[str, int], ...], tuple[tuple[Any, ...], list[dict[str, Any]]]] = {}
+_TOOL_LISTS_KEPT: Final = 64
 
 
 def _text_tokens(text: str) -> int:
@@ -73,7 +80,35 @@ def _tool_tokens(tool: Any) -> int:
 
 
 def _for_model(tool: Any) -> StructuredTool:
-    return tool if isinstance(tool, StructuredTool) else to_structured_tool(tool)
+    if isinstance(tool, StructuredTool):
+        return tool
+    try:
+        made = _MADE.get(tool)
+        if made is None:
+            # From a copy: the made tool holds its source, and holding the key itself would keep the entry for ever.
+            made = _MADE[tool] = to_structured_tool(copy.copy(tool))
+    except TypeError:  # cannot be a key
+        return to_structured_tool(tool)
+    return made
+
+
+def _tools_json(tools: Sequence[Any]) -> list[dict[str, Any]]:
+    """The tools as a request carries them. The list is shared between calls, so nobody changes it."""
+    key = tuple((str(getattr(tool, "name", "")), id(tool)) for tool in tools)
+    entry = _TOOL_LISTS.pop(key, None)
+    if entry is None:
+        # The tools are kept with the list, so that no other object gets one of their ids.
+        entry = (tuple(tools), [convert_to_openai_tool(_for_model(tool)) for tool in tools])
+        if len(_TOOL_LISTS) >= _TOOL_LISTS_KEPT:
+            del _TOOL_LISTS[next(iter(_TOOL_LISTS))]
+    _TOOL_LISTS[key] = entry  # the last used is the last to go
+    return entry[1]
+
+
+def _bound(lc: Any, tools: Sequence[Any]) -> Any:
+    if takes_tool_json(lc):
+        return lc.bind(tools=_tools_json(tools))
+    return lc.bind_tools([_for_model(tool) for tool in tools])
 
 
 def _is_first_chunk_timeout(err: BaseException) -> bool:
@@ -254,7 +289,7 @@ class GateModel:
                 self.turn["usage_id"], self.turn.get("usage_generation"), release_on_error=False,
                 model=model, turn=self.turn, late=self._late())
         bind = tools and self.tools
-        runnable = lc.bind_tools([_for_model(tool) for tool in self.tools]) if bind else lc
+        runnable = _bound(lc, self.tools) if bind else lc
         invoke = {"config": {"callbacks": [callback]}} if callback is not None else {}
         return runnable, invoke
 
