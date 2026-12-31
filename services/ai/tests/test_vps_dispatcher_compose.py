@@ -32,6 +32,7 @@ def test_push_bot_places_and_pool_match_the_example():
     assert f"DB_POOL_MAX_SIZE={pool}" in example
     assert f"WORKER_PROCESSES={processes}\n" in example
     assert places % processes == 0 and pool % processes == 0
+    assert processes == 2  # one for each core of the server
     assert 'command: ["python", "-m", "app.workers.processes", "push_bot.worker"]' in block
 
 
@@ -55,7 +56,7 @@ def test_each_service_runs_its_own_worker_image_and_consumer_group():
         assert 'command: ["python", "-m", "app.workers.processes", "push_bot.worker"]' in bot_block
         assert "QUEUE_GROUP: ai\n" in bot_block
         if name == "compose.yaml":
-            assert "WORKER_PROCESSES: ${WORKER_PROCESSES:-4}" in bot_block
+            assert "WORKER_PROCESSES: ${WORKER_PROCESSES:-2}" in bot_block
         else:
             assert 'WORKER_PROCESSES: "2"' in bot_block
         assert '<<: *agent-image' in agent_block and 'command: ["python", "-m", "push_agent.worker"]' in agent_block
