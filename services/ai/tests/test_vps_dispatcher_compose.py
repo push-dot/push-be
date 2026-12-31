@@ -115,3 +115,11 @@ def test_every_service_that_calls_core_has_its_settings(name):
 def test_the_embedding_server_takes_only_what_the_answers_leave():
     services = yaml.safe_load(_compose_text())["services"]
     assert services["embed"]["cpu_shares"] == 256
+
+
+def test_staging_gives_way_to_production():
+    staging = yaml.safe_load(_compose_text("compose.staging.yaml"))["services"]
+    assert {name: config.get("cpu_shares") for name, config in staging.items()} == dict.fromkeys(staging, 256)
+    production = yaml.safe_load(_compose_text())["services"]
+    for name in ("proxy", "dispatcher", "push-bot", "push-agent", "redis"):
+        assert production[name]["cpu_shares"] == 8192, name

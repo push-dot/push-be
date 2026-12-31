@@ -138,6 +138,7 @@ services:
     image: push-dispatcher:staging
     command: ["python", "-m", "app.workers.dispatcher_main"]
     stop_grace_period: 30s
+    cpu_shares: 256
     mem_limit: 256m
     pids_limit: 64
     tmpfs:
@@ -199,8 +200,8 @@ services:
     environment:
       ENTRANCE_KEY: ${ENTRANCE_KEY:-}
       ENTRANCE_ORIGIN: ${CORE_ORIGIN:-}
-    # A release build must not slow the chats: these weights count only when the processor is full.
-    cpu_shares: 4096
+    # Staging gives way to production when the processor is full; otherwise these weights change nothing.
+    cpu_shares: 256
     mem_limit: 64m
     pids_limit: 64
     networks:
@@ -226,6 +227,7 @@ services:
       sbom: false
     image: sms-api:staging
     user: "10001:10001"
+    cpu_shares: 256
     mem_limit: 64m
     pids_limit: 32
     environment:
@@ -253,7 +255,7 @@ services:
     <<: *bot-image
     command: ["python", "-m", "app.workers.processes", "push_bot.worker"]
     stop_grace_period: 30s
-    cpu_shares: 4096
+    cpu_shares: 256
     mem_limit: 768m
     shm_size: 64m
     environment:
@@ -287,7 +289,7 @@ services:
     <<: *agent-image
     command: ["python", "-m", "push_agent.worker"]
     stop_grace_period: 30s
-    cpu_shares: 4096
+    cpu_shares: 256
     mem_limit: 256m
     environment:
       <<: *ai-env
@@ -313,6 +315,7 @@ services:
       disable: true
     command: ["python", "-m", "app.workers.ingest_worker_main"]
     stop_grace_period: 30s
+    cpu_shares: 256
     mem_limit: 384m
     environment:
       <<: *ai-env
@@ -338,6 +341,7 @@ services:
       disable: true
     command: ["python", "-m", "app.workers.notify_worker_main"]
     stop_grace_period: 30s
+    cpu_shares: 256
     mem_limit: 256m
     pids_limit: 64
     tmpfs:
@@ -394,7 +398,7 @@ services:
       - 64mb
       - --maxmemory-policy
       - volatile-lru
-    cpu_shares: 4096
+    cpu_shares: 256
     mem_limit: 96m
     pids_limit: 64
     environment:
