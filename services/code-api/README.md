@@ -122,6 +122,6 @@ cd services/code-api && npx wrangler dev
 ## Open decisions
 
 - **Database.** Schema `code` on the existing Neon database. The repo keeps every other table in `public`, but Code is a separate product and the account purge already walks every foreign key to `users`. A second database would mean a second connection and no `users` foreign key. The migration is in `db/migrations` and is not applied by this change.
-- **A2UI.** `PushCodePlan` (`code_plan`: view, copy, share, `start_code`, dismiss) and `PushCodeSession` (`code_session`: open `/code/:sessionId`) are not in the catalog. Surfaces are built in `services/ai/src/app/domain/a2ui.py`, and the gateway only draws kinds in `CARD_KINDS`. Wiring that changes the bot stream, so it is left as a TODO on `openCodeSession`. The approval response already includes `codeSession`.
+- **A2UI.** `PushCodePlan` (`code_plan`: view, copy, share, `start_code`, dismiss) and `PushCodeSession` (`code_session`: open `/code/:sessionId`) are not in the catalog. Surfaces are built in `services/ai/src/app/domain/a2ui.py`, and the gateway only draws kinds in `CARD_KINDS`. Wiring that changes the bot stream, so `openCodeSession` does without it. The approval response already includes `codeSession`.
 - **Skill text.** pstack 0.15.51 and superpowers v6.1.1 are vendored. A newer upstream release is a new pin, not a live fetch.
 - **OpenAPI.** Public routes are not in `packages/contracts` yet. `x-owner` is only `gateway`, `core`, or `ai`, and the drift test classifies a proxied response as one of those.

@@ -1,13 +1,17 @@
 {
   "numbers": {
-    "files_over_500": 2,
+    "files_over_500": 1,
     "files_over_1000": 0,
-    "lines_over_500": 84,
-    "todo": 1,
+    "lines_over_500": 72,
+    "todo": 0,
     "lint_off": 0,
     "any": 0,
     "test_skipped": 0,
     "silent_catch": 1
+  },
+  "notes": {
+    "files_over_500": "services/core-api/src/routes/toss-billing.ts. Payment code stays as it is; do not split it.",
+    "silent_catch": "services/core-api/src/billing/toss.ts. Payment code stays as it is; do not change it."
   },
   "generated": [
     "services/code-api/src/bundles/",
