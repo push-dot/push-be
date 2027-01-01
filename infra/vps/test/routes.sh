@@ -15,9 +15,9 @@ burst="$(awk '/^    rate-limit:$/,/^[^ ]/ { if ($1 == "burst:") print $2 }' trae
   exit 1
 }
 routers="$(awk '/^  routers:$/,/^  services:/ { if ($0 ~ /^    [A-Za-z0-9-]+:$/) n++ } END { print n + 0 }' traefik/dynamic.yml)"
-named="$(awk '/^  routers:$/,/^  services:/ { if ($0 ~ /rate-limit/) n++ } END { print n + 0 }' traefik/dynamic.yml)"
+named="$(awk '/^  routers:$/,/^  services:/ { if ($0 ~ /rate-limit|entrance-(guest-)?total/) n++ } END { print n + 0 }' traefik/dynamic.yml)"
 [ "$routers" -gt 0 ] && [ "$routers" = "$named" ] || {
-  echo "routes: $named of $routers routers name rate-limit" >&2
+  echo "routes: $named of $routers routers name rate-limit or an entrance total" >&2
   exit 1
 }
 
@@ -52,11 +52,12 @@ backend staging-gateway 8090
 mkdir -p "$work/staging-gateway/api/v1"
 echo staging-gateway >"$work/staging-gateway/api/v1/healthz"
 
-docker run -d --label "$run_id" --network "$run_id" --network-alias staging-dispatcher \
+front="$(docker run -d --label "$run_id" --network "$run_id" --network-alias staging-dispatcher -p 127.0.0.1::8091 \
   -e ENTRANCE_KEY=k -e ENTRANCE_ORIGIN=http://staging-gateway:8090 \
   -v "$PWD/traefik/staging-front.yml:/etc/traefik/staging-front.yml:ro" \
   -v "$PWD/traefik/staging-front-routes.yml:/etc/traefik/staging-front-routes.yml:ro" \
-  "$traefik_image" --configFile=/etc/traefik/staging-front.yml >/dev/null
+  "$traefik_image" --configFile=/etc/traefik/staging-front.yml)"
+front_port="$(docker port "$front" 8091/tcp | head -1 | sed 's/.*://')"
 
 sed -e 's/certResolver: le/options: default/' -e 's/sniStrict: true/sniStrict: false/' traefik/dynamic.yml >"$work/dynamic.yml"
 cat >"$work/traefik.yml" <<'EOF'
@@ -70,15 +71,20 @@ providers:
     filename: /etc/traefik/dynamic.yml
     watch: false
 EOF
-proxy="$(docker run -d --label "$run_id" --network "$run_id" -p 127.0.0.1::8443 \
-  -e AI_HOST=ai.example -e DISPATCH_HOST=dispatch.example \
-  -e STAGING_AI_HOST=ai-staging.example -e STAGING_DISPATCH_HOST=dispatch-staging.example \
-  -v "$work/traefik.yml:/etc/traefik/traefik.yml:ro" -v "$work/dynamic.yml:/etc/traefik/dynamic.yml:ro" \
-  "$traefik_image" --configFile=/etc/traefik/traefik.yml)"
-port="$(docker port "$proxy" 8443/tcp | head -1 | sed 's/.*://')"
+start_proxy() { # <extra docker args...>; sets proxy and port
+  proxy="$(docker run -d --label "$run_id" --network "$run_id" -p 127.0.0.1::8443 \
+    -e AI_HOST=ai.example -e DISPATCH_HOST=dispatch.example \
+    -e STAGING_AI_HOST=ai-staging.example -e STAGING_DISPATCH_HOST=dispatch-staging.example \
+    -v "$work/traefik.yml:/etc/traefik/traefik.yml:ro" -v "$work/dynamic.yml:/etc/traefik/dynamic.yml:ro" \
+    "$@" "$traefik_image" --configFile=/etc/traefik/traefik.yml)"
+  port="$(docker port "$proxy" 8443/tcp | head -1 | sed 's/.*://')"
+}
+start_proxy
 
-get() { # <host> <path>
-  curl -sk --max-time 5 --resolve "$1:$port:127.0.0.1" "https://$1:$port$2" || true
+get() { # <host> <path> [curl args...]
+  local host="$1" path="$2"
+  shift 2
+  curl -sk --max-time 5 --resolve "$host:$port:127.0.0.1" "$@" "https://$host:$port$path" || true
 }
 for _ in $(seq 1 40); do
   [ "$(get dispatch-staging.example /healthz)" = staging-dispatcher-app ] && break
@@ -86,9 +92,9 @@ for _ in $(seq 1 40); do
 done
 
 fail=0
-expect() { # <host> <path> <backend>
+expect() { # <host> <path> <backend> [curl args...]
   local got
-  got="$(get "$1" "$2")"
+  got="$(get "$1" "$2" "${@:4}")"
   if [ "$got" = "$3" ]; then
     echo "routes: $1$2 -> $got"
   else
@@ -103,7 +109,29 @@ expect dispatch-staging.example /sms-api/healthz staging-sms-api
 expect dispatch-staging.example /healthz staging-dispatcher-app
 expect dispatch-staging.example /sms-apix/healthz staging-dispatcher-app
 expect dispatch-staging.example /api/v1/healthz staging-gateway
+expect dispatch-staging.example /api/v1/healthz staging-gateway -H 'Authorization: Bearer one'
+# One person may open the app several times.
+codes="$(seq 200 | xargs -P 20 -I{} curl -sk --max-time 5 --resolve "dispatch-staging.example:$port:127.0.0.1" \
+  -H 'Authorization: Bearer one' -o /dev/null -w '%{http_code}\n' "https://dispatch-staging.example:$port/api/v1/healthz" || true)"
+[ "$(grep -c '^200$' <<<"$codes")" = 200 ] || { echo "routes: one person opening the app was refused: $(sort <<<"$codes" | uniq -c | tr '\n' ' ')" >&2; fail=1; }
+# The limit is there. Straight to staging-front: through the proxy its own rate-limit would answer 429 too.
+codes="$(seq 750 | xargs -P 50 -I{} curl -s --max-time 5 -H 'Authorization: Bearer two' \
+  -o /dev/null -w '%{http_code}\n' "http://127.0.0.1:$front_port/api/v1/healthz" || true)"
+other="$(curl -s --max-time 5 -H 'Authorization: Bearer three' -o /dev/null -w '%{http_code}' "http://127.0.0.1:$front_port/api/v1/healthz" || true)"
+grep -q '^429$' <<<"$codes" || { echo "routes: 750 requests of one person had no 429" >&2; fail=1; }
+[ "$other" = 200 ] || { echo "routes: another person got $other after one hit the limit" >&2; fail=1; }
 # Production has no entrance: its dispatcher answers, with no such file.
 [ "$(get dispatch.example /api/v1/healthz)" != staging-gateway ] || { echo "routes: production reached the test gateway" >&2; fail=1; }
+# With a key, production has the way in too.
+start_proxy -e ENTRANCE_KEY=k -e ENTRANCE_ORIGIN=http://staging-gateway:8090
+for _ in $(seq 1 40); do
+  [ "$(get dispatch.example /healthz)" = dispatcher ] && break
+  sleep 0.5
+done
+expect dispatch.example /api/v1/healthz staging-gateway
+expect dispatch.example /api/v1/healthz staging-gateway -H 'Authorization: Bearer one'
+expect dispatch.example /healthz dispatcher
+expect dispatch.example /sms-api/healthz sms-api
+[ "$(get ai.example /api/v1/healthz)" != staging-gateway ] || { echo "routes: ai.example reached the gateway" >&2; fail=1; }
 [ "$fail" = 0 ] || { docker logs "$proxy" 2>&1 | tail -20 >&2; exit 1; }
 echo "infra/vps routes passed"
