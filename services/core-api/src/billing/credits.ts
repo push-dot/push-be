@@ -253,15 +253,19 @@ export const topupsLeft = (rows: Array<TopupRow>, available: bigint, taken = 0n)
   });
 };
 
-export const botTopups = async (q: Query, userId: string, productId: string | undefined, available: bigint): Promise<Array<TopupLeft>> => {
-  if (!productId) {return [];}
+/** The reads of botTopups, for a caller that has no balance yet: what it returns splits one over the top-ups. */
+export const readTopups = async (q: Query, userId: string, productId: string | undefined): Promise<(available: bigint) => Array<TopupLeft>> => {
+  if (!productId) {return () => [];}
   const rows = (await q(BOT_TOPUPS, [userId, productId])).rows.map((row) => ({
     reference: String(row.reference_id),
     amount: BigInt(String(row.amount_micro_credits)),
     closed: row.closed === true,
     refunded: BigInt(String(row.refunded ?? 0)),
   }));
-  if (rows.length === 0) {return [];}
+  if (rows.length === 0) {return () => [];}
   const taken = await one(q, CODE_FROM_TOPUPS, [userId]);
-  return topupsLeft(rows, available, BigInt(String(taken?.taken ?? 0)));
+  return (available) => topupsLeft(rows, available, BigInt(String(taken?.taken ?? 0)));
 };
+
+export const botTopups = async (q: Query, userId: string, productId: string | undefined, available: bigint): Promise<Array<TopupLeft>> =>
+  (await readTopups(q, userId, productId))(available);

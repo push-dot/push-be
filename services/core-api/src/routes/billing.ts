@@ -1,5 +1,5 @@
-import { DISPLAY_MICRO, STRIPE_LAPSED, botTopups, boundTransaction, currentStore, ensureMonthlyGrant, grantMicro, grantStorePeriod, lockOwner, monthGranted, refillDay, storeCutoff, storeExpiry, topupMicro } from "../billing/credits.ts";
-import { availableMicro, reservedMicro } from "../jobs/credits.ts";
+import { DISPLAY_MICRO, STRIPE_LAPSED, botTopups, boundTransaction, currentStore, ensureMonthlyGrant, grantMicro, grantStorePeriod, lockOwner, monthGranted, readTopups, refillDay, storeCutoff, storeExpiry, topupMicro } from "../billing/credits.ts";
+import { availableMicro, balanceAtOnce, reservedMicro } from "../jobs/credits.ts";
 import { createStoreReceipts } from '../billing/stores.ts';
 import type { StoreReceipts } from '../billing/stores.ts';
 import { isLockTimeout, isMissingRelation, one, query } from '../db.ts';
@@ -157,11 +157,17 @@ const within = <T>(work: Promise<T>, ms: number): Promise<T> => {
   return Promise.race([work, late]).finally(() => { clearTimeout(timer); });
 };
 
+/** An expired live Play row, which refreshStore asks the store about. */
+const refreshDue = (store: Awaited<ReturnType<typeof currentStore>>, now: Date): boolean => {
+  const expiry = store?.live === true ? storeExpiry(store.expires_at) : null;
+  return expiry !== null && Date.parse(expiry) <= now.getTime() && store?.platform === "GOOGLE_PLAY";
+};
+
 const refreshStore = async (ctx: Ctx): Promise<string | undefined> => {
   const store = await currentStore(ctx.deps.query, ctx.user.id, ctx.now);
   const expiry = store?.live === true ? storeExpiry(store.expires_at) : null;
   if (!store || !expiry) {return undefined;}
-  if (Date.parse(expiry) > ctx.now.getTime() || store.platform !== "GOOGLE_PLAY") {return expiry;}
+  if (!refreshDue(store, ctx.now)) {return expiry;}
   const token = String(store.original_transaction_id);
   if (!await allow(ctx.deps.query, "store-refresh", token, 1, ctx.now.getTime(), 1, STORE_REFRESH_MINUTES)) {return expiry;}
   try {
@@ -214,17 +220,31 @@ export async function billingStatus(ctx: Ctx): Promise<Response> {
     }, ctx.rid);
   }
   const plan = ctx.user.plan || null;
-  const storeEnd = await refreshStore(ctx);
-  await grantMonthly(ctx, "PERSONAL", plan, ctx.user.id);
   const { monthStart, monthEnd } = utcMonth(ctx.now);
-  const [spentMicroCredits, available, reserved, store, byBot] = await Promise.all([
+  const readAll = () => Promise.all([
     spentInMonth(ctx, PERSONAL_SPEND, [monthStart, monthEnd, ctx.user.id]),
-    availableMicro(ctx.deps.query, ctx.user.id),
-    reservedMicro(ctx.deps.query, ctx.user.id),
+    balanceAtOnce(ctx.deps.query, ctx.user.id),
     currentStore(ctx.deps.query, ctx.user.id, ctx.now),
     usageByBot(ctx, monthStart, monthEnd),
+    readTopups(ctx.deps.query, ctx.user.id, ctx.env.IAP_BOT_PRODUCT_TOPUP),
   ]);
-  const topups = await botTopups(ctx.deps.query, ctx.user.id, ctx.env.IAP_BOT_PRODUCT_TOPUP, available);
+  const [early, granted] = await Promise.all([
+    readAll(),
+    plan ? monthGranted(ctx.deps.query, { audience: "PERSONAL", plan, ownerId: ctx.user.id, now: ctx.now }) : true,
+  ]);
+  // Almost every read finds the month granted and the store row fresh. Only then may the answer be what was read before those two checks ended.
+  let read = early;
+  let storeEnd: string | undefined;
+  if (granted && !refreshDue(early[2], ctx.now)) {
+    storeEnd = (early[2]?.live === true ? storeExpiry(early[2].expires_at) : null) ?? undefined;
+  }
+  else {
+    storeEnd = await refreshStore(ctx);
+    await grantMonthly(ctx, "PERSONAL", plan, ctx.user.id);
+    read = await readAll();
+  }
+  const [spentMicroCredits, { available, reserved }, store, byBot, topupsOf] = read;
+  const topups = topupsOf(available);
   const platform = (store?.platform === null || store?.platform === undefined) ? "" : String(store.platform);
   const source = platform === "APP_STORE" || platform === "GOOGLE_PLAY"
     ? platform

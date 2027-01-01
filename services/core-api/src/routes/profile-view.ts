@@ -125,14 +125,15 @@ type ViewerCompany = { domain: string; freeMail: boolean };
 
 // As OWNER_DOMAIN: a personal viewer's live company verification, else the login email domain. An employer has no verification.
 export const viewerCompanyOf = async (ctx: Ctx): Promise<ViewerCompany> => {
-  if (ctx.user.accountType !== "EMPLOYER") {
-    const verified = await one(ctx.deps.query, "SELECT email_domain FROM personal_company_verifications WHERE user_id = $1 AND expires_at > $2", [ctx.user.id, ctx.now.toISOString()]);
-    if (verified?.email_domain) {
-      const domain = String(verified.email_domain);
-      return { domain, freeMail: FREE_MAIL.has(domain) };
-    }
+  const [verified, me] = await Promise.all([
+    ctx.user.accountType === "EMPLOYER" ? null
+      : one(ctx.deps.query, "SELECT email_domain FROM personal_company_verifications WHERE user_id = $1 AND expires_at > $2", [ctx.user.id, ctx.now.toISOString()]),
+    one(ctx.deps.query, "SELECT email FROM users WHERE id = $1", [ctx.user.id]),
+  ]);
+  if (verified?.email_domain) {
+    const domain = String(verified.email_domain);
+    return { domain, freeMail: FREE_MAIL.has(domain) };
   }
-  const me = await one(ctx.deps.query, "SELECT email FROM users WHERE id = $1", [ctx.user.id]);
   const email = me?.email === null || me?.email === undefined ? "" : String(me.email);
   const domain = email.includes("@") ? email.split("@")[1].toLowerCase() : "";
   return { domain, freeMail: FREE_MAIL.has(domain) };

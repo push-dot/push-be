@@ -45,6 +45,16 @@ export const availableMicro = async (tx: Query, userId: string, companyId?: stri
   return asBig(charged?.balance_after) - settled - reserved;
 };
 
+/** availableMicro for a page, outside a transaction. Inside one, the single connection would only queue the three, so everything that holds or takes credits keeps availableMicro. */
+export const balanceAtOnce = async (q: Query, userId: string): Promise<{ available: bigint; reserved: bigint }> => {
+  const [charged, settled, reserved] = await Promise.all([
+    one(q, USER_CHARGED, [userId]),
+    settledMicro(q, USER_SETTLED, userId),
+    reservedMicro(q, userId),
+  ]);
+  return { available: asBig(charged?.balance_after) - settled - reserved, reserved };
+};
+
 /** The amount to hold: `amount`, or all that is left when that is at least `least`. Throws 402 below it. */
 export const reserveCredits = async (
   tx: Query,

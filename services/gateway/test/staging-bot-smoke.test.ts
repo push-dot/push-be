@@ -85,7 +85,7 @@ test("smoke fails when the stream has no response frame", async () => {
   );
 });
 /** A fake staging: `stream` answers the first bot message, `code` the signed Code check. */
-async function staging({ stream = 'id: 1\ndata: {"type":"done"}\n\n', code = 201, left = 0, again = "" } = {}) {
+async function staging({ stream = 'id: 1\ndata: {"type":"done"}\n\n', code = 201, codeError = "", left = 0, again = "" } = {}) {
   const calls: Array<string> = [];
   const statements: Array<{ text: string; params: Array<unknown> }> = [];
   const lines: Array<string> = [];
@@ -97,7 +97,9 @@ async function staging({ stream = 'id: 1\ndata: {"type":"done"}\n\n', code = 201
     const path = new URL(String(input)).pathname.replace("/api/v1/", "");
     calls.push(`${init?.method ?? "GET"} ${path}`);
     if (path === "legal") {return Response.json({ data: { version: "1.4" } });}
-    if (path === "internal/code/sessions") {return Response.json({ data: { id: "session" } }, { status: code });}
+    if (path === "internal/code/sessions") {
+      return Response.json(codeError ? { error: { code: codeError } } : { data: { id: "session" } }, { status: code });
+    }
     if (path === "bots/push/messages/stream") {return new Response(stream);}
     if (path === "bots/push/stream") {
       return again ? new Response(again) : new Response(null, { status: 204 });
@@ -152,6 +154,14 @@ test("each other stream failure is named; a failed Code check or a rest is red",
   assert.match(code.said, /internal code session check failed: HTTP 403/);
   deletedItsOwn(code.statements);
   assert.equal((await staging({ left: 1 })).green, false);
+});
+
+test("closed Code machines are the normal answer, any other refusal is red", async () => {
+  const closed = await staging({ code: 403, codeError: "CODE_MACHINES_OFF" });
+  assert.equal(closed.green, true, closed.said);
+  assert.match(closed.said, /machines are closed/);
+  assert.equal((await staging({ code: 403, codeError: "CODE_UNAVAILABLE" })).green, false);
+  assert.equal((await staging({ code: 500, codeError: "CODE_MACHINES_OFF" })).green, false);
 });
 
 test("a stream closed without done is read again, and a DONE turn counts", async () => {

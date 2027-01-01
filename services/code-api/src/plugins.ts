@@ -159,22 +159,24 @@ function toResolved(plugin: CatalogPlugin, row: PluginInstall): ResolvedPlugin {
   return resolved;
 }
 
-/** Insert default-installed plugins the user has not dismissed. Idempotent. */
-export async function ensureDefaults(store: SessionStore, userId: string, at: string): Promise<void> {
+/** Insert default-installed plugins the user has not dismissed. Idempotent. Returns the installs as they are now. */
+export async function ensureDefaults(store: SessionStore, userId: string, at: string): Promise<Array<PluginInstall>> {
   const [installs, dismissed] = await Promise.all([store.listInstalls(userId), store.listDismissals(userId)]);
   const have = new Set(installs.map((row) => row.pluginId));
   const gone = new Set(dismissed);
+  let inserted = false;
   for (const plugin of CATALOG) {
     if (!plugin.defaultInstalled || have.has(plugin.id) || gone.has(plugin.id)) {continue;}
     await store.insertInstall({
       userId, pluginId: plugin.id, enabled: true, version: plugin.version, config: {}, grantedPermissions: permissionsOf(plugin), at,
     });
+    inserted = true;
   }
+  return inserted ? store.listInstalls(userId) : installs;
 }
 
 export async function listPlugins(store: SessionStore, userId: string, at: string): Promise<Array<PluginView>> {
-  await ensureDefaults(store, userId, at);
-  const installs = await store.listInstalls(userId);
+  const installs = await ensureDefaults(store, userId, at);
   return CATALOG.map((plugin) => view(plugin, installs.find((row) => row.pluginId === plugin.id) ?? null));
 }
 
@@ -183,8 +185,7 @@ const hashRefusals = new Set<string>();
 export async function resolveEnabled(
   store: SessionStore, userId: string, at: string, catalog: ReadonlyArray<CatalogPlugin> = CATALOG,
 ): Promise<Array<ResolvedPlugin>> {
-  await ensureDefaults(store, userId, at);
-  const installs = await store.listInstalls(userId);
+  const installs = await ensureDefaults(store, userId, at);
   const out: Array<ResolvedPlugin> = [];
   for (const plugin of catalog) {
     const row = installs.find((item) => item.pluginId === plugin.id);

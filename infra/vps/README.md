@@ -135,8 +135,8 @@ develop에 push하면 테스트 서버가 배포된다. main은 지금처럼 운
 - 테스트 AI는 운영 Traefik과 운영 `embed`를 함께 쓴다. 그래서 운영을 먼저 배포해야 한다. 운영 프로젝트가 만드는 전용 네트워크 `push-ai_staging-edge`(프록시만 연결)와 `push-ai_embed-shared`(`embed`만 연결)로만 이어지고, 운영 `edge`·`push-internal`에는 붙지 않는다. Redis와 워커는 테스트 프로젝트 자체 `internal` 네트워크에 있다.
 - GitHub 환경 `staging`이 `DATABASE_URL`, `REDIS_PASSWORD`, `AI_SHARED_SECRET`, `INTERNAL_API_SECRET`, `INTERNAL_JOB_TOKEN`, `DISPATCH_SECRET`, `ADMIN_TOKEN`, `TOKEN_ENCRYPTION_KEY`(core만), `DEV_AUTH_TOKEN`과 변수 `AI_HOST`, `DISPATCH_HOST`, `CORE_ORIGIN`을 덮어쓴다. 나머지는 저장소 값을 쓴다.
 - 운영 프록시가 테스트 호스트를 받으려면 저장소 변수 `STAGING_AI_HOST`, `STAGING_DISPATCH_HOST`가 있어야 한다. 테스트 push-agent에 공개 호스트를 주려면 `STAGING_AGENT_HOST`(저장소 변수)와 `staging` 환경의 `AGENT_HOST`를 같은 값으로 넣는다.
-- 운영 프록시는 `STAGING_DISPATCH_HOST`를 `staging-dispatcher:8091`로 보낸다. `push-ai_staging-edge`에서 이 이름은 `staging-front`(Traefik, 64 MB)가 가진다. `staging-front`는 `/sms-api/`를 `staging-sms-api`로, 나머지를 디스패처(`staging-dispatcher-app`)로 보낸다(`traefik/staging-front*.yml`). 그래서 테스트 서버의 경로는 운영 프록시를 다시 배포하지 않고 테스트 배포만으로 바뀐다. `test/routes.sh`가 실제 Traefik 이미지로 이 경로들을 확인한다.
-- `ENTRANCE_KEY`를 넣으면 테스트 디스패처 호스트의 `/api/v1/`와 `/health` 요청을 `staging-front`가 테스트 게이트웨이로 넘긴다. 우리 서버를 먼저 거치는 입구이고, `ENTRANCE_KEY`가 비어 있으면 꺼진다.
+- 운영 프록시는 `STAGING_DISPATCH_HOST`를 `staging-dispatcher:8091`로 보낸다. `push-ai_staging-edge`에서 이 이름은 `staging-front`(Traefik, 128 MB)가 가진다. `staging-front`는 `/sms-api/`를 `staging-sms-api`로, 나머지를 디스패처(`staging-dispatcher-app`)로 보낸다(`traefik/staging-front*.yml`). 그래서 테스트 서버의 경로는 운영 프록시를 다시 배포하지 않고 테스트 배포만으로 바뀐다. `test/routes.sh`가 실제 Traefik 이미지로 이 경로들을 확인한다.
+- `ENTRANCE_KEY`를 넣으면 디스패처 호스트의 `/api/v1/`와 `/health` 요청을 게이트웨이로 넘긴다. 테스트 서버는 `staging-front`가, 운영 서버는 `proxy`가 넘긴다. 우리 서버를 먼저 거치는 입구이고, `ENTRANCE_KEY`가 비어 있으면 꺼진다. 키는 GitHub 환경 `staging`에만 있다. 한 사람(로그인)은 1분에 600번까지 요청할 수 있다.
 - 마이그레이션은 `gh workflow run migrate.yml --ref develop -f transport=tcp -f environment=staging`으로 돌린다.
 - 처음 한 번은 root가 `push-deploy`를 다시 설치하고 `/opt/push-be-staging`을 만들어야 한다. `harden.sh`를 다시 돌리거나 아래 세 줄을 실행한다.
 - 테스트 서버의 한 부분이 잠깐 없을 때 사용자에게 무엇이 보이는지 확인하려면 Actions에서 `Staging away` 워크플로를 실행하세요(`push-deploy staging away <part> <seconds>`, 5~60초 뒤에 스스로 돌아와요).
@@ -224,7 +224,7 @@ VPS가 통째로 멈추면 아래 경보도 나가지 못해서, Cloudflare에�
 
 ## 컨테이너와 메모리
 
-KVM 2는 8,192 MB다. 관리 패널이 없어서 이 compose의 한도 합계 7,344 MB를 빼면 OS와 Docker에 약 0.8 GB가 남는다. tmpfs도 각 컨테이너 한도에 포함된다. 테스트 서버(`compose.staging.yaml`)의 한도 합계 2,144 MB도 같은 VPS에서 나간다. 둘을 더하면 9,488 MB라서, 배포한 뒤 `docker stats`로 실제 사용량을 꼭 확인한다.
+KVM 2는 8,192 MB다. 관리 패널이 없어서 이 compose의 한도 합계 7,344 MB를 빼면 OS와 Docker에 약 0.8 GB가 남는다. tmpfs도 각 컨테이너 한도에 포함된다. 테스트 서버(`compose.staging.yaml`)의 한도 합계 2,208 MB도 같은 VPS에서 나간다. 둘을 더하면 9,552 MB라서, 배포한 뒤 `docker stats`로 실제 사용량을 꼭 확인한다.
 
 | 서비스 | 하는 일 | 한도 |
 | --- | --- | --- |

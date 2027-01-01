@@ -471,28 +471,7 @@ chmod 0755 /etc/cron.daily/push-lastlog-clear
 # ---------------------------------------------------------------- watchdog
 log "watchdog"
 install -m 0755 "$HERE/bin/push-watchdog" /usr/local/sbin/push-watchdog
-cat >/etc/systemd/system/push-watchdog.service <<'EOF'
-[Unit]
-Description=Push integrity watchdog
-After=network-online.target docker.service
-
-[Service]
-Type=oneshot
-ExecStart=/usr/local/sbin/push-watchdog
-Nice=10
-EOF
-cat >/etc/systemd/system/push-watchdog.timer <<'EOF'
-[Unit]
-Description=Run the Push integrity watchdog every 5 minutes
-
-[Timer]
-OnBootSec=2min
-OnUnitActiveSec=5min
-AccuracySec=30s
-
-[Install]
-WantedBy=timers.target
-EOF
+install -m 0644 "$HERE/systemd/push-watchdog.service" "$HERE/systemd/push-watchdog.timer" /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable --now push-watchdog.timer >/dev/null
 # A re-run changes watched files on purpose; take a fresh baseline instead of alerting.

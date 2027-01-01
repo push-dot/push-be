@@ -9,6 +9,10 @@ global:
 entryPoints:
   web:
     address: ":8091"
+    # The proxy in front limits how long a request may take to arrive. A second limit here would cut a long answer.
+    transport:
+      respondingTimeouts:
+        readTimeout: 0s
     # The production proxy's address is in DOCKER_NETS (bin/push-firewall), so the caller's address it wrote in
     # x-forwarded-for is kept. It trusts nobody, so what a caller wrote there is gone.
     forwardedHeaders:

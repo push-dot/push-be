@@ -144,9 +144,12 @@ async function getProfile(ctx: Ctx, idRaw: string): Promise<Response> {
 }
 
 async function getMyProfile(ctx: Ctx): Promise<Response> {
-  await ensureProfile(ctx);
-  const viewer = await viewerCompanyOf(ctx);
-  const row = await loadProfile(ctx, ctx.user.id);
+  const [viewer, found] = await Promise.all([viewerCompanyOf(ctx), loadProfile(ctx, ctx.user.id)]);
+  let row = found;
+  if (!row) {
+    await ensureProfile(ctx);
+    row = await loadProfile(ctx, ctx.user.id);
+  }
   if (!row) {throw notFound();}
   const dto = profileDto(row, ctx.user.id, viewer);
   return data(200, { ...dto, following: false, offered: false, blocked: false }, ctx.rid);

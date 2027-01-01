@@ -972,7 +972,7 @@ jobs:
           DISCORD_ALERT_WEBHOOK_URL: ${{ secrets.DISCORD_ALERT_WEBHOOK_URL }}
           EXPO_ACCESS_TOKEN: ${{ secrets.EXPO_ACCESS_TOKEN }}
           DEV_AUTH_TOKEN: ${{ secrets.DEV_AUTH_TOKEN }}
-          # Optional: only the staging environment has one. It opens the way to the gateway through staging-front.
+          # Optional: only the staging environment has one. It opens the way to the gateway through this server.
           ENTRANCE_KEY: ${{ secrets.ENTRANCE_KEY }}
           # Optional: R2 S3 key for user files (only the staging environment has one).
           R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}

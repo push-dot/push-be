@@ -177,6 +177,9 @@ services:
       STAGING_AI_HOST: ${STAGING_AI_HOST:-}
       STAGING_AGENT_HOST: ${STAGING_AGENT_HOST:-}
       STAGING_DISPATCH_HOST: ${STAGING_DISPATCH_HOST:-}
+      # Both used by traefik/dynamic.yml. An empty key: no way in to the gateway.
+      ENTRANCE_KEY: ${ENTRANCE_KEY:-}
+      ENTRANCE_ORIGIN: ${CORE_ORIGIN:-}
     ports:
       - "0.0.0.0:80:80"
       - "0.0.0.0:443:443"

@@ -161,7 +161,7 @@ async function agree(fetchImpl: typeof fetch, base: string, token: string): Prom
 }
 
 /** Signs POST /api/v1/internal/code/sessions like push-bot: staging gateway to code-api, no AI. */
-async function checkInternalCode(fetchImpl: typeof fetch, origin: string, secret: string, userId: string): Promise<void> {
+async function checkInternalCode(fetchImpl: typeof fetch, origin: string, secret: string, userId: string): Promise<string> {
   const path = "/api/v1/internal/code/sessions";
   // No botId (FK to bots) and no prompt (would start the runner).
   const body = JSON.stringify({ userId, title: "Staging check" });
@@ -173,9 +173,13 @@ async function checkInternalCode(fetchImpl: typeof fetch, origin: string, secret
   applyCodeHeaders(headers, input, await signCodeRequest(secret, input));
   const response = await fetchImpl(`${origin}${path}`, { method: "POST", headers, body });
   const payload = await response.json().catch(() => ({})) as { data?: { id?: string }; error?: { code?: string } };
-  if (response.status !== 201 || !payload.data?.id) {
-    throw new Error(`internal code session check failed: HTTP ${response.status} ${payload.error?.code ?? ""}`);
+  if (response.status === 201 && payload.data?.id) {return "internal code session created";}
+  // Machines on the test server are closed unless a test opens them. That answer comes after the signature and the
+  // terms were checked.
+  if (response.status === 403 && payload.error?.code === "CODE_MACHINES_OFF") {
+    return "internal code call signed and accepted, machines are closed";
   }
+  throw new Error(`internal code session check failed: HTTP ${response.status} ${payload.error?.code ?? ""}`);
 }
 
 /** The body as text, also when the connection drops or times out in the middle of it. */
@@ -260,8 +264,8 @@ export async function runStagingSmoke(deps: StagingDeps): Promise<boolean> {
     const base = `${origin}/api/v1`;
     await agree(fetchImpl, base, account.token);
     if (deps.internal) {
-      await checkInternalCode(fetchImpl, origin, deps.codeSecret, account.userId);
-      log("ok: internal code session created");
+      const result = await checkInternalCode(fetchImpl, origin, deps.codeSecret, account.userId);
+      log(`ok: ${result}`);
     }
     if (deps.bot) {
       await checkBotMessage(fetchImpl, base, account.token);

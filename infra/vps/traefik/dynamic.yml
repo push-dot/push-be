@@ -62,6 +62,26 @@ http:
         certResolver: le
 {{- end }}
 
+    # The way in to the gateway through this server, like staging-front-routes.yml. Off: production has no ENTRANCE_KEY.
+{{- if env "ENTRANCE_KEY" }}
+    entrance:
+      rule: 'Host(`{{ env "DISPATCH_HOST" }}`) && ((PathPrefix(`/api/v1/`) || Path(`/health`)) && HeaderRegexp(`Authorization`, `^Bearer .`))'
+      entryPoints: [websecure]
+      service: entrance
+      priority: 1001
+      middlewares: [security-headers, entrance-person, entrance-total, entrance-open, entrance-headers]
+      tls:
+        certResolver: le
+    entrance-guest:
+      rule: 'Host(`{{ env "DISPATCH_HOST" }}`) && (PathPrefix(`/api/v1/`) || Path(`/health`))'
+      entryPoints: [websecure]
+      service: entrance
+      priority: 1000
+      middlewares: [security-headers, entrance-address, entrance-guest-total, entrance-guest-open, entrance-headers]
+      tls:
+        certResolver: le
+{{- end }}
+
   services:
     staging-bot:
       loadBalancer:
@@ -92,8 +112,70 @@ http:
       loadBalancer:
         servers:
           - url: http://sms-api:8092
+{{- if env "ENTRANCE_KEY" }}
+    entrance:
+      loadBalancer:
+        passHostHeader: false
+        servers:
+          - url: '{{ env "ENTRANCE_ORIGIN" }}'
+{{- end }}
 
   middlewares:
+{{- if env "ENTRANCE_KEY" }}
+    # One person is one sign-in: many people can share a phone network's address. 600 a minute is what
+    # the gateway gives one account (handler.ts), so this stops nobody the gateway would serve.
+    entrance-person:
+      rateLimit:
+        average: 600
+        period: 1m
+        burst: 600
+        sourceCriterion:
+          requestHeaderName: Authorization
+    # Without a sign-in a caller is an address: here the one that connects to this proxy.
+    entrance-address:
+      rateLimit:
+        average: 600
+        period: 1m
+        burst: 600
+    # Everybody together (requestHost is the same for all). It protects the processor; each router counts
+    # on its own, so a flood without a sign-in cannot take the room of the people who have one.
+    entrance-total:
+      rateLimit:
+        average: 200
+        period: 1s
+        burst: 400
+        sourceCriterion:
+          requestHost: true
+    entrance-guest-total:
+      rateLimit:
+        average: 50
+        period: 1s
+        burst: 200
+        sourceCriterion:
+          requestHost: true
+    # An open chat answer holds one place for as long as it runs.
+    entrance-open:
+      inFlightReq:
+        amount: 400
+        sourceCriterion:
+          requestHost: true
+    entrance-guest-open:
+      inFlightReq:
+        amount: 100
+        sourceCriterion:
+          requestHost: true
+    # A set value replaces the caller's header and an empty one deletes it.
+    entrance-headers:
+      headers:
+        customRequestHeaders:
+          x-push-entrance-key: '{{ env "ENTRANCE_KEY" }}'
+          cf-connecting-ip: ''
+          x-real-ip: ''
+          x-push-internal-ts: ''
+          x-push-internal-sig: ''
+          x-push-body-sha256: ''
+          x-push-ai-secret: ''
+{{- end }}
     security-headers:
       headers:
         stsSeconds: 31536000

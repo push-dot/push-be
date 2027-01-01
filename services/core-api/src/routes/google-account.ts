@@ -64,12 +64,10 @@ const changeNotice = async (ctx: Ctx): Promise<"OFF" | "ON" | "ENDED"> => {
   return row.live === true || row.live === "t" ? "ON" : "ENDED";
 };
 
-export const googleStatus = async (ctx: Ctx): Promise<Response> =>
-  data(200, {
-    ...statusOf(ctx, await loadIntegration(ctx)),
-    changeNotice: await changeNotice(ctx),
-    ...await consentStatus(ctx, "calendar"),
-  }, ctx.rid);
+export const googleStatus = async (ctx: Ctx): Promise<Response> => {
+  const [integration, notice, consent] = await Promise.all([loadIntegration(ctx), changeNotice(ctx), consentStatus(ctx, "calendar")]);
+  return data(200, { ...statusOf(ctx, integration), changeNotice: notice, ...consent }, ctx.rid);
+};
 
 export const googleConnect = async (ctx: Ctx): Promise<Response> => {
   const { values } = await strictBody(ctx.request, {

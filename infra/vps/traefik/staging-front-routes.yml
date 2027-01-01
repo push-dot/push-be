@@ -14,11 +14,17 @@ http:
       service: dispatch
 {{- if env "ENTRANCE_KEY" }}
     entrance:
+      rule: '(PathPrefix(`/api/v1/`) || Path(`/health`)) && HeaderRegexp(`Authorization`, `^Bearer .`)'
+      entryPoints: [web]
+      service: entrance
+      priority: 1001
+      middlewares: [entrance-person, entrance-total, entrance-open, entrance-headers]
+    entrance-guest:
       rule: 'PathPrefix(`/api/v1/`) || Path(`/health`)'
       entryPoints: [web]
       service: entrance
       priority: 1000
-      middlewares: [entrance-limit, entrance-open, entrance-headers]
+      middlewares: [entrance-address, entrance-guest-total, entrance-guest-open, entrance-headers]
 {{- end }}
 
   services:
@@ -38,21 +44,51 @@ http:
           - url: '{{ env "ENTRANCE_ORIGIN" }}'
 
   middlewares:
-    # Both limits count everyone together on purpose: every request comes from the production proxy.
-    entrance-limit:
+    # One person is one sign-in: many people can share a phone network's address. 600 a minute is what
+    # the gateway gives one account (handler.ts), so this stops nobody the gateway would serve.
+    entrance-person:
       rateLimit:
-        average: 30
-        period: 1s
-        burst: 60
+        average: 600
+        period: 1m
+        burst: 600
+        sourceCriterion:
+          requestHeaderName: Authorization
+    # Without a sign-in a caller is an address: the last one in x-forwarded-for, which the proxy in front wrote.
+    entrance-address:
+      rateLimit:
+        average: 600
+        period: 1m
+        burst: 600
         sourceCriterion:
           ipStrategy:
-            depth: 0
+            depth: 1
+    # Everybody together (requestHost is the same for all). It protects the processor; each router counts
+    # on its own, so a flood without a sign-in cannot take the room of the people who have one.
+    entrance-total:
+      rateLimit:
+        average: 200
+        period: 1s
+        burst: 400
+        sourceCriterion:
+          requestHost: true
+    entrance-guest-total:
+      rateLimit:
+        average: 50
+        period: 1s
+        burst: 200
+        sourceCriterion:
+          requestHost: true
+    # An open chat answer holds one place for as long as it runs.
     entrance-open:
       inFlightReq:
-        amount: 60
+        amount: 400
         sourceCriterion:
-          ipStrategy:
-            depth: 0
+          requestHost: true
+    entrance-guest-open:
+      inFlightReq:
+        amount: 100
+        sourceCriterion:
+          requestHost: true
     # A set value replaces the caller's header and an empty one deletes it.
     entrance-headers:
       headers:

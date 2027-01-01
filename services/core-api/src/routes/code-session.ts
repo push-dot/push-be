@@ -3,7 +3,7 @@
  * start_code) on an approval card. The code-api worker is independent: this
  * call is HMAC-signed and does not resume the bot job.
  *
- * TODO(a2ui): publish a PushCodeSession card that links to /code/:sessionId.
+ * No PushCodeSession card links to /code/:sessionId:
  * Card surfaces are built in services/ai/src/app/domain/a2ui.py (PushCodePlan
  * and PushCodeSession are not in the catalog yet) and the gateway only
  * forwards kinds in CARD_KINDS. Adding them changes the bot stream, so the

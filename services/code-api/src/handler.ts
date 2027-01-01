@@ -20,7 +20,7 @@ import type { KeyState } from "./key-state.ts";
 import { keyCompanyOf, keySourceOf, modelFor } from "./models.ts";
 import type { KeyCompany, KeySource } from "./models.ts";
 import { presentPublish } from "./publish.ts";
-import { CODE_MACHINES_OFF_MESSAGE, CODE_OFF_MESSAGE, CODE_PLAN_MESSAGE, codeOff, codePlan, machinesOff } from "./plan.ts";
+import { CODE_MACHINES_OFF_MESSAGE, CODE_OFF_MESSAGE, SESSION_READS, besidePlan, codeOff, codePlan, machinesOff, planRequired } from "./plan.ts";
 import { terms14Apply } from "./terms.ts";
 import { searchRepoFiles } from "./core-call.ts";
 import { disablePlugin, enablePlugin, installPlugin, listPlugins, parseConfig, uninstallPlugin } from "./plugins.ts";
@@ -208,10 +208,13 @@ export async function handle(request: Request, env: CodeEnv, deps: CodeDeps): Pr
         return errorResponse(409, "REPLAYED", "request was already used", rid);
       }
     }
+    if (deps.planOf && request.method === "GET" && verified.audience === "user" && SESSION_READS.test(path)) {
+      return await besidePlan(deps.planOf(verified.userId), route(request, url, path, verified, deps, rid), rid);
+    }
     if (deps.planOf) {
       const live = codePlan(await deps.planOf(verified.userId));
       if (!live) {
-        return errorResponse(403, "PLAN_REQUIRED", CODE_PLAN_MESSAGE, rid, { requiredPlan: "PRO" });
+        return planRequired(rid);
       }
       verified = { ...verified, plan: live };
     }
@@ -400,12 +403,12 @@ async function getSession(store: SessionStore, userId: string, rawId: string, ur
   const limit = limitOf(url);
   const after = seqQuery(url, "after");
   const before = seqQuery(url, "before");
-  const events = after === null && before === null
-    ? await store.recentEvents(session.id, limit)
-    : await store.eventsAfter(session.id, after ?? 0, { before: before ?? undefined, limit });
-  const messages = await store.listMessages(session.id, limit);
-  const attached = await store.sessionAttachments(session.id);
-  const usedOwnKey = await store.usedOwnKey(session.id);
+  const [events, messages, attached, usedOwnKey] = await Promise.all([
+    after === null && before === null
+      ? store.recentEvents(session.id, limit)
+      : store.eventsAfter(session.id, after ?? 0, { before: before ?? undefined, limit }),
+    store.listMessages(session.id, limit), store.sessionAttachments(session.id), store.usedOwnKey(session.id),
+  ]);
   const filesOf = (messageId: string): Array<ReturnType<typeof presentAttachment>> =>
     attached.filter((item) => item.messageId === messageId).map(presentAttachment);
   return data(200, {

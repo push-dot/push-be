@@ -1,11 +1,11 @@
-import { botTopups } from "./billing/credits.ts";
+import { botTopups, readTopups } from "./billing/credits.ts";
 import { ownKeysAvailable } from "./code-keys.ts";
 import { runCreditsFor } from "./credit-multiplier.ts";
 import { query } from "./db.ts";
 import type { Query, Row } from "./db.ts";
 import { data } from "./http.ts";
 import { asJsonObject } from "./json.ts";
-import { availableMicro } from "./jobs/credits.ts";
+import { balanceAtOnce } from "./jobs/credits.ts";
 import { ts } from "./page.ts";
 import { codeEnabled } from "./switches.ts";
 import type { CoreEnv, Ctx } from "./types.ts";
@@ -129,20 +129,24 @@ export const purchasedLeft = async (q: Query, env: CoreEnv, userId: string, avai
 /** GET /api/v1/me/code-limits. `blocked` is what a run that starts now would be refused with; ownKey is the same for runs on the user's own key; codeEnabled is whether a Code session can be opened, on any plan. */
 export const getCodeLimits = async (ctx: Ctx): Promise<Response> => {
   const q = ctx.deps.query;
-  const purchased = await purchasedLeft(q, ctx.env, ctx.user.id, await availableMicro(q, ctx.user.id));
-  const shown = async (owner: KeyOwner) => {
-    const { windows, blocked } = await codeUse(q, ctx.env, ctx.user.id, ctx.user.plan || "FREE", ctx.now, owner);
-    return {
-      limits: windows.map(({ limit, micro, endsAt, used }) => ({
-        limit, usedPercent: used >= micro ? 100 : Number((used * 100n) / micro), endsAt: ts(endsAt),
-      })),
-      blocked: !blocked || (blocked.reason === "USED" && purchased > 0n) ? null : { ...blocked, keySource: KEY_SOURCE[owner] },
-    };
-  };
+  const usedBy = (owner: KeyOwner) => codeUse(q, ctx.env, ctx.user.id, ctx.user.plan || "FREE", ctx.now, owner);
+  const [{ available }, topups, push, own] = await Promise.all([
+    balanceAtOnce(q, ctx.user.id),
+    readTopups(q, ctx.user.id, ctx.env.IAP_BOT_PRODUCT_TOPUP),
+    usedBy("PUSH"),
+    ownKeysAvailable(ctx) ? usedBy("OWN") : null,
+  ]);
+  const purchased = topups(available).reduce((sum, item) => sum + item.left, 0n);
+  const shown = (owner: KeyOwner, { windows, blocked }: CodeUse) => ({
+    limits: windows.map(({ limit, micro, endsAt, used }) => ({
+      limit, usedPercent: used >= micro ? 100 : Number((used * 100n) / micro), endsAt: ts(endsAt),
+    })),
+    blocked: !blocked || (blocked.reason === "USED" && purchased > 0n) ? null : { ...blocked, keySource: KEY_SOURCE[owner] },
+  });
   return data(200, {
-    ...await shown("PUSH"),
+    ...shown("PUSH", push),
     purchasedMicroCredits: Number(purchased),
-    ownKey: ownKeysAvailable(ctx) ? await shown("OWN") : null,
+    ownKey: own ? shown("OWN", own) : null,
     codeEnabled: codeEnabled(ctx),
   }, ctx.rid);
 };

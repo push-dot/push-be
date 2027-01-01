@@ -273,12 +273,12 @@ const createBot = async (ctx: Ctx): Promise<Response> => {
 
 const getBot = async (ctx: Ctx, idRaw: string): Promise<Response> => {
   const bot = await resolveBot(ctx, idRaw);
-  const row = await one(ctx.deps.query, BOT_POSTING_SELECT + " AND s.bot_id = $2", [ctx.user.id, String(bot.id)]);
-  if (!row) {throw notFound();}
-  const [materialCount, grants] = await Promise.all([
+  const [row, materialCount, grants] = await Promise.all([
+    one(ctx.deps.query, BOT_POSTING_SELECT + " AND s.bot_id = $2", [ctx.user.id, String(bot.id)]),
     materialCountOf(ctx, String(bot.id)),
     query(ctx.deps.query, "SELECT host, kind, created_at FROM bot_site_grants WHERE bot_id = $1 ORDER BY host", [String(bot.id)]),
   ]);
+  if (!row) {throw notFound();}
   const allowedSites = grants.rows.map((grant) => ({
     id: String(grant.host), host: String(grant.host), kind: String(grant.kind), allowedAt: ts(grant.created_at),
   }));
