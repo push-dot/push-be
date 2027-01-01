@@ -18,5 +18,10 @@
     "@cloudflare/oxlint-config": "^0.1.0",
     "oxlint": "^1.97.0",
     "tsrs": "^0.25.0-ts7.1.0-beta"
+  },
+  "overrides": {
+    "ws": "8.23.4",
+    "glob": "15.0.14",
+    "js-yaml": "4.3.3"
   }
 }
