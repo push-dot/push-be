@@ -223,19 +223,21 @@ const notionStatus = async (ctx: Ctx): Promise<Response> => {
   if (!enabled(ctx) || !configured(ctx)) {
     return data(200, { enabled: false, connected: false, needsReauth: false, pageIds: [], ...await consentStatus(ctx, "notion") }, ctx.rid);
   }
-  const connection = await loadConnection(ctx);
+  const [connection, selected, consent] = await Promise.all([
+    loadConnection(ctx),
+    query(ctx.deps.query, "SELECT page_id FROM notion_page_selections WHERE user_id = $1 ORDER BY page_id", [ctx.user.id]),
+    consentStatus(ctx, "notion"),
+  ]);
   const connected = connection !== null && !needsReauth(connection.needs_reauth);
   const reconnect = connection !== null && !connected;
   let pageIds: Array<string> = [];
   if (connected) {
-    const selected = await query(ctx.deps.query,
-      "SELECT page_id FROM notion_page_selections WHERE user_id = $1 ORDER BY page_id", [ctx.user.id]);
     pageIds = selected.rows
       .map((row) => normalizePageId(String(row.page_id)))
       .filter((pageId): pageId is string => pageId !== null)
       .sort();
   }
-  return data(200, { enabled: true, connected, needsReauth: reconnect, pageIds, ...await consentStatus(ctx, "notion") }, ctx.rid);
+  return data(200, { enabled: true, connected, needsReauth: reconnect, pageIds, ...consent }, ctx.rid);
 };
 
 const notionSearch = async (ctx: Ctx): Promise<Response> => {

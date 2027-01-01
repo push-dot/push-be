@@ -250,15 +250,14 @@ const driveStatus = async (ctx: Ctx): Promise<Response> => {
   if (!enabled(ctx) || !configured(ctx)) {
     return data(200, { enabled: false, connected: false, needsReauth: false, files: [], ...await consentStatus(ctx, "drive") }, ctx.rid);
   }
-  const connection = await loadDriveConnection(ctx);
+  const [connection, files, consent] = await Promise.all([loadDriveConnection(ctx), listDriveFiles(ctx), consentStatus(ctx, "drive")]);
   const reconnect = connection !== null && needsReauth(connection.needs_reauth);
-  const files = await listDriveFiles(ctx);
   return data(200, {
     enabled: true,
     connected: connection !== null && !reconnect,
     needsReauth: reconnect,
     files,
-    ...await consentStatus(ctx, "drive"),
+    ...consent,
   }, ctx.rid);
 };
 
