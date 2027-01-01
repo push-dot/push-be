@@ -20,7 +20,7 @@ let db: BotsPg | undefined;
 before(async () => { if (URL_) {db = await botsPg(URL_);} });
 after(async () => { await db?.close(); });
 
-type ModelUsage = { model: string; inputTokens: number; outputTokens: number; settledMicroCredits: number };
+type ModelUsage = { model: string; inputTokens: number; outputTokens: number; settledMicroCredits: number; managed: boolean };
 type BucketUsage = {
   start: string;
   models: Array<ModelUsage>;
@@ -33,14 +33,14 @@ const run = (sql: string, params: Array<unknown> = []) => db!.pg.query(sql, para
 
 const usage = async (
   user: Person,
-  more: { model?: string; micro?: number; input?: number; output?: number; status?: string; at?: string } = {},
+  more: { model?: string; micro?: number; input?: number; output?: number; status?: string; at?: string; provider?: string; source?: string } = {},
 ) => {
   await run(
-    `INSERT INTO ai_usage (id, user_id, provider, model, managed, input_tokens, output_tokens, cost_micro_credits, status, created_at)
-     VALUES ($1::uuid, $2::uuid, 'OPENROUTER', $3, true, $4, $5, $6, $7, COALESCE($8::timestamptz, now()))`,
+    `INSERT INTO ai_usage (id, user_id, provider, model, managed, input_tokens, output_tokens, cost_micro_credits, status, created_at, source)
+     VALUES ($1::uuid, $2::uuid, $9, $3, true, $4, $5, $6, $7, COALESCE($8::timestamptz, now()), $10)`,
     [
       crypto.randomUUID(), user.id, more.model ?? "m", more.input ?? 1, more.output ?? 1,
-      more.micro ?? 100, more.status ?? "SETTLED", more.at ?? null,
+      more.micro ?? 100, more.status ?? "SETTLED", more.at ?? null, more.provider ?? "OPENROUTER", more.source ?? "chat",
     ]);
 };
 
@@ -66,6 +66,9 @@ const summary = async (user: Person, query: string): Promise<Array<BucketUsage>>
   assert.equal(list.length, buckets.length);
   return list;
 };
+
+const isItem = (value: unknown): value is { provider: string; model: string; managed: boolean } =>
+  typeof value === "object" && value !== null && "provider" in value && "model" in value && "managed" in value;
 
 // bots-pg's call parses JSON; CSV needs the raw Response.
 const rawGet = async (user: Person, path: string): Promise<Response> => {
@@ -117,8 +120,7 @@ test("a month's total subtracts write-offs and equals billing spentMicroCredits"
   assert.equal(buckets[0].totalMicroCredits, 1_100_000);
   assert.equal(buckets[0].totalMicroCredits, spent);
   assert.deepEqual(buckets[0].models.map((row) => [row.model, row.settledMicroCredits]), [
-    ["m", 1_000_000],
-    ["other", 500_000],
+    ["Push", 1_500_000],
   ]);
 });
 
@@ -153,7 +155,7 @@ test("bad bucket, tz or a range over 366 days is a 400 VALIDATION_ERROR", async 
 test("CSV escapes a formula model and sets the attachment headers", async (t) => {
   if (!db) {return t.skip(SKIP);}
   const user = await db.person("PRO");
-  await usage(user, { model: "=SUM(A1)", micro: 123, at: "2026-12-20T16:00:00Z" });
+  await usage(user, { model: "=SUM(A1)", micro: 123, at: "2026-12-20T16:00:00Z", provider: "ANTHROPIC", source: "code_run" });
 
   const res = await rawGet(user, "/ai/usage/summary?" + range(FROM, TO, "&bucket=day&tz=UTC&format=csv"));
   assert.equal(res.status, 200);
@@ -161,7 +163,7 @@ test("CSV escapes a formula model and sets the attachment headers", async (t) =>
   assert.equal(res.headers.get("content-disposition"), 'attachment; filename="usage.csv"');
   assert.equal(res.headers.get("x-truncated"), null);
   const text = await res.text();
-  assert.equal(text.split("\n")[0], "bucket,model,input_tokens,output_tokens,settled_micro_credits");
+  assert.equal(text.split("\n")[0], "bucket,model,input_tokens,output_tokens,settled_micro_credits,managed");
   assert.ok(text.includes(",'=SUM(A1),"), text);
 });
 
@@ -169,8 +171,8 @@ test("CSV reads 50001 rows, writes 50000 and marks the truncation", async (t) =>
   if (!db) {return t.skip(SKIP);}
   const user = await db.person("PRO");
   await run(
-    `INSERT INTO ai_usage (id, user_id, provider, model, managed, input_tokens, output_tokens, cost_micro_credits, status, created_at)
-     SELECT md5($1::uuid::text || ':' || g)::uuid, $1::uuid, 'OPENROUTER', 'm' || g, true, 1, 1, 1, 'SETTLED', $2::timestamptz
+    `INSERT INTO ai_usage (id, user_id, provider, model, managed, input_tokens, output_tokens, cost_micro_credits, status, created_at, source)
+     SELECT md5($1::uuid::text || ':' || g)::uuid, $1::uuid, 'ANTHROPIC', 'm' || g, true, 1, 1, 1, 'SETTLED', $2::timestamptz, 'code_run'
      FROM generate_series(1, 50001) AS g`,
     [user.id, "2026-12-20T16:00:00Z"]);
 
@@ -179,7 +181,7 @@ test("CSV reads 50001 rows, writes 50000 and marks the truncation", async (t) =>
   assert.equal(res.headers.get("x-truncated"), "true");
   const lines = (await res.text()).trimEnd().split("\n");
   assert.equal(lines.length, 50_002);
-  assert.equal(lines[0], "bucket,model,input_tokens,output_tokens,settled_micro_credits");
+  assert.equal(lines[0], "bucket,model,input_tokens,output_tokens,settled_micro_credits,managed");
   assert.equal(lines.at(-1), "# truncated at 50000 rows");
   assert.equal(lines.length - 2, 50_000);
 });
@@ -193,5 +195,53 @@ test("another user's usage never appears", async (t) => {
   const buckets = await summary(mine, range(FROM, TO, "&bucket=day&tz=UTC"));
   assert.equal(buckets.length, 1);
   assert.equal(buckets[0].settledMicroCredits, 1_000_000);
-  assert.deepEqual(buckets[0].models.map((row) => row.model), ["m"]);
+  assert.deepEqual(buckets[0].models.map((row) => row.model), ["Push"]);
+});
+
+test("own-key runs keep their model, everything else is one Push entry", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const user = await db.person("PRO");
+  const at = "2026-12-20T16:00:00Z";
+  const own = { at, source: "code_run" };
+  await usage(user, { ...own, provider: "ANTHROPIC", model: "anthropic/claude-sonnet-5-5", input: 1000, output: 100, micro: 12_336 });
+  await usage(user, { ...own, provider: "OPENAI", model: "openai/gpt-6-luna", input: 10, output: 5, micro: 0 });
+  await usage(user, { at, provider: "OPENAI", source: "chat", model: "secret-chat-model", input: 7, output: 3, micro: 500 });
+  await usage(user, { ...own, provider: "OPENROUTER", model: "anthropic/claude-sonnet-5-5", input: 20, output: 2, micro: 600 });
+  await usage(user, { at, provider: "CLOUDFLARE", source: "browser", model: "browser", input: 0, output: 0, micro: 40 });
+
+  for (const bucket of ["day&tz=UTC", "week&tz=UTC", "month"]) {
+    const buckets = await summary(user, range(FROM, TO, "&bucket=" + bucket));
+    assert.equal(buckets.length, 1, bucket);
+    assert.deepEqual(buckets[0].models, [
+      { model: "anthropic/claude-sonnet-5-5", inputTokens: 1000, outputTokens: 100, settledMicroCredits: 12_336, managed: false },
+      { model: "openai/gpt-6-luna", inputTokens: 10, outputTokens: 5, settledMicroCredits: 0, managed: false },
+      { model: "Push", inputTokens: 27, outputTokens: 5, settledMicroCredits: 1140, managed: true },
+    ], bucket);
+    assert.equal(buckets[0].settledMicroCredits, 13_476, bucket);
+  }
+
+  const csv = await (await rawGet(user, "/ai/usage/summary?" + range(FROM, TO, "&bucket=day&tz=UTC&format=csv"))).text();
+  const lines = csv.trimEnd().split("\n");
+  assert.equal(lines[0], "bucket,model,input_tokens,output_tokens,settled_micro_credits,managed");
+  assert.equal(lines.length, 4, csv);
+  assert.ok(lines[1].endsWith(",1000,100,12336,false"), csv);
+  assert.ok(lines[2].endsWith(",10,5,0,false"), csv);
+  assert.ok(lines[3].endsWith(",Push,27,5,1140,true"), csv);
+  assert.equal(/secret-chat-model|browser/.test(csv), false, csv);
+
+  const res = await db.call(user, "GET", "/ai/usage?limit=50");
+  assert.equal(res.status, 200);
+  const data: unknown = res.body.data;
+  assert.ok(Array.isArray(data));
+  const items = data.filter(isItem);
+  assert.equal(items.length, 5);
+  assert.deepEqual(items.filter((item) => item.managed === false).map((item) => [item.provider, item.model]).sort((a, b) => a[0].localeCompare(b[0])), [
+    ["ANTHROPIC", "anthropic/claude-sonnet-5-5"],
+    ["OPENAI", "openai/gpt-6-luna"],
+  ]);
+  assert.deepEqual(items.filter((item) => item.managed === true).map((item) => [item.provider, item.model]), [
+    ["Push", "Push"], ["Push", "Push"], ["Push", "Push"],
+  ]);
+  assert.equal(/secret-chat-model|browser|OPENROUTER|CLOUDFLARE/.test(JSON.stringify(res.body)), false);
+  assert.equal(items.some((item) => "source" in item), false);
 });

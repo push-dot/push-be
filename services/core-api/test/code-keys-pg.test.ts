@@ -159,6 +159,12 @@ test("an own-key run holds and pays the container only, and never gets a key of 
   assert.deepEqual([settled.data.status, settled.data.chargedMicro], ["SETTLED", "12336"]);
   assert.deepEqual(await row("SELECT provider, model, source, status, input_tokens, cost_micro_credits::int AS cost FROM ai_usage WHERE user_id = $1", [user.id]),
     { provider: "ANTHROPIC", model: SONNET, source: "code_run", status: "SETTLED", input_tokens: 1000, cost: 12_336 });
+  const window = `from=${later(begun, -1440).toISOString()}&to=${later(begun, 1440).toISOString()}`;
+  const told = await call(user, "GET", `/ai/usage/summary?bucket=day&${window}`);
+  const buckets: unknown = told.data.buckets;
+  assert.ok(Array.isArray(buckets));
+  assert.deepEqual(buckets.flatMap((bucket: unknown) => asJsonObject(bucket)?.models),
+    [{ model: SONNET, inputTokens: 1000, outputTokens: 100, settledMicroCredits: 12_336, managed: false }]);
   assert.equal((await settle(user, run.runId, later(begun, 20))).data.chargedMicro, "12336", "charged once");
   assert.equal((await inside(user, `/internal/code-runs/${run.runId}/own-key`)).error?.code, "RUN_NOT_RESERVED");
 });

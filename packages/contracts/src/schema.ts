@@ -107,7 +107,7 @@ export interface paths {
         };
         /**
          * My AI usage per day, week or month and per model
-         * @description Only the caller's rows. settledMicroCredits sums SETTLED cost_micro_credits; writeOffMicroCredits is the same period's WRITE_OFF ledger total; totalMicroCredits = max(0, settledMicroCredits - writeOffMicroCredits), so a month total equals billing spentMicroCredits. bucket=day and bucket=week start in tz (default Asia/Seoul); bucket=month uses the UTC billing periods and ignores tz. from and to are required ISO dates or date-times, at most 366 days apart. format=csv returns a usage.csv attachment with bucket, model, input_tokens, output_tokens, settled_micro_credits; a cell starting with =, +, -, @, tab or CR gets a leading apostrophe, at most 50000 rows, and more sets X-Truncated: true. 400 VALIDATION_ERROR for a bad bucket, tz, format or date.
+         * @description Only the caller's rows. settledMicroCredits sums SETTLED cost_micro_credits; writeOffMicroCredits is the same period's WRITE_OFF ledger total; totalMicroCredits = max(0, settledMicroCredits - writeOffMicroCredits), so a month total equals billing spentMicroCredits. bucket=day and bucket=week start in tz (default Asia/Seoul); bucket=month uses the UTC billing periods and ignores tz. from and to are required ISO dates or date-times, at most 366 days apart. format=csv returns a usage.csv attachment with bucket, model, input_tokens, output_tokens, settled_micro_credits, managed; a cell starting with =, +, -, @, tab or CR gets a leading apostrophe, at most 50000 rows, and more sets X-Truncated: true. 400 VALIDATION_ERROR for a bad bucket, tz, format or date. managed tells whose key paid: false is a Code run on the caller's own API key, one entry per model; true is the key Push provides, one entry per bucket with the model "Push". settledMicroCredits of an own-key entry is the server time of its runs.
          */
         get: operations["getAiUsageSummary"];
         put?: never;
@@ -6481,11 +6481,13 @@ export interface components {
             /** Format: uuid */
             id: string;
             inputTokens: number;
+            /** @description true: the key Push provides; false: the caller's own API key. */
             managed: boolean;
-            /** @description The model id, or "browser" (provider CLOUDFLARE, no tokens) for the time a cloud browser of Bot or chat was open. */
+            /** @description The model id for a Code run on the caller's own API key, else "Push". */
             model: string;
             operationId: string | null;
             outputTokens: number;
+            /** @description ANTHROPIC or OPENAI for a Code run on the caller's own API key, else "Push". */
             provider: string;
             /** @enum {string} */
             status: "RESERVED" | "SETTLED" | "RELEASED";
@@ -10269,6 +10271,7 @@ export interface operations {
                             buckets: {
                                 models: {
                                     inputTokens: number;
+                                    managed: boolean;
                                     model: string;
                                     outputTokens: number;
                                     settledMicroCredits: number;
